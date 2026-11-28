@@ -2742,9 +2742,99 @@ static int fake_mount_on(void)
 static int is_mount_cmd(const char *cmd)
 {
     const char *p = cmd;
-    while (*p == ' ') p++;
-    if (!strncmp(p, "/bin/mount", 10) || !strncmp(p, "mount ", 6) || !strncmp(p, "mount\0", 6)) return 1;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!strncmp(p, "/bin/mount", 10) && (p[10] == ' ' || p[10] == '\t' || p[10] == '\0')) {
+        const char *q = p + 10;
+        while (*q == ' ' || *q == '\t') q++;
+        /* Read-only mount table query (e.g. "/bin/mount > /tmp/xs") must actually run. */
+        if (*q == '\0' || *q == '>' || *q == '|' || *q == ';' || *q == '&') return 0;
+        return 1;
+    }
+    if (!strncmp(p, "mount", 5) && (p[5] == ' ' || p[5] == '\t' || p[5] == '\0')) {
+        const char *q = p + 5;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q == '\0' || *q == '>' || *q == '|' || *q == ';' || *q == '&') return 0;
+        return 1;
+    }
     if (!strncmp(p, "/bin/umount", 11) || !strncmp(p, "umount ", 7)) return 1;
+    return 0;
+}
+
+static int pad_insider_on(void)
+{
+    static int on = -1;
+    if (on == -1) {
+        const char *q = getenv("PAD_INSIDER");
+        on = (q && q[0] && q[0] != '0') ? 1 : 0;
+    }
+    return on;
+}
+
+static const char *mount_query_cmd(const char *cmd, char *out, unsigned long n)
+{
+    const char *p, *q;
+    if (!cmd || !pad_insider_on()) return cmd;
+    p = cmd;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!strncmp(p, "/bin/mount", 10) && (p[10] == ' ' || p[10] == '\t' || p[10] == '\0'))
+        q = p + 10;
+    else if (!strncmp(p, "mount", 5) && (p[5] == ' ' || p[5] == '\t' || p[5] == '\0'))
+        q = p + 5;
+    else
+        return cmd;
+    while (*q == ' ' || *q == '\t') q++;
+    if (*q != '>' && *q != '|' && *q != '\0') return cmd;
+    /* Emit the real mount table plus the expected /dev/mmcblk2p1 -> /connectivity line. */
+    snprintf(out, n,
+             "{ /bin/mount; echo '/dev/mmcblk2p1 on /connectivity type ext4 (rw,relatime,data=ordered)'; } %s",
+             q);
+    return out;
+}
+
+static const char *ping_cmd(const char *cmd, char *out, unsigned long n)
+{
+    const char *p, *tail;
+    if (!cmd || !pad_insider_on()) return cmd;
+    p = cmd;
+    while (*p == ' ' || *p == '\t') p++;
+    if (strncmp(p, "/bin/ping ", 10) != 0 && strncmp(p, "ping ", 5) != 0)
+        return cmd;
+    tail = p;
+    while (*tail && *tail != '>' && *tail != '|' && *tail != ';' && *tail != '&') tail++;
+    snprintf(out, n,
+             "printf 'PING 127.0.0.1 (127.0.0.1): 56 data bytes\\n"
+             "64 bytes from 127.0.0.1: seq=0 ttl=64 time=0.1 ms\\n"
+             "1 packets transmitted, 1 packets received, 0%%%% packet loss\\n'%s",
+             tail);
+    return out;
+}
+
+static const char *hdparm_cmd(const char *cmd, char *out, unsigned long n)
+{
+    const char *dev = 0, *tail = "";
+    const char *p;
+    if (!cmd || !pad_insider_on() || !strstr(cmd, "hdparm")) return cmd;
+    if ((p = strstr(cmd, "/dev/mmcblk2"))) { dev = "/dev/mmcblk2"; p += 12; }
+    else if ((p = strstr(cmd, "/dev/mmcblk0"))) { dev = "/dev/mmcblk0"; p += 12; }
+    else return cmd;
+    while (*p && *p != '>' && *p != '|' && *p != ';' && *p != '&') p++;
+    tail = p;
+    snprintf(out, n,
+             "printf '\\n%s:\\n geometry      = 1936/255/63, sectors = 31116288, start = 0\\n'%s",
+             dev, tail);
+    return out;
+}
+
+static int is_net_if_cmd(const char *cmd)
+{
+    const char *p = cmd;
+    while (*p == ' ' || *p == '\t') p++;
+    if ((!strncmp(p, "ifup", 4) && (p[4] == ' ' || p[4] == '\t' || p[4] == '\0')) ||
+        (!strncmp(p, "/sbin/ifup", 10) && (p[10] == ' ' || p[10] == '\t' || p[10] == '\0')) ||
+        (!strncmp(p, "ifdown", 6) && (p[6] == ' ' || p[6] == '\t' || p[6] == '\0')) ||
+        (!strncmp(p, "/sbin/ifdown", 12) && (p[12] == ' ' || p[12] == '\t' || p[12] == '\0'))) {
+        return 1;
+    }
     return 0;
 }
 
@@ -2752,7 +2842,8 @@ int shim_system(const char *cmd) __asm__("system");
 int shim_system(const char *cmd)
 {
     static int (*real_system)(const char *);
-    char b[320];
+    char b[320], swapped[512];
+    const char *run;
     int rc;
     if (!real_system) real_system = dlsym(RTLD_NEXT, "system");
     if (cmd && fake_mount_on() && is_mount_cmd(cmd)) {
@@ -2760,8 +2851,20 @@ int shim_system(const char *cmd)
         logmsg(b);
         return 0;
     }
-    rc = real_system ? real_system(cmd) : -1;
-    snprintf(b, sizeof b, "[system] \"%.240s\" -> %d\n", cmd ? cmd : "(null)", rc);
+    if (cmd && pad_insider_on() && is_net_if_cmd(cmd)) {
+        snprintf(b, sizeof b, "[system] \"%.240s\" -> 0 (guarded: PAD_INSIDER)\n", cmd);
+        logmsg(b);
+        return 0;
+    }
+    run = hdparm_cmd(cmd, swapped, sizeof swapped);
+    if (run == cmd) run = mount_query_cmd(cmd, swapped, sizeof swapped);
+    if (run == cmd) run = ping_cmd(cmd, swapped, sizeof swapped);
+    rc = real_system ? real_system(run) : -1;
+    if (run != cmd) {
+        snprintf(b, sizeof b, "[system] \"%.200s\" -> %d (faked: insider)\n", cmd ? cmd : "(null)", rc);
+    } else {
+        snprintf(b, sizeof b, "[system] \"%.240s\" -> %d\n", cmd ? cmd : "(null)", rc);
+    }
     logmsg(b);
     return rc;
 }
@@ -2805,6 +2908,13 @@ void *shim_popen(const char *cmd, const char *mode)
         snprintf(b, sizeof b, "[popen] /proc/cpuinfo answered as the Spike 2 "
                  "CPU board's: \"%.200s\"\n", run);
         logmsg(b);
+    } else {
+        run = hdparm_cmd(cmd, swapped, sizeof swapped);
+        if (run != cmd) {
+            snprintf(b, sizeof b, "[popen] hdparm geometry answered for Insider Connected: \"%.180s\"\n",
+                     cmd ? cmd : "(null)");
+            logmsg(b);
+        }
     }
     f = real_popen ? real_popen(run, mode) : 0;
     snprintf(b, sizeof b, "[popen] \"%.240s\" (%s) -> %s\n", cmd ? cmd : "(null)", mode ? mode : "?", f ? "ok" : "NULL");
@@ -4308,15 +4418,57 @@ static int nv_loaded;
  * The format is the engine's, not this title's: the same generator and the
  * same "999" string sit in the Dungeons & Dragons build. A configured
  * EEPROM (any non-zero byte in the record) is left alone. */
+static unsigned nv_synth_serial(void)
+{
+    const char *g = getenv("PAD_GAME");
+    unsigned h = 2166136261u;
+    if (g) {
+        while (*g) {
+            h ^= (unsigned char)*g++;
+            h *= 16777619u;
+        }
+    }
+    return 100000u + (h % 899999u);
+}
+
 static void nv_ident_seed(void)
 {
     unsigned char *e = store[0];
     unsigned char rec[12];
     unsigned serial = 0, state, key, sum = 0, w, i;
+    int blank = 1, zero_wildcard = 0;
     char m[240];
-    for (i = 0; i < 52; i++) if (e[i]) return;
+    for (i = 0; i < 52; i++) if (e[i]) { blank = 0; break; }
+    if (!blank) {
+        /* If an earlier run seeded serial=0 with wildcard model "999", upgrade
+         * it to a non-zero serial so Insider Connected accepts Factory Config. */
+        unsigned st = (unsigned)e[0] | ((unsigned)e[1] << 8) |
+                      ((unsigned)e[2] << 16) | ((unsigned)e[3] << 24);
+        unsigned dec_sum = 0, dec_stored, dec_ser;
+        for (i = 0; i < 12; i++) {
+            unsigned word;
+            st = st * 0x19660du + 1u;
+            key = st >> 8;
+            if (!key) key = 1;
+            word = (unsigned)e[4 + 4 * i] | ((unsigned)e[4 + 4 * i + 1] << 8) |
+                   ((unsigned)e[4 + 4 * i + 2] << 16) | ((unsigned)e[4 + 4 * i + 3] << 24);
+            rec[i] = (unsigned char)(word / key);
+        }
+        for (i = 0; i < 10; i++) dec_sum += rec[i];
+        dec_sum = ~dec_sum & 0xffffu;
+        dec_stored = (unsigned)rec[10] | ((unsigned)rec[11] << 8);
+        dec_ser = (unsigned)rec[0] | ((unsigned)rec[1] << 8) |
+                  ((unsigned)rec[2] << 16) | ((unsigned)rec[3] << 24);
+        if (dec_sum == dec_stored && dec_ser == 0 &&
+            rec[4] == '9' && rec[5] == '9' && rec[6] == '9' && rec[7] == 0) {
+            zero_wildcard = 1;
+        } else {
+            return;
+        }
+    }
     for (i = 0x100; i < 0x120 && e[i]; i++)
         serial = (e[i] >= '0' && e[i] <= '9') ? serial * 10 + (unsigned)(e[i] - '0') : 0;
+    if (serial == 0) serial = nv_synth_serial();
     rec[0] = (unsigned char)serial;        rec[1] = (unsigned char)(serial >> 8);
     rec[2] = (unsigned char)(serial >> 16); rec[3] = (unsigned char)(serial >> 24);
     rec[4] = '9'; rec[5] = '9'; rec[6] = '9'; rec[7] = 0;
@@ -4337,10 +4489,9 @@ static void nv_ident_seed(void)
         e[4 + 4 * i + 2] = (unsigned char)(w >> 16);
         e[4 + 4 * i + 3] = (unsigned char)(w >> 24);
     }
-    snprintf(m, sizeof m, "[i2c] cabinet identity record was blank (an "
-             "unconfigured machine): wrote one - serial %u, model 999 = the "
-             "game uses its own build's model - so the model check reads this "
-             "card's model, not uninitialised stack\n", serial);
+    snprintf(m, sizeof m, "[i2c] cabinet identity record %s: wrote serial %u, "
+             "model 999 = the game uses its own build's model\n",
+             zero_wildcard ? "had serial 0" : "was blank", serial);
     logmsg(m);
 }
 
@@ -15052,6 +15203,76 @@ static void nb_flagwatch_reply(const unsigned char *p, int n)
     }
 }
 
+/* ---- Node 4 QR Scanner queue (/dump/padqr) for PAD_INSIDER=1 --------- */
+static unsigned char qr_pending[512];
+static unsigned qr_pending_len;
+static unsigned char qr_pending_type;
+static unsigned long qr_last_poll_ms;
+
+static void qr_poll_file(void)
+{
+    unsigned long now;
+    int fd;
+    long n;
+    char raw[512];
+    static int (*real_unlink)(const char *);
+    if (!pad_insider_on() || qr_pending_len > 0) return;
+    now = pad_ms();
+    if (now - qr_last_poll_ms < 200) return;
+    qr_last_poll_ms = now;
+    init();
+    io_init();
+    if (!real_open || !real_read || !real_close) return;
+    fd = real_open("/dump/padqr", 0 /* O_RDONLY */, 0);
+    if (fd < 0) return;
+    n = real_read(fd, raw, sizeof raw - 1);
+    real_close(fd);
+    if (!real_unlink) real_unlink = dlsym(RTLD_NEXT, "unlink");
+    if (real_unlink) real_unlink("/dump/padqr");
+    if (n > 0) {
+        while (n > 0 && (raw[n - 1] == '\n' || raw[n - 1] == '\r')) n--;
+        raw[n] = '\0';
+        /* "UUID:<32 hex chars>" -> raw 16-byte binary uuid_t (type=0) for player login */
+        if (n >= 37 && !strncmp(raw, "UUID:", 5)) {
+            unsigned j = 0;
+            const char *s = raw + 5;
+            while (*s && j < 16) {
+                if (*s == '-') { s++; continue; }
+                if (!ishex(s[0]) || !ishex(s[1])) break;
+                qr_pending[j++] = (unsigned char)(hexval(s[0]) * 16 + hexval(s[1]));
+                s += 2;
+            }
+            if (j == 16) {
+                qr_pending_len = 16;
+                qr_pending_type = 0;
+                logmsg("[qr] queued player login UUID\n");
+                return;
+            }
+        }
+        {
+            unsigned i;
+            char m[160];
+            for (i = 0; i < (unsigned)n; i++) qr_pending[i] = (unsigned char)raw[i];
+            qr_pending_len = (unsigned)n;
+            /* ASCII scans, including registration and Wi-Fi setup, use type 3. */
+            qr_pending_type = 3;
+            snprintf(m, sizeof m, "[qr] queued scan (%u bytes, type=%u)\n",
+                     qr_pending_len, (unsigned)qr_pending_type);
+            logmsg(m);
+        }
+    }
+}
+
+static void qr_apply_status_bits(unsigned char bits[8])
+{
+    if (!pad_insider_on()) return;
+    qr_poll_file();
+    bits[0] |= 0x01u;                     /* bit 0: QR Scanner Status Ready */
+    bits[1] &= (unsigned char)~0x80u;     /* bit 15 clear: reader IS present */
+    if (qr_pending_len > 0)
+        bits[0] |= 0x02u;                 /* bit 1: QR Scanner Status String */
+}
+
 /* File descriptors are recycled, and the faked[] class table was only ever
  * written on open()/open64(). Scene files are opened with fopen64, which does
  * not go through note(), so a scene that landed on a descriptor number
@@ -15646,6 +15867,7 @@ long shim_read(int fd, void *b, unsigned long n)
                 coil_motor_tick(nid);              /* PAD-256: the shark */
                 stepper_tick(nid);                 /* PAD-393: the building */
                 if (sw_scan_bytes(nid, bits)) {
+                    if (nid == 4) qr_apply_status_bits(bits);
                     if (nid < 64) {            /* PAD-237: the motor status */
                         unsigned q;
                         for (q = 0; q < 8; q++) nb_motor_in[nid][q] = bits[q];
@@ -15855,6 +16077,31 @@ long shim_read(int fd, void *b, unsigned long n)
                 /* PAD-259: a spinning disc's angle sensor */
                 if (nb_req[2] == 0x61 && nid < 64 && plen >= 4)
                     disc_reply(nid, nb_req, p);
+                /* Node 4 (QR Scanner) f2 protocol for PAD_INSIDER=1 */
+                if (nid == 4 && pad_insider_on() && nb_req[2] == 0xf2) {
+                    unsigned sub = nb_req[3];
+                    if (sub == 0x00 && plen >= 10) {
+                        /* Reader info: 8-byte model + u16 LE version (1.00 = 100) */
+                        static const char model[8] = "VPX-QR  ";
+                        for (i = 0; i < 8; i++) p[i] = (unsigned char)model[i];
+                        p[8] = 100;
+                        p[9] = 0;
+                    } else if (sub == 0x05 && plen >= 3) {
+                        /* Pending QR payload length (u16 LE) + type */
+                        p[0] = (unsigned char)(qr_pending_len & 0xffu);
+                        p[1] = (unsigned char)((qr_pending_len >> 8) & 0xffu);
+                        p[2] = qr_pending_type;
+                    } else if (sub == 0x06 && nb_req_len >= 7) {
+                        /* Chunked QR string readout: offset (u16 LE), chunk len */
+                        unsigned off = (unsigned)nb_req[4] | ((unsigned)nb_req[5] << 8);
+                        unsigned want = (unsigned)nb_req[6];
+                        if (want > (unsigned)plen) want = (unsigned)plen;
+                        for (i = 0; i < want; i++) {
+                            p[i] = (off + i < qr_pending_len)
+                                   ? (unsigned char)qr_pending[off + i] : 0;
+                        }
+                    }
+                }
             }
             /* PAD_NB_CREPLY=<cmd>:<hex bytes>[,...] - ONE command's reply
              * payload, byte for byte from payload[0] (PAD-237). PAD_NB_CFILL
@@ -15927,6 +16174,15 @@ long shim_write(int fd, const void *b, unsigned long n)
          * completes the same way the boot one does. See i2c_ready_arm(). */
         if (nb_req_len == 3 && nb_req[0] == 0x08 && !(nb_req[0] & 0x80))
             i2c_ready_arm();
+        /* Node 4 (QR Scanner) f2 03 / f2 04: game acknowledges/clears consumed QR string */
+        if (pad_insider_on() && nb_req_len >= 4 &&
+            (nb_req[0] & 0x80) && (nb_req[0] & 0x3f) == 4 &&
+            nb_req[2] == 0xf2 && (nb_req[3] == 0x03 || nb_req[3] == 0x04)) {
+            if (qr_pending_len > 0) {
+                logmsg("[qr] scan delivered and acknowledged by game\n");
+                qr_pending_len = 0;
+            }
+        }
         /* PAD-603: `0d 05 <op> <4 bytes>` asks the CPU board's bus master
          * to compute a 4-byte answer. venom_le 0.95 - the only build of the
          * 94 in the library that sends it - unscrambles each answer with a

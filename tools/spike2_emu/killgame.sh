@@ -85,6 +85,7 @@ echo "rig processes running: $before"
 # signal, in the same order as before.
 pad_pkill -9 -f "^(setsid )?bash -s $ROOT "
 pad_pkill -9 -x game
+pad_pkill -9 -x conagent
 pad_pkill -9 -f 'arm-binfmt|qemu-arm'
 # The boot selector (item 90): the ARM menu run_game.sh runs BEFORE the game
 # on a PAD_SELECT run. Under WSL the binfmt pattern above already reaches it;
@@ -130,6 +131,7 @@ pad_pkill -9 -f "^tail -q -n 0 -F $PAD_LOGDIR/padvid\.log"
 # holds the file forever and never exits on its own.
 pad_pkill -9 -f '^tail -F .*dump/game\.out'
 pad_pkill -9 -f 'padvidhost\.py'
+pad_pkill -9 -f 'icserver\.py'
 pad_pkill -9 -f 'playaudio.sh'
 # ^-anchored, and matched on the fifo not on '-f pulse': a severed player
 # command line (see playaudio.sh) had no pulse output yet still held the fifo.

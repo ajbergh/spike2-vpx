@@ -21,6 +21,7 @@ pad_stage || exit 1
 # because they are different directories with different owners, and a compile
 # that cannot record what it compiled is not a build.
 pad_can_write "$R/lib/hwshim.so" build || exit 1
+pad_can_write "$R/lib/icshim.so" build || exit 1
 pad_can_write "$PAD_SHIM_STAMP" build || exit 1
 # Sync EVERY source this build compiles, and COMPILE THE SAME LIST. alsastub.c
 # used to be missing from the copy list while still being on the compile line,
@@ -31,7 +32,10 @@ pad_can_write "$PAD_SHIM_STAMP" build || exit 1
 CC_SRCS=()
 for f in $PAD_SHIM_SRCS; do
     cp "$RIG/$f" "$PAD_STAGE/$f"
-    case $f in *.c) CC_SRCS+=("$PAD_STAGE/$f") ;; esac
+    case $f in
+        icshim.c) ;;
+        *.c) CC_SRCS+=("$PAD_STAGE/$f") ;;
+    esac
 done
 # THE SAME VERDICT ON EVERY COMPILER, and that flag is the whole of it.
 #
@@ -54,6 +58,13 @@ arm-linux-gnueabihf-gcc -std=gnu17 -fno-stack-protector -shared -fPIC -O2 -nostd
   -Wl,-soname,hwshim.so -o "$R/lib/hwshim.so" \
   "${CC_SRCS[@]}" \
   -L"$R/lib" -l:libdl.so.2 -l:libc.so.6
+if [ -f "$PAD_STAGE/icshim.c" ]; then
+    arm-linux-gnueabihf-gcc -std=gnu17 -fno-stack-protector -shared -fPIC -O2 -nostdlib \
+      -Werror=implicit-function-declaration \
+      -Wl,-soname,icshim.so -o "$R/lib/icshim.so" \
+      "$PAD_STAGE/icshim.c" \
+      -L"$R/lib" -l:libdl.so.2 -l:libc.so.6
+fi
 # WHAT WAS COMPILED, recorded beside what came out of it. This is the whole
 # input to watch.sh's decision to rebuild; see pad_shim_hash() for why it is a
 # digest of the bytes and not a comparison of file times. Written only after a
@@ -63,5 +74,5 @@ pad_shim_hash "$RIG" > "$PAD_SHIM_STAMP"
 # either and rebuilds for ever without succeeding - `>` needs write permission
 # on the file, and a root-owned 644 stamp in a human's rootfs refuses it. This
 # is how PAD-182's machine got its unwritable stamp in the first place.
-pad_give_back "$R/lib/hwshim.so" "$PAD_SHIM_STAMP"
+pad_give_back "$R/lib/hwshim.so" "$R/lib/icshim.so" "$PAD_SHIM_STAMP"
 echo "built ok: $(ls -l "$R/lib/hwshim.so" | awk '{print $5}') bytes"

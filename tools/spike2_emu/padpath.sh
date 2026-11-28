@@ -114,7 +114,7 @@ export PAD_SLOT
 # directories). PAD_PATHS_SLOT records which slot the inherited values belong
 # to; when it is not this one, they are dropped and derived again here.
 if [ -n "${PAD_PATHS_SLOT:-}" ] && [ "$PAD_PATHS_SLOT" != "$PAD_SLOT" ]; then
-    unset PAD_ROOT PAD_TABLES PAD_STAGE PAD_LOGDIR PAD_CARDS PAD_AUDIO_PORT PAD_LABEL
+    unset PAD_ROOT PAD_TABLES PAD_STAGE PAD_LOGDIR PAD_CARDS PAD_AUDIO_PORT PAD_IC_PORT PAD_LABEL
 fi
 PAD_PATHS_SLOT=$PAD_SLOT
 export PAD_PATHS_SLOT
@@ -139,9 +139,15 @@ if [ "$PAD_SLOT" != 0 ]; then
     esac
     : "${PAD_AUDIO_PORT:=$((45997 + PAD_SLOT))}"
     export PAD_AUDIO_PORT
+    : "${PAD_IC_PORT:=$((18443 + PAD_SLOT))}"
+    export PAD_IC_PORT
 else
     PAD_SLOTDIR=
+    : "${PAD_IC_PORT:=18443}"
+    export PAD_IC_PORT
 fi
+: "${PAD_IC_URL:=http://127.0.0.1:$PAD_IC_PORT}"
+export PAD_IC_URL
 export PAD_SLOTDIR
 #: Where the run logs (gzwatch.log, padglhost.log, ...) live: the slot's own
 #: directory, or $PAD_HOME exactly as before on slot 0.
@@ -1012,7 +1018,7 @@ pad_can_pivot() {
 # reason build.sh already records in its own comment: alsastub.c was on the
 # compile line and missing from the copy list, an edit was silently never
 # built, and the build still said "built ok".
-PAD_SHIM_SRCS="hwshim.c alsastub.c gststub.c gstvid.c padvid.h padsw.h"
+PAD_SHIM_SRCS="hwshim.c alsastub.c gststub.c gstvid.c padvid.h padsw.h icshim.c"
 export PAD_SHIM_SRCS
 
 #: Where build.sh records what it compiled.

@@ -1046,7 +1046,16 @@ NB_VALUES=$(python3 "$RIG/nodecensus.py" --elf "$GAME_ELF" \
     --values $NB_TOPPER_ARG 2>/dev/null)
 NB_SILENT_DEFAULT=$(printf '%s\n' "$NB_VALUES" | sed -n 's/^silent=//p')
 NB_WHY=$(printf '%s\n' "$NB_VALUES" | sed -n 's/^because=//p')
+export PAD_INSIDER=${PAD_INSIDER:-1}
 export PAD_NB_SILENT=${PAD_NB_SILENT:-$NB_SILENT_DEFAULT}
+if [ "$PAD_INSIDER" != 0 ] && [ -n "${PAD_NB_SILENT:-}" ]; then
+    _ic_s=$(printf '%s\n' $(printf '%s' "$PAD_NB_SILENT" | tr ',' ' ') | grep -vx 4 | paste -sd, -)
+    if [ "$_ic_s" != "$PAD_NB_SILENT" ]; then
+        echo "[watch] insider: keeping node 4 (QR Scanner) active on the bus"
+        export PAD_NB_SILENT="$_ic_s"
+    fi
+    unset _ic_s
+fi
 # WHICH SILENCED NODES STILL ANSWER THE ff STATUS POLL - PER NODE, not the
 # item-52 everywhere. Measured 2026-08-22 on the Heisei card (godzilla_le):
 # with its silenced node 2 answering `ff`, bring-up re-probed node 2's
@@ -1512,7 +1521,7 @@ if [ "$DROP" = 1 ]; then
 fi
 
 HOSTPG=""; GAMEPG=""; AUDPG=""; AUTOPG=""; VIDPG=""; EVTPG=""; TBLPG=""
-BALLPG=""; KEEPPG=""
+BALLPG=""; KEEPPG=""; ICPG=""
 # PAD-204: WHO STOPS THE GAME FOR THE PAUSE KEY. With DROP=1 the guest is root
 # and the renderer is not, so the renderer cannot SIGSTOP it - Pause did
 # nothing on every install. pausekeep.py stays root and does it on request
@@ -1546,6 +1555,7 @@ teardown() {
     # The only two patterns that actually match the guest; see alive.sh for why
     # the rig's historic 'godzilla_pro/game' pattern never could.
     pad_pkill -9 -x game
+    pad_pkill -9 -x conagent
     pad_pkill -9 -f arm-binfmt
     # The boot selector (item 90), in case the run ends while the menu is up:
     # arm-binfmt reaches it on WSL, its comm is the only handle elsewhere.
@@ -1575,6 +1585,8 @@ teardown() {
     pad_pkill -9 -f nodebus.py
     [ -n "$VIDPG" ] && kill -9 -"$VIDPG" 2>/dev/null
     pad_pkill -9 -f 'padvidhost.py'
+    [ -n "$ICPG" ] && kill -9 -"$ICPG" 2>/dev/null
+    pad_pkill -9 -f 'icserver\.py'
     [ -n "$AUTOPG" ] && kill -9 -"$AUTOPG" 2>/dev/null
     pad_pkill -9 -f 'autoattract.sh'
     [ -n "$BALLPG" ] && kill -9 -"$BALLPG" 2>/dev/null
@@ -1957,6 +1969,41 @@ if [ "$PAD_AUDIO" != 0 ]; then
         echo "[watch] audio: player did not come up, continuing silent" >&2
         tail -3 "$PAD_LOGDIR/padaudio.log" >&2
     fi
+fi
+
+unset PAD_IC_LOCAL_SERVER
+if [ "${PAD_INSIDER:-1}" != 0 ] && [ -f "$S/icserver.py" ]; then
+    case "${PAD_IC_URL:-http://127.0.0.1:$PAD_IC_PORT}" in
+        "http://127.0.0.1:$PAD_IC_PORT"|"http://localhost:$PAD_IC_PORT")
+            rm -f "$ROOT/dump/padqr"
+            _ic_state=${PAD_IC_STATE:-$PAD_HOME/spike2-vpx-ic/state.json}
+            setsid_as_user python3 "$S/icserver.py" \
+                --host 127.0.0.1 --port "$PAD_IC_PORT" \
+                --state "$_ic_state" --qr-file "$ROOT/dump/padqr" \
+                > "$PAD_LOGDIR/icserver.log" 2>&1 &
+            ICPG=$!
+            _ic_up=0
+            for _ in $(seq 1 30); do
+                if python3 -c 'import json, sys, urllib.request
+from pathlib import Path
+with urllib.request.urlopen(sys.argv[1], timeout=0.5) as response:
+    status = json.load(response)
+sys.exit(status.get("state_file") != str(Path(sys.argv[2])) or status.get("qr_file") != sys.argv[3])
+' "http://127.0.0.1:$PAD_IC_PORT/__local/status" "$_ic_state" "$ROOT/dump/padqr" >/dev/null 2>&1; then
+                    _ic_up=1; break
+                fi
+                sleep 0.1
+            done
+            if [ "$_ic_up" = 1 ]; then
+                export PAD_IC_LOCAL_SERVER=1
+                echo "[watch] insider: local private server up at http://127.0.0.1:$PAD_IC_PORT"
+            else
+                echo "[watch] insider: local private server did not answer on port $PAD_IC_PORT (continuing)" >&2
+            fi
+            unset _ic_state _ic_up ;;
+        *)
+            echo "[watch] insider: using external private server ${PAD_IC_URL}" ;;
+    esac
 fi
 
 if [ "${PAD_VID:-1}" != 0 ]; then

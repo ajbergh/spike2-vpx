@@ -6,22 +6,25 @@ playfield and the SPIKE 2 runtime runs the game, LCD, and audio. The bundled
 
 ## Download for Windows
 
-### [Download SPIKE 2 VPX v0.2.0 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.2.0/SPIKE2-VPX-Setup-0.2.0-x64.exe)
+### [Download SPIKE 2 VPX v0.3.1 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.3.1/SPIKE2-VPX-Setup-0.3.1-x64.exe)
 
-[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.2.0) ·
-[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.2.0/SPIKE2-VPX-Setup-0.2.0-x64.exe.sha256) ·
+[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.3.1) ·
+[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.3.1/SPIKE2-VPX-Setup-0.3.1-x64.exe.sha256) ·
 [Setup instructions](#set-up)
 
 Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
-### New in v0.2.0
+### New in v0.3.1
 
-- Choose separate drives and folders for the WSL emulator and first-load
-  SD-card cache during installation.
-- The desktop and cabinet views show when a cache copy may make startup
-  take longer than usual.
+- Import Stern card ZIPs directly from local folders, mapped drives, or SMB
+  shares into a compact local cache; games can start from that cache after the
+  share disconnects.
+- See setup, download, import, and first-load cache progress in desktop and
+  cabinet modes.
+- Keep the windowed Stern LCD above VPX and resize it with Ctrl+scroll.
+- Extend Windows and Linux CI coverage for runtime behavior.
 
 ## Credits
 

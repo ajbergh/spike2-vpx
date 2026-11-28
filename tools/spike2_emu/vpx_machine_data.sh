@@ -77,3 +77,16 @@ pad_vpx_mount_data() {
     fi
     echo "[save] using persistent Stern machine data for $title"
 }
+
+pad_vpx_mount_connectivity() {
+    local target=$1 home=$2 title=$3 parent="$2/spike2-vpx-machine-data"
+    case "$title" in
+        ""|*[!a-zA-Z0-9_-]*) echo "[ic] invalid Stern title: $title" >&2; return 1 ;;
+    esac
+    mkdir -p "$parent/$title-connectivity" "$target" || return 1
+    if ! mount --bind "$parent/$title-connectivity" "$target"; then
+        echo "[ic] could not mount persistent connectivity data for $title." >&2
+        return 1
+    fi
+    echo "[ic] using persistent Insider Connected storage for $title"
+}

@@ -568,7 +568,7 @@ ln -sfn "$GAME/conagent" "$R/games/conagent"
 ln -sfn "$GAME/data"     "$R/games/data"
 
 # placeholder files that host device nodes get bind-mounted onto
-for f in null zero urandom random tty console spidev1.0 i2c-1 ttymxc1 ttymxc0 rtc mxc_vpu; do
+for f in null zero urandom random tty console spidev1.0 i2c-1 ttymxc1 ttymxc0 rtc mxc_vpu mmcblk2 mmcblk2p1; do
   [ -e "$R/dev/$f" ] || : > "$R/dev/$f"
 done
 
@@ -661,6 +661,7 @@ if [ -n "$PIVOT" ]; then
     # game found nothing.
     mkdir -p "$R/.padqemu"
     cp -f "$QEMU" "$R/.padqemu/game"
+    cp -f "$QEMU" "$R/.padqemu/conagent"
     cp -f /bin/busybox "$R/busybox"
     echo "[run] PAD_PIVOT: checkpointable boot (pivot_root, explicit qemu)"
 fi
@@ -757,6 +758,36 @@ echo "0x12345678" > "$R/sys/fsl_otp/HW_OCOTP_CFG0"
 echo "0x9abcdef0" > "$R/sys/fsl_otp/HW_OCOTP_CFG1"
 echo "0x00001122" > "$R/sys/fsl_otp/HW_OCOTP_MAC0"
 echo "0x33445566" > "$R/sys/fsl_otp/HW_OCOTP_MAC1"
+# Local private Insider Connected hardware emulation (PAD_INSIDER=1):
+# expose WSL's eth0 under /sys/class/net/eth0 and mirror its MAC into OTP fuses.
+if [ "${PAD_INSIDER:-1}" != 0 ]; then
+    mkdir -p "$R/sys/class/net/eth0" "$R/sys/class/net/lo"
+    if [ -d /sys/class/net/eth0 ]; then
+        for _nf in address operstate carrier ifindex flags type mtu duplex speed tx_queue_len addr_len broadcast; do
+            [ -r "/sys/class/net/eth0/$_nf" ] && cat "/sys/class/net/eth0/$_nf" > "$R/sys/class/net/eth0/$_nf" 2>/dev/null || true
+        done
+        _mac=$(cat /sys/class/net/eth0/address 2>/dev/null | tr -d ':\n')
+        if [ "${#_mac}" = 12 ]; then
+            echo "0x0000${_mac:0:4}" > "$R/sys/fsl_otp/HW_OCOTP_MAC0"
+            echo "0x${_mac:4:8}"     > "$R/sys/fsl_otp/HW_OCOTP_MAC1"
+        fi
+    else
+        echo "00:11:22:33:44:55" > "$R/sys/class/net/eth0/address"
+        echo "up"     > "$R/sys/class/net/eth0/operstate"
+        echo "1"      > "$R/sys/class/net/eth0/carrier"
+        echo "2"      > "$R/sys/class/net/eth0/ifindex"
+        echo "0x1003" > "$R/sys/class/net/eth0/flags"
+        echo "1"      > "$R/sys/class/net/eth0/type"
+        echo "1500"   > "$R/sys/class/net/eth0/mtu"
+        echo "full"   > "$R/sys/class/net/eth0/duplex"
+        echo "1000"   > "$R/sys/class/net/eth0/speed"
+    fi
+    echo "unknown" > "$R/sys/class/net/lo/operstate"
+    echo "1"       > "$R/sys/class/net/lo/carrier"
+    echo "1"       > "$R/sys/class/net/lo/ifindex"
+    echo "0x9"     > "$R/sys/class/net/lo/flags"
+    echo "772"     > "$R/sys/class/net/lo/type"
+fi
 echo 7   > "$R/sys/class/backlight/backlight_lvds.28/brightness"
 echo 7   > "$R/sys/class/backlight/backlight_lvds.28/max_brightness"
 echo 7   > "$R/sys/class/backlight/backlight_lvds.28/actual_brightness"
@@ -799,19 +830,38 @@ echo 0    > "$R/sys/bus/iio/devices/iio:device0/in_power_input"
 : >      "$R/sys/class/gpio/export"
 mount -t tmpfs tmpfs "$R/tmp" 2>/dev/null
 mount -t tmpfs tmpfs "$R/run" 2>/dev/null
+# Populate /run/resolv.conf (which /etc/resolv.conf symlinks to) so DNS works inside the guest.
+if [ "${PAD_INSIDER:-1}" != 0 ] && [ -r /etc/resolv.conf ]; then
+    cp -fL /etc/resolv.conf "$R/run/resolv.conf" 2>/dev/null || true
+fi
 # the i.MX6 VPU library keeps its instance table in /dev/shm/vpu
 mkdir -p "$R/dev/shm"
 mount -t tmpfs tmpfs "$R/dev/shm"
 
-# On the machine /games, /data and /dump are separate partitions and the game
-# checks /proc/mounts for them. Binding each directory onto itself makes it a
-# real mount point without disturbing its contents.
+# On the machine /games, /data, /dump and /connectivity are separate partitions
+# and the game checks /proc/mounts for them. Binding each directory onto itself
+# makes it a real mount point without disturbing its contents.
 for m in games dump; do mount --bind "$R/$m" "$R/$m"; done
 if [ "${PAD_VPX_PERSIST:-}" = 1 ]; then
     . "$S/vpx_machine_data.sh"
     pad_vpx_mount_data "$R/data" "$PAD_HOME" "$GAME" || exit 1
+    if [ "${PAD_INSIDER:-1}" != 0 ]; then
+        pad_vpx_mount_connectivity "$R/connectivity" "$PAD_HOME" "$GAME" || exit 1
+    fi
 else
     mount --bind "$R/data" "$R/data"
+    if [ "${PAD_INSIDER:-1}" != 0 ]; then
+        mkdir -p "$R/connectivity"
+        mount --bind "$R/connectivity" "$R/connectivity"
+    fi
+fi
+# Seed /connectivity/EULA and standard subdirectories so the game sees an
+# already-initialized Connectivity MicroSD card instead of trying to fdisk/mkfs.
+if [ "${PAD_INSIDER:-1}" != 0 ]; then
+    mkdir -p "$R/connectivity/cache" "$R/connectivity/files" \
+             "$R/connectivity/media_overlay" "$R/connectivity/qr_code_storage" \
+             "$R/connectivity/update" 2>/dev/null || true
+    [ -s "$R/connectivity/EULA" ] || echo "Stern Insider Connected Local Mode" > "$R/connectivity/EULA"
 fi
 
 # THE CARD ITSELF, if one was given. The FUSE mount was made outside this
@@ -824,10 +874,15 @@ if [ -n "$CARD_SRC" ]; then
         || { echo "[run] could not bind the card at $CARD_SRC" >&2; exit 1; }
 fi
 
+if [ -x "$R/games/$GAME/conagent" ] && [ "${PAD_VPX_PERSIST:-}" = 1 ] &&
+    [ "${PAD_IC_LOCAL_SERVER:-}" = 1 ] && [ "${PAD_IC_PROVISION:-1}" = 1 ]; then
+    python3 "$S/icprovision.py" "$R/games/$GAME/game" "$R/data" "$PAD_IC_URL" "$GAME"
+fi
+
 # real host char devices
 for f in null zero urandom random; do mount --bind /dev/$f "$R/dev/$f"; done
 # fakes: opening succeeds, ioctls will fail
-for f in spidev1.0 i2c-1 ttymxc0 rtc mxc_vpu console tty; do
+for f in spidev1.0 i2c-1 ttymxc0 rtc mxc_vpu console tty mmcblk2 mmcblk2p1; do
   mount --bind /dev/null "$R/dev/$f"
 done
 # The node bus needs a real tty underneath: glibc's tcsetattr reaches the
@@ -1380,6 +1435,17 @@ if [ -n "$PIVOT" ]; then
         # qemu's gdbstub. Setting QEMU_GDB in the environment instead catches
         # whichever ARM helper the rig happens to run first.
         [ -n "${PAD_QEMU_GDB:-}" ] && export QEMU_GDB="$PAD_QEMU_GDB"
+        if [ "${PAD_INSIDER:-1}" != 0 ] && [ -x "/games/$GAME/conagent" ] && [ -f /lib/icshim.so ]; then
+            rm -f /usr/local/spike/agent.uds
+            mkdir -p /dump/log/connectivity
+            (
+                while true; do
+                    LD_PRELOAD=/lib/icshim.so PAD_IC_URL="${PAD_IC_URL:-http://127.0.0.1:18443}" \
+                        /.padqemu/conagent "/games/$GAME/conagent" </dev/null >>/dump/log/connectivity/conagent.out 2>&1
+                    /busybox sleep 2
+                done
+            ) &
+        fi
         exec /.padqemu/game ./game </dev/null >/dump/game.out 2>&1
     fi
     # Nothing was consumed by the attempt: the mounts are still the ones the
@@ -1389,6 +1455,16 @@ if [ -n "$PIVOT" ]; then
     echo "[run] pivot_root failed, so this run cannot be checkpointed:" >&2
     echo "[run]   save states are off. Starting the ordinary way -" >&2
     echo "[run]   nothing else about the run changes." >&2
+fi
+# Start conagent inside the same PID/mount namespace before exec'ing ./game so
+# it terminates automatically when the game (PID 1 of the namespace) exits.
+if [ "${PAD_INSIDER:-1}" != 0 ] && [ -x "$R/games/$GAME/conagent" ] && [ -f "$R/lib/icshim.so" ]; then
+    rm -f "$R/usr/local/spike/agent.uds"
+    mkdir -p "$R/dump/log/connectivity"
+    echo "[run] insider: starting conagent -> ${PAD_IC_URL:-http://127.0.0.1:18443}"
+    chroot "$R" /bin/sh -c \
+        "while true; do LD_PRELOAD=/lib/icshim.so PAD_IC_URL='${PAD_IC_URL:-http://127.0.0.1:18443}' /games/$GAME/conagent; sleep 2; done" \
+        </dev/null >"$R/dump/log/connectivity/conagent.out" 2>&1 &
 fi
 # LD_PRELOAD is applied to the game alone: the busybox tools in this rootfs do
 # not link libdl and fail to start with the shim forced on them.

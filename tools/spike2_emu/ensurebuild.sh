@@ -181,8 +181,8 @@ _pad_build() {           # <script> [args...]
 # ignored" and runs the game with no hardware at all, which then fails as
 # something else entirely.
 pad_ensure_shim() {
-    local so=$ROOT/lib/hwshim.so
-    if [ ! -f "$so" ]; then
+    local so=$ROOT/lib/hwshim.so icso=$ROOT/lib/icshim.so
+    if [ ! -f "$so" ] || { [ -f "$RIG/icshim.c" ] && [ ! -f "$icso" ]; }; then
         # No rootfs at all is not this function's business - the run says so
         # itself, in words about the rootfs, which is the accurate news. A
         # rootfs that IS there and simply never had `build.sh` run against it
