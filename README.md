@@ -168,7 +168,7 @@ separately at startup. [Device-table lighting survey](tools/spike2_emu/cablights
 | --- | --- | --- | --- |
 | Aerosmith | Pro | [Aerosmith (Original 2021) 1.01](https://vpuniverse.com/files/file/13403-aerosmith-pro-sterntribute-2017-v102zip-with-vr/?changelog=3668) | Unverified |
 | Batman ’66 | Batman ’66 (`batman`) | [Batman 66 1.1.0](https://vpuniverse.com/files/file/6868-batman-66-stern-tribute/) | Unverified |
-| The Beatles | The Beatles (`beatles`) | [The Beatles (Original 2018) v007](https://orbitalpin.com/downloads/) | Unverified |
+| The Beatles | The Beatles (`beatles`) | [The Beatles 1.0.0 on VPUniverse](https://vpuniverse.com/files/file/27903-the-beatles/) (patch targets v007) | Unverified |
 | Black Knight: Sword of Rage | LE | [Black Knight Sword Of Rage LE](https://vpuniverse.com/files/file/32118-black-knight-sword-of-rage-stern-2019/) | Unverified |
 | Deadpool | Pro | [JP’s Deadpool 7.0.0 or 6.1.0](https://www.vpforums.org/index.php?app=downloads&showfile=15967) | Topper |
 | Foo Fighters | Pro, LE | [JP’s Foo Fighters 0.5.0](https://www.vpforums.org/index.php?app=downloads&showfile=19519) | Speakers |
