@@ -83,7 +83,7 @@ if [ "$WHICH" != guest ]; then
     # this needs the runtime libraries and no -dev packages at all.
     gcc -std=gnu17 -O2 -Wall -Werror=implicit-function-declaration -I$PAD_STAGE \
       -o "$PAD_GLHOST_BIN" \
-      "$PAD_STAGE/padglhost.c" -l:libEGL.so.1 -l:libX11.so.6
+      "$PAD_STAGE/padglhost.c" -pthread -l:libEGL.so.1 -l:libX11.so.6
 
     pad_glhost_hash "$S" > "$PAD_GLHOST_STAMP"
     # THE RENDERER ESPECIALLY. It is the one binary a root run then hands to

@@ -1,0 +1,18 @@
+#ifndef PADLCDFRAME_H
+#define PADLCDFRAME_H
+
+#include <stdint.h>
+
+/* One atomically replaced file, little-endian. Pixels are top-down sRGB. */
+#define PADLCD_FRAME_WIDTH 640
+#define PADLCD_FRAME_HEIGHT 360
+#define PADLCD_FRAME_BYTES (PADLCD_FRAME_WIDTH * PADLCD_FRAME_HEIGHT * 3)
+#define PADLCD_FRAME_MAGIC UINT64_C(0x31424752444150) /* PADRGB1 */
+
+struct padlcd_frame {
+    uint64_t magic;
+    uint64_t sequence;
+    unsigned char rgb[PADLCD_FRAME_BYTES];
+};
+
+#endif

@@ -124,20 +124,20 @@ def _wsl(args, distro=None):
     return r.stdout.decode("utf-8", "replace").strip() or None
 
 
-def to_win(path):
+def to_win(path, distro=None):
     """A WSL path as Windows sees it, or `path` unchanged if it already is one.
 
     Asked of `wslpath`, never assembled here. Building `\\\\wsl.localhost\\` +
     a distro name + the path is the version this replaces, and it is wrong on
     any machine whose distro is not called Ubuntu and on any WSL old enough to
-    still publish `\\\\wsl$`.
+    still publish `\\\\wsl$`. Use the distro owning the path.
     """
     if not path or is_windows_path(path):
         return path
-    if path in _WIN_CACHE:
-        return _WIN_CACHE[path]
-    _WIN_CACHE[path] = _wsl(["wslpath", "-w", path])
-    return _WIN_CACHE[path]
+    key = ("win", distro or _env("PAD_WSL_DISTRO"), path)
+    if key not in _WIN_CACHE:
+        _WIN_CACHE[key] = _wsl(["wslpath", "-w", path], distro)
+    return _WIN_CACHE[key]
 
 
 def to_wsl(path, distro=None):

@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass, replace
 from base64 import b64encode
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -592,15 +593,22 @@ class Player:
         return None
 
     def play(self, game, progress, timeout=180, *, lighting_update=None, cache_update=None, activity=None):
+        with ExitStack() as cleanup:
+            return self._play(cleanup, game, progress, timeout, lighting_update, cache_update, activity)
+
+    def _play(self, cleanup, game, progress, timeout, lighting_update, cache_update, activity):
         vr = self.setup.vr_wanted()
         if self.setup.check_vpx().state != "Ready":
             raise ValueError("Choose a compatible Visual Pinball X folder in Setup.")
+        native_lcd = self.setup.native_lcd_wanted()
         if vr:
             runtime, why = self.setup.vr_status()
             if not runtime:
                 raise ValueError(f"Enable VR is on, but VR is unavailable. {why} "
                                  "Turn off Enable VR to play on the desktop.")
         exe = self.setup.vpx_executable(vr=vr)
+        if native_lcd:
+            play_spike2.require_native_lcd(exe, vr)
         progress("Checking files", False)
         overlap = play_spike2.check_controller()
         if self.inspect_image(game.image).title != game.title:
@@ -609,7 +617,10 @@ class Player:
         script = play_spike2.embedded_script(table)
         self.compatible(game, table, script)
         title = play_spike2.read_title(table, script)
-        for line in play_spike2.prepare_in_place(table, script, title, vr):
+        if native_lcd:
+            progress("Preparing the native LCD table", False)
+        table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, native_lcd)
+        for line in lines:
             self.setup.log.info("%s", line)
         monitors = padisplay.monitors()
         layout = self.layout(monitors)
@@ -647,7 +658,7 @@ class Player:
 
         result = play_spike2.play(launch, exe.resolve(), table, timeout, progress=report, overlap=overlap,
                                   disable_b2s=disable_b2s, lighting=self.setup.settings.get("lighting"),
-                                  lighting_report=report_lighting, vr=vr)
+                                  lighting_report=report_lighting, vr=vr, native_lcd=native_lcd)
         if started:
             try:
                 self.record_played(game)

@@ -4,7 +4,7 @@
  * (glbridge.c) writes into it and replays it on a real GLES context via EGL.
  * Run it BEFORE the game; it creates the ring and waits.
  *
- *   gcc -O2 -o padglhost padglhost.c -l:libEGL.so.1
+ *   gcc -O2 -o padglhost padglhost.c -pthread -l:libEGL.so.1
  *   GALLIUM_DRIVER=d3d12 ./padglhost /dev/shm/padgl     # GPU  (measured 914 fps)
  *   ./padglhost /dev/shm/padgl                          # llvmpipe (214 fps)
  *
@@ -23,14 +23,17 @@
 #include <string.h>
 #include <time.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <signal.h>
 #include <dirent.h>
+#include <pthread.h>
 
 #include "padgl.h"
 #include "padvid.h"
+#include "padlcdframe.h"
 
 typedef void *EGLDisplay, *EGLConfig, *EGLContext, *EGLSurface;
 typedef int EGLint;
@@ -5253,6 +5256,104 @@ static void present2(void)
     dump2();
 }
 
+static pthread_mutex_t lcd_frame_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t lcd_frame_ready = PTHREAD_COND_INITIALIZER;
+static struct padlcd_frame lcd_frame_buffer;
+static int lcd_frame_pending;
+
+static void *lcd_frame_writer(void *argument)
+{
+    const char *path = argument;
+    char *staging;
+    struct padlcd_frame *frame = malloc(sizeof *frame);
+    if (!frame || asprintf(&staging, "%s.tmp", path) < 0) {
+        free(frame);
+        return NULL;
+    }
+    for (;;) {
+        pthread_mutex_lock(&lcd_frame_lock);
+        while (!lcd_frame_pending)
+            pthread_cond_wait(&lcd_frame_ready, &lcd_frame_lock);
+        memcpy(frame, &lcd_frame_buffer, sizeof *frame);
+        lcd_frame_pending = 0;
+        pthread_mutex_unlock(&lcd_frame_lock);
+
+        /* Publish only a complete packet. File I/O belongs to this thread. */
+        FILE *file = fopen(staging, "wb");
+        if (file) {
+            const size_t bytes = offsetof(struct padlcd_frame, rgb) + PADLCD_FRAME_BYTES;
+            int complete = fwrite(frame, 1, bytes, file) == bytes;
+            if (fclose(file) == 0 && complete)
+                rename(staging, path);
+        }
+    }
+}
+
+static void publish_lcd_frame(void)
+{
+    static int enabled = -1;
+    static double next;
+    static unsigned char *rgba;
+    static size_t capacity;
+
+    if (enabled == -1) {
+        const char *path = getenv("PAD_NATIVE_LCD");
+        pthread_t writer;
+        enabled = path && *path
+            && pthread_create(&writer, NULL, lcd_frame_writer, (void *)path) == 0;
+        if (enabled) {
+            pthread_detach(writer);
+            fprintf(stderr, "[padglhost] publishing native VPX LCD frames\n");
+        }
+    }
+    if (!enabled || fb_w <= 0 || fb_h <= 0)
+        return;
+
+    const double now = now_s();
+    if (now < next)
+        return;
+    next = now + 0.047;  /* Limit readback to at most about 20 fps. */
+    const size_t bytes = (size_t)fb_w * fb_h * 4;
+    if (bytes > capacity) {
+        unsigned char *larger = realloc(rgba, bytes);
+        if (!larger)
+            return;
+        rgba = larger;
+        capacity = bytes;
+    }
+
+    int read_fbo, pack_buffer, pack_alignment;
+    p_glGetIntegerv(0x8CAA, &read_fbo);        /* READ_FRAMEBUFFER_BINDING */
+    p_glGetIntegerv(0x88ED, &pack_buffer);     /* PIXEL_PACK_BUFFER_BINDING */
+    p_glGetIntegerv(0x0D05, &pack_alignment); /* PACK_ALIGNMENT */
+    p_glBindFramebuffer(0x8CA8, fbo_screen);   /* READ_FRAMEBUFFER */
+    p_glBindBuffer(0x88EB, 0);                /* PIXEL_PACK_BUFFER */
+    p_glPixelStorei(0x0D05, 4);              /* RGBA rows are width * 4 */
+    p_glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, rgba);
+    p_glPixelStorei(0x0D05, pack_alignment);
+    p_glBindBuffer(0x88EB, pack_buffer);
+    p_glBindFramebuffer(0x8CA8, read_fbo);
+
+    if (pthread_mutex_trylock(&lcd_frame_lock) != 0)
+        return;
+    lcd_frame_buffer.magic = PADLCD_FRAME_MAGIC;
+    lcd_frame_buffer.sequence = (uint64_t)(now * 1000000);
+    unsigned char *out = lcd_frame_buffer.rgb;
+    for (int y = 0; y < PADLCD_FRAME_HEIGHT; ++y) {
+        const int sy = fb_h - 1 - (y * fb_h / PADLCD_FRAME_HEIGHT);
+        const unsigned char *row = rgba + (size_t)sy * fb_w * 4;
+        for (int x = 0; x < PADLCD_FRAME_WIDTH; ++x) {
+            const unsigned char *pixel = row + (x * fb_w / PADLCD_FRAME_WIDTH) * 4;
+            *out++ = pixel[0];
+            *out++ = pixel[1];
+            *out++ = pixel[2];
+        }
+    }
+    lcd_frame_pending = 1;
+    pthread_cond_signal(&lcd_frame_ready);
+    pthread_mutex_unlock(&lcd_frame_lock);
+}
+
 static void present(void)
 {
     frames_done++;
@@ -5272,6 +5373,7 @@ static void present(void)
      * anything placed further down would render only every Nth frame and then
      * stop forever - which for a live window means a picture that freezes. */
     win_present();
+    publish_lcd_frame();
     /* AFTER the present, so what is measured is the frame that just went to the
      * window rather than one being built. See the oracle's header. */
     pic_check();

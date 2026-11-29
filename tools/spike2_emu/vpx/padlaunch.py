@@ -452,6 +452,7 @@ class Launch:
         self.activity = activity
         self.cache_log_offset = None
         self.windows_lcd = None
+        self.native_lcd = None
         self.lighting_topper = False
         self.lighting_scan = ""
         self.prepared = prepared or bool(game_dir)
@@ -578,6 +579,10 @@ class Launch:
                                   "PAD_HIDDEN=0", "PAD_AUDIO=1", "PAD_PLAYFIELD=0"]
         if self.lighting_scan:
             env.append("PAD_LIGHTING_SCAN=" + self.lighting_scan)
+        if self.native_lcd:
+            # Windows reads this packet through the distro share while the
+            # renderer only touches the corresponding Linux tmpfs directory.
+            env.append(f"PAD_NATIVE_LCD=/dev/shm/{self.native_lcd.parent.name}/{self.native_lcd.name}")
         if self.audio_control:
             env.append("PAD_AUDIO_CTL=" + self.audio_control)
         if self.windows_lcd:

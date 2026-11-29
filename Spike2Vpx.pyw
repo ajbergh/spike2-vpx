@@ -526,8 +526,12 @@ class PlayerWindow:
             entry.bind("<KeyRelease>", lambda _: self.check_layout())
         ttk.Label(self.lcd_region, text="Pixels from the selected screen’s top-left corner.",
                   style="Hint.TLabel").grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.native_lcd_var = tk.BooleanVar(value=self.setup.native_lcd_selected())
+        self.native_lcd_check = ttk.Checkbutton(page, text="Native Stern LCD (VPX 10.9)",
+                                                variable=self.native_lcd_var, command=self.toggle_native_lcd)
+        self.native_lcd_check.grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
         buttons = ttk.Frame(page)
-        buttons.grid(row=7, column=0, columnspan=2, sticky="w", pady=(16, 8))
+        buttons.grid(row=8, column=0, columnspan=2, sticky="w", pady=(16, 8))
         for label, action in (("Refresh screens", self.refresh_screens),
                               ("Identify screens", self.identify_screens),
                               ("Single-screen preset", self.single_screen),
@@ -535,18 +539,18 @@ class PlayerWindow:
                               ("Test layout", self.test_layout)):
             ttk.Button(buttons, text=label, command=action).pack(side="left", padx=(0, 8))
         self.save_cabinet = ttk.Button(page, text="Save display layout", command=self.save_layout)
-        self.save_cabinet.grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        self.save_cabinet.grid(row=9, column=0, columnspan=2, sticky="w", pady=(0, 8))
         self.cabinet_hint = ttk.Label(page, style="Hint.TLabel", wraplength=620, justify="left")
-        self.cabinet_hint.grid(row=9, column=0, columnspan=2, sticky="w")
+        self.cabinet_hint.grid(row=10, column=0, columnspan=2, sticky="w")
         ttk.Label(page, text="Use VPX windowed mode when assigning a playfield screen. "
                   "A backglass needs 64-bit B2S Server and a matching .directb2s file.",
                   style="Hint.TLabel", wraplength=620, justify="left").grid(
-            row=10, column=0, columnspan=2, sticky="w", pady=(12, 0))
+            row=11, column=0, columnspan=2, sticky="w", pady=(12, 0))
         ttk.Button(page, text="Get B2S Server", command=lambda: webbrowser.open(
             "https://github.com/vpinball/b2s-backglass/releases")).grid(
-            row=11, column=0, columnspan=2, sticky="w", pady=(8, 0))
+            row=12, column=0, columnspan=2, sticky="w", pady=(8, 0))
         profile_tools = ttk.Frame(page)
-        profile_tools.grid(row=12, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        profile_tools.grid(row=13, column=0, columnspan=2, sticky="w", pady=(10, 0))
         active = self.setup.settings.get("display_profile")
         self.profile = tk.StringVar(value=active if active in support.PROFILES else "Desktop")
         ttk.Label(profile_tools, text="Display profile").pack(side="left")
@@ -617,6 +621,8 @@ class PlayerWindow:
                 text = f"The Stern LCD will run {mode} on {cabinet.screen_name(lcd)}."
                 if lcd["primary"] and "playfield" not in roles:
                     text += " It can cover VPX if the playfield is also on that screen."
+            elif self.native_lcd_var.get():
+                text = "VPX will render the Stern LCD inside the table."
             elif windowed:
                 text = "The Stern LCD stays above VPX. Hover over it and use Ctrl+scroll to resize."
             else:
@@ -921,6 +927,9 @@ class PlayerWindow:
             self.vr_check.pack_forget()
         # off is always allowed, so a broken VR setup never blocks play
         self.vr_check.state(["!disabled"] if (runtime or self.vr_var.get()) and not self.busy else ["disabled"])
+        self.native_lcd_var.set(self.setup.native_lcd_selected())
+        available = self.setup.native_lcd_available()
+        self.native_lcd_check.state(["!disabled" if available and not self.busy else "disabled"])
         lines = [vpx.detail.split(" · ", 1)[0] if vpx and vpx.state == "Ready"
                  else "Requires Visual Pinball X 10.8+ x64"]
         if self.vr_var.get() or (has_vr_player and not runtime):
@@ -963,6 +972,16 @@ class PlayerWindow:
             self.vr_var.set(self.setup.vr_wanted())
             messagebox.showerror("Enable VR", str(exc), parent=self.root)
         self.update_buttons()
+
+    def toggle_native_lcd(self):
+        try:
+            self.setup.set_native_lcd(self.native_lcd_var.get())
+            self.checks["vpx"] = self.setup.check_vpx()
+            self.show_checks(self.checks, prompt_vpx=False)
+        except OSError as exc:
+            messagebox.showerror("Native Stern LCD", str(exc), parent=self.root)
+            self.update_buttons()
+        self.check_layout()
 
     def open_tab(self, page):
         if self.cabinet_mode:

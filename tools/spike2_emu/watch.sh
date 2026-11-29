@@ -2127,6 +2127,7 @@ pad_gl_try() {
     setsid_as_user env PAD_GL_WINDOW=1 PAD_GL_DUMP="${PAD_GL_DUMP:-}" \
                PAD_SW_SHM="$SW_HOST" PAD_GL_LEGEND="${PAD_GL_LEGEND:-}" \
                PAD_VID_SHM="${VID_FOR_GL:-}" PAD_PAUSE_KEEPER="$PAUSE_KEEPER" \
+               PAD_NATIVE_LCD="${PAD_NATIVE_LCD:-}" \
                ${GL_TUNABLES:+GLIBC_TUNABLES=$GL_TUNABLES} \
                "$PAD_GLHOST_BIN" "$RING_HOST" > "$HOSTLOG" 2>&1 &
     # PADGL_DEBUG / PADGL_SEQ_* are NOT listed here on purpose: `env A=B cmd`

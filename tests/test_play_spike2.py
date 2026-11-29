@@ -28,6 +28,30 @@ class ResolveVpxTest(unittest.TestCase):
 
 
 class PrepareInPlaceTest(unittest.TestCase):
+    def test_native_lcd_stages_companions_and_edits_only_the_disposable_copy(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "Table.vpx"
+            table.write_bytes(b"original")
+            (root / "PADSPIKE2.vbs").write_bytes(b"helper")
+            (root / (root.name + ".directb2s")).write_bytes(b"backglass")
+            (root / "Table.ini").write_bytes(b"preferences")
+            (root / "music").mkdir()
+            (root / "music" / "theme.ogg").write_bytes(b"music")
+            with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]) as configure:
+                staged, _ = play.prepare_launch_table(cleanup, table, "script", "godzilla_le", True, True)
+                self.assertNotEqual(staged, table)
+                self.assertEqual(staged.with_name("PADSPIKE2.vbs").read_bytes(), b"helper")
+                self.assertEqual(staged.with_suffix(".directb2s").read_bytes(), b"backglass")
+                self.assertEqual(staged.with_suffix(".ini").read_bytes(), b"preferences")
+                self.assertEqual((staged.parent / "music" / "theme.ogg").read_bytes(), b"music")
+                self.assertEqual(configure.call_args.args[0], str(staged))
+                self.assertEqual(configure.call_args.kwargs, {"native": True, "vr": True})
+                staged.write_bytes(b"changed")
+            self.assertFalse(staged.exists())
+            self.assertEqual(table.read_bytes(), b"original")
+
     def run_prepare(self, vr, fail=None):
         import scoredisplay
         import vrfit
@@ -410,6 +434,84 @@ class PreparedLaunchTest(unittest.TestCase):
                                            disable_b2s=True), 0)
             self.assertFalse(temp_files[0].exists())
             self.assertEqual(path.read_bytes(), original)
+
+    def test_bgfx_uses_its_own_preferences_and_no_legacy_switches(self):
+        launch = Mock(title="godzilla_le", slot=2)
+        rig = SimpleNamespace(distro="SPIKE2-VPX", root="/slots/2/root")
+        self.windowed_overlay.return_value = True
+        with TemporaryDirectory() as folder:
+            legacy = Path(folder) / "VPinballX.ini"
+            legacy.write_text("[Player]\nDisplay = 1\n", encoding="utf-8")
+            prefs = legacy.parent / "10.9" / legacy.name
+            prefs.parent.mkdir()
+            original = "[Player]\nPlayfieldDisplay = 2\n[PlayerVR]\nAskToTurnOn = 2\n"
+            prefs.write_text(original, encoding="utf-8")
+            exe = Path(folder) / "install" / "VPinballX_BGFX64.exe"
+            table = Path("table.vpx")
+            session_files = []
+
+            def start(command, **_):
+                if "-Ini" in command:
+                    source = Path(command[2])
+                    self.assertEqual(command, [str(exe), "-Ini", str(source), "-play", str(table)])
+                    settings = source.read_text(encoding="utf-8")
+                    self.assertIn("PlayfieldDisplay = 2", settings)
+                    self.assertIn("AskToTurnOn = 2", settings)
+                    self.assertIn("ForceDisableB2S = 1", settings)
+                    self.assertIn("[Plugin.B2S]\nEnable = 0", settings)
+                    session_files.append(source)
+                else:
+                    self.assertEqual(command, [str(exe), "-play", str(table)])
+                proc = MagicMock()
+                proc.__enter__.return_value.wait.return_value = 0
+                return proc
+
+            with patch("padvpx.vpx_ini_path", return_value=str(legacy)), \
+                    patch.object(play.padcontroller.Rig, "board_run", return_value=None), \
+                    patch.object(play, "wait_for_rig", return_value=rig), \
+                    patch.object(play, "wait_for_game"), \
+                    patch.object(play.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True), \
+                    patch.object(play.subprocess, "Popen", side_effect=start):
+                self.assertEqual(play.play(launch, exe, table, 30), 0)
+                self.assertEqual(play.play(launch, exe, table, 30, disable_b2s=True), 0)
+            self.assertFalse(session_files[0].exists())
+            self.assertEqual(prefs.read_text(encoding="utf-8"), original)
+            self.assertEqual(legacy.read_text(encoding="utf-8"), "[Player]\nDisplay = 1\n")
+
+    def test_native_lcd_passes_a_session_file_and_enables_openxr_in_the_copy(self):
+        import vpxsetup
+
+        launch = Mock(title="godzilla_le", slot=2)
+        rig = SimpleNamespace(distro="SPIKE2-VPX", root="/slots/2/root")
+        with TemporaryDirectory() as folder:
+            prefs = Path(folder) / "VPinballX.ini"
+            exe = Path(folder) / "install" / vpxsetup.VPX_BGFX
+            proc = MagicMock()
+            proc.__enter__.return_value.wait.return_value = 0
+
+            def start(command, **options):
+                settings = Path(command[command.index("-Ini") + 1]).read_text(encoding="utf-8")
+                self.assertIn("[Plugin.Spike2LCD]\nEnable = 1", settings)
+                self.assertIn("[PlayerVR]\nAskToTurnOn = 0", settings)
+                self.assertEqual(Path(options["env"]["PAD_NATIVE_LCD"]), launch.native_lcd)
+                self.assertTrue(launch.native_lcd.parent.is_dir())
+                return proc
+
+            with patch("padvpx.vpx_ini_path", return_value=str(prefs)), \
+                    patch.object(play.padlaunch.padpath, "to_win", return_value=folder), \
+                    patch.object(vpxsetup, "vpx_file_version", return_value=vpxsetup.NATIVE_LCD_BUILD), \
+                    patch.object(vpxsetup, "native_lcd_installed", return_value=True), \
+                    patch.object(vpxsetup, "openxr_runtime", return_value="OpenXR"), \
+                    patch.object(play, "require_native_lcd_flasher"), \
+                    patch.object(play.vpx_lcd, "VrLcd") as capture, \
+                    patch.object(play.padcontroller.Rig, "board_run", return_value=None), \
+                    patch.object(play, "wait_for_rig", return_value=rig), \
+                    patch.object(play, "wait_for_game"), \
+                    patch.object(play.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, create=True), \
+                    patch.object(play.subprocess, "Popen", side_effect=start):
+                self.assertEqual(play.play(launch, exe, Path("table.vpx"), 30, vr=True, native_lcd=True), 0)
+            capture.assert_not_called()
+            self.assertFalse(launch.native_lcd.parent.exists())
 
     def test_fullscreen_target_uses_the_app_board_and_can_be_on_display_three(self):
         with TemporaryDirectory() as folder:

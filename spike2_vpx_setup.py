@@ -325,13 +325,28 @@ class Setup:
     def vpx_executable(self, vr=False):
         """The player to launch from the VPX folder: desktop play, or VR."""
         folder = self.vpx_folder()
-        exe = vpxsetup.vpx_exe_for(str(folder), vr) if folder else ""
+        if not folder:
+            return None
+        exe = vpxsetup.vpx_exe_for(str(folder), vr)
+        bgfx = folder / vpxsetup.VPX_BGFX
+        if vr and self.native_lcd_selected():
+            if self.settings.get("native_lcd") is True or not exe or vpxsetup.openxr_runtime():
+                return bgfx
         return Path(exe) if exe else None
 
     def check_vpx(self):
         # Kept for the UI, which shows it without the file and registry reads behind it.
-        self.vr = self.vr_status()
         exe = self.vpx_executable()
+        native_status = ""
+        if vpxsetup.vpx_is_bgfx(exe):
+            try:
+                vpxsetup.install_native_lcd(exe)
+                native_status = ("Native LCD ready" if self.native_lcd_available()
+                                 else "Bundled LCD plugin requires VPX 10.9.0.7092")
+            except OSError as exc:
+                self.log.warning("Could not install the SPIKE 2 LCD plugin: %s", exc)
+                native_status = "Native LCD setup unavailable. See the setup log."
+        self.vr = self.vr_status()
         if exe is None or not exe.is_file():
             return Check("Missing", "Choose your Visual Pinball X folder. "
                          "If needed, install version 10.8 or newer (Windows x64) first.")
@@ -344,13 +359,23 @@ class Setup:
                          f"Install version {vpxsetup.dotted(vpxsetup.VPX_MIN)} or newer.")
         runtime, why = self.vr
         return Check("Ready", f"VPX {vpxsetup.dotted(version)} · {exe.parent} · "
-                     + (f"VR ready ({runtime})" if runtime else f"VR unavailable. {why}"))
+                     + (f"VR ready ({runtime})" if runtime else f"VR unavailable. {why}")
+                     + (f" · {native_status}" if native_status else ""))
 
     def vr_status(self):
         """("<what drives the headset>", "") when VR can be played, else ("",
         why not)."""
         exe = self.vpx_executable(vr=True)
+        if vpxsetup.vpx_is_bgfx(exe):
+            if vpxsetup.vpx_file_version(exe) != vpxsetup.NATIVE_LCD_BUILD:
+                return "", f"The native LCD plugin requires VPX {vpxsetup.dotted(vpxsetup.NATIVE_LCD_BUILD)}."
+            if not vpxsetup.native_lcd_installed(exe):
+                return "", "Install the SPIKE 2 LCD plugin for VPX 10.9."
+            runtime = vpxsetup.openxr_runtime()
+            return (runtime, "") if runtime else ("", "Select an active OpenXR runtime for your headset.")
         if exe is None:
+            if vpxsetup.vpx_is_bgfx(self.vpx_executable()):
+                return "", "Enable Native Stern LCD for 10.9 OpenXR, or use 10.8 OpenGL for Stern LCD capture."
             gl = next(p["name"] for p in vpxsetup.VPX_EXES if p["vr"])
             return "", f"The VPX folder has no {gl}."
         return vpxsetup.vr_runtime(str(exe.parent))
@@ -360,6 +385,23 @@ class Setup:
 
     def set_vr(self, on):
         self.settings["vr"] = bool(on)
+        self.save()
+
+    def native_lcd_available(self):
+        exe = self.vpx_executable()
+        return (vpxsetup.native_lcd_installed(exe)
+                and vpxsetup.vpx_file_version(exe) == vpxsetup.NATIVE_LCD_BUILD)
+
+    def native_lcd_selected(self):
+        return self.settings.get("native_lcd") is not False and self.native_lcd_available()
+
+    def native_lcd_wanted(self):
+        if self.vr_wanted():
+            return vpxsetup.vpx_is_bgfx(self.vpx_executable(vr=True))
+        return self.native_lcd_selected()
+
+    def set_native_lcd(self, on):
+        self.settings["native_lcd"] = bool(on)
         self.save()
 
     def check_controller(self):

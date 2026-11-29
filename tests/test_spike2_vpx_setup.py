@@ -313,6 +313,21 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(check.state, "Ready")                # desktop play is still ready
         self.assert_vr_unavailable(check)
 
+    def test_bgfx_is_preferred_for_desktop_but_uses_10_8_opengl_for_spike_vr(self):
+        folder = Path(self.app.data).resolve()
+        bgfx = folder / "VPinballX_BGFX64.exe"
+        (folder / "VPinballX64.exe").touch()
+        bgfx.touch()
+        self.app.choose_vpx(bgfx)
+        self.assertEqual(self.app.vpx_executable(), bgfx)
+        with patch.object(setup.vpxsetup, "vpx_version", return_value=(10, 9, 0)):
+            check = self.app.check_vpx()
+        self.assertEqual(check.state, "Ready")
+        self.assertIn("Stern LCD capture", check.detail)
+        gl = folder / "VPinballX_GL64.exe"
+        gl.touch()
+        self.assertEqual(self.app.vpx_executable(vr=True), gl)
+
     def assert_vr_unavailable(self, check):
         runtime, why = self.app.vr
         self.assertEqual(runtime, "")
@@ -325,6 +340,54 @@ class StandaloneSetupTest(unittest.TestCase):
         self.app.choose_vpx(folder)
         self.assertEqual(self.app.vpx_executable(), folder / "VPinballX_GL64.exe")
         self.assertEqual(self.app.vpx_executable(vr=True), folder / "VPinballX_GL64.exe")
+
+    def test_bgfx_native_lcd_opt_in_changes_vr_to_openxr(self):
+        folder = Path(self.app.data).resolve()
+        bgfx = folder / "VPinballX_BGFX64.exe"
+        bgfx.touch()
+        gl = folder / "VPinballX_GL64.exe"
+        gl.touch()
+        self.app.choose_vpx(folder)
+        self.assertEqual(self.app.vpx_executable(vr=True), gl)
+        self.app.set_native_lcd(True)
+        with patch.object(setup.vpxsetup, "native_lcd_installed", return_value=True), \
+                patch.object(setup.vpxsetup, "vpx_file_version", return_value=setup.vpxsetup.NATIVE_LCD_BUILD), \
+                patch.object(setup.vpxsetup, "openxr_runtime", return_value="SteamVR OpenXR"):
+            self.assertEqual(self.app.vpx_executable(vr=True), bgfx)
+            self.assertEqual(self.app.vr_status(), ("SteamVR OpenXR", ""))
+        self.app.set_native_lcd(False)
+        self.assertEqual(self.app.vpx_executable(vr=True), gl)
+
+    def test_setup_installs_the_bundled_plugin_and_selects_openxr_for_the_supported_beta(self):
+        root = Path(self.app.data).resolve()
+        vx = setup.vpxsetup
+        bgfx = root / vx.VPX_BGFX
+        bgfx.touch()
+        self.app.choose_vpx(root)
+        kit = root / "app" / "tools" / "spike2_emu" / "vpx"
+        bundle = root / "app" / "plugins" / "spike2lcd"
+        bundle.mkdir(parents=True)
+        for name in vx.NATIVE_LCD_FILES:
+            (bundle / name).write_text(name, encoding="ascii")
+        with patch.object(vx, "HERE", str(kit)), \
+                patch.object(vx.padvpx, "vpx_ini_path", return_value=str(root / "prefs" / "VPinballX.ini")), \
+                patch.object(vx, "vpx_file_version", return_value=(10, 9, 0, 7091)) as version, \
+                patch.object(vx, "openxr_runtime", return_value="OpenXR"):
+            self.assertIn("requires VPX 10.9.0.7092", self.app.check_vpx().detail)
+            self.assertFalse(vx.native_lcd_user_folder().exists())
+            version.return_value = vx.NATIVE_LCD_BUILD
+            self.assertIn("Native LCD ready", self.app.check_vpx().detail)
+            self.assertTrue(self.app.native_lcd_available())
+            self.assertTrue(self.app.native_lcd_wanted())
+            self.app.set_vr(True)
+            self.assertEqual(self.app.vpx_executable(vr=True), bgfx)
+            self.assertTrue(self.app.native_lcd_wanted())
+            for name in vx.NATIVE_LCD_FILES:
+                self.assertEqual((vx.native_lcd_user_folder() / name).read_text(encoding="ascii"), name)
+            self.assertIn("Native LCD ready", self.app.check_vpx().detail)
+            self.app.set_vr(False)
+            self.app.set_native_lcd(False)
+            self.assertFalse(setup.Setup(root).native_lcd_wanted())
 
     def test_choose_vpx_refuses_a_folder_without_a_player(self):
         (self.app.data / "VPinballX.exe").touch()

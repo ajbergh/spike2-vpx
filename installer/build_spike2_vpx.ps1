@@ -1,8 +1,9 @@
-# Build with a full x64 python.org installation (including Tcl/Tk) and Inno Setup 6.
+# Build with x64 Python (including Tcl/Tk), CMake, Visual C++, and Inno Setup 6.
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = "0.4.0"
+    [string]$AppVersion = "0.4.0",
+    [string]$VpxPluginSdk = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,6 +31,33 @@ $base, $arch, $version = $info | ConvertFrom-Json
 if ($arch -ne 'AMD64') { throw "Build with x64 Python." }
 
 $stage = Join-Path $PSScriptRoot ('build\spike2-vpx-' + [guid]::NewGuid().ToString('N'))
+$sdkHashes = @{
+    "ControllerPlugin.h" = "5E162FA13169852C828AD98DBF8F8D9191C8531803D3C68A98E86BBD32BFC300"
+    "LoggingPlugin.h" = "46E98350F86E34936CC250824421DE366E5DCE5ECD1636BA904FADDAE537F4B0"
+    "MsgPlugin.h" = "CDF932AC0B65C321BE28ECA24407A04C3009AE494806C6E30853FC347DF61DE3"
+}
+if (-not $VpxPluginSdk) {
+    $VpxPluginSdk = Join-Path $stage "vpx-plugin-sdk"
+    New-Item -ItemType Directory -Path $VpxPluginSdk -Force | Out-Null
+    foreach ($header in $sdkHashes.Keys) {
+        $source = "https://raw.githubusercontent.com/vpinball/vpinball/0001745d2/plugins/plugins/$header"
+        Invoke-WebRequest -UseBasicParsing -Uri $source -OutFile (Join-Path $VpxPluginSdk $header)
+    }
+}
+$VpxPluginSdk = (Resolve-Path -LiteralPath $VpxPluginSdk).Path
+foreach ($header in $sdkHashes.Keys) {
+    $actual = (Get-FileHash -LiteralPath (Join-Path $VpxPluginSdk $header)).Hash
+    if ($actual -ne $sdkHashes[$header]) { throw "$header does not match VPX build 10.9.0.7092." }
+}
+$pluginBuild = Join-Path $stage "lcd-build"
+$pluginStage = Join-Path $stage "plugins"
+& cmake -S (Join-Path $project "plugins\spike2lcd") -B $pluginBuild -A x64 "-DVPX_PLUGIN_SDK=$VpxPluginSdk"
+if ($LASTEXITCODE -ne 0) { throw "The SPIKE 2 LCD plugin could not be configured." }
+& cmake --build $pluginBuild --config Release
+if ($LASTEXITCODE -ne 0) { throw "The SPIKE 2 LCD plugin could not be built." }
+& cmake --install $pluginBuild --config Release --prefix $pluginStage
+if ($LASTEXITCODE -ne 0) { throw "The SPIKE 2 LCD plugin could not be staged." }
+
 $pythonDir = Join-Path $stage "python"
 New-Item -ItemType Directory -Path $pythonDir -Force | Out-Null
 $files = @("python.exe", "pythonw.exe", "python*.dll", "vcruntime*.dll", "LICENSE.txt", "DLLs", "tcl")
@@ -51,5 +79,5 @@ $pth = Join-Path $pythonDir ("python" + $version.Replace(".", "") + "._pth")
 if ($LASTEXITCODE -ne 0) { throw "The standalone Python bundle failed its import check." }
 
 $output = Join-Path $PSScriptRoot "Output"
-& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DAppVersion=$AppVersion" "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
+& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" "/DAppVersion=$AppVersion" "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
 if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }

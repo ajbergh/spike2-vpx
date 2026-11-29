@@ -9,6 +9,7 @@ param(
     [string]$Python,
     [Parameter(ParameterSetName = 'Card')][string]$AppGame,
     [switch]$Vr,
+    [switch]$NativeLcd,
     [ValidateRange(1, 3600)][int]$StartupTimeout = 180
 )
 
@@ -37,6 +38,7 @@ if ($VpxExe) { $launchArgs += @('--vpx-exe', $VpxExe) }
 if ($Distro) { $launchArgs += @('--distro', $Distro) }
 if ($AppGame) { $launchArgs += @('--app-game', $AppGame) }
 if ($Vr) { $launchArgs += @('--vr') }
+if ($NativeLcd) { $launchArgs += @('--native-lcd') }
 
 & $Python $launcher @launchArgs
 exit $LASTEXITCODE

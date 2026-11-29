@@ -86,10 +86,22 @@ nested virtualization enabled on its host.
 The checklist also covers WSLg display and audio, Visual Pinball X 10.8+ x64,
 and the controller. The app checks `C:\vPinball\VisualPinbal` by default and
 prompts you to choose the Visual Pinball X folder if it cannot find a player
-there. **Get VPX** opens the VPX download page. Desktop play uses
-`VPinballX64.exe`, or `VPinballX_GL64.exe` when that is the only player in the
-folder. The Visual Pinball X row also shows whether [VR](#play-in-vr) is
-ready. Settings and setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
+there. **Get VPX** opens the VPX 10.8 release page. For the 10.9 beta, use
+**Choose VPX** and select the folder containing `VPinballX_BGFX64.exe` (for
+example, `D:\VPX 10.9`). Desktop and cabinet play prefer BGFX when present.
+In a 10.8 folder, desktop play prefers `VPinballX64.exe` and can also use
+`VPinballX_GL64.exe`. The Visual Pinball X row shows whether [VR](#play-in-vr)
+is ready. Settings and setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
+
+The beta has its own VPX preferences under `%APPDATA%\VPinballX\10.9`.
+Configure your input bindings in VPX 10.9 after upgrading. For a latency
+baseline, try **Frame Pacing** with **Max. Prerendered Frames** set to **1**.
+HDR is available with BGFX's DirectX 11 backend on a compatible display.
+SPIKE 2 VPX uses a temporary settings copy when a session overrides VR,
+B2S, or the LCD plugin. Save persistent preferences from VPX itself.
+[VPX 10.9 upgrade notes](https://github.com/vpinball/vpinball/blob/0001745d2/docs/Upgrading%20Table%2010.9.0.md)
+· [Latency settings](https://github.com/vpinball/vpinball/blob/0001745d2/docs/Latency.md)
+· [BGFX build features](https://github.com/vpinball/vpinball/blob/0001745d2/docs/Build%20Differences.md)
 
 The Windows installer's **SPIKE 2 storage** page lets you choose separate
 folders for a new WSL emulator runtime and for the SD-card cache. Use an empty
@@ -288,8 +300,9 @@ table's VR backbox. Desktop play stays unchanged when VR is off.
 
 ### 1. Requirements
 
-- **VPX 10.8+ x64 OpenGL build (`VPinballX_GL64.exe`):** VR is only supported
-  in VPX's OpenGL player, not the DirectX 9 build (`VPinballX64.exe`). Place
+- **VPX 10.8 x64 OpenGL build (`VPinballX_GL64.exe`):** SPIKE 2's VR LCD
+  uses 10.8's external window capture. For the 10.9 BGFX beta, follow
+  [Native Stern LCD output](#native-stern-lcd-output-for-vpx-109). Place
   `VPinballX_GL64.exe` in the VPX folder selected in **Setup** (alongside
   `VPinballX64.exe` if you also play on a desktop/cabinet).
 - **A VR runtime matching `openvr_api64.dll` in your VPX folder:**
@@ -344,6 +357,35 @@ Start your VR runtime / headset connection, then:
   (keeping its width and bottom edge, growing upwards—some backbox art may be
   covered). Tables without a VR room or backbox DMD receive a `PadVrLcd`
   backbox flasher shown only in VR.
+
+### Native Stern LCD output for VPX 10.9
+
+Choose your BGFX installation in **Setup**. For the supported Windows x64 beta
+**10.9.0.7092** (`0001745d2`), Setup installs the bundled LCD plugin for the
+current Windows user. The VPX row shows when it is ready.
+
+- **Native Stern LCD (VPX 10.9)** is on by default when the compatible plugin is
+  ready. You can turn it off in **Cabinet Setup**.
+- For VR, set your headset's active Windows OpenXR runtime and select **Enable
+  VR**. The supported beta uses the native LCD automatically when its plugin is
+  ready. You can also set the native LCD option explicitly.
+
+The launcher configures the LCD flasher on a temporary table copy and copies
+the table's companions, including `PADSPIKE2.vbs` when the table uses it. It
+preserves an existing native LCD flasher and leaves the original table alone.
+For tables with large media folders, creating the copy can take a moment.
+The plugin publishes the live display as a 640 × 360 color source.
+
+To launch directly from PowerShell, pass `-NativeLcd` with `-Card`,
+`-Table`, and the BGFX executable. Add `-Vr` for OpenXR play.
+
+For a standalone display test, enable **SPIKE 2 LCD** in VPX's plugin
+settings, set `$env:PAD_NATIVE_LCD = 'test'` in PowerShell, and launch a
+table with a Display flasher sourced from `ctrl://spike2lcd/display`. The plugin draws an
+RGB grid. Remove the environment variable after testing.
+
+The Windows installer build compiles the plugin with SDK headers pinned to
+the supported VPX build. [VPX plugin headers](https://github.com/vpinball/vpinball/tree/0001745d2/plugins/plugins)
 
 ## Library and maintenance
 
