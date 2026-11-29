@@ -1,5 +1,6 @@
 """Prepared VPX launch ordering and ownership, without starting WSL or VPX."""
 
+from contextlib import ExitStack
 from pathlib import Path, PureWindowsPath
 import sys
 from tempfile import TemporaryDirectory
@@ -27,19 +28,99 @@ class ResolveVpxTest(unittest.TestCase):
 
 
 class PrepareInPlaceTest(unittest.TestCase):
-    def test_the_move_reports_what_it_changed(self):
-        with patch.object(play.padmigrate, "controller_in_place", return_value=["moved"]) as move:
-            self.assertEqual(play.prepare_in_place(Path("Table.vpx"), "script"), ["moved"])
-        move.assert_called_once_with("Table.vpx", "script")
+    def run_prepare(self, vr, fail=None):
+        import scoredisplay
+        import vrfit
 
-    def test_a_failed_move_stops_the_launch_and_carries_its_cause(self):
-        for cause in (OSError("in use"), ValueError("bad table")):
-            with self.subTest(cause=cause), \
-                    patch.object(play.padmigrate, "controller_in_place", side_effect=cause), \
-                    self.assertRaises(RuntimeError) as raised:
-                play.prepare_in_place(Path("Table.vpx"), "script")
+        steps = {"controller": (play.padmigrate, "controller_in_place"),
+                 "score": (scoredisplay, "hide_in_place"), "vr": (vrfit, "backbox_in_place")}
+        mocks = {}
+        with ExitStack() as stack:
+            for key, (module, name) in steps.items():
+                mocks[key] = stack.enter_context(patch.object(module, name, return_value=[key]))
+            if fail:
+                mocks[fail[0]].side_effect = fail[1]
+            stack.enter_context(patch.object(play.padlaunch, "table_map", return_value={"title": "map"}))
+            lines = play.prepare_in_place(Path("Table.vpx"), "script", "godzilla_le", vr)
+        return lines, mocks
+
+    def test_the_vr_fit_runs_only_for_vr(self):
+        lines, mocks = self.run_prepare(False)
+        self.assertEqual(lines, ["controller", "score"])
+        mocks["vr"].assert_not_called()
+        lines, mocks = self.run_prepare(True)
+        self.assertEqual(lines, ["controller", "score", "vr"])
+        mocks["vr"].assert_called_once_with("Table.vpx", {"title": "map"})
+
+    def test_a_failed_step_stops_the_launch_and_carries_its_cause(self):
+        for step, cause in (("controller", OSError("in use")), ("vr", ValueError("bad map"))):
+            with self.subTest(step=step), self.assertRaises(RuntimeError) as raised:
+                self.run_prepare(True, (step, cause))
             self.assertIs(raised.exception.__cause__, cause)
             self.assertIn(str(cause), str(raised.exception))                 # the player sees why
+        with patch.object(play.padmigrate, "controller_in_place", side_effect=OSError("in use")), \
+                patch("scoredisplay.hide_in_place") as later, self.assertRaises(RuntimeError):
+            play.prepare_in_place(Path("Table.vpx"), "script", "godzilla_le", False)
+        later.assert_not_called()
+
+
+class VrLaunchTest(unittest.TestCase):
+    INI = "[Player]\nCaptureExternalDMD = 0\n[PlayerVR]\nAskToTurnOn = 1\nTableX = 5\n"
+
+    def setUp(self):
+        import padvpx
+
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.ini = self.folder / "VPinballX.ini"
+        self.ini.write_text(self.INI, encoding="utf-8")
+        where = patch.object(padvpx, "vpx_ini_path", return_value=str(self.ini))
+        where.start()
+        self.addCleanup(where.stop)
+
+    def keys(self, section, *names, path=None):
+        import padvpx
+        return padvpx.vpx_ini_get(names, section=section, path=str(path or self.ini))
+
+    def test_a_vr_launch_sets_its_keys_and_puts_the_users_back(self):
+        put_back = play.vr_ini(Path("VPX/VPinballX_GL64.exe"), True)
+        self.assertEqual(self.keys("PlayerVR", "AskToTurnOn"), {"AskToTurnOn": "0"})
+        self.assertEqual(self.keys("Player", "CaptureExternalDMD", "CapturePUP"),
+                         {"CaptureExternalDMD": "1", "CapturePUP": "1"})
+        import padvpx
+        padvpx.vpx_ini_set({"TableX": 9}, section="PlayerVR")     # VPX saves a VR tweak in-game
+        put_back()
+        self.assertEqual(self.keys("PlayerVR", "AskToTurnOn", "TableX"), {"AskToTurnOn": "1", "TableX": "9"})
+        self.assertEqual(self.keys("Player", "CaptureExternalDMD", "CapturePUP"),
+                         {"CaptureExternalDMD": "0", "CapturePUP": None})
+
+    def test_a_desktop_launch_of_the_opengl_player_turns_vr_off(self):
+        put_back = play.vr_ini(Path("VPX/VPinballX_GL64.exe"), False)
+        self.assertEqual(self.keys("PlayerVR", "AskToTurnOn"), {"AskToTurnOn": "2"})
+        put_back()
+        self.assertEqual(self.keys("PlayerVR", "AskToTurnOn"), {"AskToTurnOn": "1"})
+
+    def test_a_directx_launch_leaves_the_ini_alone(self):
+        self.assertIsNone(play.vr_ini(Path("VPX/VPinballX64.exe"), False))
+        self.assertEqual(self.ini.read_text(encoding="utf-8"), self.INI)
+
+    def test_a_runs_own_ini_copy_takes_the_keys_and_the_users_is_untouched(self):
+        copy = self.folder / "copy.ini"
+        copy.write_text(self.INI, encoding="utf-8")
+        self.assertIsNone(play.vr_ini(Path("VPX/VPinballX_GL64.exe"), True, copy))
+        self.assertEqual(self.keys("PlayerVR", "AskToTurnOn", path=copy), {"AskToTurnOn": "0"})
+        self.assertEqual(self.ini.read_text(encoding="utf-8"), self.INI)
+
+    def test_vr_takes_the_folders_opengl_player_for_a_saved_directx_one(self):
+        (self.folder / "VPinballX64.exe").touch()
+        (self.folder / "VPinballX_GL64.exe").touch()
+        dx9 = self.folder / "VPinballX64.exe"
+        self.assertEqual(play.resolve_vpx(dx9), dx9.resolve())
+        self.assertEqual(play.resolve_vpx(dx9, vr=True), (self.folder / "VPinballX_GL64.exe").resolve())
+        (self.folder / "VPinballX_GL64.exe").unlink()
+        with self.assertRaises(ValueError):
+            play.resolve_vpx(dx9, vr=True)
 
 
 class PreparedLaunchTest(unittest.TestCase):
@@ -56,6 +137,9 @@ class PreparedLaunchTest(unittest.TestCase):
         overlay = patch.object(play.vpx_lcd, "windowed_overlay", return_value=False)
         self.windowed_overlay = overlay.start()
         self.addCleanup(overlay.stop)
+        restore = patch.object(play.vpx_lcd, "restore_display")
+        restore.start()
+        self.addCleanup(restore.stop)
 
     def test_raw_image_detection_prefers_a_unique_title_match(self):
         with TemporaryDirectory() as folder:

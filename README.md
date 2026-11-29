@@ -84,8 +84,8 @@ and the controller. The app checks `C:\vPinball\VisualPinbal` by default and
 prompts you to choose the Visual Pinball X folder if it cannot find a player
 there. **Get VPX** opens the VPX download page. Desktop play uses
 `VPinballX64.exe`, or `VPinballX_GL64.exe` when that is the only player in the
-folder. VR uses `VPinballX_GL64.exe`, and the Setup row shows whether the
-folder has it. Settings and setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
+folder. The Visual Pinball X row also shows whether [VR](#play-in-vr) is
+ready. Settings and setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
 
 The Windows installer's **SPIKE 2 storage** page lets you choose separate
 folders for a new WSL emulator runtime and for the SD-card cache. Use an empty
@@ -149,8 +149,10 @@ VPX opens directly in play mode with the editor hidden. With the bundled
 controller, the table starts loading as soon as the launcher finds its Stern
 session, while the emulator is still starting.
 
-A table prepared by an earlier version creates Pinball Asset Decryptor's
-`PAD.Controller`. Play moves it to `Spike2Vpx.Controller` where it is, once.
+Play updates a prepared table where it is, once. A table prepared by an
+earlier version creates Pinball Asset Decryptor's `PAD.Controller`, and Play
+moves it to `Spike2Vpx.Controller`. A table that draws its own score display
+on the playfield has it hidden, because the Stern LCD replaces it.
 
 The runtime builds the guest filesystem from a card on its first run and
 opens the source image read-only. Stern high scores and machine settings are
@@ -274,6 +276,26 @@ For LaunchBox, use the exported `.bat` as the game's **Application Path**
 and leave emulator selection off. The script uses the current SPIKE 2 VPX
 settings and stays running until VPX closes. Export again after moving
 the app, table, or image to a different path.
+
+## Play in VR
+
+VR needs `VPinballX_GL64.exe`, the OpenGL build of VPX, in the chosen VPX
+folder, and a VR runtime: SteamVR, or OpenComposite with an OpenXR runtime.
+The Visual Pinball X row in Setup shows whether VR is ready. When it is, tick
+**Enable VR** next to **Play**. The button then says **Play in VR**, and the
+choice is remembered. Exported launch scripts follow it too. Pass `-Vr` to
+`Play-Spike2Vpx.ps1` to start a table in VR directly.
+
+In VR the Stern LCD opens as a borderless window centred on the Stern LCD
+screen, or on the main screen, and VPX shows it in the table's backbox. Leave
+that window uncovered while you play. The cabinet's own LCD placement comes
+back when VPX closes.
+
+The first time you play a table in VR, its backbox DMD is changed in the
+table file to the LCD's 16:9 shape and made opaque. It keeps its width and
+bottom edge and grows upwards, so it may cover some backbox art. A table
+without a backbox DMD, one with no VR room, gets a large LCD where the
+backbox would stand, shown only in VR.
 
 ## Library and maintenance
 

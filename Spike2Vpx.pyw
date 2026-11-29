@@ -61,6 +61,9 @@ def configure_style(root):
                     font=("Segoe UI", 12, "bold"))
     style.map("Primary.TButton", background=[("disabled", SURFACE), ("active", "#acf1e1")],
               bordercolor=[("focus", TEXT)])
+    # clam lights a checkbox's background when it is disabled or hovered: a pale box on the dark window
+    style.map("TCheckbutton", background=[("disabled", BACKGROUND), ("active", BACKGROUND)],
+              foreground=[("disabled", "#8595a8")])
     style.configure("GameCard.TButton", anchor="w", justify="left", padding=(12, 10),
                     background=SURFACE, font=("Segoe UI", 11))
     style.map("GameCard.TButton", background=[("active", "#35475d")], bordercolor=[("focus", ACCENT)])
@@ -271,6 +274,9 @@ class PlayerWindow:
         self.play_button.pack(side="left")
         self.export_button = ttk.Button(actions, text="Export launch script…", command=self.export_game)
         self.export_button.pack(side="left", padx=(8, 0))
+        # VR is a play-time choice, remembered; shown once Setup finds a VR player
+        self.vr_var = tk.BooleanVar(value=self.setup.vr_wanted())
+        self.vr_check = ttk.Checkbutton(actions, text="Enable VR", variable=self.vr_var, command=self.toggle_vr)
         self.play_hint = ttk.Label(detail, style="Hint.TLabel", wraplength=440, justify="left")
         self.play_hint.pack(anchor="w", pady=(0, 8), before=image)
         self.vpx_hint = ttk.Label(detail, style="Hint.TLabel", wraplength=440, justify="left")
@@ -906,8 +912,20 @@ class PlayerWindow:
         self.play_hint.configure(text=hint)
         self.cabinet_status.configure(text=hint)
         vpx = self.checks.get("vpx")
-        self.vpx_hint.configure(text=vpx.detail.split(" · ", 1)[0]
-                                if vpx and vpx.state == "Ready" else "Requires Visual Pinball X 10.8+ x64")
+        runtime, why = self.setup.vr
+        has_vr_player = self.setup.vpx_executable(vr=True) is not None
+        # only beside Play: not while a game is being added, located or set up
+        if self.game_action == self.play and (has_vr_player or self.vr_var.get()):
+            self.vr_check.pack(side="left", padx=(12, 0), after=self.export_button)
+        else:
+            self.vr_check.pack_forget()
+        # off is always allowed, so a broken VR setup never blocks play
+        self.vr_check.state(["!disabled"] if (runtime or self.vr_var.get()) and not self.busy else ["disabled"])
+        lines = [vpx.detail.split(" · ", 1)[0] if vpx and vpx.state == "Ready"
+                 else "Requires Visual Pinball X 10.8+ x64"]
+        if self.vr_var.get() or (has_vr_player and not runtime):
+            lines.append(f"VR: {runtime}" if runtime else f"VR unavailable. {why}")
+        self.vpx_hint.configure(text="\n".join(lines))
 
     def game_step(self):
         if self.same_game(self.game, self.recover_game):
@@ -929,11 +947,22 @@ class PlayerWindow:
             warnings = self.player.preflight(self.game)
         except ValueError as exc:
             return "Review cabinet layout", lambda: self.open_tab(self.cabinet_page), str(exc)
-        return ("Try again" if self.same_game(self.game, self.launch_error_game) else "Play"), self.play, (
-            "\n".join(warnings) or "Close VPX to end the game.")
+        done = ("Playing in VR: put on your headset. Close VPX to end the game." if self.vr_var.get()
+                else "Close VPX to end the game.")
+        play = "Play in VR" if self.vr_var.get() else "Play"
+        return ("Try again" if self.same_game(self.game, self.launch_error_game) else play), self.play, (
+            "\n".join(warnings) or done)
 
     def next_game_step(self):
         self.game_action()
+
+    def toggle_vr(self):
+        try:
+            self.setup.set_vr(self.vr_var.get())
+        except OSError as exc:
+            self.vr_var.set(self.setup.vr_wanted())
+            messagebox.showerror("Enable VR", str(exc), parent=self.root)
+        self.update_buttons()
 
     def open_tab(self, page):
         if self.cabinet_mode:

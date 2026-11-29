@@ -114,11 +114,6 @@ def elevated(exe, args, timeout):
                 encoded], timeout=timeout)
 
 
-def vpx_names():
-    """The known VPX players for messages: "A or B"."""
-    return " or ".join(vpxsetup.vpx_exe_names())
-
-
 def distro_registration():
     record = wsl_up.distribution_record(DISTRO)
     if record is None:
@@ -145,6 +140,7 @@ class Setup:
             self.settings = settings if isinstance(settings, dict) else {}
         except (OSError, ValueError):
             self.settings = {}
+        self.vr = "", "Setup has not checked Visual Pinball X yet."
 
     @property
     def runtime_dir(self):
@@ -175,10 +171,10 @@ class Setup:
         if folder.is_file() and vpxsetup.vpx_player(folder):
             folder = folder.parent
         if not vpxsetup.vpx_exe_for(str(folder)):
-            raise ValueError(f"That folder has no {vpx_names()}. "
+            raise ValueError(f"That folder has no {vpxsetup.vpx_exe_names()}. "
                              "Choose the folder Visual Pinball X is installed in.")
         self.settings["vpx_dir"] = str(folder)
-        # app 0.1.0 reads only vpx_exe, and shares this file with newer versions
+        # Earlier versions read only vpx_exe, and share this file with this one.
         self.settings["vpx_exe"] = vpxsetup.vpx_exe_for(str(folder))
         self.save()
 
@@ -333,6 +329,8 @@ class Setup:
         return Path(exe) if exe else None
 
     def check_vpx(self):
+        # Kept for the UI, which shows it without the file and registry reads behind it.
+        self.vr = self.vr_status()
         exe = self.vpx_executable()
         if exe is None or not exe.is_file():
             return Check("Missing", "Choose your Visual Pinball X folder. "
@@ -344,10 +342,25 @@ class Setup:
         if version < vpxsetup.VPX_MIN:
             return Check("Needs attention", f"VPX {vpxsetup.dotted(version)} detected. "
                          f"Install version {vpxsetup.dotted(vpxsetup.VPX_MIN)} or newer.")
-        vr = self.vpx_executable(vr=True)
-        builds = (f"VR available ({vr.name})" if vr else
-                  "desktop only (VR needs " + next(p["name"] for p in vpxsetup.VPX_EXES if p["vr"]) + ")")
-        return Check("Ready", f"VPX {vpxsetup.dotted(version)} · {exe.parent} · {builds}")
+        runtime, why = self.vr
+        return Check("Ready", f"VPX {vpxsetup.dotted(version)} · {exe.parent} · "
+                     + (f"VR ready ({runtime})" if runtime else f"VR unavailable. {why}"))
+
+    def vr_status(self):
+        """("<what drives the headset>", "") when VR can be played, else ("",
+        why not)."""
+        exe = self.vpx_executable(vr=True)
+        if exe is None:
+            gl = next(p["name"] for p in vpxsetup.VPX_EXES if p["vr"])
+            return "", f"The VPX folder has no {gl}."
+        return vpxsetup.vr_runtime(str(exe.parent))
+
+    def vr_wanted(self):
+        return self.settings.get("vr") is True
+
+    def set_vr(self, on):
+        self.settings["vr"] = bool(on)
+        self.save()
 
     def check_controller(self):
         return self.controller("check")
