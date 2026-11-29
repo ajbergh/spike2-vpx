@@ -96,7 +96,7 @@ def test_rejects_prepared_table_for_another_edition(player, tmp_path, monkeypatc
     table = tmp_path / "Jaws (PAD).vpx"
     table.touch()
     monkeypatch.setattr(module.play_spike2, "embedded_script",
-                        lambda _: 'Controller.GameName = "jaws_le"\nCreateObject("PAD.Controller")')
+                        lambda _: 'Controller.GameName = "jaws_le"\nCreateObject("Spike2Vpx.Controller")')
     with pytest.raises(ValueError, match="prepared for jaws_le"):
         player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock())
     assert not player.library()
@@ -480,8 +480,10 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
     monkeypatch.setattr(module.play_spike2, "check_controller", Mock())
     monkeypatch.setattr(module.play_spike2.padcontroller.Rig, "board_run", Mock(return_value=None))
     monkeypatch.setattr(module.play_spike2, "embedded_script", lambda _: (
-        'Controller.GameName = "godzilla_le"\nCreateObject("PAD.Controller")'))
+        'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
     monkeypatch.setattr(module.padlaunch, "Launch", Mock())
+    moves = Mock(return_value=["moved"])
+    monkeypatch.setattr(module.play_spike2.padmigrate, "controller_in_place", moves)
     path = tmp_path / "rig-board" / "display.conf"
     if custom:
         rect = {"rx": 0, "ry": 96, "w": 1024, "h": 576}
@@ -496,6 +498,8 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
         path.unlink()  # The next launch must regenerate the rectangle from the saved profile.
 
     def start(*_, lighting_report, **__):
+        moves.assert_called_once()                     # the table is moved before VPX opens it
+        assert Path(moves.call_args.args[0]).name == table.name
         conf = path.read_text()
         if custom:
             assert "monitor=2 mode=region border=0 rx=0 ry=96" in conf
@@ -707,7 +711,7 @@ def test_export_runs_from_another_folder_and_preserves_paths_and_exit_code(playe
     image.touch()
     table.touch()
     monkeypatch.setattr(module.play_spike2, "embedded_script", lambda _: (
-        'Controller.GameName = "godzilla_le"\nCreateObject("PAD.Controller")'))
+        'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
     player.inspect_image = Mock(return_value=Game("godzilla_le", str(image)))
     script = tmp_path / "Launch Godzilla.bat"
     player.export(Game("godzilla_le", str(image), str(table)), script)

@@ -67,6 +67,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import controller_id  # noqa: E402
 import vpxfile  # noqa: E402
 import vpxsounds  # noqa: E402
 
@@ -1189,8 +1190,8 @@ def gen(m, had, quiet=None, dof=None):
             "\tIf IsObject(Controller) Then",
             "\t\tIf Not Controller Is Nothing Then Set PadB2S = Controller",
             "\tEnd If",
-            "\tSet Controller = CreateObject(\"PAD.Controller\")",
-            "\tIf Err Then MsgBox \"Can't load PAD.Controller: \" & Err.Description",
+            "\tSet Controller = CreateObject(%s)" % vb(controller_id.PROGID),
+            "\tIf Err Then MsgBox %s & Err.Description" % vb("Can't load %s: " % controller_id.PROGID),
             "\tController.GameName = %s" % vb(m["title"]),
             # PAD-1480: the B2S.Server LoadEM made, to PAD.Controller: DOF runs
             # inside it here, so the cabinet's E events (the shaker, the
@@ -1826,16 +1827,9 @@ def service_keys_in_place(path):
     lines, changed = with_service_keys(script.split("\n"))
     if not changed:
         return []
-    tmp = path + ".pad-keys.tmp"
-    vpxfile.write_patched(path, tmp, script="\n".join(lines))
-    check = vpxfile.VpxTable(tmp)
-    ok = check.verify()
-    check.ole.close()
-    if not ok:
-        os.remove(tmp)
+    if not vpxfile.patch_in_place(path, script="\n".join(lines)):
         return ["WARNING: %s with the service keys does not verify; left as it was"
                 % os.path.basename(path)]
-    os.replace(tmp, path)
     return ["keys: the coin door's service buttons on 7 8 9 0 (Back, Minus, Plus, Select) "
             "and the arrow keys (Left Back, Up Minus, Down Plus, Right Select)"]
 

@@ -36,7 +36,7 @@ ROWS = {
     "wslg": "WSLg display and audio",
     "runtime": "SPIKE 2 runtime",
     "vpx": "Visual Pinball X",
-    "controller": "PAD.Controller",
+    "controller": "Table controller",
 }
 
 

@@ -12,6 +12,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "spike2_e
 import play_spike2 as play  # noqa: E402
 
 
+class PrepareInPlaceTest(unittest.TestCase):
+    def test_the_move_reports_what_it_changed(self):
+        with patch.object(play.padmigrate, "controller_in_place", return_value=["moved"]) as move:
+            self.assertEqual(play.prepare_in_place(Path("Table.vpx"), "script"), ["moved"])
+        move.assert_called_once_with("Table.vpx", "script")
+
+    def test_a_failed_move_stops_the_launch_and_carries_its_cause(self):
+        for cause in (OSError("in use"), ValueError("bad table")):
+            with self.subTest(cause=cause), \
+                    patch.object(play.padmigrate, "controller_in_place", side_effect=cause), \
+                    self.assertRaises(RuntimeError) as raised:
+                play.prepare_in_place(Path("Table.vpx"), "script")
+            self.assertIs(raised.exception.__cause__, cause)
+            self.assertIn(str(cause), str(raised.exception))                 # the player sees why
+
+
 class PreparedLaunchTest(unittest.TestCase):
     def setUp(self):
         logs = TemporaryDirectory()

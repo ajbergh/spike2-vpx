@@ -603,6 +603,8 @@ class Player:
         script = play_spike2.embedded_script(table)
         self.compatible(game, table, script)
         title = play_spike2.read_title(table, script)
+        for line in play_spike2.prepare_in_place(table, script):
+            self.setup.log.info("%s", line)
         monitors = padisplay.monitors()
         layout = self.layout(monitors)
         roles = cabinet.resolve(layout, monitors)

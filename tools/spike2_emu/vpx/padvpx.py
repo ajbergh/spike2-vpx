@@ -380,7 +380,8 @@ def status():
             pass
     try:
         import winreg
-        k = winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "PAD.Controller\\CLSID")
+        from controller_id import PROGID
+        k = winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, PROGID + "\\CLSID")
         print("controller: registered (%s)" % winreg.QueryValue(k, None))
     except Exception:                                       # noqa: BLE001
         print("controller: open the SPIKE 2 VPX Setup window to register it")

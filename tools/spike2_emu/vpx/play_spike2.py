@@ -16,9 +16,11 @@ from xml.etree.ElementTree import ParseError
 
 # PAD's embedded Windows Python does not add the script directory to sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import controller_id  # noqa: E402
 import padcontroller  # noqa: E402
 import padlaunch  # noqa: E402
 import padlighting  # noqa: E402
+import padmigrate  # noqa: E402
 import vpx_lcd  # noqa: E402
 
 
@@ -34,7 +36,9 @@ def embedded_script(table):
 
 
 def patched_script(script):
-    return any(marker in script.lower() for marker in ("padspike2.vbs", "pad.controller"))
+    # The legacy name too: Play moves those tables to this app's (padmigrate).
+    return any(marker.lower() in script.lower() for marker in
+               ("padspike2.vbs", controller_id.PROGID, controller_id.LEGACY_PROGID))
 
 
 def read_title(table, script=None):
@@ -46,6 +50,15 @@ def read_title(table, script=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", title) or not patched_script(script):
         raise ValueError("The table needs an embedded PAD controller script and title.")
     return title
+
+
+def prepare_in_place(table, script):
+    """Bring the table up to date where it is before a run: this app's
+    controller (padmigrate), changed once. Returns what was changed."""
+    try:
+        return padmigrate.controller_in_place(str(table), script)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Could not move this table to the {controller_id.PROGID} controller. {exc}") from exc
 
 
 def resolve_vpx(exe):
@@ -62,13 +75,14 @@ def resolve_vpx(exe):
 def check_controller():
     import winreg
 
+    name = controller_id.PROGID
     try:
-        clsid = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, r"PAD.Controller\CLSID")
+        clsid = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, rf"{name}\CLSID")
         server = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\LocalServer32")
     except OSError as exc:
-        raise RuntimeError("Register PAD.Controller with the VPX kit before launching.") from exc
+        raise RuntimeError(f"Register {name} in SPIKE 2 VPX Setup before launching.") from exc
     if not server:
-        raise RuntimeError("PAD.Controller has no registered COM server.")
+        raise RuntimeError(f"{name} has no registered COM server.")
     # A checkout can be launched against an older registered controller.
     # Only overlap startup when the actual COM server supports waiting for us.
     if not padcontroller.pythoncom:
@@ -79,7 +93,7 @@ def check_controller():
     com.CoInitialize()
     controller = None
     try:
-        controller = win32com.client.Dispatch("PAD.Controller", clsctx=com.CLSCTX_LOCAL_SERVER)
+        controller = win32com.client.Dispatch(name, clsctx=com.CLSCTX_LOCAL_SERVER)
         return controller.PadExternalStartup is True
     except (AttributeError, com.com_error):
         return False
@@ -374,6 +388,8 @@ def main():
             raise ValueError(f"Invalid native SPIKE 2 game name in the map for {title}.")
         exe = resolve_vpx(args.vpx_exe)
         overlap = check_controller()
+        for line in prepare_in_place(table, embedded_script(table)):
+            print(line, flush=True)
 
         distro = args.distro or padlaunch.distro()
         card = args.card

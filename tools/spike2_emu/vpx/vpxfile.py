@@ -357,6 +357,27 @@ def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=No
     return mac
 
 
+def patch_in_place(path, **changes):
+    """Apply write_patched's *changes* to the table at *path* where it is:
+    written beside it, verified, then swapped in, so a failure never leaves a
+    half-written table. Returns False, the table left as it was, when the
+    result doesn't verify."""
+    tmp = path + ".patch.tmp"
+    try:
+        write_patched(path, tmp, **changes)
+        check = VpxTable(tmp)
+        try:
+            ok = check.verify()
+        finally:
+            check.ole.close()
+        if ok:
+            os.replace(tmp, path)
+        return ok
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 # ---------------------------------------------------------------- CLI ------
 
 def main(argv):

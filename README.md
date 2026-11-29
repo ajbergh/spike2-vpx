@@ -2,7 +2,8 @@
 
 Play Stern SPIKE 2 games with Visual Pinball X on Windows x64. VPX runs the
 playfield and the SPIKE 2 runtime runs the game, LCD, and audio. The bundled
-`PAD.Controller` connects them.
+`Spike2Vpx.Controller` connects them. It has its own name, so SPIKE 2 VPX and
+Pinball Asset Decryptor can be installed side by side.
 
 ## Download for Windows
 
@@ -145,6 +146,9 @@ open VPX. Closing VPX stops the run and returns to the library.
 VPX opens directly in play mode with the editor hidden. With the bundled
 controller, the table starts loading as soon as the launcher finds its Stern
 session, while the emulator is still starting.
+
+A table prepared by an earlier version creates Pinball Asset Decryptor's
+`PAD.Controller`. Play moves it to `Spike2Vpx.Controller` where it is, once.
 
 The runtime builds the guest filesystem from a card on its first run and
 opens the source image read-only. Stern high scores and machine settings are
