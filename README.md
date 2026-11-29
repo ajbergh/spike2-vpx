@@ -279,23 +279,67 @@ the app, table, or image to a different path.
 
 ## Play in VR
 
-VR needs `VPinballX_GL64.exe`, the OpenGL build of VPX, in the chosen VPX
-folder, and a VR runtime: SteamVR, or OpenComposite with an OpenXR runtime.
-The Visual Pinball X row in Setup shows whether VR is ready. When it is, tick
-**Enable VR** next to **Play**. The button then says **Play in VR**, and the
-choice is remembered. Exported launch scripts follow it too. Pass `-Vr` to
-`Play-Spike2Vpx.ps1` to start a table in VR directly.
+SPIKE 2 tables can be played in a VR headset with the live Stern LCD in the
+table's VR backbox. Desktop play stays unchanged when VR is off.
 
-In VR the Stern LCD opens as a borderless window centred on the Stern LCD
-screen, or on the main screen, and VPX shows it in the table's backbox. Leave
-that window uncovered while you play. The cabinet's own LCD placement comes
-back when VPX closes.
+### 1. Requirements
 
-The first time you play a table in VR, its backbox DMD is changed in the
-table file to the LCD's 16:9 shape and made opaque. It keeps its width and
-bottom edge and grows upwards, so it may cover some backbox art. A table
-without a backbox DMD, one with no VR room, gets a large LCD where the
-backbox would stand, shown only in VR.
+- **VPX 10.8+ x64 OpenGL build (`VPinballX_GL64.exe`):** VR is only supported
+  in VPX's OpenGL player, not the DirectX 9 build (`VPinballX64.exe`). Place
+  `VPinballX_GL64.exe` in the VPX folder selected in **Setup** (alongside
+  `VPinballX64.exe` if you also play on a desktop/cabinet).
+- **A VR runtime matching `openvr_api64.dll` in your VPX folder:**
+  - **SteamVR:** Uses the stock `openvr_api64.dll` beside `VPinballX_GL64.exe`
+    with SteamVR installed.
+  - **OpenXR (Quest Link, Virtual Desktop / VDXR, etc.):** Replace
+    `openvr_api64.dll` in your VPX folder with
+    **OpenComposite**'s `openvr_api64.dll` and ensure your OpenXR runtime is
+    set as active in Windows.
+
+### 2. Verify VR in Setup
+
+Open the **Setup** tab and check the **Visual Pinball X** row:
+
+- When configured, it reports `VR ready (SteamVR)` or
+  `VR ready (<runtime> through OpenComposite)`.
+- If it reports `VR unavailable`, it explains whether `VPinballX_GL64.exe` is
+  missing from your VPX folder or whether no VR/OpenXR runtime was detected.
+- If you previously pointed Setup to `VPinballX64.exe` in an older release,
+  the app automatically looks in that folder for `VPinballX_GL64.exe`; you can
+  also re-select the folder with **Choose VPX**.
+
+### 3. Launch in VR
+
+Start your VR runtime / headset connection, then:
+
+- **In the app:** Tick **Enable VR** next to **Play** on the **Games** tab.
+  The button changes to **Play in VR**, and your choice is saved for future
+  sessions and for launch scripts created with **Export launch script**.
+- **From PowerShell:** Pass `-Vr` to `Play-Spike2Vpx.ps1`:
+
+  ```powershell
+  .\Play-Spike2Vpx.ps1 -Card "C:\Images\godzilla_le.sdcard.raw" -Table "C:\Tables\Godzilla limited edition (PAD).vpx" -Vr
+  ```
+
+### How VR display capture works
+
+- **Temporary VPX VR settings:** You do not need to edit `VPinballX.ini` by
+  hand. On launch, SPIKE 2 VPX temporarily sets `[PlayerVR] AskToTurnOn = 0`,
+  `[Player] CaptureExternalDMD = 1`, and `[Player] CapturePUP = 1`, then
+  restores your original values when VPX closes (while keeping any in-VR
+  table position changes you save). When playing in desktop mode with
+  `VPinballX_GL64.exe`, it sets `AskToTurnOn = 2` so VR stays off.
+- **Keep the Stern LCD window uncovered:** During a VR run, the Stern LCD
+  opens as a borderless 16:9 window centered on your configured **Stern LCD**
+  screen (or your main display) on top of a capture window (`Virtual DMD`)
+  that VPX mirrors into the VR backbox. Do not cover or minimize that window
+  while playing; your normal cabinet LCD layout is restored automatically when
+  VPX exits.
+- **First-run VR backbox fit:** The first time you launch a table in VR, its
+  backbox DMD flasher is updated in place to 16:9 and made opaque and visible
+  (keeping its width and bottom edge, growing upwards—some backbox art may be
+  covered). Tables without a VR room or backbox DMD receive a `PadVrLcd`
+  backbox flasher shown only in VR.
 
 ## Library and maintenance
 
