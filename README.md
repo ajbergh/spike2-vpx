@@ -7,25 +7,29 @@ Pinball Asset Decryptor can be installed side by side.
 
 ## Download for Windows
 
-### [Download SPIKE 2 VPX v0.3.1 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.3.1/SPIKE2-VPX-Setup-0.3.1-x64.exe)
+### [Download SPIKE 2 VPX v0.4.0 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.4.0/SPIKE2-VPX-Setup-0.4.0-x64.exe)
 
-[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.3.1) ·
-[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.3.1/SPIKE2-VPX-Setup-0.3.1-x64.exe.sha256) ·
+[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.4.0) ·
+[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.4.0/SPIKE2-VPX-Setup-0.4.0-x64.exe.sha256) ·
 [Setup instructions](#set-up)
 
 Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
-### New in v0.3.1
+### New in v0.4.0
 
-- Import Stern card ZIPs directly from local folders, mapped drives, or SMB
-  shares into a compact local cache; games can start from that cache after the
-  share disconnects.
-- See setup, download, import, and first-load cache progress in desktop and
-  cabinet modes.
-- Keep the windowed Stern LCD above VPX and resize it with Ctrl+scroll.
-- Extend Windows and Linux CI coverage for runtime behavior.
+- Play SPIKE 2 tables in VR (`VPinballX_GL64.exe`) with the live Stern LCD
+  fitted into the VR backbox, automatic temporary `VPinballX.ini` VR settings,
+  and hidden stale playfield score displays.
+- Choose a Visual Pinball X folder in **Setup** so desktop play uses
+  `VPinballX64.exe` (or `VPinballX_GL64.exe` when alone) and VR uses
+  `VPinballX_GL64.exe`.
+- Isolate SPIKE 2 VPX under its own `Spike2Vpx.Controller` COM identity so it
+  can coexist with Pinball Asset Decryptor, automatically migrating older
+  prepared tables on play.
+- Add VPX table mapping for **Godzilla 70th Anniversary Premium**
+  (`Godzilla limited edition v3.1_nFozzy 70th B&W.vpx`).
 
 ## Credits
 
