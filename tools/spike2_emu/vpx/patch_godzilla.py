@@ -58,6 +58,7 @@ def patch_script(src, m):
     dropped = 0
     in_update_lamps = False
     in_sol_block = False
+    has_saucer_lock = "sub soundsaucerlock" in src.lower()
 
     for raw in lines:
         line = raw.rstrip("\r")
@@ -176,6 +177,15 @@ def patch_script(src, m):
             continue
         if cur_sub and cur_sub.lower() == "solrelease" and "pulsesw" in low:
             continue                       # the trough switches say it
+
+        # ---- v3.1 K5_hit destroys ActiveBall before SoundSaucerLock reads ActiveBall
+        if has_saucer_lock and cur_sub and cur_sub.lower() == "k5_hit":
+            if low.startswith("k5.destroyball"):
+                out.append("\tSoundSaucerLock")
+                out.append(line)
+                continue
+            if low.startswith("soundsaucerlock"):
+                continue
 
         # ---- switch numbers
         if cur_sub in by_obj:

@@ -675,6 +675,13 @@ def test_godzilla_70th_map_selects_and_patches_v31_without_affecting_v26():
                   '\tbsTrough.Balls = 4\n'
                   '\t\'bsTrough.InitExitSnd SoundFX("ballrelease",DOFContactors), SoundFX("Solenoid",DOFContactors)\n'
                   'End Sub\n'
+                  'sub K5_hit()\n'
+                  'k5.destroyball\n'
+                  'k6.createball\n'
+                  'k6.kick 250,7\n'
+                  'SoundSaucerLock\n'
+                  'end Sub\n'
+                  'Sub SoundSaucerLock()\nEnd Sub\n'
                   'Sub UpdateLamps\nEnd Sub\n')
 
     assert [t for t, _ in padvpx.fitting("table.vpx", v26_script)] == ["godzilla_le"]
@@ -694,6 +701,8 @@ def test_godzilla_70th_map_selects_and_patches_v31_without_affecting_v26():
     assert 'mMechaMagnet.InitMagnet MechaMagnet, 60' in patched
     assert 'Sub PadTflash_Hit : vpmTimer.PulseSw 1074 : End Sub' in patched
     assert 'Set PuPlayer = Nothing : On Error Resume Next' in patched
+    assert "\tSoundSaucerLock\nk5.destroyball" in patched
+    assert patched.count("SoundSaucerLock") == 2  # once before k5.destroyball, once in Sub definition
 
 
 def test_support_zip_exports_the_preview_without_raw_logs(player, tmp_path):
