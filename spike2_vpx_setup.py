@@ -22,7 +22,7 @@ import vpxsetup  # noqa: E402
 
 DISTRO = "SPIKE2-VPX"
 REINSTALL_RUNTIME = "reinstall_runtime"
-VPX_DEFAULT_EXE = Path(r"C:\vPinball\VisualPinbal") / "VPinballX64.exe"
+VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinbal")
 VPX_RELEASE = "https://github.com/vpinball/vpinball/releases/tag/v10.8.0-2051-28dd6c3"
 VIRTUALIZATION_HELP = "https://support.microsoft.com/en-us/windows/experience/enable-virtualization-on-windows"
 VIRTUALIZATION_GUIDANCE = (
@@ -114,6 +114,11 @@ def elevated(exe, args, timeout):
                 encoded], timeout=timeout)
 
 
+def vpx_names():
+    """The known VPX players for messages: "A or B"."""
+    return " or ".join(vpxsetup.vpx_exe_names())
+
+
 def distro_registration():
     record = wsl_up.distribution_record(DISTRO)
     if record is None:
@@ -163,11 +168,18 @@ class Setup:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def choose_vpx(self, exe):
-        exe = Path(exe).resolve()
-        if exe.name.casefold() != "vpinballx64.exe" or not exe.is_file():
-            raise ValueError("Select VPinballX64.exe from the Visual Pinball X installation.")
-        self.settings["vpx_exe"] = str(exe)
+    def choose_vpx(self, path):
+        """Save the Visual Pinball X folder: *path* is the folder, or one of
+        the players in it."""
+        folder = Path(path).resolve()
+        if folder.is_file() and vpxsetup.vpx_player(folder):
+            folder = folder.parent
+        if not vpxsetup.vpx_exe_for(str(folder)):
+            raise ValueError(f"That folder has no {vpx_names()}. "
+                             "Choose the folder Visual Pinball X is installed in.")
+        self.settings["vpx_dir"] = str(folder)
+        # app 0.1.0 reads only vpx_exe, and shares this file with newer versions
+        self.settings["vpx_exe"] = vpxsetup.vpx_exe_for(str(folder))
         self.save()
 
     def check_wsl(self):
@@ -298,28 +310,44 @@ class Setup:
                          "Enable GUI applications in WSL settings, restart WSL, then check again.")
         return Check("Ready", "The SPIKE 2 runtime can see the WSLg display and audio sockets.")
 
-    def vpx_executable(self):
-        saved = self.settings.get("vpx_exe")
+    def vpx_folder(self):
+        """The chosen Visual Pinball X folder (an older setup.json saved an
+        exe: its folder) while it still has a player, else the default one."""
+        saved = self.settings.get("vpx_dir")
+        legacy = self.settings.get("vpx_exe")
         if isinstance(saved, str) and saved:
-            exe = Path(saved)
-            if exe.is_file():
-                return exe
-        return VPX_DEFAULT_EXE if VPX_DEFAULT_EXE.is_file() else None
+            chosen = Path(saved)
+        elif isinstance(legacy, str) and legacy:
+            chosen = Path(legacy).parent
+        else:
+            chosen = None
+        for folder in (chosen, VPX_DEFAULT_DIR):
+            if folder and vpxsetup.vpx_exe_for(str(folder)):
+                return folder
+        return None
+
+    def vpx_executable(self, vr=False):
+        """The player to launch from the VPX folder: desktop play, or VR."""
+        folder = self.vpx_folder()
+        exe = vpxsetup.vpx_exe_for(str(folder), vr) if folder else ""
+        return Path(exe) if exe else None
 
     def check_vpx(self):
         exe = self.vpx_executable()
         if exe is None or not exe.is_file():
-            return Check("Missing", "Choose VPinballX64.exe from your Visual Pinball X installation. "
+            return Check("Missing", "Choose your Visual Pinball X folder. "
                          "If needed, install version 10.8 or newer (Windows x64) first.")
-        folder = exe.parent
-        version = vpxsetup.vpx_version(folder)
+        version = vpxsetup.vpx_version(exe)
         if version is None:
-            return Check("Needs attention", "Windows could not read the VPX version. "
-                         "Select a compatible VPinballX64.exe.")
+            return Check("Needs attention", f"Windows could not read the version of {exe.name}. "
+                         "Choose a folder with a compatible Visual Pinball X.")
         if version < vpxsetup.VPX_MIN:
             return Check("Needs attention", f"VPX {vpxsetup.dotted(version)} detected. "
                          f"Install version {vpxsetup.dotted(vpxsetup.VPX_MIN)} or newer.")
-        return Check("Ready", f"VPX {vpxsetup.dotted(version)} · {folder}")
+        vr = self.vpx_executable(vr=True)
+        builds = (f"VR available ({vr.name})" if vr else
+                  "desktop only (VR needs " + next(p["name"] for p in vpxsetup.VPX_EXES if p["vr"]) + ")")
+        return Check("Ready", f"VPX {vpxsetup.dotted(version)} · {exe.parent} · {builds}")
 
     def check_controller(self):
         return self.controller("check")
