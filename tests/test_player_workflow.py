@@ -257,6 +257,64 @@ def test_play_refuses_a_saved_image_replaced_with_another_title(player, tmp_path
     launch.assert_not_called()
 
 
+def test_play_in_vr_refuses_plainly_when_vr_is_unavailable(player, tmp_path, monkeypatch):
+    from spike2_vpx import player as module
+
+    player.setup.settings["vr"] = True
+    player.setup.check_vpx = Mock(return_value=Mock(state="Ready"))
+    why = "the reason Setup gave"
+    player.setup.vr_status = Mock(return_value=("", why))
+    launch = Mock()
+    monkeypatch.setattr(module.padlaunch, "Launch", launch)
+    with pytest.raises(ValueError, match=why):                 # the player is told why
+        player.play(Game("godzilla_le", "card.raw", "table.vpx"), Mock())
+    launch.assert_not_called()
+
+
+def play_through(player, tmp_path, monkeypatch, vr, vr_status):
+    """Play a game with Enable VR set to *vr* until the launch: what
+    play_spike2.play and prepare_in_place were given."""
+    from spike2_vpx import player as module
+
+    image, table = tmp_path / "card.raw", tmp_path / "Godzilla (PAD).vpx"
+    image.touch()
+    table.touch()
+    game = Game("godzilla_le", str(image), str(table))
+    player.setup.settings["vr"] = vr
+    player.setup.check_vpx = Mock(return_value=Mock(state="Ready"))
+    player.setup.vr_status = vr_status
+    player.setup.vpx_executable = lambda vr=False: tmp_path / ("VPinballX_GL64.exe" if vr else "VPinballX64.exe")
+    player.inspect_image = Mock(return_value=game)
+    monkeypatch.setattr(module.padisplay, "monitors", lambda: [
+        {"n": 1, "x": 0, "y": 0, "w": 1920, "h": 1080, "primary": True, "device": "primary"}])
+    monkeypatch.setattr(module.play_spike2, "check_controller", Mock())
+    monkeypatch.setattr(module.play_spike2, "embedded_script", lambda _: (
+        'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
+    prepare = Mock(return_value=[])
+    monkeypatch.setattr(module.play_spike2, "prepare_in_place", prepare)
+    monkeypatch.setattr(module.padlaunch, "Launch", Mock())
+    launched = Mock(return_value=0)
+    monkeypatch.setattr(module.play_spike2, "play", launched)
+    assert player.play(game, Mock()) == 0
+    return launched, prepare
+
+
+def test_play_in_vr_launches_the_vr_player_in_vr(player, tmp_path, monkeypatch):
+    launched, prepare = play_through(player, tmp_path, monkeypatch, True, Mock(return_value=("SteamVR", "")))
+    assert launched.call_args.args[1] == (tmp_path / "VPinballX_GL64.exe").resolve()
+    assert launched.call_args.kwargs["vr"] is True
+    assert prepare.call_args.args[3] is True                    # the backbox is fitted for VR
+
+
+def test_desktop_play_never_waits_on_vr(player, tmp_path, monkeypatch):
+    # A broken VR setup must not block play with Enable VR off.
+    broken = Mock(side_effect=AssertionError("VR was checked for a desktop game"))
+    launched, prepare = play_through(player, tmp_path, monkeypatch, False, broken)
+    assert launched.call_args.args[1] == (tmp_path / "VPinballX64.exe").resolve()
+    assert launched.call_args.kwargs["vr"] is False
+    assert prepare.call_args.args[3] is False
+
+
 def test_zip_import_extracts_one_verified_card_without_using_archive_paths(player, tmp_path, monkeypatch):
     from spike2_vpx import player as module
 
@@ -482,8 +540,6 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
     monkeypatch.setattr(module.play_spike2, "embedded_script", lambda _: (
         'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
     monkeypatch.setattr(module.padlaunch, "Launch", Mock())
-    moves = Mock(return_value=["moved"])
-    monkeypatch.setattr(module.play_spike2.padmigrate, "controller_in_place", moves)
     path = tmp_path / "rig-board" / "display.conf"
     if custom:
         rect = {"rx": 0, "ry": 96, "w": 1024, "h": 576}
@@ -498,8 +554,6 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
         path.unlink()  # The next launch must regenerate the rectangle from the saved profile.
 
     def start(*_, lighting_report, **__):
-        moves.assert_called_once()                     # the table is moved before VPX opens it
-        assert Path(moves.call_args.args[0]).name == table.name
         conf = path.read_text()
         if custom:
             assert "monitor=2 mode=region border=0 rx=0 ry=96" in conf

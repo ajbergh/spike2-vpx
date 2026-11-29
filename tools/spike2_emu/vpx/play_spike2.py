@@ -52,23 +52,47 @@ def read_title(table, script=None):
     return title
 
 
-def prepare_in_place(table, script):
+def prepare_in_place(table, script, title, vr):
     """Bring the table up to date where it is before a run: this app's
-    controller (padmigrate), changed once. Returns what was changed."""
-    try:
-        return padmigrate.controller_in_place(str(table), script)
-    except (OSError, ValueError) as exc:
-        raise RuntimeError(f"Could not move this table to the {controller_id.PROGID} controller. {exc}") from exc
+    controller (padmigrate), its own score display hidden because the Stern
+    LCD replaces it (scoredisplay) and, for VR, its backbox DMD fitted to the
+    LCD as the title's map says (vrfit). Each step changes the table once.
+    Returns what was changed or found."""
+    import scoredisplay
+    import vrfit
+
+    path = str(table)
+    steps = [(f"move this table to the {controller_id.PROGID} controller",
+              lambda: padmigrate.controller_in_place(path, script)),
+             ("hide this table's own score display", lambda: scoredisplay.hide_in_place(path, script))]
+    if vr:
+        steps.append(("fit this table's VR backbox to the LCD",
+                      lambda: vrfit.backbox_in_place(path, padlaunch.table_map(title))))
+    lines = []
+    for what, step in steps:
+        try:
+            lines += step()
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"Could not {what}. {exc}") from exc
+    return lines
 
 
-def resolve_vpx(exe):
-    from vpxsetup import find_vpx, vpx_exe_for, vpx_exe_names
+def resolve_vpx(exe, vr=False):
+    """The player to launch: *exe* as given, else the one found. For VR, a
+    player that cannot do VR stands for its folder, whose VR player is taken
+    (the app saves the desktop player as vpx_exe)."""
+    from vpxsetup import find_vpx, vpx_exe_for, vpx_exe_names, vpx_player
 
     if not exe:
-        found = vpx_exe_for(find_vpx())
+        found = vpx_exe_for(find_vpx(), vr)
         exe = Path(found) if found else None
+    elif vr and not (vpx_player(exe) or {}).get("vr"):
+        found = vpx_exe_for(str(Path(exe).parent), vr=True)
+        if not found:
+            raise ValueError(f"{Path(exe).parent} has no VPX player that can play in VR.")
+        exe = Path(found)
     if not exe or not exe.is_file():
-        raise ValueError("Pass the path to %s with -VpxExe." % " or ".join(vpx_exe_names()))
+        raise ValueError("Pass the path to %s with -VpxExe." % vpx_exe_names())
     return exe.resolve()
 
 
@@ -161,6 +185,32 @@ def b2s_disabled_ini(exe, target):
     vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
 
 
+def vr_ini(exe, vr, ini=None):
+    """Set VR_INI's keys for this launch of *exe* in *ini* (a run's own copy),
+    else in the user's VPX INI. Returns what puts the user's INI back, or None
+    when there is nothing to put back: a DirectX player has no VR keys, and a
+    copy is thrown away. The real INI is used so the VR table position a
+    player sets in-game is kept: VPX saves it there."""
+    from padvpx import vpx_ini_get, vpx_ini_path, vpx_ini_set
+    from vpxsetup import VR_INI, vpx_player
+
+    player = vpx_player(exe)
+    if not player or not player["vr"]:
+        return None
+    path = str(ini) if ini else vpx_ini_path()
+    keys = VR_INI[bool(vr)]
+    before = {section: vpx_ini_get(values, section=section, path=path) for section, values in keys.items()}
+    for section, values in keys.items():
+        vpx_ini_set(values, section=section, path=path)
+    if ini:
+        return None
+
+    def put_back():
+        for section, values in before.items():
+            vpx_ini_set(values, section=section, path=path)
+    return put_back
+
+
 def lighting_sources(launch, rig, deadline):
     """Return active and discoverable sources after this run publishes its tables."""
     until = min(deadline, time.monotonic() + 5)
@@ -205,10 +255,11 @@ def read_lighting_sources(launch, tables, nodes_current, topper_off=None):
 
 
 def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b2s=False,
-         lighting=None, lighting_report=None):
+         lighting=None, lighting_report=None, vr=False):
     # COM can discover the run from the board independently of VPX's environment.
     if padcontroller.Rig.board_run(launch.title):
         raise RuntimeError(f"Close the existing {launch.title} rig before starting this table.")
+    vpx_lcd.restore_display()       # a VR run stopped before it could put the user's back
     lighting = padlighting.settings(lighting)
     config = None
     notice = ""
@@ -234,10 +285,16 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
     if config:
         launch.lighting_topper = any(role == "topper" for _, role, _ in config[1])
     with ExitStack() as cleanup:
+        if vr:
+            # Before the run starts, and closed after it stops (callbacks run last
+            # first), so the LCD isn't moved back while the game is still up.
+            cleanup.callback(vpx_lcd.VrLcd(launch).close)
         cleanup.callback(launch.stop)
         command = [str(exe), "-ExtMinimized"]
+        ini = None
         target = vpx_lcd.placement_target()
-        overlay = target is None and vpx_lcd.windowed_overlay()
+        # In VR, VrLcd puts the LCD in the backbox and keeps it in front.
+        overlay = target is None and not vr and vpx_lcd.windowed_overlay()
         if overlay:
             command.append("-DisableTrueFullscreen")
         if disable_b2s:
@@ -245,6 +302,9 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
             ini = Path(folder) / "VPinballX.ini"
             b2s_disabled_ini(exe, ini)
             command.extend(["-Ini", str(ini)])
+        put_back = vr_ini(exe, vr, ini)
+        if put_back:
+            cleanup.callback(put_back)          # after VPX has closed and saved its own
         command.extend(["-play", str(table)])
         launch.windows_lcd = target
         launch.start()
@@ -359,6 +419,7 @@ def main():
     source.add_argument("--card", type=Path, help="Prepared SPIKE 2 card image")
     parser.add_argument("--table", type=Path, required=True, help="PAD-patched .vpx file")
     parser.add_argument("--vpx-exe", type=Path, help="Override the installed VPX player")
+    parser.add_argument("--vr", action="store_true", help="Play in a VR headset (needs VPX's OpenGL build)")
     parser.add_argument("--distro", help="Override the prepared WSL distribution")
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
     parser.add_argument("--startup-timeout", type=int, default=180)
@@ -386,9 +447,9 @@ def main():
         native_title = padlaunch.game_for(title)
         if not re.fullmatch(r"[A-Za-z0-9_-]+", native_title):
             raise ValueError(f"Invalid native SPIKE 2 game name in the map for {title}.")
-        exe = resolve_vpx(args.vpx_exe)
+        exe = resolve_vpx(args.vpx_exe, args.vr)
         overlap = check_controller()
-        for line in prepare_in_place(table, embedded_script(table)):
+        for line in prepare_in_place(table, embedded_script(table), title, args.vr):
             print(line, flush=True)
 
         distro = args.distro or padlaunch.distro()
@@ -422,7 +483,7 @@ def main():
         except (OSError, ValueError):
             settings = {}
         return play(launch, exe, table, args.startup_timeout, overlap=overlap,
-                    lighting=settings.get("lighting"))
+                    lighting=settings.get("lighting"), vr=args.vr)
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
