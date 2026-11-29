@@ -2,12 +2,15 @@
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = "0.4.0",
+    [string]$AppVersion = "0.5.0-beta",
     [string]$VpxPluginSdk = ""
 )
 
 $ErrorActionPreference = "Stop"
 $project = Split-Path -Parent $PSScriptRoot
+if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
+    throw "Use a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
+}
 if (-not $InnoSetupPath) {
     $InnoSetupPath = (Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
                      Select-Object -First 1 -ExpandProperty Source)

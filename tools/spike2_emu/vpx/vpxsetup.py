@@ -232,6 +232,20 @@ def vpx_exe_for(folder, vr=False):
             return exe
     return ""
 
+def legacy_vr_exe(exe):
+    """Use the selected legacy player or a matching OpenGL sibling for VR."""
+    player = vpx_player(exe)
+    if not player or vpx_is_bgfx(exe):
+        return ""
+    sibling = str(exe) if player["vr"] else vpx_exe_for(os.path.dirname(exe), vr=True)
+    if not sibling or not os.path.isfile(sibling):
+        return ""
+    vr_version = vpx_file_version(sibling)
+    version = vr_version if player["vr"] else vpx_file_version(exe)
+    if any(build and build[:2] != VPX_MIN[:2] for build in (version, vr_version)):
+        return ""
+    return sibling
+
 def find_vpx(use_kit=True):
     """The first folder that holds a known VPX player, or ""."""
     kit = padlaunch.kit_load().get("vpx") if use_kit else None
@@ -373,6 +387,8 @@ GENERIC_REPATCH = [
 SHADOW_REPATCH = [
     {"absent": "' PAD: the table's own playfield sounds play beside the machine's switches and coils",
      "why": "its targets, lanes, spinners, bumpers and trough make no sound"},
+    {"absent": "If IsObject(PadB2S) Then Controller.PadB2S PadB2S",
+     "why": "the shaker, button lights and cabinet light strips never reach DOF"},
 ]
 
 def missed_fixes(tables_dir, out_name, marks):
@@ -425,6 +441,8 @@ def cabinet_state(kit, mons):
     screens to pick from and the bulbs chosen per title."""
     c = padcabinet.settings(kit)
     c["suggested"] = dict(padcabinet.SUGGESTED_DOF)
+    c["strip_lines"] = padcabinet.strip_dof_lines(c["dof_strips"], c["strip_parts"])
+    c["strip_colours"] = [name for name, _ in padcabinet.STRIP_COLOURS]
     c["screens"] = [{"n": m["n"], "w": m["w"], "h": m["h"], "x": m["x"], "y": m["y"],
                      "primary": bool(m.get("primary"))} for m in mons]
     return c

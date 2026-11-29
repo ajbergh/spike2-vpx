@@ -2,6 +2,9 @@
 AppId=SPIKE2-VPX
 AppName=SPIKE 2 VPX
 AppVersion={#AppVersion}
+AppVerName=SPIKE 2 VPX {#AppVersion}
+VersionInfoVersion={#Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1)}
+VersionInfoProductTextVersion={#AppVersion}
 DefaultDirName={autopf}\SPIKE 2 VPX
 DefaultGroupName=SPIKE 2 VPX
 DisableProgramGroupPage=yes

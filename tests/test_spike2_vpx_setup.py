@@ -276,7 +276,8 @@ class StandaloneSetupTest(unittest.TestCase):
             self.app.choose_vpx(path)
             self.assertEqual(self.app.vpx_executable(), path.resolve())
             path.unlink()
-            self.assertEqual(self.app.vpx_executable(), default)
+            self.assertEqual(self.app.check_vpx().state, "Missing")
+            self.assertEqual(self.app.vpx_executable(), path.resolve())
             path.touch()
         with patch.object(setup.vpxsetup, "vpx_version", side_effect=[(10, 7, 4), (10, 8, 0)]):
             self.assertEqual(self.app.check_vpx().state, "Needs attention")
@@ -313,7 +314,7 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(check.state, "Ready")                # desktop play is still ready
         self.assert_vr_unavailable(check)
 
-    def test_bgfx_is_preferred_for_desktop_but_uses_10_8_opengl_for_spike_vr(self):
+    def test_bgfx_selection_requires_its_own_vr_support_even_with_opengl_present(self):
         folder = Path(self.app.data).resolve()
         bgfx = folder / "VPinballX_BGFX64.exe"
         (folder / "VPinballX64.exe").touch()
@@ -323,10 +324,27 @@ class StandaloneSetupTest(unittest.TestCase):
         with patch.object(setup.vpxsetup, "vpx_version", return_value=(10, 9, 0)):
             check = self.app.check_vpx()
         self.assertEqual(check.state, "Ready")
-        self.assertIn("Stern LCD capture", check.detail)
+        self.assertIn("native LCD plugin requires VPX", check.detail)
         gl = folder / "VPinballX_GL64.exe"
         gl.touch()
+        self.assertIsNone(self.app.vpx_executable(vr=True))
+
+    def test_mixed_folder_preserves_the_legacy_selection_and_saves_an_explicit_switch(self):
+        folder = Path(self.app.data).resolve()
+        dx9, gl, bgfx = [folder / name for name in
+                         ("VPinballX64.exe", "VPinballX_GL64.exe", "VPinballX_BGFX64.exe")]
+        for exe in (dx9, gl, bgfx):
+            exe.touch()
+        self.app.settings["vpx_exe"] = str(dx9)
+        self.assertEqual(self.app.vpx_executable(), dx9)
+        self.app.choose_vpx(folder)
+        self.assertEqual(self.app.vpx_executable(), dx9)
         self.assertEqual(self.app.vpx_executable(vr=True), gl)
+        self.assertEqual(set(self.app.vpx_choices()), {dx9, gl, bgfx})
+        self.app.choose_vpx(bgfx)
+        restored = setup.Setup(self.app.data)
+        self.assertEqual(restored.vpx_executable(), bgfx)
+        self.assertEqual(restored.settings["vpx_exe"], str(bgfx))
 
     def assert_vr_unavailable(self, check):
         runtime, why = self.app.vr
@@ -341,14 +359,14 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(self.app.vpx_executable(), folder / "VPinballX_GL64.exe")
         self.assertEqual(self.app.vpx_executable(vr=True), folder / "VPinballX_GL64.exe")
 
-    def test_bgfx_native_lcd_opt_in_changes_vr_to_openxr(self):
+    def test_bgfx_native_lcd_opt_in_enables_openxr_within_the_selected_version(self):
         folder = Path(self.app.data).resolve()
         bgfx = folder / "VPinballX_BGFX64.exe"
         bgfx.touch()
         gl = folder / "VPinballX_GL64.exe"
         gl.touch()
         self.app.choose_vpx(folder)
-        self.assertEqual(self.app.vpx_executable(vr=True), gl)
+        self.assertIsNone(self.app.vpx_executable(vr=True))
         self.app.set_native_lcd(True)
         with patch.object(setup.vpxsetup, "native_lcd_installed", return_value=True), \
                 patch.object(setup.vpxsetup, "vpx_file_version", return_value=setup.vpxsetup.NATIVE_LCD_BUILD), \
@@ -356,7 +374,7 @@ class StandaloneSetupTest(unittest.TestCase):
             self.assertEqual(self.app.vpx_executable(vr=True), bgfx)
             self.assertEqual(self.app.vr_status(), ("SteamVR OpenXR", ""))
         self.app.set_native_lcd(False)
-        self.assertEqual(self.app.vpx_executable(vr=True), gl)
+        self.assertIsNone(self.app.vpx_executable(vr=True))
 
     def test_setup_installs_the_bundled_plugin_and_selects_openxr_for_the_supported_beta(self):
         root = Path(self.app.data).resolve()

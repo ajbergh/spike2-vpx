@@ -553,7 +553,7 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
         assert "x=0 y=96 w=1024 h=576 fs=0" in path.read_text()
         path.unlink()  # The next launch must regenerate the rectangle from the saved profile.
 
-    def start(*_, lighting_report, **__):
+    def start(*_, **__):
         conf = path.read_text()
         if custom:
             assert "monitor=2 mode=region border=0 rx=0 ry=96" in conf
@@ -561,17 +561,10 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
         else:
             assert "monitor=2 mode=fullscreen border=0" in conf
             assert "x=0 y=0 w=1024 h=768 fs=1" in conf
-        lighting_report((), "Stern lighting skipped.")
         return 0
 
     monkeypatch.setattr(module.play_spike2, "play", start)
-    notice = Mock()
-    assert player.game_lighting(game) is None
-    assert player.play(game, Mock(), lighting_update=notice) == 0
-    notice.assert_called_once_with("Stern lighting skipped.")
-    assert player.game_lighting(game) == frozenset()
-    image.write_bytes(b"replacement build")
-    assert player.game_lighting(game) is None
+    assert player.play(game, Mock()) == 0
     assert "lcd" not in cabinet.resolve({}, [primary])
     assert "lcd" not in cabinet.resolve({"backglass": "spare"}, screens)
     assert "lcd" not in cabinet.resolve({"lcd": cabinet.WINDOWED_LCD}, screens)

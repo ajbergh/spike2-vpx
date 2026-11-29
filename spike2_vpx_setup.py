@@ -165,17 +165,20 @@ class Setup:
             temporary.unlink(missing_ok=True)
 
     def choose_vpx(self, path):
-        """Save the Visual Pinball X folder: *path* is the folder, or one of
-        the players in it."""
-        folder = Path(path).resolve()
-        if folder.is_file() and vpxsetup.vpx_player(folder):
-            folder = folder.parent
-        if not vpxsetup.vpx_exe_for(str(folder)):
+        """Save the chosen VPX executable or the preferred player in a folder."""
+        chosen = Path(path).resolve()
+        if chosen.is_file() and vpxsetup.vpx_player(chosen):
+            folder, exe = chosen.parent, chosen
+        else:
+            folder = chosen
+            saved = self._saved_vpx_executable(folder)
+            preferred = vpxsetup.vpx_exe_for(str(folder))
+            exe = saved if saved and saved.is_file() else preferred
+        if not exe:
             raise ValueError(f"That folder has no {vpxsetup.vpx_exe_names()}. "
                              "Choose the folder Visual Pinball X is installed in.")
         self.settings["vpx_dir"] = str(folder)
-        # Earlier versions read only vpx_exe, and share this file with this one.
-        self.settings["vpx_exe"] = vpxsetup.vpx_exe_for(str(folder))
+        self.settings["vpx_exe"] = str(exe)
         self.save()
 
     def check_wsl(self):
@@ -307,32 +310,46 @@ class Setup:
         return Check("Ready", "The SPIKE 2 runtime can see the WSLg display and audio sockets.")
 
     def vpx_folder(self):
-        """The chosen Visual Pinball X folder (an older setup.json saved an
-        exe: its folder) while it still has a player, else the default one."""
+        """Use the chosen folder or the folder of a legacy saved executable."""
         saved = self.settings.get("vpx_dir")
         legacy = self.settings.get("vpx_exe")
         if isinstance(saved, str) and saved:
-            chosen = Path(saved)
+            return Path(saved)
         elif isinstance(legacy, str) and legacy:
-            chosen = Path(legacy).parent
-        else:
-            chosen = None
-        for folder in (chosen, VPX_DEFAULT_DIR):
-            if folder and vpxsetup.vpx_exe_for(str(folder)):
-                return folder
+            return Path(legacy).parent
+        return VPX_DEFAULT_DIR if vpxsetup.vpx_exe_for(str(VPX_DEFAULT_DIR)) else None
+
+    def _saved_vpx_executable(self, folder):
+        saved = self.settings.get("vpx_exe")
+        if isinstance(saved, str) and vpxsetup.vpx_player(saved):
+            path = Path(saved)
+            if path.parent == folder:
+                return path
         return None
 
+    def vpx_choices(self):
+        folder = self.vpx_folder()
+        if folder is None:
+            return []
+        return [folder / player["name"] for player in vpxsetup.VPX_EXES
+                if (folder / player["name"]).is_file()]
+
     def vpx_executable(self, vr=False):
-        """The player to launch from the VPX folder: desktop play, or VR."""
+        """Use the saved desktop executable and keep VR in the same version."""
         folder = self.vpx_folder()
         if not folder:
             return None
-        exe = vpxsetup.vpx_exe_for(str(folder), vr)
-        bgfx = folder / vpxsetup.VPX_BGFX
-        if vr and self.native_lcd_selected():
-            if self.settings.get("native_lcd") is True or not exe or vpxsetup.openxr_runtime():
-                return bgfx
-        return Path(exe) if exe else None
+        exe = self._saved_vpx_executable(folder) or vpxsetup.vpx_exe_for(str(folder))
+        if not exe:
+            return None
+        if not vr:
+            return Path(exe)
+        if not Path(exe).is_file():
+            return None
+        if vpxsetup.vpx_is_bgfx(exe):
+            return Path(exe) if self.native_lcd_selected() else None
+        legacy = vpxsetup.legacy_vr_exe(exe)
+        return Path(legacy) if legacy else None
 
     def check_vpx(self):
         # Kept for the UI, which shows it without the file and registry reads behind it.
@@ -348,6 +365,8 @@ class Setup:
                 native_status = "Native LCD setup unavailable. See the setup log."
         self.vr = self.vr_status()
         if exe is None or not exe.is_file():
+            if exe is not None:
+                return Check("Missing", f"{exe.name} is missing. Select an installed VPX version in Setup.")
             return Check("Missing", "Choose your Visual Pinball X folder. "
                          "If needed, install version 10.8 or newer (Windows x64) first.")
         version = vpxsetup.vpx_version(exe)
@@ -366,18 +385,19 @@ class Setup:
         """("<what drives the headset>", "") when VR can be played, else ("",
         why not)."""
         exe = self.vpx_executable(vr=True)
-        if vpxsetup.vpx_is_bgfx(exe):
+        selected = self.vpx_executable()
+        if vpxsetup.vpx_is_bgfx(selected):
+            exe = selected
             if vpxsetup.vpx_file_version(exe) != vpxsetup.NATIVE_LCD_BUILD:
                 return "", f"The native LCD plugin requires VPX {vpxsetup.dotted(vpxsetup.NATIVE_LCD_BUILD)}."
             if not vpxsetup.native_lcd_installed(exe):
                 return "", "Install the SPIKE 2 LCD plugin for VPX 10.9."
+            if not self.native_lcd_selected():
+                return "", "Enable Native Stern LCD in Cabinet Setup to use 10.9 OpenXR."
             runtime = vpxsetup.openxr_runtime()
             return (runtime, "") if runtime else ("", "Select an active OpenXR runtime for your headset.")
         if exe is None:
-            if vpxsetup.vpx_is_bgfx(self.vpx_executable()):
-                return "", "Enable Native Stern LCD for 10.9 OpenXR, or use 10.8 OpenGL for Stern LCD capture."
-            gl = next(p["name"] for p in vpxsetup.VPX_EXES if p["vr"])
-            return "", f"The VPX folder has no {gl}."
+            return "", "The selected VPX version needs a matching 10.8 OpenGL player (VPinballX_GL64.exe)."
         return vpxsetup.vr_runtime(str(exe.parent))
 
     def vr_wanted(self):

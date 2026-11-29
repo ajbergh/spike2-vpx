@@ -2016,6 +2016,7 @@ class Bridge:
         # LOCKDOWN buttons) where the title's tables put them, the kit's
         # cabinet settings, and the backglass handed over for BACKBOX GI
         self.cab_leds = {}
+        self.cab_strips = None             # PAD-1571: padcabinet.cabinet_strips
         self.cab_shaker = None             # PAD-1460: (node, idx) of the SHAKER MOTOR, None = none
         self.cab = padcabinet.settings({})
         self.b2s = None
@@ -2123,8 +2124,56 @@ class Bridge:
         for n, leds in m.dof_flashers.items():
             level = max(self._led_level(data, nd, ix) for nd, ix in leds)
             self._dof_set("S", n, level if level >= LAMP_ON else 0)
-        for n, v in self._cab_events(data):
+        ev = self._cab_events(data)
+        for n, v in ev:
             self._dof_set("E", n, v)
+        self._note_strips("PAD's own DOF", ev)
+
+    #: how often the controller log says what the strips sent DOF (PAD-1603)
+    STRIP_LOG_S = 30.0
+
+    def _note_strips(self, route, events, now=None):
+        """The light strips in the controller log (PAD-1603): the first time
+        they light, and every STRIP_LOG_S what they showed and how many
+        changes went to DOF, or that the game kept them dark. Mike St P's
+        report after a minute of Jaws named the strips' E numbers and nothing
+        of what was sent on them, so it could not say whether PAD or the DOF
+        config left his side LEDs dark."""
+        base, parts = self.cab.get("dof_strips"), self.cab.get("strip_parts", 1)
+        if not base or not getattr(self, "cab_strips", None):
+            return
+        now = time.monotonic() if now is None else now
+        top = base + 2 * parts * len(padcabinet.STRIP_COLOURS)
+        st = {n: v for n, v in events if base <= n < top}
+        sl = getattr(self, "_strip_log", None)
+        if sl is None:
+            sl = self._strip_log = {"t": now, "prev": {}, "sent": 0, "polls": 0, "lit": 0,
+                                    "shown": [], "first": True}
+        sl["sent"] += sum(1 for n, v in st.items() if sl["prev"].get(n) != v)
+        sl["prev"] = st
+        sl["polls"] += 1
+        lit = padcabinet.strip_lit(base, parts, sorted(st.items()))
+        if lit:
+            sl["lit"] += 1
+            for _n, w, _v in lit:
+                if w not in sl["shown"]:
+                    sl["shown"].append(w)
+            if sl["first"]:
+                sl["first"] = False
+                log("DOF strips: first lit, %s, to %s" % (
+                    ", ".join("E%d = %d (%s)" % (n, v, w) for n, w, v in lit), route))
+        if now - sl["t"] < self.STRIP_LOG_S:
+            return
+        secs = now - sl["t"]
+        if sl["lit"]:
+            log("DOF strips, last %.0f s, to %s: %d changes sent, lit in %d of %d polls, showed %s; now %s"
+                % (secs, route, sl["sent"], sl["lit"], sl["polls"], ", ".join(sl["shown"]),
+                   ", ".join("E%d = %d (%s)" % (n, v, w) for n, w, v in lit) or "dark"))
+        else:
+            log("DOF strips, last %.0f s, to %s: the game lit none of its %s, so E%d-E%d stayed 0"
+                % (secs, route, "blades" if self.cab_strips["source"] == "blades" else "speaker lights",
+                   base, top - 1))
+        sl.update(t=now, sent=0, polls=0, lit=0, shown=[])
 
     def _cab_events(self, data):
         """[(E number, value)] of the cabinet's own DOF events: the buttons'
@@ -2139,6 +2188,10 @@ class Bridge:
         n = self.cab["dof_shaker"]
         if n and self.cab_shaker:
             out.append((n, 1 if self.sol_state.get(self._sol_num(self.cab_shaker)) else 0))
+        # PAD-1571: the cabinet's light strips (blades, else speaker lights)
+        out += padcabinet.strip_events(self.cab.get("dof_strips"), self.cab.get("strip_parts", 1),
+                                       getattr(self, "cab_strips", None),
+                                       lambda nd, ix: self._led_level(data, nd, ix), LAMP_ON)
         return out
 
     def _poll_b2s_dof(self, data):
@@ -2146,14 +2199,22 @@ class Bridge:
         its own (PAD-1480): an original table PAD drives (vpxshadow) keeps the
         DOF its controller.vbs started inside B2S.Server, and Mike St P's Jaws
         shaker never reached it."""
-        for n, v in self._cab_events(data):
+        ev = self._cab_events(data)
+        self._note_strips("the DOF in B2S.Server", ev)
+        for n, v in ev:
             if self._b2s_dof.get(n) != v:
                 if not self._b2s_dof:
-                    log("DOF: the cabinet's E events (start E%s, lockdown E%s, shaker E%s) go to"
+                    log("DOF: the cabinet's E events (start E%s, lockdown E%s, shaker E%s, strips %s) go to"
                         " the DOF in B2S.Server" % (self.cab["dof_start"] or "-", self.cab["dof_lockdown"]
-                                                    or "-", self.cab["dof_shaker"] or "-"))
+                                                    or "-", self.cab["dof_shaker"] or "-",
+                                                    self._strips_words()))
                 self._b2s_dof[n] = v
                 self.b2s.data(n, v)
+
+    def _tell_no_e_route(self):
+        if any(self.cab.get(key) for key in ("dof_start", "dof_lockdown", "dof_shaker", "dof_strips")):
+            log("DOF cabinet events have no active host. Check DirectOutput and B2S, "
+                "or prepare a new copy of an older scripted table.")
 
     def b2s_attach(self, obj, direct=False):
         """PADSPIKE2.vbs's B2S.Server, once it runs (PAD-1304). A second
@@ -2486,12 +2547,30 @@ class Bridge:
             self.cab_shaker = coilmap.shaker_address(os.path.join(tables_dir, "device_xy.txt"))
         except Exception:                                   # noqa: BLE001
             self.cab_shaker = None
+        try:                                # PAD-1571: the light strips, for DOF
+            self.cab_strips = padcabinet.cabinet_strips(tables_dir)
+        except Exception:                                   # noqa: BLE001
+            self.cab_strips = None
+        self._strip_log = None              # PAD-1603: a fresh strip log a run
         bulbs = self.cab["gi_bulbs"].get(self.title, [])
-        log("cabinet lights: %s; DOF start E%s, lockdown E%s, shaker E%s (%s); BACKBOX GI bulbs: %s"
+        log("cabinet lights: %s; DOF start E%s, lockdown E%s, shaker E%s (%s), strips %s; BACKBOX GI bulbs: %s"
             % (", ".join("%s %s" % (k, v) for k, v in sorted(self.cab_leds.items())) or "none named",
                self.cab["dof_start"] or "-", self.cab["dof_lockdown"] or "-", self.cab["dof_shaker"] or "-",
                ("node %d coil %d" % self.cab_shaker) if self.cab_shaker else "no shaker",
-               ", ".join(bulbs) or "none"))
+               self._strips_words(), ", ".join(bulbs) or "none"))
+
+    def _strips_words(self):
+        """The light strips' DOF events in words, for the log (PAD-1571)."""
+        base, st = self.cab.get("dof_strips"), getattr(self, "cab_strips", None)
+        if not st:
+            return "- (no blades or speaker lights on this title)"
+        what = "%s, node %d, %d+%d pixels" % (st["source"], st["node"], len(st["sides"][0]), len(st["sides"][1]))
+        if not base:
+            return "off (%s)" % what
+        parts = self.cab.get("strip_parts", 1)
+        return "E%d-E%d (%s; %d part%s a side, %d colours each)" % (
+            base, base + 2 * parts * len(padcabinet.STRIP_COLOURS) - 1, what, parts,
+            "" if parts == 1 else "s", len(padcabinet.STRIP_COLOURS))
 
     #: how long a run started for a table may take to come up (a card copied
     #: into the cache first, then the boot)
@@ -3358,6 +3437,8 @@ class Bridge:
                 self._poll_b2s(data)
                 if not (self.dof and self.dof.up):
                     self._poll_b2s_dof(data)
+            elif self.polls == 1250 and not (self.dof and self.dof.up):
+                self._tell_no_e_route()
 
     @staticmethod
     def _led_level(data, node, idx):

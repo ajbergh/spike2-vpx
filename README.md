@@ -17,6 +17,13 @@ Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
+### New in v0.5.0-beta
+
+- Support VPX 10.9 BGFX alongside VPX 10.8. The beta includes automatic
+  Native Stern LCD setup for VPX build 10.9.0.7092.
+- Send cabinet light strips through DirectOutput Framework (DOF), using the
+  game's Expression Lighting blades or its speaker lights.
+
 ### New in v0.4.0
 
 - Play SPIKE 2 tables in VR (`VPinballX_GL64.exe`) with the live Stern LCD
@@ -88,10 +95,13 @@ and the controller. The app checks `C:\vPinball\VisualPinbal` by default and
 prompts you to choose the Visual Pinball X folder if it cannot find a player
 there. **Get VPX** opens the VPX 10.8 release page. For the 10.9 beta, use
 **Choose VPX** and select the folder containing `VPinballX_BGFX64.exe` (for
-example, `D:\VPX 10.9`). Desktop and cabinet play prefer BGFX when present.
-In a 10.8 folder, desktop play prefers `VPinballX64.exe` and can also use
-`VPinballX_GL64.exe`. The Visual Pinball X row shows whether [VR](#play-in-vr)
-is ready. Settings and setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
+example, `D:\VPX 10.9`). If the folder contains multiple players, use
+**VPX version** in **Setup** to pick the installed build. The selection follows
+the saved executable, including when you add BGFX to an existing 10.8 folder.
+When you choose a new folder, BGFX is the initial selection if present.
+For [VR](#play-in-vr), 10.8 can use the matching OpenGL executable and 10.9 uses
+the selected BGFX executable with Native Stern LCD and OpenXR. Settings and
+setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
 
 The beta has its own VPX preferences under `%APPDATA%\VPinballX\10.9`.
 Configure your input bindings in VPX 10.9 after upgrading. For a latency
@@ -188,8 +198,8 @@ pages default to a newer release, so check their version history. The app's
 The **Expression lighting** column shows outputs documented in at least one
 build of that title. Support can vary by SD-card edition and software version.
 **Unverified** means the project has no confirmed lighting result for that
-entry. The **Lighting** tab checks your image for blades, speakers, and topper
-separately at startup. [Device-table lighting survey](tools/spike2_emu/cablights.py)
+entry. The DOF integration uses blade or speaker data for the two side strips.
+[Device-table lighting survey](tools/spike2_emu/cablights.py)
 
 | Stern game | SD-card edition | VPX release | Expression lighting |
 | --- | --- | --- | --- |
@@ -235,19 +245,35 @@ bundled maps for those releases.
 - Stranger Things ([community VPX release](https://vpuniverse.com/files/file/25396-stranger-things/))
 - The Mandalorian ([community VPX release](https://vpuniverse.com/files/file/16087-the-mandalorian/))
 
-## Cabinet lighting
+## Cabinet light strips through DOF
 
-Stern Expression Lighting has been tested on a physical cabinet with a
-DOF-compatible Teensy strip controller. In **Lighting**, detect or browse to
-your DOF `Cabinet.xml`. Assign the detected fixtures, use **Test fixture** to
-check their colors and direction, and enable **Use Stern expression lighting
-in SPIKE 2 games**. The optional **Use speaker lighting when blade data is
-unavailable** setting mirrors the game’s speaker pattern to any assigned
-blade that lacks its own data. Select **Save lighting** to apply the setup.
+SPIKE 2 VPX sends the game's Expression Lighting blade colors to DirectOutput
+Framework (DOF). If the game has speaker lights in place of blades, both strips
+follow the speaker colors. DOF owns the strip controllers and controls their
+output from your cabinet configuration.
 
-SPIKE 2 VPX claims the Teensy during the game and clears and releases it when
-VPX closes. Ordinary VPX sessions can then drive the strips through DOF using
-the same cabinet configuration.
+The **DOF** tab's cabinet preview shows the DirectOutput DLL, configuration
+path, and configured toys it found. Select a toy to highlight its position
+on the cabinet diagram when its name identifies one. **Browse…** lets you
+inspect another `Cabinet.xml`.
+
+1. Open **DOF** and enter the first unused E event in a consecutive block.
+   E200 is a suggested starting point. Each side uses eight events per part.
+2. Set **Parts per side** to 1–8. Parts run from bottom to top so each section
+   can follow a chase independently. Select **Save DOF settings**.
+3. Select **DOF lines…** and paste each line into the game's corresponding
+   left or right addressable strip column in the DOF Config Tool.
+   Apply the updated DOF configuration before starting the game.
+
+The old fixture assignments do not map to DOF event numbers. Configure the
+two strip columns once for each DOF game entry you use. Scripted tables use
+their B2S-hosted DOF instance. If an older prepared table cannot send cabinet
+events, prepare a new copy. Disabling B2S for a table also disables its normal
+DOF startup.
+
+This uses upstream's strip mapping and whole-strip area fix.
+[Upstream strip support](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/ed04ed54dfa72956afdffaaee44d15a1bafa7548)
+· [Whole-strip fix](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/0c1ac371d12343c9b17ee07baf0aa79afef2634d)
 
 ## Cabinet displays and front ends
 

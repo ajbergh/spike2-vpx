@@ -146,6 +146,20 @@ class VrLaunchTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             play.resolve_vpx(dx9, vr=True)
 
+    def test_console_vr_keeps_bgfx_and_rejects_an_opengl_sibling_from_another_version(self):
+        import vpxsetup
+
+        bgfx = self.folder / vpxsetup.VPX_BGFX
+        dx9 = self.folder / "VPinballX64.exe"
+        gl = self.folder / "VPinballX_GL64.exe"
+        for exe in (bgfx, dx9, gl):
+            exe.touch()
+        self.assertEqual(play.resolve_vpx(bgfx, vr=True), bgfx.resolve())
+        with patch.object(vpxsetup, "vpx_file_version", side_effect=lambda exe:
+                          (10, 9, 0, 1) if Path(exe) == gl else (10, 8, 0, 2051)):
+            with self.assertRaisesRegex(ValueError, "matching 10.8 OpenGL"):
+                play.resolve_vpx(dx9, vr=True)
+
 
 class PreparedLaunchTest(unittest.TestCase):
     def setUp(self):
