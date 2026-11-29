@@ -93,8 +93,12 @@ def patch_script(src, m):
         if low.startswith("if err then msgbox \"you need the controller.vbs"):
             out.append('If Err Then MsgBox "You need PADSPIKE2.vbs beside this table (tools\\spike2_emu\\vpx)"')
             continue
+        if re.match(r'^set\s+puplayer\s*=\s*createobject\("pinupplayer\.pindisplay"\)', low):
+            indent = line[:len(line) - len(line.lstrip())]
+            out.append("%sSet PuPlayer = Nothing : On Error Resume Next : %s : On Error Goto 0" % (indent, s))
+            continue
         if low.startswith("const cgamename="):
-            out.append('Const cGameName="godzilla_le",UseSolenoids=2,UseLamps=0,UseGI=0, SCoin="coin"')
+            out.append('Const cGameName="%s",UseSolenoids=2,UseLamps=0,UseGI=0, SCoin="coin"' % m["title"])
             rom = re.search(r'cgamename\s*=\s*"([^"]*)"', low)
             if rom:   # the backglass (B2S, DOF) knows the table by its ROM
                 out.append('PadB2SName = "%s"' % rom.group(1))
@@ -203,7 +207,7 @@ def patch_script(src, m):
             out.append("\tvpmTimer.PulseSw 1081   ' R RAMP MADE OPTO")
 
         # ---- init additions
-        if low.startswith("bstrough.initexitsnd"):
+        if low.lstrip("'").lstrip().startswith("bstrough.initexitsnd"):
             out.append("")
             out.append("\tSet bsScoop = New cvpmBallStack")
             out.append("\t\tbsScoop.InitSaucer K9, 1053, 165, 7     ' RIGHT SCOOP switch; the coil kicks it out")
@@ -215,6 +219,12 @@ def patch_script(src, m):
                        % sol_for_magnet(m, "mMechaMagnet"))
             out.append("\t\tmMechaMagnet.GrabCenter = True")
             out.append("\t\tmMechaMagnet.CreateEvents \"mMechaMagnet\"")
+
+    trigger_subs = []
+    for name, v in m.get("retrofit_triggers", {}).items():
+        if name != "_" and v.get("switch"):
+            trigger_subs.append("Sub %s_Hit : vpmTimer.PulseSw %d : End Sub   ' %s"
+                                % (name, 1000 + int(v["switch"]), v.get("use", "")))
 
     text = "\n".join(out)
     text += "\n".join([
@@ -244,6 +254,7 @@ def patch_script(src, m):
         "",
         "'---- PAD: edges the Sega script never sent ----",
         "Sub Gate4_Hit : vpmTimer.PulseSw 1051 : End Sub          ' MECHA EXIT BOTTOM",
+    ] + trigger_subs + [
         "Sub SolULFlipper(Enabled)",
         "\tIf Enabled Then",
         "\t\tPlaySound SoundFX(\"fx_Flipperup\",DOFContactors):LeftFlipperH.RotateToEnd",
@@ -308,7 +319,18 @@ def retrofit_items(table, m):
             continue
         kind, src = by_name[v["clone"]]
         assert kind == "Trigger", v["clone"]
-        items.append(vpxfile.clone_item(src, name, *v["at"]))
+        item = vpxfile.clone_item(src, name, *v["at"])
+        fields = {}
+        if "surface" in v:
+            surf = v["surface"]
+            fields["SURF"] = struct.pack("<I", len(surf)) + surf.encode("latin1")
+        if "radius" in v:
+            fields["RADI"] = struct.pack("<f", float(v["radius"]))
+        if "shape" in v:
+            fields["SHAP"] = struct.pack("<i", int(v["shape"]))
+        if fields:
+            item = vpxfile.set_fields(item, fields)
+        items.append(item)
     for name, v in m.get("retrofit_timers", {}).items():
         if name == "_":
             continue
@@ -321,12 +343,17 @@ def retrofit_items(table, m):
 
 
 def main(argv):
+    mpath = MAP
+    if "--map" in argv:
+        i = argv.index("--map")
+        mpath = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     if len(argv) != 3:
         print(__doc__)
         return 2
     src, outdir = argv[1], argv[2]
     os.makedirs(outdir, exist_ok=True)
-    m = json.load(open(MAP, encoding="utf-8"))
+    m = json.load(open(mpath, encoding="utf-8"))
     table = vpxfile.VpxTable(src)
     if not table.verify():
         print("refusing: %s does not verify against its own MAC" % src)
@@ -335,10 +362,11 @@ def main(argv):
     script, streams = vpxsounds.quiet(script, table.ole, rep)   # PAD-858
     items = retrofit_items(table, m)
     table.ole.close()
-    dst = os.path.join(outdir, OUT_NAME)
+    out_name = m.get("output") or OUT_NAME
+    dst = os.path.join(outdir, out_name)
     mac = vpxfile.write_patched(src, dst, script=script, new_items=items, streams=streams)
     shutil.copyfile(os.path.join(HERE, "PADSPIKE2.vbs"), os.path.join(outdir, "PADSPIKE2.vbs"))
-    open(os.path.join(outdir, OUT_NAME[:-4] + ".script.vbs"), "w", encoding="utf-8",
+    open(os.path.join(outdir, out_name[:-4] + ".script.vbs"), "w", encoding="utf-8",
          newline="").write(script)
     ok = vpxfile.VpxTable(dst).verify()
     print("wrote %s\n  MAC %s  verify %s\n  +%d items (%d lights, %d triggers)"

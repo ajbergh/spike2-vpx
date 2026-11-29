@@ -658,6 +658,44 @@ def test_game_metadata_and_backup_round_trip_without_machine_registration(player
     cache_set.assert_called_once_with(False)
 
 
+def test_godzilla_70th_map_selects_and_patches_v31_without_affecting_v26():
+    import padcontroller
+    import padlaunch
+    import padvpx
+    import patch_godzilla
+
+    v26_script = '\' Godzilla\nConst cGameName="godzilla"\nLoadVPM "01000000","SEGA.VBS",3.10\n'
+    v31_script = ('\' Godzilla\ncPuPPack = "godzillabwpup"\n'
+                  'Set PuPlayer = CreateObject("PinUpPlayer.PinDisplay")\n'
+                  'ExecuteGlobal GetTextFile("controller.vbs")\n'
+                  'Const cGameName="godzillabwpup",UseSolenoids=1,UseLamps=0,UseGI=0, SCoin="coin"\n'
+                  'LoadVPM "01000000","SEGA.VBS",3.10\n'
+                  'Sub Table1_Init\n'
+                  '\tbsTrough.InitSw 0,14,13,12,11,0,0,0\n'
+                  '\tbsTrough.Balls = 4\n'
+                  '\t\'bsTrough.InitExitSnd SoundFX("ballrelease",DOFContactors), SoundFX("Solenoid",DOFContactors)\n'
+                  'End Sub\n'
+                  'Sub UpdateLamps\nEnd Sub\n')
+
+    assert [t for t, _ in padvpx.fitting("table.vpx", v26_script)] == ["godzilla_le"]
+    fits_31 = padvpx.fitting("table.vpx", v31_script)
+    assert [t for t, _ in fits_31] == ["godzilla_le_70th"]
+    title, info = padvpx.choose(fits_31, title="godzilla_le")
+    assert title == "godzilla_le_70th"
+    assert info["patcher_takes_map"] is True
+    assert padlaunch.game_for(title) == "godzilla_le"
+    assert padcontroller.VpxMap(title).cabinet == padcontroller.VpxMap("godzilla_le").cabinet
+
+    mapping = padlaunch.table_map("godzilla_le_70th")
+    patched, _ = patch_godzilla.patch_script(v31_script, mapping)
+    assert 'Const cGameName="godzilla_le_70th"' in patched
+    assert 'PadB2SName = "godzillabwpup"' in patched
+    assert 'bsScoop.InitSaucer K9, 1053, 165, 7' in patched
+    assert 'mMechaMagnet.InitMagnet MechaMagnet, 60' in patched
+    assert 'Sub PadTflash_Hit : vpmTimer.PulseSw 1074 : End Sub' in patched
+    assert 'Set PuPlayer = Nothing : On Error Resume Next' in patched
+
+
 def test_support_zip_exports_the_preview_without_raw_logs(player, tmp_path):
     from spike2_vpx import support
     from spike2_vpx_setup import Check

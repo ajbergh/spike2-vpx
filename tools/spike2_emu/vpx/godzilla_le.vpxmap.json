@@ -10,6 +10,9 @@
   ],
   "title": "godzilla_le",
   "detect": ["Godzilla", "SEGA.VBS"],
+  "detect_not": ["godzillabwpup"],
+  "patcher": "patch_godzilla.py",
+  "patcher_takes_map": true,
   "output": "Godzilla limited edition (PAD).vpx",
   "table": {"name": "Godzilla Limited Edition v2.6", "by": "marty02", "where": "VPUniverse", "url": "https://vpuniverse.com/files/file/8449-godzilla-limited-edition/"},
   "game_on": {
