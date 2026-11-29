@@ -12,6 +12,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "spike2_e
 import play_spike2 as play  # noqa: E402
 
 
+class ResolveVpxTest(unittest.TestCase):
+    def test_a_folder_with_only_the_opengl_player_is_found(self):
+        import vpxsetup
+
+        with TemporaryDirectory() as folder:
+            gl = Path(folder) / "VPinballX_GL64.exe"
+            gl.touch()
+            with patch.object(vpxsetup, "find_vpx", return_value=folder):
+                self.assertEqual(play.resolve_vpx(None), gl.resolve())
+            with patch.object(vpxsetup, "find_vpx", return_value=""), \
+                    self.assertRaises(ValueError):
+                play.resolve_vpx(None)
+
+
 class PrepareInPlaceTest(unittest.TestCase):
     def test_the_move_reports_what_it_changed(self):
         with patch.object(play.padmigrate, "controller_in_place", return_value=["moved"]) as move:

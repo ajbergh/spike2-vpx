@@ -80,10 +80,12 @@ nested virtualization enabled on its host.
 [Microsoft's guide to enabling virtualization](https://support.microsoft.com/en-us/windows/experience/enable-virtualization-on-windows)
 
 The checklist also covers WSLg display and audio, Visual Pinball X 10.8+ x64,
-and the controller. The app checks `C:\vPinball\VisualPinbal\VPinballX64.exe`
-by default and prompts you to choose the executable if it cannot find it.
-**Get VPX** opens the VPX download page.
-Settings and setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
+and the controller. The app checks `C:\vPinball\VisualPinbal` by default and
+prompts you to choose the Visual Pinball X folder if it cannot find a player
+there. **Get VPX** opens the VPX download page. Desktop play uses
+`VPinballX64.exe`, or `VPinballX_GL64.exe` when that is the only player in the
+folder. VR uses `VPinballX_GL64.exe`, and the Setup row shows whether the
+folder has it. Settings and setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
 
 The Windows installer's **SPIKE 2 storage** page lets you choose separate
 folders for a new WSL emulator runtime and for the SD-card cache. Use an empty
