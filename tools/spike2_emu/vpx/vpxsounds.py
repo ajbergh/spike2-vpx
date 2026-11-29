@@ -279,15 +279,8 @@ def quiet_in_place(path):
     table.ole.close()
     if not streams and new == script:
         return []
-    tmp = path + ".pad-quiet.tmp"
-    vpxfile.write_patched(path, tmp, script=new if new != script else None, streams=streams)
-    check = vpxfile.VpxTable(tmp)
-    ok = check.verify()
-    check.ole.close()
-    if not ok:
-        os.remove(tmp)
+    if not vpxfile.patch_in_place(path, script=new if new != script else None, streams=streams):
         return ["WARNING: %s quieted does not verify; left as it was" % os.path.basename(path)]
-    os.replace(tmp, path)
     rep.append("sounds: muted %d more of the table's own music, voices and effects%s"
                % (len(streams), "; PlayMusic goes nowhere" if new != script else ""))
     return rep
