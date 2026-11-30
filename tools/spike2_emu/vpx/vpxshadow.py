@@ -1380,6 +1380,12 @@ def gen(m, had, quiet=None, dof=None):
         elif ev == "hold":
             b1 = "Controller.Switch(%d) = True" % sid
             b0 = "Controller.Switch(%d) = False" % sid
+            if s.get("sync"):
+                # `sync`: a sub of the map's extra_vbs that sets this switch (and
+                # its neighbours) from the balls it counts, called on Hit and
+                # UnHit instead. Sword of Rage's U/P LOCK 1/2 triggers sit 15 VP
+                # units apart: one ball made both and the game counted two locked
+                b1 = b0 = s["sync"]
             if had.get(name + "_Hit") and calls_orig(name):
                 b1 += " : %s_Hit_orig" % name
             else:

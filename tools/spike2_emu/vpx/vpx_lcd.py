@@ -328,6 +328,9 @@ class Placement:
         style = user32.GetWindowLongW(window, GWL_STYLE)
         topmost = user32.GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST
         if padcontroller.window_rect(hwnd) == (x, y, width, height) and not style & WS_FRAME and topmost:
+            # VPX's player is TOPMOST too, so the flag alone does not keep the
+            # LCD in front once the table takes focus. Raise it as windowed mode does.
+            self.keep_on_top(user32, hwnd)
             return True
         # A repeated RAIL placement or a replacement HWND can undo the first move.
         flags = SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
