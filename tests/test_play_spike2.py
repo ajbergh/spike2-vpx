@@ -567,6 +567,25 @@ class PreparedLaunchTest(unittest.TestCase):
         popen.assert_not_called()
         launch.stop.assert_called_once_with()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows command-line parsing")
+    def test_custom_arguments_reach_vpx_as_separate_arguments(self):
+        launch = Mock(title="godzilla_le", slot=2)
+        rig = SimpleNamespace(distro="SPIKE2-VPX", root="/slots/2/root")
+        table = Path("table with spaces.vpx")
+        exe = Path("VPinballX64.exe")
+        arguments = r'-c1 "C:\Cartes é & !%PATH%\VPX" -c2 "say \"hello\"" -c3 ""'
+        with patch.object(play.padcontroller.Rig, "board_run", return_value=None), \
+                patch.object(play, "wait_for_rig", return_value=rig), \
+                patch.object(play, "wait_for_game"), \
+                patch.object(play, "vr_ini"), \
+                patch.object(play.subprocess, "Popen") as popen:
+            popen.return_value.__enter__.return_value.wait.return_value = 0
+            self.assertEqual(play.play(launch, exe, table, 30, vpx_arguments=arguments), 0)
+        self.assertEqual(popen.call_args.args[0], [
+            str(exe), "-c1", r"C:\Cartes é & !%PATH%\VPX", "-c2", 'say "hello"', "-c3", "",
+            "-ExtMinimized", "-play", str(table),
+        ])
+
     def test_failed_emulator_during_overlap_closes_only_the_player_it_started(self):
         launch = Mock(title="godzilla_le", slot=2)
         rig = SimpleNamespace(distro="SPIKE2-VPX", root="/slots/2/root", prepared_launch=True)

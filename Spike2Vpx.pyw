@@ -780,6 +780,7 @@ class PlayerWindow:
         volume = settings.get("volume", 100)
         self.volume = tk.IntVar(value=volume if isinstance(volume, int) and 0 <= volume <= 100 else 100)
         self.cache = tk.BooleanVar(value=padlaunch.cache_on())
+        self.vpx_arguments = tk.StringVar(value=self.player.vpx_arguments())
         ttk.Button(page, text="Cabinet display setup…",
                    command=lambda: self.tabs.select(self.cabinet_page)).grid(row=0, column=0, sticky="w", pady=10)
         ttk.Label(page, text="Game volume", style="Section.TLabel").grid(row=1, column=0, sticky="w", pady=10)
@@ -788,16 +789,19 @@ class PlayerWindow:
         ttk.Label(page, text="SD-card cache", style="Section.TLabel").grid(row=2, column=0, sticky="w", pady=10)
         ttk.Checkbutton(page, variable=self.cache, text="Cache images on first load").grid(
             row=2, column=1, sticky="w", padx=16)
+        ttk.Label(page, text="VPX launch arguments", style="Section.TLabel").grid(
+            row=3, column=0, sticky="w", pady=10)
+        ttk.Entry(page, textvariable=self.vpx_arguments).grid(row=3, column=1, sticky="ew", padx=16)
         self.save_options = ttk.Button(page, text="Save settings", command=self.save_settings)
-        self.save_options.grid(row=3, column=0, sticky="w", pady=(12, 20))
-        ttk.Separator(page).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        self.save_options.grid(row=4, column=0, sticky="w", pady=(12, 20))
+        ttk.Separator(page).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(0, 12))
         ttk.Button(page, text="VPX and runtime setup…",
-                   command=lambda: self.tabs.select(self.setup_page)).grid(row=5, column=0, sticky="w")
-        ttk.Button(page, text="Open logs", command=self.open_logs).grid(row=5, column=1, sticky="w", padx=16)
-        ttk.Separator(page).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(16, 12))
-        ttk.Label(page, text="Library and support", style="Section.TLabel").grid(row=7, column=0, sticky="w")
+                   command=lambda: self.tabs.select(self.setup_page)).grid(row=6, column=0, sticky="w")
+        ttk.Button(page, text="Open logs", command=self.open_logs).grid(row=6, column=1, sticky="w", padx=16)
+        ttk.Separator(page).grid(row=7, column=0, columnspan=2, sticky="ew", pady=(16, 12))
+        ttk.Label(page, text="Library and support", style="Section.TLabel").grid(row=8, column=0, sticky="w")
         actions = ttk.Frame(page)
-        actions.grid(row=8, column=0, columnspan=2, sticky="w", pady=8)
+        actions.grid(row=9, column=0, columnspan=2, sticky="w", pady=8)
         self.backup_button = ttk.Button(actions, text="Back up library…", command=self.backup_library)
         self.backup_button.pack(side="left")
         self.restore_button = ttk.Button(actions, text="Restore backup…", command=self.restore_library)
@@ -835,6 +839,7 @@ class PlayerWindow:
             return
         self.volume.set(self.setup.settings.get("volume", 100))
         self.cache.set(padlaunch.cache_on())
+        self.vpx_arguments.set(self.player.vpx_arguments())
         self.profile.set(self.setup.settings.get("display_profile", "Desktop"))
         self.set_screen_choices(self.player.layout(self.screens))
         self.library_filter.set("All games")
@@ -1609,7 +1614,7 @@ class PlayerWindow:
             volume = self.volume.get()
             if not 0 <= volume <= 100:
                 raise ValueError("Enter a game volume from 0 to 100.")
-            self.player.save_preferences(volume, self.cache.get())
+            self.player.save_preferences(volume, self.cache.get(), self.vpx_arguments.get())
         except (OSError, ValueError, tk.TclError) as exc:
             messagebox.showerror("Save settings", str(exc), parent=self.root)
         else:

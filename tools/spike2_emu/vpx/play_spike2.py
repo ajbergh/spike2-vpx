@@ -1,6 +1,7 @@
 """Run a prepared SPIKE 2 title alongside its PAD-patched VPX table."""
 
 import argparse
+from base64 import b64decode
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -302,10 +303,36 @@ def vr_ini(exe, vr, ini=None):
     return put_back
 
 
+def split_vpx_arguments(text):
+    """Read arguments with Windows quoting rules, including backslashes in paths."""
+    if not isinstance(text, str) or any(char in text for char in "\x00\r\n"):
+        raise ValueError("Enter VPX command-line arguments on a single line.")
+    if not text.strip():
+        return []
+
+    import ctypes
+
+    split = ctypes.windll.shell32.CommandLineToArgvW
+    split.argtypes = (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int))
+    split.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    free = ctypes.windll.kernel32.LocalFree
+    free.argtypes = (ctypes.c_void_p,)
+    free.restype = ctypes.c_void_p
+    count = ctypes.c_int()
+    arguments = split("vpx " + text, ctypes.byref(count))
+    if not arguments:
+        raise ctypes.WinError()
+    try:
+        return arguments[1:count.value]
+    finally:
+        free(arguments)
+
+
 def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b2s=False,
-         vr=False, native_lcd=False):
+         vr=False, native_lcd=False, vpx_arguments=""):
     from vpxsetup import vpx_is_bgfx
 
+    extra_arguments = split_vpx_arguments(vpx_arguments)
     bgfx = vpx_is_bgfx(exe)
     if native_lcd:
         require_native_lcd(exe, vr)
@@ -329,7 +356,7 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
             # first), so the LCD isn't moved back while the game is still up.
             cleanup.callback(vpx_lcd.VrLcd(launch).close)
         cleanup.callback(launch.stop)
-        command = [str(exe)]
+        command = [str(exe), *extra_arguments]
         ini = None
         target = vpx_lcd.placement_target()
         # In VR, VrLcd puts the LCD in the backbox and keeps it in front.
@@ -389,7 +416,7 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
                     print("Close VPX to stop the Stern runtime and release its slot.", file=sys.stderr)
 
 
-def play_app_game(title, card, table, timeout):
+def play_app_game(title, card, table, timeout, vpx_arguments=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     from spike2_vpx.player import Game, Player
     from spike2_vpx_setup import Setup
@@ -400,7 +427,8 @@ def play_app_game(title, card, table, timeout):
         game = Game(title, str(card), str(table))
         for warning in player.preflight(game):
             print(warning, file=sys.stderr, flush=True)
-        return player.play(game, lambda message, _: print(message, flush=True), timeout)
+        return player.play(game, lambda message, _: print(message, flush=True), timeout,
+                           vpx_arguments=vpx_arguments)
     finally:
         for handler in setup.log.handlers:
             handler.close()
@@ -419,6 +447,7 @@ def main():
                         help="Use the optional Stern LCD plugin in the VPX 10.9 BGFX beta")
     parser.add_argument("--distro", help="Override the prepared WSL distribution")
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
+    parser.add_argument("--vpx-arguments-base64", help=argparse.SUPPRESS)
     parser.add_argument("--startup-timeout", type=int, default=180)
     args = parser.parse_args()
     cleanup = ExitStack()
@@ -427,12 +456,14 @@ def main():
             raise RuntimeError("This launcher requires Windows and WSL.")
         if args.startup_timeout < 1:
             raise ValueError("Startup timeout must be positive.")
+        vpx_arguments = (b64decode(args.vpx_arguments_base64, validate=True).decode("utf-8")
+                         if args.vpx_arguments_base64 is not None else None)
         if args.app_game:
             if not args.card:
                 raise ValueError("An exported game requires a card image.")
             if args.native_lcd:
                 raise ValueError("Use -NativeLcd with -Card and -Table without -AppGame.")
-            return play_app_game(args.app_game, args.card, args.table, args.startup_timeout)
+            return play_app_game(args.app_game, args.card, args.table, args.startup_timeout, vpx_arguments)
         table = args.table.resolve(strict=True)
         if not table.is_file() or table.suffix.lower() != ".vpx":
             raise ValueError("Pass a PAD-patched .vpx table.")
@@ -485,7 +516,7 @@ def main():
         launch = padlaunch.Launch(title, str(card) if card else None, dist=distro, minutes=0,
                                   game_dir=game_dir, prepared=True)
         return play(launch, exe, table, args.startup_timeout, overlap=overlap,
-                    vr=args.vr, native_lcd=native_lcd)
+                    vr=args.vr, native_lcd=native_lcd, vpx_arguments=vpx_arguments or "")
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:

@@ -466,13 +466,15 @@ class Player:
         if target.suffix.casefold() not in (".cmd", ".bat"):
             raise ValueError("Save the launch script as a .cmd or .bat file.")
 
-        values = json.dumps([str(APP / "Play-Spike2Vpx.ps1"), str(image), str(table), game.title])
+        values = json.dumps([str(APP / "Play-Spike2Vpx.ps1"), str(image), str(table), game.title,
+                             self.vpx_arguments()])
         payload = b64encode(values.encode("ascii")).decode("ascii")
         command = (
             "try { $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
             f"$json=[Text.Encoding]::ASCII.GetString([Convert]::FromBase64String('{payload}')); "
             "$values=ConvertFrom-Json $json; "
-            "& $values[0] -Card $values[1] -Table $values[2] -AppGame $values[3]; exit $LASTEXITCODE } "
+            "& $values[0] -Card $values[1] -Table $values[2] -AppGame $values[3] -VpxArguments $values[4]; "
+            "exit $LASTEXITCODE } "
             "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
         )
         encoded = b64encode(command.encode("utf-16-le")).decode("ascii")
@@ -484,7 +486,7 @@ class Player:
                   f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}\n"
                   "exit /b %errorlevel%\n")
         if max(map(len, script.splitlines())) > 8191:
-            raise ValueError("The image and table paths are too long for a Windows launch script.")
+            raise ValueError("The paths and VPX arguments are too long for a Windows launch script.")
         with NamedTemporaryFile(mode="w", encoding="ascii", newline="\r\n", dir=target.parent,
                                 delete=False) as file:
             temporary = Path(file.name)
@@ -566,11 +568,13 @@ class Player:
         return replace(game, table=str(target),
                        table_release=info["table"].get("name") or prepared.stem)
 
-    def play(self, game, progress, timeout=180, *, cache_update=None, activity=None):
+    def play(self, game, progress, timeout=180, *, cache_update=None, activity=None, vpx_arguments=None):
+        if vpx_arguments is None:
+            vpx_arguments = self.vpx_arguments()
         with ExitStack() as cleanup:
-            return self._play(cleanup, game, progress, timeout, cache_update, activity)
+            return self._play(cleanup, game, progress, timeout, cache_update, activity, vpx_arguments)
 
-    def _play(self, cleanup, game, progress, timeout, cache_update, activity):
+    def _play(self, cleanup, game, progress, timeout, cache_update, activity, vpx_arguments):
         vr = self.setup.vr_wanted()
         if self.setup.check_vpx().state != "Ready":
             raise ValueError("Choose a compatible Visual Pinball X folder in Setup.")
@@ -618,7 +622,8 @@ class Player:
             progress(message, playing)
 
         result = play_spike2.play(launch, exe.resolve(), table, timeout, progress=report, overlap=overlap,
-                                  disable_b2s=disable_b2s, vr=vr, native_lcd=native_lcd)
+                                  disable_b2s=disable_b2s, vr=vr, native_lcd=native_lcd,
+                                  vpx_arguments=vpx_arguments)
         if started:
             try:
                 self.record_played(game)
@@ -645,10 +650,18 @@ class Player:
             self.setup.settings["display_profile"] = profile
         self.setup.save()
 
-    def save_preferences(self, volume, cache):
+    def vpx_arguments(self):
+        arguments = self.setup.settings.get("vpx_arguments", "")
+        return arguments if isinstance(arguments, str) else ""
+
+    def save_preferences(self, volume, cache, vpx_arguments=None):
+        if vpx_arguments is not None:
+            play_spike2.split_vpx_arguments(vpx_arguments)
         support.atomic_write(self.audio_path, json.dumps({"gain": volume / 100, "muted": volume == 0}).encode("utf-8"))
         padlaunch.set_cache_on(cache)
         self.setup.settings["volume"] = volume
+        if vpx_arguments is not None:
+            self.setup.settings["vpx_arguments"] = vpx_arguments
         self.setup.save()
 
     def restore(self, data):

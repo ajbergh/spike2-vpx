@@ -1,4 +1,4 @@
-from base64 import b64encode
+from base64 import b64decode, b64encode
 import json
 import os
 from pathlib import Path
@@ -313,6 +313,21 @@ def test_desktop_play_never_waits_on_vr(player, tmp_path, monkeypatch):
     assert launched.call_args.args[1] == (tmp_path / "VPinballX64.exe").resolve()
     assert launched.call_args.kwargs["vr"] is False
     assert prepare.call_args.args[3] is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows command-line parsing")
+def test_desktop_play_reads_saved_vpx_arguments(player, tmp_path, monkeypatch):
+    import padlaunch
+
+    arguments = '-c1 "Cabinet A"'
+    monkeypatch.setattr(padlaunch, "set_cache_on", Mock())
+    player.save_preferences(100, True, arguments)
+    reloaded = Player(Setup(player.setup.data))
+    try:
+        launched, _ = play_through(reloaded, tmp_path, monkeypatch, False, Mock())
+        assert launched.call_args.kwargs["vpx_arguments"] == arguments
+    finally:
+        reloaded.setup.log.handlers[0].close()
 
 
 def test_zip_import_extracts_one_verified_card_without_using_archive_paths(player, tmp_path, monkeypatch):
@@ -790,17 +805,21 @@ def test_audio_test_sends_a_bounded_tone_to_the_windows_default_output(monkeypat
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")
-def test_export_runs_from_another_folder_and_preserves_paths_and_exit_code(player, tmp_path, monkeypatch):
+@pytest.mark.parametrize("arguments", ["", r'-c1 "C:\Cartes é & !%PATH%\VPX" -c2 "say \"hello\""'])
+def test_export_preserves_paths_arguments_and_exit_code(player, tmp_path, monkeypatch, arguments):
     from spike2_vpx import player as module
 
     app = tmp_path / "app & files"
     app.mkdir()
+    (app / "Play-Spike2Vpx.ps1").write_bytes((module.APP / "Play-Spike2Vpx.ps1").read_bytes())
     monkeypatch.setattr(module, "APP", app)
-    (app / "Play-Spike2Vpx.ps1").write_text(
-        "param($Card, $Table, $AppGame)\n"
-        "[IO.File]::WriteAllText($env:SPIKE2_EXPORT_TEST_ARGS, "
-        "(ConvertTo-Json -Compress @($Card, $Table, $AppGame)))\n"
-        "exit 37\n", encoding="ascii")
+    launcher = app / "tools" / "spike2_emu" / "vpx" / "play_spike2.py"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "Path(os.environ['SPIKE2_EXPORT_TEST_ARGS']).write_text(json.dumps(sys.argv[1:]))\n"
+        "sys.exit(37)\n", encoding="ascii")
     image, table = tmp_path / "L’été 100%!.raw", tmp_path / "Godzilla's & Sons (PAD).vpx"
     image.touch()
     table.touch()
@@ -808,10 +827,18 @@ def test_export_runs_from_another_folder_and_preserves_paths_and_exit_code(playe
         'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
     player.inspect_image = Mock(return_value=Game("godzilla_le", str(image)))
     script = tmp_path / "Launch Godzilla.bat"
+    player.setup.settings["vpx_arguments"] = arguments
     player.export(Game("godzilla_le", str(image), str(table)), script)
+    player.setup.settings["vpx_arguments"] = "-c1 changed"
     result_file = tmp_path / "arguments.json"
+    env = dict(os.environ, SPIKE2_EXPORT_TEST_ARGS=str(result_file),
+               PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
     result = run(["cmd.exe", "/d", "/c", str(script)], cwd=app, capture_output=True, timeout=20,
-                 env=dict(os.environ, SPIKE2_EXPORT_TEST_ARGS=str(result_file)))
+                 env=env)
     assert result.returncode == 37, result.stderr.decode(errors="replace")
-    assert module.json.loads(result_file.read_text(encoding="utf-8-sig")) == [
-        str(image), str(table), "godzilla_le"]
+    argv = module.json.loads(result_file.read_text(encoding="ascii"))
+    assert argv[argv.index("--card") + 1] == str(image)
+    assert argv[argv.index("--table") + 1] == str(table)
+    assert argv[argv.index("--app-game") + 1] == "godzilla_le"
+    encoded = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("--vpx-arguments-base64="))
+    assert b64decode(encoded).decode("utf-8") == arguments

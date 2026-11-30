@@ -333,9 +333,17 @@ without B2S. Select a screen or **B2S default** to turn it back on.
 
 In **Games**, select a prepared game and choose **Export launch script**.
 For LaunchBox, use the exported `.bat` as the game's **Application Path**
-and leave emulator selection off. The script uses the current SPIKE 2 VPX
-settings and stays running until VPX closes. Export again after moving
-the app, table, or image to a different path.
+and leave emulator selection off. The script stays running until VPX closes.
+
+To pass extra options to VPX for all games, enter them under **Settings → VPX
+launch arguments** and select **Save settings**. Use double quotes around an
+argument that contains spaces, for example `-c1 "Cabinet A"`. Clear the field
+and save to remove the extra options. SPIKE 2 VPX supplies the table and play
+mode automatically.
+[Visual Pinball X command-line options](https://github.com/vpinball/vpinball/blob/master/docs/CommandLineParameters.txt)
+
+New launch scripts capture the saved VPX arguments when you export them.
+Export again after changing those arguments or moving the app, table, or image.
 
 ## Play in VR
 

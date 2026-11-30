@@ -10,6 +10,7 @@ param(
     [Parameter(ParameterSetName = 'Card')][string]$AppGame,
     [switch]$Vr,
     [switch]$NativeLcd,
+    [string]$VpxArguments,
     [ValidateRange(1, 3600)][int]$StartupTimeout = 180
 )
 
@@ -39,6 +40,11 @@ if ($Distro) { $launchArgs += @('--distro', $Distro) }
 if ($AppGame) { $launchArgs += @('--app-game', $AppGame) }
 if ($Vr) { $launchArgs += @('--vr') }
 if ($NativeLcd) { $launchArgs += @('--native-lcd') }
+if ($PSBoundParameters.ContainsKey('VpxArguments')) {
+    # Keep quotes, Unicode and empty input intact across Windows PowerShell's native invocation.
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($VpxArguments))
+    $launchArgs += "--vpx-arguments-base64=$encoded"
+}
 
 & $Python $launcher @launchArgs
 exit $LASTEXITCODE

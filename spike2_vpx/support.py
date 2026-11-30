@@ -34,7 +34,8 @@ def atomic_write(path, content):
 
 def backup(settings, cache):
     preferences = {key: settings[key] for key in ("games", "cabinet_layout", "display_profiles",
-                                                   "display_profile", "lcd_monitor", "volume") if key in settings}
+                                                   "display_profile", "lcd_monitor", "volume",
+                                                   "vpx_arguments") if key in settings}
     return {"format": BACKUP_FORMAT, "version": 1, "preferences": preferences, "card_cache": cache}
 
 
@@ -81,6 +82,9 @@ def read_backup(path):
     volume = preferences.get("volume", 100)
     if type(volume) is not int or not 0 <= volume <= 100:
         raise ValueError("The backup contains an invalid volume.")
+    arguments = preferences.get("vpx_arguments", "")
+    if not isinstance(arguments, str) or any(char in arguments for char in "\x00\r\n"):
+        raise ValueError("The backup contains invalid VPX launch arguments.")
     if preferences.get("display_profile", "Desktop") not in PROFILES:
         raise ValueError("The backup contains an invalid active display profile.")
     legacy = preferences.get("lcd_monitor", 0)
