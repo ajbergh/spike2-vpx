@@ -7,18 +7,17 @@ Pinball Asset Decryptor can be installed side by side.
 
 ## Download for Windows
 
-### [Download SPIKE 2 VPX v0.4.0 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.4.0/SPIKE2-VPX-Setup-0.4.0-x64.exe)
+### [Download SPIKE 2 VPX v0.5.1 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.5.1/SPIKE2-VPX-Setup-0.5.1-x64.exe)
 
-[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.4.0) ·
-[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.4.0/SPIKE2-VPX-Setup-0.4.0-x64.exe.sha256) ·
+[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.5.1) ·
+[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.5.1/SPIKE2-VPX-Setup-0.5.1-x64.exe.sha256) ·
 [All releases](https://github.com/ajbergh/spike2-vpx/releases)
 
 Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
-Coming in `0.5.1`, the bundled table maps add **The Mandalorian LE**.
-[0.5.1 release notes](Docs/Release-Notes-0.5.1.md)
+Version `0.5.1` adds **The Mandalorian LE** to the bundled table maps.
 
 ## Set up
 
