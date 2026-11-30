@@ -31,6 +31,25 @@ VIRTUALIZATION_GUIDANCE = (
     "BIOS/UEFI, then restart and reopen the app. On a virtual machine, check nested "
     "virtualization on the host."
 )
+# WSLg creates its sockets a few seconds after WSL starts a stopped distro,
+# which it does after a few idle minutes, so the session check waits for them.
+WSLG_WAIT = 15
+WSLG_X11 = "/mnt/wslg/.X11-unix"
+# $1 seconds to wait, $2 the X11 socket folder. Prints what is still missing.
+WSLG_SESSION = r'''
+n=$1
+while :; do
+    missing=
+    [ -n "$DISPLAY" ] && [ -S "$2/X0" ] || missing=display
+    [ -S "${PULSE_SERVER#unix:}" ] || missing="${missing:+$missing }audio"
+    [ -z "$missing" ] && exit 0
+    n=$((n - 1))
+    [ "$n" -gt 0 ] || break
+    sleep 1
+done
+echo "$missing"
+exit 1
+'''
 ROWS = {
     "wsl": "WSL 2",
     "wslg": "WSLg display and audio",
@@ -298,12 +317,13 @@ class Setup:
             raise RuntimeError(runtime._why(out))
 
     def check_wslg_session(self):
-        out = self.wsl("sh", "-ec",
-                       'test -n "$DISPLAY" && test -S /mnt/wslg/.X11-unix/X0 && '
-                       'test -S "${PULSE_SERVER#unix:}"')
+        out = self.wsl("sh", "-c", WSLG_SESSION, "sh", str(WSLG_WAIT), WSLG_X11, timeout=WSLG_WAIT + 60)
         if out.returncode:
-            return Check("Needs attention", "The runtime cannot see WSLg display or audio. "
-                         "Enable GUI applications in WSL settings, restart WSL, then check again.")
+            parts = ("display", "audio")
+            missing = [p for p in runtime._text(out.stdout).split() if p in parts] or list(parts)
+            return Check("Needs attention", f"The runtime cannot see the WSLg {' or '.join(missing)}. "
+                         "Run wsl --shutdown and check again. If it still fails, make sure GUI "
+                         "applications are enabled in WSL settings.")
         return Check("Ready", "The SPIKE 2 runtime can see the WSLg display and audio sockets.")
 
     def vpx_folder(self):

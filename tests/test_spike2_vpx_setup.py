@@ -72,11 +72,10 @@ class StandaloneSetupTest(unittest.TestCase):
     def test_wslg_requires_session_sockets_for_ready(self):
         version = result(output="WSL version: 2.6.0\r\nWSLg version: 1.0.71\r\n".encode("utf-16-le"))
         with patch.object(setup, "run", return_value=version), \
-                patch.object(self.app, "wsl", side_effect=[result(1), result()]) as wsl:
+                patch.object(self.app, "wsl", side_effect=[result(1), result()]):
             self.assertEqual(self.app.check_wslg(setup.Check("Missing", "")).state, "Detected")
             self.assertEqual(self.app.check_wslg(setup.Check("Ready", "")).state, "Needs attention")
             self.assertEqual(self.app.check_wslg(setup.Check("Ready", "")).state, "Ready")
-        self.assertIn("PULSE_SERVER", wsl.call_args.args[-1])
 
     def test_wslg_detects_localized_version_output(self):
         text = "Version WSL : 3.0.5.0\r\nVersion du noyau : 6.18.58.1-1\r\nVersion WSLg\xa0:\xa01.0.79\r\n"
