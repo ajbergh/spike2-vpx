@@ -16,10 +16,11 @@ import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version, supported_tables
 from spike2_vpx_setup import REINSTALL_RUNTIME, ROWS, VIRTUALIZATION_HELP, VPX_RELEASE, Setup
-from spike2_vpx import backglass, cabinet, lighting, sessions, support
+from spike2_vpx import backglass, cabinet, dof, sessions, support
 import padisplay
 import padlaunch
 import play_spike2
+import vpxsetup
 
 
 LAUNCH_STAGES = ("Checking files", "Starting Stern", "Connecting controller", "Opening VPX")
@@ -143,7 +144,6 @@ class PlayerWindow:
         self.launching = False
         self.last_stage = ""
         self.cache_notice = ""
-        self.lighting_notice = ""
         self.details_open = False
         self.activity_phase = tk.StringVar()
         self.activity_detail = tk.StringVar()
@@ -170,19 +170,19 @@ class PlayerWindow:
         self.setup_page = ttk.Frame(self.tabs, padding=18)
         self.settings_page = ttk.Frame(self.tabs, padding=18)
         self.cabinet_page = ttk.Frame(self.tabs, padding=18)
-        self.lighting_page = ttk.Frame(self.tabs, padding=18)
+        self.dof_page = ttk.Frame(self.tabs, padding=18)
         self.tabs.add(self.games_page, text="Games")
         self.tabs.add(self.tables_page, text="Supported Tables")
         self.tabs.add(self.setup_page, text="Setup")
         self.tabs.add(self.cabinet_page, text="Cabinet")
-        self.tabs.add(self.lighting_page, text="Lighting")
+        self.tabs.add(self.dof_page, text="DOF")
         self.tabs.add(self.settings_page, text="Settings")
 
         self.build_games()
         self.build_supported_tables()
         self.build_setup()
         self.build_cabinet()
-        self.lighting = lighting.LightingPage(self, self.lighting_page)
+        self.dof = dof.DofPage(self.root, self.dof_page, lambda: getattr(self.game, "table", ""))
         self.build_settings()
         self.build_cabinet_mode()
 
@@ -488,6 +488,24 @@ class PlayerWindow:
         ttk.Button(actions, text="Get VPX", command=lambda: webbrowser.open(VPX_RELEASE)).pack(
             side="left", padx=8)
         ttk.Button(actions, text="Open logs", command=self.open_logs).pack(side="right")
+        version_row = ttk.Frame(self.setup_page)
+        version_row.pack(fill="x", pady=(8, 0))
+        ttk.Label(version_row, text="VPX version").pack(side="left")
+        self.vpx_choice = tk.StringVar()
+        self.vpx_choices = {}
+        self.vpx_picker = ttk.Combobox(version_row, textvariable=self.vpx_choice, width=45, state="disabled")
+        self.vpx_picker.pack(side="left", padx=8)
+        self.vpx_picker.bind("<<ComboboxSelected>>", self.choose_vpx_version)
+
+    def refresh_vpx_choices(self):
+        self.vpx_choices = {}
+        for exe in self.setup.vpx_choices():
+            build = vpxsetup.vpx_player(exe)["build"]
+            version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe)) or "version unavailable"
+            self.vpx_choices[f"VPX {version} · {build}"] = exe
+        selected = self.setup.vpx_executable()
+        self.vpx_choice.set(next((label for label, exe in self.vpx_choices.items() if exe == selected), ""))
+        self.vpx_picker.configure(values=list(self.vpx_choices))
 
     def build_cabinet(self):
         page = self.cabinet_page
@@ -526,8 +544,12 @@ class PlayerWindow:
             entry.bind("<KeyRelease>", lambda _: self.check_layout())
         ttk.Label(self.lcd_region, text="Pixels from the selected screen’s top-left corner.",
                   style="Hint.TLabel").grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.native_lcd_var = tk.BooleanVar(value=self.setup.native_lcd_selected())
+        self.native_lcd_check = ttk.Checkbutton(page, text="Native Stern LCD (VPX 10.9)",
+                                                variable=self.native_lcd_var, command=self.toggle_native_lcd)
+        self.native_lcd_check.grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
         buttons = ttk.Frame(page)
-        buttons.grid(row=7, column=0, columnspan=2, sticky="w", pady=(16, 8))
+        buttons.grid(row=8, column=0, columnspan=2, sticky="w", pady=(16, 8))
         for label, action in (("Refresh screens", self.refresh_screens),
                               ("Identify screens", self.identify_screens),
                               ("Single-screen preset", self.single_screen),
@@ -535,18 +557,18 @@ class PlayerWindow:
                               ("Test layout", self.test_layout)):
             ttk.Button(buttons, text=label, command=action).pack(side="left", padx=(0, 8))
         self.save_cabinet = ttk.Button(page, text="Save display layout", command=self.save_layout)
-        self.save_cabinet.grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        self.save_cabinet.grid(row=9, column=0, columnspan=2, sticky="w", pady=(0, 8))
         self.cabinet_hint = ttk.Label(page, style="Hint.TLabel", wraplength=620, justify="left")
-        self.cabinet_hint.grid(row=9, column=0, columnspan=2, sticky="w")
+        self.cabinet_hint.grid(row=10, column=0, columnspan=2, sticky="w")
         ttk.Label(page, text="Use VPX windowed mode when assigning a playfield screen. "
                   "A backglass needs 64-bit B2S Server and a matching .directb2s file.",
                   style="Hint.TLabel", wraplength=620, justify="left").grid(
-            row=10, column=0, columnspan=2, sticky="w", pady=(12, 0))
+            row=11, column=0, columnspan=2, sticky="w", pady=(12, 0))
         ttk.Button(page, text="Get B2S Server", command=lambda: webbrowser.open(
             "https://github.com/vpinball/b2s-backglass/releases")).grid(
-            row=11, column=0, columnspan=2, sticky="w", pady=(8, 0))
+            row=12, column=0, columnspan=2, sticky="w", pady=(8, 0))
         profile_tools = ttk.Frame(page)
-        profile_tools.grid(row=12, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        profile_tools.grid(row=13, column=0, columnspan=2, sticky="w", pady=(10, 0))
         active = self.setup.settings.get("display_profile")
         self.profile = tk.StringVar(value=active if active in support.PROFILES else "Desktop")
         ttk.Label(profile_tools, text="Display profile").pack(side="left")
@@ -617,6 +639,8 @@ class PlayerWindow:
                 text = f"The Stern LCD will run {mode} on {cabinet.screen_name(lcd)}."
                 if lcd["primary"] and "playfield" not in roles:
                     text += " It can cover VPX if the playfield is also on that screen."
+            elif self.native_lcd_var.get():
+                text = "VPX will render the Stern LCD inside the table."
             elif windowed:
                 text = "The Stern LCD stays above VPX. Hover over it and use Ctrl+scroll to resize."
             else:
@@ -890,6 +914,7 @@ class PlayerWindow:
         )
         for button, enabled in states:
             button.state(["!disabled"] if enabled and not self.busy else ["disabled"])
+        self.vpx_picker.configure(state="readonly" if self.vpx_choices and not self.busy else "disabled")
         restarting = any(check.state == "Restart required" for check in self.checks.values())
         for key, (_, _, fix) in self.labels.items():
             enabled = not self.busy and (key == "vpx" or not restarting)
@@ -921,6 +946,9 @@ class PlayerWindow:
             self.vr_check.pack_forget()
         # off is always allowed, so a broken VR setup never blocks play
         self.vr_check.state(["!disabled"] if (runtime or self.vr_var.get()) and not self.busy else ["disabled"])
+        self.native_lcd_var.set(self.setup.native_lcd_selected())
+        available = self.setup.native_lcd_available()
+        self.native_lcd_check.state(["!disabled" if available and not self.busy else "disabled"])
         lines = [vpx.detail.split(" · ", 1)[0] if vpx and vpx.state == "Ready"
                  else "Requires Visual Pinball X 10.8+ x64"]
         if self.vr_var.get() or (has_vr_player and not runtime):
@@ -964,6 +992,16 @@ class PlayerWindow:
             messagebox.showerror("Enable VR", str(exc), parent=self.root)
         self.update_buttons()
 
+    def toggle_native_lcd(self):
+        try:
+            self.setup.set_native_lcd(self.native_lcd_var.get())
+            self.checks["vpx"] = self.setup.check_vpx()
+            self.show_checks(self.checks, prompt_vpx=False)
+        except OSError as exc:
+            messagebox.showerror("Native Stern LCD", str(exc), parent=self.root)
+            self.update_buttons()
+        self.check_layout()
+
     def open_tab(self, page):
         if self.cabinet_mode:
             self.toggle_cabinet()
@@ -972,8 +1010,8 @@ class PlayerWindow:
     def tab_changed(self, _event):
         if self.tabs.select() == str(self.cabinet_page):
             self.refresh_screens()
-        if self.tabs.select() == str(self.lighting_page):
-            self.lighting.refresh()
+        if self.tabs.select() == str(self.dof_page):
+            self.dof.refresh()
         self.update_buttons()
 
     def reload_library(self, select=None):
@@ -1036,9 +1074,7 @@ class PlayerWindow:
     def show_game(self, game):
         if game != self.game and not self.same_game(game, self.game):
             self.launch_text.set("")
-            self.lighting_notice = ""
         self.game = game
-        self.lighting.show_game(game, self.lighting_notice)
         for item, card in self.card_buttons:
             card.configure(style="SelectedCard.TButton" if game == item else "GameCard.TButton")
         self.game_title.configure(text=game.name if game else "Add a game")
@@ -1190,15 +1226,12 @@ class PlayerWindow:
                 bar.configure(value=percent)
         self.update_activity_detail()
 
-    def report_lighting(self, message):
-        self.results.put(("lighting", message, None))
-
     def show_launch_progress(self):
         index = LAUNCH_STAGES.index(self.last_stage)
         stages = "\n".join(
             ("✓  " if step < index else "›  " if step == index else "     ") + stage
             for step, stage in enumerate(LAUNCH_STAGES))
-        self.launch_text.set("\n".join(filter(None, (self.cache_notice, stages, self.lighting_notice))))
+        self.launch_text.set("\n".join(filter(None, (self.cache_notice, stages))))
 
     def finish(self):
         while True:
@@ -1215,12 +1248,6 @@ class PlayerWindow:
             if kind == "cache":
                 self.cache_notice = value
                 self.show_launch_progress()
-                continue
-            if kind == "lighting":
-                if value:
-                    self.lighting_notice = value
-                    self.summary.configure(text=value)
-                self.lighting.show_game(self.game, self.lighting_notice)
                 continue
             if kind == "progress":
                 self.show_activity(value)
@@ -1262,8 +1289,9 @@ class PlayerWindow:
         else:
             self.start(self.setup.checks, self.show_checks, "Checking this PC…")
 
-    def show_checks(self, checks, *, prompt_vpx=True):
+    def show_checks(self, checks, *, prompt_vpx=True, stay_on_setup=False):
         self.checks = checks
+        self.refresh_vpx_choices()
         for key, check in checks.items():
             status, detail, fix = self.labels[key]
             status.configure(text=check.state)
@@ -1280,7 +1308,7 @@ class PlayerWindow:
             summary = "Restart Windows, then reopen SPIKE 2 VPX to resume setup."
         elif self.ready(*ROWS):
             summary = "Setup complete."
-            if self.first_check or self.tabs.select() == str(self.setup_page):
+            if not stay_on_setup and (self.first_check or self.tabs.select() == str(self.setup_page)):
                 self.tabs.select(self.games_page)
         elif states & {"Setup failed", "Check failed"}:
             summary = "Review the setup logs, then retry or check again."
@@ -1291,7 +1319,7 @@ class PlayerWindow:
         self.summary.configure(text=summary)
         self.primary.configure(text="Retry setup" if "Setup failed" in states else
                                "Repair" if "Repair needed" in states else "Set up")
-        if prompt_vpx and not self.vpx_prompted and checks["vpx"].state == "Missing":
+        if prompt_vpx and not self.vpx_prompted and checks["vpx"].state == "Missing" and not self.vpx_choices:
             self.root.after_idle(self.prompt_for_vpx)
 
     def prompt_for_vpx(self):
@@ -1364,12 +1392,20 @@ class PlayerWindow:
         folder = filedialog.askdirectory(parent=self.root, title="Choose the Visual Pinball X folder")
         if not folder:
             return
+        self.save_vpx_selection(folder)
 
+    def choose_vpx_version(self, _event):
+        exe = self.vpx_choices.get(self.vpx_choice.get())
+        if exe and exe != self.setup.vpx_executable() and not self.busy:
+            self.save_vpx_selection(exe)
+
+    def save_vpx_selection(self, path):
         def work():
-            self.setup.choose_vpx(folder)
-            return self.setup.checks()
+            self.setup.choose_vpx(path)
+            return {**self.checks, "vpx": self.setup.check_vpx()}
 
-        self.start(work, self.show_checks, "Checking the selected VPX installation…")
+        self.start(work, lambda checks: self.show_checks(checks, stay_on_setup=True),
+                   "Checking the selected VPX installation…")
 
     def choose_image(self, expected=None):
         path = filedialog.askopenfilename(parent=self.root, title="Choose a SPIKE 2 image",
@@ -1487,8 +1523,6 @@ class PlayerWindow:
         self.launch_error_game = None
         self.last_stage = "Checking files"
         self.cache_notice = ""
-        self.lighting_notice = ""
-        self.lighting.show_game(game, "")
         self.launch_text.set("›  Checking files")
 
         def done(code):
@@ -1497,7 +1531,7 @@ class PlayerWindow:
                 text = f"VPX exited with code {code}. Open logs in Settings for details."
                 failed(RuntimeError(text))
             else:
-                self.summary.configure(text=self.lighting_notice or "Game ended. The runtime has stopped.")
+                self.summary.configure(text="Game ended. The runtime has stopped.")
             updated = next((row for row in self.player.library() if row.title == game.title
                             and row.image == game.image), game)
             self.reload_library(updated)
@@ -1512,8 +1546,7 @@ class PlayerWindow:
             self.launch_text.set(f"Stopped at {self.last_stage.lower()}\n{text}")
             self.reload_library(self.game)
 
-        self.start(lambda: self.player.play(game, self.report, lighting_update=self.report_lighting,
-                                            cache_update=self.report_cache, activity=self.report_activity),
+        self.start(lambda: self.player.play(game, self.report, cache_update=self.report_cache, activity=self.report_activity),
                    done, f"Starting {game.name}…", failed)
 
     def recover_session(self):

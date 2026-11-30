@@ -2,24 +2,20 @@
 
 import argparse
 from contextlib import ExitStack
-import json
 import os
 from pathlib import Path
 import re
-from shutil import copyfile
+from shutil import copyfile, copytree
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from uuid import uuid4
-from xml.etree.ElementTree import ParseError
 
 # PAD's embedded Windows Python does not add the script directory to sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controller_id  # noqa: E402
 import padcontroller  # noqa: E402
 import padlaunch  # noqa: E402
-import padlighting  # noqa: E402
 import padmigrate  # noqa: E402
 import vpx_lcd  # noqa: E402
 
@@ -77,22 +73,54 @@ def prepare_in_place(table, script, title, vr):
     return lines
 
 
+def prepare_launch_table(cleanup, table, script, title, vr, native_lcd):
+    """Prepare the native display on a disposable copy with table-local assets."""
+    if not native_lcd:
+        return table, prepare_in_place(table, script, title, vr)
+
+    import vrfit
+
+    stage = Path(cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-table-")))
+    staged_table = stage / table.name
+    copyfile(table, staged_table)
+    stem = table.stem.casefold()
+    folder_name = table.parent.name.casefold()
+    sibling_types = {".ini", ".directb2s", ".res", ".pov", ".vbs", ".nix", ".info"}
+    asset_folders = {"altsound", "altcolor", "assets", "medias", "music", "pinmame",
+                     "pupvideos", "scripts", "serum", "user", "vni"}
+    for item in table.parent.iterdir():
+        name = item.name.casefold()
+        if item.is_dir():
+            if name in asset_folders or name in {stem + ".ultradmd", stem + ".flexdmd"}:
+                copytree(item, stage / item.name)
+        elif item.is_file() and item.suffix.casefold() in sibling_types:
+            if item.suffix.casefold() == ".vbs" or item.stem.casefold() == stem or (
+                    item.suffix.casefold() == ".ini" and name.startswith(stem)):
+                copyfile(item, stage / item.name)
+            if item.stem.casefold() == folder_name:
+                # VPX also looks for files named after the original table folder.
+                copyfile(item, stage / (stage.name + item.suffix))
+                if item.suffix.casefold() == ".directb2s" and not table.with_suffix(".directb2s").is_file():
+                    copyfile(item, staged_table.with_suffix(".directb2s"))
+    lines = prepare_in_place(staged_table, script, title, False)
+    lines += vrfit.backbox_in_place(str(staged_table), padlaunch.table_map(title), native=True, vr=vr)
+    return staged_table, lines
+
+
 def resolve_vpx(exe, vr=False):
-    """The player to launch: *exe* as given, else the one found. For VR, a
-    player that cannot do VR stands for its folder, whose VR player is taken
-    (the app saves the desktop player as vpx_exe)."""
-    from vpxsetup import find_vpx, vpx_exe_for, vpx_exe_names, vpx_player
+    """Resolve the selected build, using a matching OpenGL player for legacy VR."""
+    from vpxsetup import find_vpx, legacy_vr_exe, vpx_exe_for, vpx_exe_names, vpx_is_bgfx
 
     if not exe:
-        found = vpx_exe_for(find_vpx(), vr)
+        found = vpx_exe_for(find_vpx())
         exe = Path(found) if found else None
-    elif vr and not (vpx_player(exe) or {}).get("vr"):
-        found = vpx_exe_for(str(Path(exe).parent), vr=True)
-        if not found:
-            raise ValueError(f"{Path(exe).parent} has no VPX player that can play in VR.")
-        exe = Path(found)
     if not exe or not exe.is_file():
         raise ValueError("Pass the path to %s with -VpxExe." % vpx_exe_names())
+    if vr and not vpx_is_bgfx(exe):
+        matching = legacy_vr_exe(exe)
+        if not matching:
+            raise ValueError(f"{exe.name} needs a matching 10.8 OpenGL build for VR.")
+        exe = Path(matching)
     return exe.resolve()
 
 
@@ -185,6 +213,69 @@ def b2s_disabled_ini(exe, target):
     vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
 
 
+def bgfx_ini(exe):
+    """Locate the 10.9 preferences, including VPX's portable INI fallback."""
+    from padvpx import vpx_ini_path
+
+    preferences = Path(vpx_ini_path()).parent / "10.9" / "VPinballX.ini"
+    portable = exe.parent / "VPinballX.ini"
+    return portable if not preferences.is_file() and portable.is_file() else preferences
+
+
+def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
+    from padvpx import vpx_ini_get, vpx_ini_set
+
+    source = bgfx_ini(exe)
+    vr_mode = vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=source)["AskToTurnOn"]
+    if not native_lcd and not disable_b2s and vr_mode in (None, "2"):
+        return None
+    folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-bgfx-"))
+    target = Path(folder) / "VPinballX.ini"
+    if source.is_file():
+        copyfile(source, target)
+    vpx_ini_set({"AskToTurnOn": 0 if vr else 2}, section="PlayerVR", path=target)
+    if native_lcd:
+        vpx_ini_set({"Enable": 1}, section="Plugin.Spike2LCD", path=target)
+    if disable_b2s:
+        vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
+        vpx_ini_set({"Enable": 0}, section="Plugin.B2S", path=target)
+    return target
+
+
+def require_native_lcd(exe, vr=False):
+    from vpxsetup import (NATIVE_LCD_MIN_BUILD, dotted, install_native_lcd, native_lcd_build_supported,
+                          native_lcd_installed, openxr_runtime, vpx_is_bgfx)
+
+    if not vpx_is_bgfx(exe):
+        raise ValueError("Native Stern LCD output requires the VPX 10.9 BGFX beta.")
+    if not native_lcd_build_supported(exe):
+        minimum = dotted(NATIVE_LCD_MIN_BUILD)
+        raise ValueError(f"The native LCD plugin requires VPX BGFX {minimum} or newer.")
+    install_native_lcd(exe)
+    if not native_lcd_installed(exe):
+        raise ValueError("Install the SPIKE 2 LCD plugin before using native Stern LCD output.")
+    if vr and not openxr_runtime():
+        raise ValueError("Select the headset's active OpenXR runtime before launching VPX 10.9 in VR.")
+
+
+def require_native_lcd_flasher(table):
+    import vpxfile
+
+    uri = b"ctrl://spike2lcd/display"
+    source = vpxfile.VpxTable(str(table))
+    try:
+        for item in source.items:
+            if vpxfile.ITEM_TYPES.get(int.from_bytes(item[:4], "little")) != "Flasher":
+                continue
+            fields = {tag: data for tag, data, _ in vpxfile.item_records(item)}
+            link = fields.get("LINK", b"")[4:].lower()
+            if int.from_bytes(fields.get("RDMD", b""), "little") == 2 and link in (uri, uri + b"?id=0"):
+                return
+    finally:
+        source.ole.close()
+    raise ValueError("Set the backbox flasher to Display with source ctrl://spike2lcd/display in the 10.9 table copy.")
+
+
 def vr_ini(exe, vr, ini=None):
     """Set VR_INI's keys for this launch of *exe* in *ini* (a run's own copy),
     else in the user's VPX INI. Returns what puts the user's INI back, or None
@@ -211,100 +302,54 @@ def vr_ini(exe, vr, ini=None):
     return put_back
 
 
-def lighting_sources(launch, rig, deadline):
-    """Return active and discoverable sources after this run publishes its tables."""
-    until = min(deadline, time.monotonic() + 5)
-    while launch.alive():
-        try:
-            if rig.share:
-                marker = padcontroller.read_block(Path(rig.dump) / "lighting-tables", 64)
-            else:
-                result = rig._wsl(["cat", rig.wsl_dump("lighting-tables")], timeout=1)
-                marker = result.stdout if result is not None and result.returncode == 0 else None
-            fields = marker.split() if marker else []
-            if len(fields) == 2 and fields[0] == launch.lighting_scan.encode("ascii"):
-                nodes_current = fields[1] == b"1"
-                if rig.share:
-                    tables = rig.tables_dir(launch.title)
-                    return read_lighting_sources(launch, tables, nodes_current,
-                                                 Path(rig.dump) / "topper_off")
-                # A fresh directory prevents a failed fetch from reusing another run's files.
-                with TemporaryDirectory(prefix="spike2-lighting-") as folder:
-                    if rig.fetch(rig.wsl_dump("tables"), [launch.title], folder):
-                        return read_lighting_sources(launch, Path(folder) / launch.title, nodes_current)
-        except (OSError, ValueError):
-            pass
-        if time.monotonic() >= until:
-            break
-        time.sleep(0.2)
-    return {}, None
-
-
-def read_lighting_sources(launch, tables, nodes_current, topper_off=None):
-    tables = Path(tables)
-    if not nodes_current or not (tables / "node_ident.txt").is_file():
-        # A verified device table with no LED rows is conclusive on its own.
-        with (tables / "device_xy.txt").open(encoding="utf-8", errors="replace") as stream:
-            has_leds = any(line.startswith("led ") for line in stream)
-        return {}, None if has_leds else ()
-    options = {"topper_enabled": launch.lighting_topper, "topper_off": topper_off}
-    active = padlighting.stern_sources(tables, **options)
-    available = active if launch.lighting_topper else padlighting.stern_sources(
-        tables, include_optional_topper=True, **options)
-    return active, tuple(available)
-
-
 def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b2s=False,
-         lighting=None, lighting_report=None, vr=False):
+         vr=False, native_lcd=False):
+    from vpxsetup import vpx_is_bgfx
+
+    bgfx = vpx_is_bgfx(exe)
+    if native_lcd:
+        require_native_lcd(exe, vr)
+        if vr:
+            require_native_lcd_flasher(table)
+    elif bgfx and vr:
+        raise ValueError("SPIKE 2 VR requires VPX 10.8 OpenGL for Stern LCD capture.")
     # COM can discover the run from the board independently of VPX's environment.
     if padcontroller.Rig.board_run(launch.title):
         raise RuntimeError(f"Close the existing {launch.title} rig before starting this table.")
     vpx_lcd.restore_display()       # a VR run stopped before it could put the user's back
-    lighting = padlighting.settings(lighting)
-    config = None
-    notice = ""
-
-    def report_lighting(available, message=""):
-        if message:
-            launch.note(message)
-        if lighting_report:
-            lighting_report(available, message)
-        elif message:
-            if progress:
-                progress(message, False)
-            else:
-                print(message, file=sys.stderr, flush=True)
-
-    if lighting.get("enabled"):
-        try:
-            config = padlighting.prepare(lighting, padcontroller._dof_dirs(), table.parent)
-        except (OSError, ValueError, TypeError, ParseError) as exc:
-            notice = f"Stern lighting skipped. {exc}"
-    if config or lighting_report:
-        launch.lighting_scan = uuid4().hex
-    if config:
-        launch.lighting_topper = any(role == "topper" for _, role, _ in config[1])
     with ExitStack() as cleanup:
-        if vr:
+        if native_lcd:
+            shared = padlaunch.padpath.to_win("/dev/shm", launch.distro)
+            if not shared:
+                raise RuntimeError("Could not open the SPIKE 2 runtime's shared memory folder for the native LCD.")
+            folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-lcd-", dir=shared))
+            launch.native_lcd = Path(folder) / "lcd.rgb"
+        if vr and not native_lcd:
             # Before the run starts, and closed after it stops (callbacks run last
             # first), so the LCD isn't moved back while the game is still up.
             cleanup.callback(vpx_lcd.VrLcd(launch).close)
         cleanup.callback(launch.stop)
-        command = [str(exe), "-ExtMinimized"]
+        command = [str(exe)]
         ini = None
         target = vpx_lcd.placement_target()
         # In VR, VrLcd puts the LCD in the backbox and keeps it in front.
-        overlay = target is None and not vr and vpx_lcd.windowed_overlay()
-        if overlay:
-            command.append("-DisableTrueFullscreen")
-        if disable_b2s:
-            folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-b2s-"))
-            ini = Path(folder) / "VPinballX.ini"
-            b2s_disabled_ini(exe, ini)
+        overlay = target is None and not vr and not native_lcd and vpx_lcd.windowed_overlay()
+        if bgfx:
+            # BGFX uses borderless fullscreen and ignores the old minimize flag.
+            ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=native_lcd, vr=vr)
+        else:
+            command.append("-ExtMinimized")
+            if overlay:
+                command.append("-DisableTrueFullscreen")
+            if disable_b2s:
+                folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-b2s-"))
+                ini = Path(folder) / "VPinballX.ini"
+                b2s_disabled_ini(exe, ini)
+            put_back = vr_ini(exe, vr, ini)
+            if put_back:
+                cleanup.callback(put_back)      # after VPX has closed and saved its own
+        if ini is not None:
             command.extend(["-Ini", str(ini)])
-        put_back = vr_ini(exe, vr, ini)
-        if put_back:
-            cleanup.callback(put_back)          # after VPX has closed and saved its own
         command.extend(["-play", str(table)])
         launch.windows_lcd = target
         launch.start()
@@ -315,67 +360,19 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
         overlap = overlap and rig.prepared_launch
         if progress:
             progress("Connecting controller", False)
-        if not overlap or config:
+        if not overlap:
             wait_for_game(launch, rig, deadline)
-        lights = link = None
-        if config:
-            controllers, mappings, brightness = config
-            sources, available = lighting_sources(launch, rig, deadline)
-            wanted = {role for _, role, _ in mappings}
-            unavailable = wanted - sources.keys()
-            mirrored = set()
-            if lighting.get("speaker_fallback") and sources.get("speaker"):
-                mirrored = unavailable & {"left", "right"}
-                mappings = [(fixture, "speaker" if role in mirrored else role, pixels)
-                            for fixture, role, pixels in mappings]
-                unavailable -= mirrored
-            try:
-                if available is None:
-                    raise ValueError("The game's lighting tables were unavailable.")
-                if unavailable == wanted:
-                    raise ValueError("This image has no usable Stern lighting for your assigned fixtures.")
-                lights = padlighting.Session(controllers, mappings, sources, brightness, launch.note)
-                try:
-                    if not padcontroller.SHARE_ON or not rig.share or not padcontroller.coilmap.has_magic(
-                            padcontroller.read_block(rig.led_path(), padcontroller.READ_N)):
-                        link = padcontroller.RigLink(rig)
-                        cleanup.callback(link.close)
-                except Exception as exc:
-                    launch.note(f"Expression lighting link unavailable: {exc}")
-                cleanup.callback(lights.close)
-                launch.note("Expression lighting owns " +
-                            ", ".join(device.port for device in lights.configs.values()))
-                messages = []
-                if mirrored:
-                    messages.append("Speaker lighting on " + ", ".join(
-                        padlighting.ROLES[role].lower() for role in sorted(mirrored)) + ".")
-                if unavailable:
-                    messages.append("Stern lighting unavailable for " + ", ".join(
-                        padlighting.ROLES[role].lower() for role in sorted(unavailable)) + ".")
-                notice = " ".join(messages)
-            except (OSError, ValueError) as exc:
-                fallback = "" if disable_b2s else " Your usual DOF setup can control the strips."
-                notice = f"Stern lighting skipped. {exc}{fallback}"
-            report_lighting(available, notice)
-        elif notice:
-            report_lighting(None, notice)
         env = dict(os.environ, PAD_WSL_DISTRO=rig.distro, PAD_ROOT_WSL=rig.root,
                    PAD_SLOT=str(launch.slot), PAD_VPX_LINK="1")
+        if native_lcd:
+            env["PAD_NATIVE_LCD"] = str(launch.native_lcd)
+        else:
+            env.pop("PAD_NATIVE_LCD", None)
         if progress:
             progress("Opening VPX", False)
         with subprocess.Popen(command, cwd=exe.parent,
                               env=env, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) as vpx:
-            if lights:
-                def read_lights():
-                    if link:
-                        blocks = link.blocks()
-                        if blocks:
-                            return blocks[0]
-                    if padcontroller.SHARE_ON and rig.share:
-                        return padcontroller.read_block(rig.led_path(), padcontroller.READ_N)
-
-                lights.start(read_lights, lambda: vpx.poll() is None and launch.alive())
-            if overlap and not config:
+            if overlap:
                 try:
                     if not wait_for_game(launch, rig, deadline, vpx):
                         return vpx.returncode
@@ -383,9 +380,6 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
                     if vpx.poll() is None:
                         vpx.terminate()
                     raise
-            if lighting_report and not config:
-                _, available = lighting_sources(launch, rig, deadline)
-                report_lighting(available)
             if progress:
                 progress("Playing in Visual Pinball X", True)
             while True:
@@ -419,11 +413,15 @@ def main():
     source.add_argument("--card", type=Path, help="Prepared SPIKE 2 card image")
     parser.add_argument("--table", type=Path, required=True, help="PAD-patched .vpx file")
     parser.add_argument("--vpx-exe", type=Path, help="Override the installed VPX player")
-    parser.add_argument("--vr", action="store_true", help="Play in a VR headset (needs VPX's OpenGL build)")
+    parser.add_argument("--vr", action="store_true",
+                        help="Play in VR with VPX 10.8 OpenGL or 10.9 BGFX and Native Stern LCD")
+    parser.add_argument("--native-lcd", action="store_true",
+                        help="Use the optional Stern LCD plugin in the VPX 10.9 BGFX beta")
     parser.add_argument("--distro", help="Override the prepared WSL distribution")
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
     parser.add_argument("--startup-timeout", type=int, default=180)
     args = parser.parse_args()
+    cleanup = ExitStack()
     try:
         if sys.platform != "win32":
             raise RuntimeError("This launcher requires Windows and WSL.")
@@ -432,24 +430,33 @@ def main():
         if args.app_game:
             if not args.card:
                 raise ValueError("An exported game requires a card image.")
+            if args.native_lcd:
+                raise ValueError("Use -NativeLcd with -Card and -Table without -AppGame.")
             return play_app_game(args.app_game, args.card, args.table, args.startup_timeout)
         table = args.table.resolve(strict=True)
         if not table.is_file() or table.suffix.lower() != ".vpx":
             raise ValueError("Pass a PAD-patched .vpx table.")
         script = embedded_script(table)
+        if padmigrate.HELPER.casefold() in script.casefold() and not (table.parent / padmigrate.HELPER).is_file():
+            raise ValueError(f"Put {padmigrate.HELPER} beside the prepared VPX table before launching.")
         title = read_title(table, script)
         mapping = padlaunch.table_map(title)
         if not mapping or mapping.get("platform", "spike2") != "spike2":
             raise ValueError(f"No SPIKE 2 map was found for {title}.")
         from padvpx import require_script_release
+        from vpxsetup import vpx_is_bgfx
 
         require_script_release(script, mapping)
         native_title = padlaunch.game_for(title)
         if not re.fullmatch(r"[A-Za-z0-9_-]+", native_title):
             raise ValueError(f"Invalid native SPIKE 2 game name in the map for {title}.")
-        exe = resolve_vpx(args.vpx_exe, args.vr)
+        exe = resolve_vpx(args.vpx_exe, args.vr and not args.native_lcd)
+        native_lcd = args.native_lcd or (args.vr and vpx_is_bgfx(exe))
+        if native_lcd:
+            require_native_lcd(exe, args.vr)
         overlap = check_controller()
-        for line in prepare_in_place(table, embedded_script(table), title, args.vr):
+        table, lines = prepare_launch_table(cleanup, table, script, title, args.vr, native_lcd)
+        for line in lines:
             print(line, flush=True)
 
         distro = args.distro or padlaunch.distro()
@@ -477,18 +484,15 @@ def main():
                 raise RuntimeError(f"WSL could not access an executable at {game_dir}/game. {detail}".strip())
         launch = padlaunch.Launch(title, str(card) if card else None, dist=distro, minutes=0,
                                   game_dir=game_dir, prepared=True)
-        settings_path = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Spike2Vpx" / "setup.json"
-        try:
-            settings = padlighting.settings(json.loads(settings_path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            settings = {}
         return play(launch, exe, table, args.startup_timeout, overlap=overlap,
-                    lighting=settings.get("lighting"), vr=args.vr)
+                    vr=args.vr, native_lcd=native_lcd)
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
         print(f"SPIKE 2 VPX: {exc}", file=sys.stderr)
         return 1
+    finally:
+        cleanup.close()
 
 
 if __name__ == "__main__":

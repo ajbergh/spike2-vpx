@@ -3,8 +3,11 @@
 
 import json
 import os
+from pathlib import Path
 import re
+from shutil import copy2
 import sys
+from tempfile import TemporaryDirectory
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RIG = os.path.dirname(HERE)
@@ -99,11 +102,13 @@ def registration_ok(com_path, server_cmd):
     return (bool(com_path) and os.path.isfile(os.path.join(com_path, "padcontroller.py"))
             and bool(exe) and os.path.isfile(exe))
 
-#: The Visual Pinball X players a VPX folder can hold, in order of preference
-#: for desktop play. VR exists only in the OpenGL build (VPX 10.8's stdafx.h
-#: defines ENABLE_VR only with ENABLE_SDL), so a VR launch takes the first
-#: one marked "vr".
+#: Players in desktop preference order. The BGFX beta supports OpenXR, but
+#: SPIKE 2's VR LCD capture currently requires the 10.8 OpenGL player.
+VPX_BGFX = "VPinballX_BGFX64.exe"
+NATIVE_LCD_MIN_BUILD = (10, 9, 0, 7092)
+NATIVE_LCD_FILES = ("plugin.cfg", "plugin-spike2lcd64.dll")
 VPX_EXES = (
+    {"name": VPX_BGFX, "build": "BGFX", "vr": False},
     {"name": "VPinballX64.exe", "build": "DirectX 9", "vr": False},
     {"name": "VPinballX_GL64.exe", "build": "OpenGL", "vr": True},
 )
@@ -175,6 +180,53 @@ def vpx_player(exe):
     name = os.path.basename(str(exe or "")).casefold()
     return next((p for p in VPX_EXES if p["name"].casefold() == name), None)
 
+def vpx_is_bgfx(exe):
+    return (vpx_player(exe) or {}).get("name") == VPX_BGFX
+
+def native_lcd_build_supported(exe):
+    version = vpx_file_version(exe)
+    return version is not None and version >= NATIVE_LCD_MIN_BUILD
+
+def native_lcd_installed(exe):
+    if not vpx_is_bgfx(exe):
+        return False
+    app_plugins = os.path.join(os.path.dirname(exe), "plugins")
+    user_plugins = native_lcd_user_folder().parent
+    for root in (app_plugins, user_plugins):
+        folder = os.path.join(root, "spike2lcd")
+        if all(os.path.isfile(os.path.join(folder, name))
+               for name in NATIVE_LCD_FILES):
+            return True
+    return False
+
+def native_lcd_user_folder():
+    return Path(padvpx.vpx_ini_path()).parent / "10.9" / "plugins" / "spike2lcd"
+
+def install_native_lcd(exe):
+    """Install the bundled LCD plugin for the current Windows user."""
+    if not vpx_is_bgfx(exe) or native_lcd_installed(exe):
+        return
+    if not native_lcd_build_supported(exe):
+        return
+    app = Path(HERE).parents[2]
+    bundled = app / "plugins" / "spike2lcd"
+    if not all((bundled / name).is_file() for name in NATIVE_LCD_FILES):
+        bundled = app / "installer" / "build" / "spike2lcd" / "Release"
+    if not all((bundled / name).is_file() for name in NATIVE_LCD_FILES):
+        raise OSError("This app build has no bundled SPIKE 2 LCD plugin.")
+    target = native_lcd_user_folder()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".spike2lcd-", dir=target.parent) as scratch:
+        stage = Path(scratch) / target.name
+        stage.mkdir()
+        for name in NATIVE_LCD_FILES:
+            copy2(bundled / name, stage / name)
+        try:
+            stage.rename(target)
+        except OSError:
+            if not native_lcd_installed(exe):
+                raise
+
 def vpx_exe_for(folder, vr=False):
     """The player in *folder* for desktop play (the first known one there)
     or, with *vr*, for VR (the first VR-capable one), as a path, or ""."""
@@ -183,6 +235,20 @@ def vpx_exe_for(folder, vr=False):
         if folder and (p["vr"] or not vr) and os.path.isfile(exe):
             return exe
     return ""
+
+def legacy_vr_exe(exe):
+    """Use the selected legacy player or a matching OpenGL sibling for VR."""
+    player = vpx_player(exe)
+    if not player or vpx_is_bgfx(exe):
+        return ""
+    sibling = str(exe) if player["vr"] else vpx_exe_for(os.path.dirname(exe), vr=True)
+    if not sibling or not os.path.isfile(sibling):
+        return ""
+    vr_version = vpx_file_version(sibling)
+    version = vr_version if player["vr"] else vpx_file_version(exe)
+    if any(build and build[:2] != VPX_MIN[:2] for build in (version, vr_version)):
+        return ""
+    return sibling
 
 def find_vpx(use_kit=True):
     """The first folder that holds a known VPX player, or ""."""
@@ -193,9 +259,8 @@ def find_vpx(use_kit=True):
             return d
     return ""
 
-def vpx_version(exe):
-    """The VPX player *exe*'s own file version, as (major, minor, patch), or
-    None when it cannot be read (no exe, not Windows)."""
+def vpx_file_version(exe):
+    """The four fields of the Windows executable's file version."""
     exe = str(exe or "")
     if not exe or not os.path.isfile(exe) or sys.platform != "win32":
         return None
@@ -214,7 +279,11 @@ def vpx_version(exe):
         ms, ls = ctypes.cast(p, ctypes.POINTER(wintypes.DWORD * 4)).contents[2:4]
     except Exception:                                       # noqa: BLE001
         return None
-    return (ms >> 16, ms & 0xFFFF, ls >> 16)
+    return (ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF)
+
+def vpx_version(exe):
+    version = vpx_file_version(exe)
+    return version[:3] if version else None
 
 def dotted(v):
     return ".".join(str(x) for x in v) if v else ""
@@ -322,6 +391,8 @@ GENERIC_REPATCH = [
 SHADOW_REPATCH = [
     {"absent": "' PAD: the table's own playfield sounds play beside the machine's switches and coils",
      "why": "its targets, lanes, spinners, bumpers and trough make no sound"},
+    {"absent": "If IsObject(PadB2S) Then Controller.PadB2S PadB2S",
+     "why": "the shaker, button lights and cabinet light strips never reach DOF"},
 ]
 
 def missed_fixes(tables_dir, out_name, marks):
@@ -374,6 +445,8 @@ def cabinet_state(kit, mons):
     screens to pick from and the bulbs chosen per title."""
     c = padcabinet.settings(kit)
     c["suggested"] = dict(padcabinet.SUGGESTED_DOF)
+    c["strip_lines"] = padcabinet.strip_dof_lines(c["dof_strips"], c["strip_parts"])
+    c["strip_colours"] = [name for name, _ in padcabinet.STRIP_COLOURS]
     c["screens"] = [{"n": m["n"], "w": m["w"], "h": m["h"], "x": m["x"], "y": m["y"],
                      "primary": bool(m.get("primary"))} for m in mons]
     return c

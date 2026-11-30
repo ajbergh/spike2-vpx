@@ -452,8 +452,7 @@ class Launch:
         self.activity = activity
         self.cache_log_offset = None
         self.windows_lcd = None
-        self.lighting_topper = False
-        self.lighting_scan = ""
+        self.native_lcd = None
         self.prepared = prepared or bool(game_dir)
         self.label = "%s-%d" % (LABEL, os.getpid()) if self.prepared else LABEL
         self.distro = dist if dist is not None else distro()
@@ -576,8 +575,10 @@ class Launch:
     def env(self):
         env = self.board_env() + ["PAD_SLOT=%d" % self.slot, "PAD_LABEL=%s" % self.label,
                                   "PAD_HIDDEN=0", "PAD_AUDIO=1", "PAD_PLAYFIELD=0"]
-        if self.lighting_scan:
-            env.append("PAD_LIGHTING_SCAN=" + self.lighting_scan)
+        if self.native_lcd:
+            # Windows reads this packet through the distro share while the
+            # renderer only touches the corresponding Linux tmpfs directory.
+            env.append(f"PAD_NATIVE_LCD=/dev/shm/{self.native_lcd.parent.name}/{self.native_lcd.name}")
         if self.audio_control:
             env.append("PAD_AUDIO_CTL=" + self.audio_control)
         if self.windows_lcd:
@@ -588,10 +589,8 @@ class Launch:
         if self.prepared or (self.distro or "").casefold() == RUNTIME_DISTRO.casefold():
             env.append("PAD_VPX_PERSIST=1")
         if self.prepared:
-            env += ["PAD_SELECT=0", "PAD_TOPPER=%d" % self.lighting_topper, "PAD_BALL_FEED=0",
+            env += ["PAD_SELECT=0", "PAD_TOPPER=0", "PAD_BALL_FEED=0",
                      "PAD_AUTO_ATTRACT=0", "PAD_RECORD=0", "PAD_PIVOT=", "PAD_SAVESTATES=0"]
-            if self.lighting_topper:
-                env.append("PAD_GL2_OFF=1")
             if self.game_dir:
                 return env + ["PAD_GAME_DIR=" + self.game_dir, "PAD_GAME_DIR_TITLE=" + self.title,
                               "PAD_CARD="]

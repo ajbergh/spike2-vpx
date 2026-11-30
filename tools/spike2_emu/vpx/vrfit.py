@@ -40,6 +40,7 @@ NEAR = 0.05
 ADDED_NAME = "PadVrLcd"
 ADDED = {"share": 0.85, "bottom": 470.0, "depth": 40.0, "rot_x": -84.0}
 SHOW_IN_VR = "If RenderingMode = 2 Then %s.Visible = True" % ADDED_NAME
+NATIVE_LCD_URI = b"ctrl://spike2lcd/display"
 
 
 def _floats(fields, *tags):
@@ -60,7 +61,11 @@ def dmd_flasher(data):
             points.append(struct.unpack_from("<ff", payload, 0))
         elif not depth:
             fields.setdefault(tag, payload)
-    if not (fields.get("IDMD") and struct.unpack_from("<i", fields["IDMD"], 0)[0]):
+    if "RDMD" in fields:
+        dmd = int.from_bytes(fields["RDMD"], "little") == 1
+    else:
+        dmd = bool(int.from_bytes(fields.get("IDMD", b""), "little"))
+    if not dmd:
         return None
     return vpxfile.unwide(fields.get("NAME", b"")).replace("\x00", ""), fields, points
 
@@ -206,7 +211,36 @@ def placements(mapping):
     return out
 
 
-def backbox_in_place(path, mapping=None):
+def native_flasher(data, desktop=False):
+    """Configure the 10.9 display mode on a copy of a legacy flasher."""
+    i32 = lambda value: struct.pack("<i", value)
+    out = bytearray(data[:4])
+    depth = 0
+    for tag, payload, _ in vpxfile.item_records(data):
+        if not depth and tag == "ENDB":
+            out += vpxfile.biff_record("RDMD", i32(2))
+            out += vpxfile.biff_record("RSTL", i32(2))  # LCD profile
+            out += vpxfile.biff_record("LINK", i32(len(NATIVE_LCD_URI)) + NATIVE_LCD_URI)
+            out += vpxfile.biff_record("BGLS", i32(desktop))
+        if depth or tag not in ("IDMD", "RDMD", "RSTL", "LINK", "BGLS"):
+            out += vpxfile.biff_record(tag, payload)
+        if tag == "DPNT":
+            depth += 1
+        elif tag == "ENDB" and depth:
+            depth -= 1
+    return bytes(out)
+
+
+def desktop_lcd():
+    item = added_flasher(0, 952, 0)
+    item = vpxfile.reshape_item(item, [(32, 790), (32, 970), (352, 970), (352, 790)])
+    item = vpxfile.set_fields(item, {"NAME": vpxfile.wide("PadNativeLcd"),
+                                    "FROX": struct.pack("<f", 0), "FHEI": struct.pack("<f", 0),
+                                    "FVIS": struct.pack("<i", 1)})
+    return native_flasher(item, desktop=True)
+
+
+def backbox_in_place(path, mapping=None, *, native=False, vr=True):
     """Fit every DMD flasher of the table at *path* where it is, placed as
     *mapping*'s `vr_backbox` says, adding one to a table that has none. A map
     entry for a flasher this table hasn't is skipped: one map can cover
@@ -216,27 +250,38 @@ def backbox_in_place(path, mapping=None):
     table = vpxfile.VpxTable(path)
     try:
         streams, rep, names, new_items, script = {}, [], set(), [], None
-        for i, data in enumerate(table.items):
+        if native and any(NATIVE_LCD_URI in item.lower() for item in table.items):
+            return []
+        if native and not vr:
+            new_items.append(desktop_lcd())
+        for i, data in enumerate(table.items if vr else ()):
             found = dmd_flasher(data)
-            if not found:
+            if not found or (native and int.from_bytes(found[1].get("BGLS", b""), "little")):
                 continue
             names.add(found[0].lower())
             try:
                 done = fit(data, wants.get(found[0].lower()))
             except ValueError as exc:
-                rep.append("VR backbox: left as it is, %s" % exc)
-                continue
+                rep.append("VR backbox: kept the existing geometry, %s" % exc)
+                done = None
             if done:
                 streams["GameItem%d" % i], line = done
                 rep.append(line)
-        if not names:
+            if native:
+                key = "GameItem%d" % i
+                streams[key] = native_flasher(streams.get(key, data))
+        if not names and vr:
             edge = lambda tag, default: (struct.unpack("<f", table.gamedata_field(tag))[0]
                                          if table.gamedata_field(tag) else default)
             item = added_flasher(edge("LEFT", 0.0), edge("RGHT", 952.0), edge("TOPX", 0.0))
             done = fit(item, wants.get(ADDED_NAME.lower()))
-            new_items.append(done[0] if done else item)
+            item = done[0] if done else item
+            if native:
+                item = native_flasher(vpxfile.set_fields(item, {"FVIS": struct.pack("<i", 1)}))
+            else:
+                script = with_show_in_vr(table.script())
+            new_items.append(item)
             names.add(ADDED_NAME.lower())
-            script = with_show_in_vr(table.script())
             rep.append("VR backbox: the table has no DMD there, so a large LCD (%s) was added, "
                        "shown in VR only" % ADDED_NAME)
     finally:

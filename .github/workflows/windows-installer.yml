@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Installer version (MAJOR.MINOR.PATCH)
-        default: '0.4.0'
+        description: Installer version (MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta)
+        default: '0.5.0-beta'
         required: true
         type: string
   push:
@@ -33,14 +33,14 @@ jobs:
           MANUAL_VERSION: ${{ inputs.version }}
         run: |
           if ($env:GITHUB_EVENT_NAME -eq 'push') {
-              if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
-                  throw 'Use a release tag in the form vMAJOR.MINOR.PATCH.'
+              if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
+                  throw 'Use a release tag in the form vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.'
               }
               $version = $env:GITHUB_REF_NAME.Substring(1)
           } else {
               $version = $env:MANUAL_VERSION
-              if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
-                  throw 'Enter a version in the form MAJOR.MINOR.PATCH.'
+              if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
+                  throw 'Enter a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.'
               }
           }
           Add-Content $env:GITHUB_OUTPUT "version=$version"
@@ -71,7 +71,11 @@ jobs:
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $installer = (Get-Item -LiteralPath 'installer/Output/SPIKE2-VPX-Setup.exe').FullName
+          $package = Get-Item -LiteralPath 'installer/Output/SPIKE2-VPX-Setup.exe'
+          if ($package.VersionInfo.ProductVersion.Trim() -cne $env:APP_VERSION) {
+              throw "Unexpected installer product version: $($package.VersionInfo.ProductVersion)"
+          }
+          $installer = $package.FullName
           $target = Join-Path $env:RUNNER_TEMP 'SPIKE2 VPX installer smoke test'
           $log = Join-Path $env:RUNNER_TEMP 'SPIKE2-VPX-install.log'
           $setupArgs = @(
@@ -85,6 +89,10 @@ jobs:
           }
           Push-Location -LiteralPath $target
           try {
+              if (!(Test-Path -LiteralPath 'plugins/spike2lcd/plugin.cfg' -PathType Leaf) -or
+                  !(Test-Path -LiteralPath 'plugins/spike2lcd/plugin-spike2lcd64.dll' -PathType Leaf)) {
+                  throw 'The installer did not include the native Stern LCD plugin.'
+              }
               & '.\python\python.exe' -c 'import runpy, sys, tkinter, win32file; app = runpy.run_path(sys.argv[1]); from spike2_vpx.support import app_version; tkinter.Tcl(); assert app_version() == sys.argv[2], app_version(); title = app["window_title"](); assert title == "SPIKE 2 VPX " + sys.argv[2].removesuffix(".0"), title' 'Spike2Vpx.pyw' $env:APP_VERSION
               if ($LASTEXITCODE -ne 0) { throw 'The installed application failed its smoke test.' }
           } finally {
@@ -192,6 +200,9 @@ jobs:
               gh release upload "$GITHUB_REF_NAME" "${missing[@]}" "${args[@]}"
             fi
           else
+            if [[ "$GITHUB_REF_NAME" == *-beta ]]; then
+              args+=(--prerelease)
+            fi
             gh release create "$GITHUB_REF_NAME" "$INSTALLER_NAME" "$checksum" "${args[@]}" \
               --draft --verify-tag --generate-notes --title "SPIKE 2 VPX $GITHUB_REF_NAME"
           fi
