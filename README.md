@@ -17,6 +17,9 @@ Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
+Coming in `0.5.1`, the bundled table maps add **The Mandalorian LE**.
+[0.5.1 release notes](Docs/Release-Notes-0.5.1.md)
+
 ## Set up
 
 1. Install SPIKE 2 VPX and open it from the Start menu. Complete the **Setup**

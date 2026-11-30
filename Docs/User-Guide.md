@@ -130,6 +130,22 @@ your existing distribution, card images, and cache.
 4. Select the pairing in **Game library** and click **Play**. Closing VPX stops
    the run and returns you to the library.
 
+### Prepare The Mandalorian LE
+
+1. In **Games**, import your Stern **The Mandalorian LE** SD-card image.
+   The map author used version `1.45.0`. The pairing appears as **Mando LE**.
+2. Use **Choose table…** to open the original `The Mandalorian.vpx` from
+   marty02 and JP Salas. VPUniverse labels the download **3.0**. The map
+   notes specify embedded script **v4.0**.
+   [VPUniverse table page](https://vpuniverse.com/files/file/16087-the-mandalorian/)
+3. Select the prepared pairing and choose **Play**. If you used an earlier
+   copy of the community map, choose the original `.vpx` again to prepare a
+   fresh copy with the bundled map.
+
+The VPX upper playfield stays stationary. The map reports its up and down
+switches from the Stern motor outputs. The VPX table lacks the real machine's
+up-posts and center ramp gate, so those mechanisms are absent from play.
+
 ### Image imports and caching
 
 The app extracts the SD-card image for you. A ZIP must contain one `.raw`

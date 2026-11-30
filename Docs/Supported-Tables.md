@@ -26,11 +26,16 @@ entry. The DOF integration uses blade or speaker data for the two side strips.
 | JAWS | LE | [JAWS 50th Anniversary 3.2](https://vpuniverse.com/files/file/25943-jaws_50th_anniversary/) | Unverified |
 | John Wick | Pro, LE | [John Wick 3.0](https://vpuniverse.com/files/file/32204-john-wick-legend/) | Blades |
 | Jurassic Park | Pro, LE | [Jurassic Park Pro Le 4.02](https://vpuniverse.com/files/file/20502-jurassic-park-pro-le/) or [Jurassic Park 30TH LE Tribute 2.0](https://vpuniverse.com/files/file/20485-jurassic-park-30th-le-stern-2023-tribute/) | Unverified |
+| The Mandalorian | LE (`mando_le`) | [The Mandalorian by marty02 and JP Salas](https://vpuniverse.com/files/file/16087-the-mandalorian/) (listing version 3.0, map targets script v4.0) | Unverified |
 | Metallica Remastered | SPIKE 2 (`metallica_spike`) | [Metallica Premium Monsters VPW 2.0.2](https://vpuniverse.com/files/file/6058-metallica-premium-monsters-stern-2013-vpw-mod/) | Blades |
 | The Munsters | Pro | [Munsters (Original 2020) 1.05](https://vpuniverse.com/files/file/10068-munsters-original-2020-105vpx/) or [The Munsters Pro MOD 1.0.0](https://vpuniverse.com/files/file/33195-the-munsters-prooriginal-2020-mod/) | Unverified |
 | Rush | LE | [Rush LE Tribute 2.0.2](https://vpuniverse.com/files/file/32514-rush-le-tribute-20/) | Blades, speakers |
 | Star Wars (2017) | Pro | Llyrric’s Stern-layout build dated July 13, 2025. [Author’s beta thread](https://vpuniverse.com/forums/topic/6988-star-wars-2017-stern-inspired/page/2/) | Topper |
 | Teenage Mutant Ninja Turtles | Pro | [Teenage Mutant Ninja Turtles (Stern–Data East mash-up) v2.86d](https://vpuniverse.com/files/file/22296-teenage-mutant-ninja-turtles-stern-data-east-remix-v286-table/) | Unverified |
+
+The Mandalorian LE map is bundled starting in `0.5.1`. The map author used
+Stern's LE card image version `1.45.0` and `The Mandalorian.vpx` with script
+v4.0. [Prepare The Mandalorian LE](User-Guide.md#prepare-the-mandalorian-le)
 
 ## SPIKE 2 games with no known public VPX table
 
@@ -53,6 +58,5 @@ bundled maps for those releases.
 
 - Elvira’s House of Horrors ([Elvira VPX mash-up](https://vpuniverse.com/files/file/26714-elvira-mash-up-blood-red-kiss-edition/))
 - Stranger Things ([community VPX release](https://vpuniverse.com/files/file/25396-stranger-things/))
-- The Mandalorian ([community VPX release](https://vpuniverse.com/files/file/16087-the-mandalorian/))
 
 [Back to the user guide](User-Guide.md#prepare-and-play)

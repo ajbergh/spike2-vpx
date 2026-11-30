@@ -32,6 +32,31 @@ def test_catalog_lists_bundled_table_versions_for_supported_game_editions():
     assert "Turtles LE" not in {row.game for row in rows}
 
 
+def test_mandalorian_le_map_is_discoverable_and_generates_a_prepared_script():
+    import padlaunch
+    import padvpx
+    import play_spike2
+    import vpxshadow
+
+    original = '\n'.join(('Option Explicit', "' The mandalorian Script",
+                          'Const cGameName = "mandalorian"'))
+    table = Path("The Mandalorian.vpx")
+    matches = padvpx.fitting(table, original)
+    assert [title for title, _ in matches] == ["mando_le"]
+    title, info = padvpx.choose(matches, card="mando_le-1_45_0.Release.8G.sdcard.raw")
+    assert title == padlaunch.game_for(title) == "mando_le"
+    assert info["output"] == "The Mandalorian (PAD).vpx"
+    row = next(row for row in supported_tables() if row.game == "Mando LE")
+    assert row.table == "The Mandalorian (script v4.0)"
+    assert row.url == "https://vpuniverse.com/files/file/16087-the-mandalorian/"
+
+    script, _ = vpxshadow.patch(original, padlaunch.read_table_map(info["map"]))
+    assert play_spike2.patched_script(script)
+    assert play_spike2.read_title(table, script) == title
+    assert 'SolCallback(sULFlipper) = "PadULFlip"' in script
+    assert 'Sub PadLeftRampEnter_Hit : vpmTimer.PulseSw 1080 : End Sub' in script
+
+
 def test_backglass_artwork_prefers_local_art_then_title_and_default(tmp_path):
     from spike2_vpx.player import artwork_paths
 
