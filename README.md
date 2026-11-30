@@ -5,6 +5,19 @@ playfield and the SPIKE 2 runtime runs the game, LCD, and audio. The bundled
 `Spike2Vpx.Controller` connects them. It has its own name, so SPIKE 2 VPX and
 Pinball Asset Decryptor can be installed side by side.
 
+## Credits
+
+**SPIKE 2 VPX** is a heavily modified fork of
+[Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor)
+by **David Vanderburgh**, extended with a Windows launcher, WSL 2 setup, VPX
+table integration, cabinet display management, and expression lighting support.
+All credit to David Vanderburgh for the underlying SPIKE 2
+emulation foundation.
+
+No Stern or game code is shipped in this repo.
+
+[Legal notice](LEGAL.md)
+
 ## Download for Windows
 
 ### [Download SPIKE 2 VPX v0.5.1 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.5.1/SPIKE2-VPX-Setup-0.5.1-x64.exe)
@@ -43,16 +56,7 @@ Version `0.5.1` adds **The Mandalorian LE** to the bundled table maps.
 
 ![Games tab with a sample Godzilla LE pairing ready to play](assets/screenshots/games.png)
 
-## Credits
 
-**SPIKE 2 VPX** is a heavily modified fork of
-[Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor)
-by **David Vanderburgh**, extended with a Windows launcher, WSL 2 setup, VPX
-table integration, cabinet display management, and expression lighting support.
-All credit to David Vanderburgh for the underlying SPIKE 2
-emulation foundation.
-
-No Stern or game code is shipped in this repo.
 
 ## License
 
