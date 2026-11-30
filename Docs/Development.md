@@ -36,8 +36,9 @@ versioned x64 installer and its SHA-256 file from the workflow run's
 
 Pushing a tag such as `v0.1.0` uses the tag as the installer version and
 attaches the tested installer and checksum to a draft GitHub Release.
-The installer is currently unsigned. Review the draft and publish it from
-**Releases** when ready.
+The installer is currently unsigned. Review the draft and its assets in
+**Releases**. For `v0.5.1`, use the [0.5.1 release notes](Release-Notes-0.5.1.md)
+as the draft description before publishing.
 
 ### Build locally
 
