@@ -30,7 +30,7 @@ if (-not $InnoSetupPath -or -not (Test-Path -LiteralPath $InnoSetupPath -PathTyp
 }
 $info = & $Python -I -c "import json,platform,sys,tkinter; print(json.dumps([sys.base_prefix,platform.machine(),sys.winver]))"
 if ($LASTEXITCODE -ne 0) { throw "A full x64 Python with Tcl/Tk is required." }
-$base, $arch, $version = $info | ConvertFrom-Json
+$base, $arch, $version = (ConvertFrom-Json -InputObject $info)
 if ($arch -ne 'AMD64') { throw "Build with x64 Python." }
 
 $stage = Join-Path $PSScriptRoot ('build\spike2-vpx-' + [guid]::NewGuid().ToString('N'))
@@ -69,7 +69,8 @@ foreach ($item in $files) {
 }
 $lib = Join-Path $pythonDir "Lib"
 New-Item -ItemType Directory -Path $lib | Out-Null
-Get-ChildItem -LiteralPath (Join-Path $base "Lib") -Exclude site-packages, __pycache__ |
+Get-ChildItem -LiteralPath (Join-Path $base "Lib") |
+    Where-Object { $_.Name -notin @("site-packages", "__pycache__") } |
     Copy-Item -Destination $lib -Recurse
 $requirements = Join-Path $project "requirements-windows.txt"
 $site = Join-Path $lib "site-packages"

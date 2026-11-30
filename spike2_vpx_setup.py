@@ -358,8 +358,9 @@ class Setup:
         if vpxsetup.vpx_is_bgfx(exe):
             try:
                 vpxsetup.install_native_lcd(exe)
+                minimum = vpxsetup.dotted(vpxsetup.NATIVE_LCD_MIN_BUILD)
                 native_status = ("Native LCD ready" if self.native_lcd_available()
-                                 else "Bundled LCD plugin requires VPX 10.9.0.7092")
+                                 else f"Bundled LCD plugin requires VPX {minimum} or newer")
             except OSError as exc:
                 self.log.warning("Could not install the SPIKE 2 LCD plugin: %s", exc)
                 native_status = "Native LCD setup unavailable. See the setup log."
@@ -388,8 +389,9 @@ class Setup:
         selected = self.vpx_executable()
         if vpxsetup.vpx_is_bgfx(selected):
             exe = selected
-            if vpxsetup.vpx_file_version(exe) != vpxsetup.NATIVE_LCD_BUILD:
-                return "", f"The native LCD plugin requires VPX {vpxsetup.dotted(vpxsetup.NATIVE_LCD_BUILD)}."
+            if not vpxsetup.native_lcd_build_supported(exe):
+                minimum = vpxsetup.dotted(vpxsetup.NATIVE_LCD_MIN_BUILD)
+                return "", f"The native LCD plugin requires VPX {minimum} or newer."
             if not vpxsetup.native_lcd_installed(exe):
                 return "", "Install the SPIKE 2 LCD plugin for VPX 10.9."
             if not self.native_lcd_selected():
@@ -410,7 +412,7 @@ class Setup:
     def native_lcd_available(self):
         exe = self.vpx_executable()
         return (vpxsetup.native_lcd_installed(exe)
-                and vpxsetup.vpx_file_version(exe) == vpxsetup.NATIVE_LCD_BUILD)
+                and vpxsetup.native_lcd_build_supported(exe))
 
     def native_lcd_selected(self):
         return self.settings.get("native_lcd") is not False and self.native_lcd_available()

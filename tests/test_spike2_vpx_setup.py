@@ -369,14 +369,14 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertIsNone(self.app.vpx_executable(vr=True))
         self.app.set_native_lcd(True)
         with patch.object(setup.vpxsetup, "native_lcd_installed", return_value=True), \
-                patch.object(setup.vpxsetup, "vpx_file_version", return_value=setup.vpxsetup.NATIVE_LCD_BUILD), \
+                patch.object(setup.vpxsetup, "vpx_file_version", return_value=setup.vpxsetup.NATIVE_LCD_MIN_BUILD), \
                 patch.object(setup.vpxsetup, "openxr_runtime", return_value="SteamVR OpenXR"):
             self.assertEqual(self.app.vpx_executable(vr=True), bgfx)
             self.assertEqual(self.app.vr_status(), ("SteamVR OpenXR", ""))
         self.app.set_native_lcd(False)
         self.assertIsNone(self.app.vpx_executable(vr=True))
 
-    def test_setup_installs_the_bundled_plugin_and_selects_openxr_for_the_supported_beta(self):
+    def test_setup_installs_the_bundled_plugin_and_selects_openxr_for_a_newer_build(self):
         root = Path(self.app.data).resolve()
         vx = setup.vpxsetup
         bgfx = root / vx.VPX_BGFX
@@ -391,10 +391,11 @@ class StandaloneSetupTest(unittest.TestCase):
                 patch.object(vx.padvpx, "vpx_ini_path", return_value=str(root / "prefs" / "VPinballX.ini")), \
                 patch.object(vx, "vpx_file_version", return_value=(10, 9, 0, 7091)) as version, \
                 patch.object(vx, "openxr_runtime", return_value="OpenXR"):
-            self.assertIn("requires VPX 10.9.0.7092", self.app.check_vpx().detail)
+            self.assertIn("requires VPX 10.9.0.7092 or newer", self.app.check_vpx().detail)
             self.assertFalse(vx.native_lcd_user_folder().exists())
-            version.return_value = vx.NATIVE_LCD_BUILD
+            version.return_value = (10, 9, 0, 7093)
             self.assertIn("Native LCD ready", self.app.check_vpx().detail)
+            self.assertEqual(self.app.vr_status(), ("OpenXR", ""))
             self.assertTrue(self.app.native_lcd_available())
             self.assertTrue(self.app.native_lcd_wanted())
             self.app.set_vr(True)

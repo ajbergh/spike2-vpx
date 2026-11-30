@@ -513,7 +513,7 @@ class PreparedLaunchTest(unittest.TestCase):
 
             with patch("padvpx.vpx_ini_path", return_value=str(prefs)), \
                     patch.object(play.padlaunch.padpath, "to_win", return_value=folder), \
-                    patch.object(vpxsetup, "vpx_file_version", return_value=vpxsetup.NATIVE_LCD_BUILD), \
+                    patch.object(vpxsetup, "vpx_file_version", return_value=(10, 9, 1, 0)), \
                     patch.object(vpxsetup, "native_lcd_installed", return_value=True), \
                     patch.object(vpxsetup, "openxr_runtime", return_value="OpenXR"), \
                     patch.object(play, "require_native_lcd_flasher"), \

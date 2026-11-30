@@ -243,13 +243,14 @@ def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
 
 
 def require_native_lcd(exe, vr=False):
-    from vpxsetup import (NATIVE_LCD_BUILD, dotted, install_native_lcd, native_lcd_installed,
-                          openxr_runtime, vpx_file_version, vpx_is_bgfx)
+    from vpxsetup import (NATIVE_LCD_MIN_BUILD, dotted, install_native_lcd, native_lcd_build_supported,
+                          native_lcd_installed, openxr_runtime, vpx_is_bgfx)
 
     if not vpx_is_bgfx(exe):
         raise ValueError("Native Stern LCD output requires the VPX 10.9 BGFX beta.")
-    if vpx_file_version(exe) != NATIVE_LCD_BUILD:
-        raise ValueError(f"The native LCD plugin requires VPX BGFX {dotted(NATIVE_LCD_BUILD)}.")
+    if not native_lcd_build_supported(exe):
+        minimum = dotted(NATIVE_LCD_MIN_BUILD)
+        raise ValueError(f"The native LCD plugin requires VPX BGFX {minimum} or newer.")
     install_native_lcd(exe)
     if not native_lcd_installed(exe):
         raise ValueError("Install the SPIKE 2 LCD plugin before using native Stern LCD output.")

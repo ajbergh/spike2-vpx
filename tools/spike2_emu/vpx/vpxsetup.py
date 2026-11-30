@@ -105,7 +105,7 @@ def registration_ok(com_path, server_cmd):
 #: Players in desktop preference order. The BGFX beta supports OpenXR, but
 #: SPIKE 2's VR LCD capture currently requires the 10.8 OpenGL player.
 VPX_BGFX = "VPinballX_BGFX64.exe"
-NATIVE_LCD_BUILD = (10, 9, 0, 7092)
+NATIVE_LCD_MIN_BUILD = (10, 9, 0, 7092)
 NATIVE_LCD_FILES = ("plugin.cfg", "plugin-spike2lcd64.dll")
 VPX_EXES = (
     {"name": VPX_BGFX, "build": "BGFX", "vr": False},
@@ -183,6 +183,10 @@ def vpx_player(exe):
 def vpx_is_bgfx(exe):
     return (vpx_player(exe) or {}).get("name") == VPX_BGFX
 
+def native_lcd_build_supported(exe):
+    version = vpx_file_version(exe)
+    return version is not None and version >= NATIVE_LCD_MIN_BUILD
+
 def native_lcd_installed(exe):
     if not vpx_is_bgfx(exe):
         return False
@@ -199,10 +203,10 @@ def native_lcd_user_folder():
     return Path(padvpx.vpx_ini_path()).parent / "10.9" / "plugins" / "spike2lcd"
 
 def install_native_lcd(exe):
-    """Install the bundled ABI-matched DLL for the current Windows user."""
+    """Install the bundled LCD plugin for the current Windows user."""
     if not vpx_is_bgfx(exe) or native_lcd_installed(exe):
         return
-    if vpx_file_version(exe) != NATIVE_LCD_BUILD:
+    if not native_lcd_build_supported(exe):
         return
     app = Path(HERE).parents[2]
     bundled = app / "plugins" / "spike2lcd"
