@@ -1124,6 +1124,7 @@ class RigLink:
         self._fallback = None
         self._closing = None       # keep flag once close() has been called
         self._lock = threading.Lock()
+        self._fallback_start = threading.Lock()
         self._t = self._last = clock()
         self._p = None
         try:
@@ -1288,6 +1289,11 @@ class RigLink:
         with self._lock:
             return bytes(self.led), bytes(self.mrg)
 
+    def fallback_ready(self):
+        """True after the fallback finishes replaying inputs and is published."""
+        with self._lock:
+            return self._fallback is not None and self._closing is None
+
     def _give_up(self, why):
         with self._lock:
             if self.state == "down":
@@ -1297,23 +1303,27 @@ class RigLink:
             held = sorted(self.held.items())
         log("link down (%s): back to reading over \\\\wsl.localhost and swkeys" % why)
         self._kill()
-        fb = SwitchPipe(self.rig)
-        for sw, level in held:
-            fb.set(sw, level)
-        # The VPX thread can send new edges while the reader replays the
-        # snapshot. Drain them before publishing the fallback to preserve order.
-        while True:
+        with self._fallback_start:
             with self._lock:
-                keep = self._closing
-                if keep is not None:
-                    break
-                if not self._queue:
-                    self._fallback = fb
+                if self._closing is not None:
                     return
-                queued, self._queue = self._queue, []
-            for line in queued:
-                fb._send(line)
-        fb.close(keep=keep)
+            fb = SwitchPipe(self.rig)
+            for sw, level in held:
+                fb.set(sw, level)
+            # The VPX thread can queue new edges while the snapshot replays.
+            # Drain them before allowing a replacement to take over.
+            while True:
+                with self._lock:
+                    keep = self._closing
+                    if keep is not None:
+                        break
+                    if not self._queue:
+                        self._fallback = fb
+                        return
+                    queued, self._queue = self._queue, []
+                for line in queued:
+                    fb._send(line)
+            fb.close(keep=keep)
 
     def _kill(self):
         p, self._p = self._p, None
@@ -1339,17 +1349,20 @@ class RigLink:
             self.state = "down"
             self._closing = keep
             self._queue = []
-        process = self._p
-        if keep and process is not None:
-            try:
-                process.stdin.write(b"keep\n")
-                process.stdin.flush()
-            except (OSError, ValueError):
-                pass
-        self._kill()
-        if self._fallback is not None:
-            self._fallback.close(keep=keep)
-        self.held.clear()
+        # A discarded helper must finish or cancel its replay before close
+        # returns, even if its reader detected the failure first.
+        with self._fallback_start:
+            process = self._p
+            if keep and process is not None:
+                try:
+                    process.stdin.write(b"keep\n")
+                    process.stdin.flush()
+                except (OSError, ValueError):
+                    pass
+            self._kill()
+            if self._fallback is not None:
+                self._fallback.close(keep=keep)
+            self.held.clear()
 
 
 # ---------------------------------------------------------------- the bridge
@@ -2756,21 +2769,23 @@ class Bridge:
     def _relink(self, link):
         """A run the share cannot reach has nothing to fall back on: its link
         is started again, every held switch handed over (PAD-1437)."""
+        if not link.fallback_ready():
+            return
         now = time.monotonic()
         if now - getattr(self, "_relink_t", -1e9) < self.RELINK_S:
             return
         self._relink_t = now
         new = RigLink(self.rig)
         with self._input_lock:
-            if (self.pipe is link and new.state != "down"
+            if (self.pipe is link and link.fallback_ready() and new.state != "down"
                     and all(new.set(sw, level) for sw, level in sorted(link.held.items()))
                     and new.state != "down"):
+                link.close(keep=True)
                 self.pipe = new
                 self._link_mark = None
         if self.pipe is not new:
             new.close(keep=True)
             return
-        link.close(keep=True)
         log("link started again (the run's files cannot be read over the share)")
 
     def _relink_beside(self, link):
@@ -2784,19 +2799,21 @@ class Bridge:
         standby = self._standby_link
         if standby is not None:
             if standby.alive():
+                if not link.fallback_ready():
+                    return
                 self._standby_link = None
                 with self._input_lock:
                     # A failed transport write can still succeed through the
                     # standby's own fallback. Check it stayed up after replay.
-                    if (self.pipe is link
+                    if (self.pipe is link and link.fallback_ready()
                             and all(standby.set(sw, level) for sw, level in sorted(link.held.items()))
                             and standby.alive()):
+                        link.close(keep=True)
                         self.pipe = standby
                         self._link_retry_at = None
                         self._link_retry_delay = self.RELINK_S
                         self._link_mark = None
                 if self.pipe is standby:
-                    link.close(keep=True)
                     log("link back up: lights, coils and switches pushed from WSL again")
                 else:
                     standby.close(keep=True)

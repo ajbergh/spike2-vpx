@@ -349,11 +349,14 @@ def test_unshared_reconnect_serializes_replay_and_preserves_switches_at_eof(monk
     monkeypatch.setattr(pc, "log", Mock())
     bridge = pc.Bridge()
     old = bridge.pipe = Mock(held={66: 1, 67: 1})
+    old.fallback_ready.return_value = True
     replacement = Mock(state="starting", held={})
     monkeypatch.setattr(pc, "RigLink", Mock(return_value=replacement))
     levels = old.held.copy()
 
     def retire_old_pipe(keep=False):
+        assert bridge._input_lock.locked()
+        assert bridge.pipe is old
         if not keep:
             levels.update({sw: 0 for sw in old.held})
 
@@ -373,6 +376,64 @@ def test_unshared_reconnect_serializes_replay_and_preserves_switches_at_eof(monk
     old.close.assert_called_once_with(keep=True)
 
 
+@pytest.mark.parametrize("shared", [False, True])
+def test_reconnect_waits_for_old_fallback_to_finish_replay(monkeypatch, shared):
+    monkeypatch.setattr(pc, "log", Mock())
+    monkeypatch.setattr(pc, "LINK_ON", True)
+    bridge = pc.Bridge()
+    old = bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+    assert old.set(66, 1)
+    replacement = Mock(state="up", held={})
+    replacement.alive.return_value = True
+    replacement.set.return_value = True
+    factory = Mock(return_value=replacement)
+    monkeypatch.setattr(pc, "RigLink", factory)
+    fallback = Mock()
+    monkeypatch.setattr(pc, "SwitchPipe", Mock(return_value=fallback))
+
+    if shared:
+        bridge._standby_link = replacement
+        reconnect_link = bridge._relink_beside
+    else:
+        reconnect_link = bridge._relink
+
+    def release_while_old_link_is_closing():
+        old._kill.side_effect = None
+        reconnect_link(old)
+        assert bridge.pipe is old
+        replacement.set.assert_not_called()
+        bridge.set_switch(1066, False)
+
+    old._kill = Mock(side_effect=release_while_old_link_is_closing)
+    old._give_up("test EOF")
+
+    assert old.fallback_ready()
+    assert fallback.mock_calls == [call.set(66, 1), call._send(b"66 0\n")]
+    reconnect_link(old)
+
+    assert bridge.pipe is replacement
+    replacement.set.assert_called_once_with(66, 0)
+    fallback.close.assert_called_once_with(keep=True)
+
+
+def test_closed_link_cannot_start_fallback_replay(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    link = pc.RigLink(None, spawn=lambda: None)
+    fallback_factory = Mock()
+    monkeypatch.setattr(pc, "SwitchPipe", fallback_factory)
+    assert link.set(66, 1)
+
+    def discard_link():
+        link._kill.side_effect = None
+        link.close(keep=True)
+
+    link._kill = Mock(side_effect=discard_link)
+    link._give_up("test EOF")
+
+    fallback_factory.assert_not_called()
+    assert not link.fallback_ready()
+
+
 @pytest.fixture
 def reconnect(monkeypatch):
     monkeypatch.setattr(pc, "log", Mock())
@@ -381,6 +442,7 @@ def reconnect(monkeypatch):
     monkeypatch.setattr(pc.time, "monotonic", clock)
     bridge = pc.Bridge()
     old = bridge.pipe = Mock(held={61: 1, 62: 0})
+    old.fallback_ready.return_value = True
     candidate = Mock(state="starting")
     candidate.alive.return_value = False
     candidate.set.return_value = True
