@@ -162,6 +162,15 @@ class StandaloneSetupTest(unittest.TestCase):
             run.assert_not_called()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
+    def test_installed_desktop_title_preserves_the_patch_version(self):
+        desktop = runpy.run_path(str(setup.APP / "Spike2Vpx.pyw"))
+        bundled_python = setup.APP / "python" / "python.exe"
+        with patch.object(sys, "executable", str(bundled_python)), patch("winreg.OpenKey"), \
+                patch("winreg.QueryValueEx", return_value=("0.6.0", 1)) as version:
+            self.assertEqual(desktop["window_title"](), "SPIKE 2 VPX 0.6.0")
+        self.assertEqual(version.call_args.args[1], "DisplayVersion")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
     def test_desktop_setup_runs_automatic_steps_and_requires_runtime_confirmation(self):
         desktop = runpy.run_path(str(setup.APP / "Spike2Vpx.pyw"))
         player = desktop["PlayerWindow"]

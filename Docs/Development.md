@@ -46,7 +46,7 @@ as the draft description before publishing.
 
 ### Build locally
 
-Run `.\scripts\build-windows-installer.ps1 -AppVersion 0.5.1` with full x64
+Run `.\scripts\build-windows-installer.ps1 -AppVersion 0.6.0` with full x64
 Python with Tcl/Tk, CMake, Visual C++, and Inno Setup 6.3 or later. Use
 the version you intend to build. The build writes
 `installer\Output\SPIKE2-VPX-Setup.exe`. The installer bundles the tools and

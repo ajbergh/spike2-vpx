@@ -103,6 +103,8 @@ end;
 
 procedure InitializeWizard;
 begin
+  WizardForm.Caption := 'SPIKE 2 VPX {#AppVersion} Setup';
+  Log('Setup window title: ' + WizardForm.Caption);
   StoragePage := CreateInputQueryPage(wpSelectDir, 'SPIKE 2 storage',
     'Choose where the emulator, compact ZIP imports, and first-load SD-card copies are stored.',
     'Choose local Windows folders or leave them blank. The default runtime is under %LOCALAPPDATA%\Spike2Vpx, and the default cache is in WSL. Existing runtimes stay in place.');

@@ -2,7 +2,7 @@
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = "0.5.0-beta",
+    [string]$AppVersion = "0.6.0",
     [string]$VpxPluginSdk = ""
 )
 
