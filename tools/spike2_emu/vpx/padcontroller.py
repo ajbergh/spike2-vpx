@@ -1074,9 +1074,15 @@ class SwitchPipe:
             log("swkeys write failed: %s" % exc)
             return False
 
-    def close(self):
+    def close(self, keep=False):
         try:
             if self._p is not None and self._p.poll() is None:
+                if keep:
+                    try:
+                        self._p.stdin.write(b"keep\n")
+                        self._p.stdin.flush()
+                    except (OSError, ValueError):
+                        pass
                 self._p.stdin.close()          # EOF: the helper releases all
                 self._p.wait(timeout=3)
         except Exception:                                   # noqa: BLE001
@@ -1102,8 +1108,8 @@ class RigLink:
     newest (padled, mrg) the helper sent, or None while the link is not up -
     the poll then reads over 9p as it always did. The link is trusted from
     its HELLO; it is given up when the helper ends, says ERR, or sends nothing
-    for SILENT_S (it pings every 2 s), and from then on the session runs on
-    SwitchPipe and 9p reads, with every switch still held handed over."""
+    for SILENT_S (it pings every 2 s). SwitchPipe and 9p reads keep the session
+    running while the bridge starts a replacement link."""
 
     HELLO_S = 20.0             # wsl.exe + python3 starting on a busy machine
     SILENT_S = 6.0
@@ -1285,12 +1291,19 @@ class RigLink:
         return {"state": self.state, "why": self.why, "frames": self.frames,
                 "lost": list(self.lost[-8:])}
 
-    def close(self):
+    def close(self, keep=False):
         with self._lock:
             self.state = "down"
+        process = self._p
+        if keep and process is not None:
+            try:
+                process.stdin.write(b"keep\n")
+                process.stdin.flush()
+            except (OSError, ValueError):
+                pass
         self._kill()
         if self._fallback is not None:
-            self._fallback.close()
+            self._fallback.close(keep=keep)
         self.held.clear()
 
 
@@ -1982,10 +1995,14 @@ class Bridge:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self._input_lock = threading.Lock()
         self.map = VpxMap()
         self.title = ""
         self.rig = None
         self.pipe = None
+        self._standby_link = None
+        self._link_retry_at = None
+        self._link_retry_delay = self.RELINK_S
         self.launch = None                 # the run this bridge started, if any
         self.external_start = ""
         self.attached = False              # the run is up and its tables read
@@ -2268,6 +2285,8 @@ class Bridge:
         self.rig = Rig(self.native_title)
         self.external_start = self.rig.label if self.rig.prepared_launch else ""
         self.pipe = None
+        self._link_retry_at = None
+        self._link_retry_delay = self.RELINK_S
         self.launch = None
         self.attached = False
         self.boot = None
@@ -2679,6 +2698,7 @@ class Bridge:
 
     #: how often a run through WSL starts its link again once it dropped
     RELINK_S = 5.0
+    RELINK_MAX_S = 60.0
 
     def _relink(self, link):
         """A run the share cannot reach has nothing to fall back on: its link
@@ -2697,6 +2717,39 @@ class Bridge:
             self.pipe = new
         link.close()
         log("link started again (the run's files cannot be read over the share)")
+
+    def _relink_beside(self, link):
+        """Keep the shared-file fallback active while a replacement link starts."""
+        if not LINK_ON:
+            return
+        standby = self._standby_link
+        if standby is not None:
+            if standby.alive():
+                self._standby_link = None
+                with self._input_lock:
+                    if self.pipe is link and all(standby.set(sw, level)
+                                                 for sw, level in sorted(link.held.items())):
+                        self.pipe = standby
+                        self._link_retry_at = None
+                        self._link_retry_delay = self.RELINK_S
+                        self._link_mark = None
+                if self.pipe is standby:
+                    link.close(keep=True)
+                    log("link back up: lights, coils and switches pushed from WSL again")
+                else:
+                    standby.close(keep=True)
+            elif standby.state == "down":
+                self._standby_link = None
+                standby.close()
+            return
+
+        now = time.monotonic()
+        if self._link_retry_at is None:
+            self._link_retry_at = now + self._link_retry_delay
+        elif now >= self._link_retry_at:
+            self._link_retry_delay = min(self.RELINK_MAX_S, 2 * self._link_retry_delay)
+            self._link_retry_at = now + self._link_retry_delay
+            self._standby_link = RigLink(self.rig)
 
     def _poll_starting(self):
         """Once a second until the run this bridge started is up."""
@@ -2801,6 +2854,9 @@ class Bridge:
             self._grips = None
         if self.pipe:
             self.pipe.close()
+        standby, self._standby_link = self._standby_link, None
+        if standby is not None:
+            standby.close()
         link, self._unshared = getattr(self, "_unshared", None), None
         if link is not None:
             link.close()
@@ -2850,7 +2906,8 @@ class Bridge:
 
         now = rig_flag()
         if now != want:
-            self.pipe.pause()
+            with self._input_lock:
+                self.pipe.pause()
             # VPX flips Pause twice within a few ms as its player starts; the
             # rig takes ~10 ms to act on a toggle, so wait for the flag to
             # follow before the next call reads it - or the second call sees
@@ -2907,15 +2964,16 @@ class Bridge:
                 self._dof_set("W", w, 1 if level else 0)
         if not 0 < sid < getattr(self, "max_id", padsw.MAX_ID):
             return
-        if not self.pipe:
-            with self.lock:
-                if not self.pipe:
-                    # the run is not up yet: kept for _attach, which hands it over
-                    self._early[sid] = 1 if level else 0
-                    return
-        if self.pipe.held.get(sid) != (1 if level else 0):
-            log("sw %s -> id %d = %d" % (n, sid, 1 if level else 0))
-        self.pipe.set(sid, level)
+        with self._input_lock:
+            if not self.pipe:
+                with self.lock:
+                    if not self.pipe:
+                        # the run is not up yet: kept for _attach, which hands it over
+                        self._early[sid] = 1 if level else 0
+                        return
+            if self.pipe.held.get(sid) != (1 if level else 0):
+                log("sw %s -> id %d = %d" % (n, sid, 1 if level else 0))
+            self.pipe.set(sid, level)
         # A board-fired coil (a flipper) follows its switch NOW, not on the
         # next poll (~25-30 ms a cycle over \\wsl.localhost): the same answer
         # _poll_coils gives from pipe.held, so the next poll agrees with it.
@@ -3387,6 +3445,9 @@ class Bridge:
                 and getattr(link, "state", "up") == "down"):
             self._relink(link)
             return
+        if link is not None and getattr(link, "state", "up") == "down":
+            self._relink_beside(link)
+            link = self.pipe
         if link is not None and link.alive():
             # PAD-1306: the link's copy, no 9p read - and when the link sent
             # nothing and the table no switch since the last look, nothing
