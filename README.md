@@ -20,17 +20,18 @@ No Stern or game code is shipped in this repo.
 
 ## Download for Windows
 
-### [Download SPIKE 2 VPX v0.5.1 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.5.1/SPIKE2-VPX-Setup-0.5.1-x64.exe)
+### [Download SPIKE 2 VPX v0.6.0 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.6.0/SPIKE2-VPX-Setup-0.6.0-x64.exe)
 
-[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.5.1) ·
-[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.5.1/SPIKE2-VPX-Setup-0.5.1-x64.exe.sha256) ·
+[Release notes](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.6.0) ·
+[SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.6.0/SPIKE2-VPX-Setup-0.6.0-x64.exe.sha256) ·
 [All releases](https://github.com/ajbergh/spike2-vpx/releases)
 
 Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
-Version `0.5.1` adds **The Mandalorian LE** to the bundled table maps.
+Version `0.6.0` adds **Deadpool Color Rush**, improves WSL recovery during
+play, and supports up to **24 DOF strip segments per side**.
 
 ## Set up
 
