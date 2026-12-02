@@ -2276,6 +2276,10 @@ def item_fields(table, m):
     no playfield photo on top, PAD-1511).
     GameItems are not in the MAC, so each stream is replaced."""
     want = {k.lower(): v for k, v in m.get("item_fields", {}).items() if k != "_"}
+    # A name starting "?" is optional: a mod of the table may have removed that
+    # object already (JAWS 50th's center post sleeve, gone in Marty Burger's mod)
+    optional = {k[1:] for k in want if k.startswith("?")}
+    want = {k.lstrip("?"): v for k, v in want.items()}
     rounds = {k.lower() for k in m.get("round_lights", []) if k != "_"}
     out = {}
     for i, data in enumerate(table.items):
@@ -2287,6 +2291,9 @@ def item_fields(table, m):
         if name.lower() in rounds:
             rounds.discard(name.lower())
             out["GameItem%d" % i] = round_light(data, pos)
+    for k in optional & set(want):
+        print("  item_fields: the table has no %s (optional), left as is" % k)
+        del want[k]
     if want or rounds:
         raise KeyError("the table has no object named %s" % ", ".join(sorted(set(want) | rounds)))
     return out
