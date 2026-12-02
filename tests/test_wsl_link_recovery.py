@@ -1,9 +1,11 @@
 """Reconnect to the WSL runtime without releasing the fallback's switches."""
 
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO, StringIO
 from pathlib import Path
 import struct
 import sys
+from threading import Event
 from unittest.mock import Mock, call
 
 import pytest
@@ -309,6 +311,38 @@ def test_link_pushes_pause_status_with_snapshots_and_when_it_changes(monkeypatch
     assert controller.pause_status == (0, 8, 8)
     assert controller.feed("S 0 8")
     assert controller.pause_status == (0, 8, None)
+
+
+def test_initial_attach_replays_boot_press_before_live_release(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    bridge.rig = Mock(how="test rig")
+    monkeypatch.setattr(bridge, "_read_tables", Mock())
+    bridge.set_switch(1066, True)
+    bridge.set_switch(1067, True)
+    pipe = Mock(held={})
+    release_started = Event()
+
+    def release_switch():
+        release_started.set()
+        bridge.set_switch(1067, False)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        def deliver(sw, level):
+            pipe.held[sw] = int(level)
+            if sw == 66:
+                executor.submit(release_switch)
+                assert release_started.wait(timeout=2)
+                assert bridge.pipe is None
+                assert bridge.get_switch(1067)
+            return True
+
+        pipe.set.side_effect = deliver
+        bridge._attach(b"", pipe=pipe)
+
+    assert pipe.set.call_args_list == [call(66, 1), call(67, 1), call(67, False)]
+    assert bridge.pipe is pipe
+    assert not bridge.get_switch(1067)
 
 
 def test_unshared_reconnect_serializes_replay_and_preserves_switches_at_eof(monkeypatch):

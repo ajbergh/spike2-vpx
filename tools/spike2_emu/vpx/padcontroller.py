@@ -2401,9 +2401,6 @@ class Bridge:
             pipe = RigLink(self.rig)       # PAD-1306: pushed from WSL, not read over 9p
         else:
             pipe = SwitchPipe(self.rig)
-        with self.lock:
-            early, self._early = self._early, {}
-            self.pipe = pipe
         # PAD-878: what the table said while the game booted. A table sets its
         # trough once, at Init - Star Wars' physical trough by PadTroughSync,
         # the others by bsTrough.Balls - long before a run it started is up,
@@ -2411,10 +2408,15 @@ class Bridge:
         # covered for it only where the slot had the title's switch list: on
         # Star Wars Pro's first run (its list cannot be read from the binary)
         # the game came up on an empty trough and searched for its balls.
-        # A switch the table has set again since the pipe went up is newer.
-        early = {sid: level for sid, level in sorted(early.items()) if sid not in pipe.held}
-        for sid, level in early.items():
-            pipe.set(sid, level)
+        # Publish the pipe only after replay so a live edge cannot overtake
+        # an older boot input. Preserve levels already written on the pipe.
+        with self._input_lock:
+            early = {sid: level for sid, level in sorted(self._early.items()) if sid not in pipe.held}
+            for sid, level in early.items():
+                pipe.set(sid, level)
+            with self.lock:
+                self.pipe = pipe
+                self._early = {}
         if early:
             log("handed the game %d switch(es) the table set while it booted: %s"
                 % (len(early), " ".join("%d=%d" % kv for kv in early.items())))
@@ -3067,12 +3069,9 @@ class Bridge:
         sid = self.switch_id(n)
         if sid <= 0:
             return False
-        if not self.pipe and sid in self._early:
-            got = bool(self._early[sid])
-        elif self.pipe and sid in self.pipe.held:
-            got = bool(self.pipe.held[sid])
-        else:
-            got = bool(self.mrg[sid]) if sid < len(self.mrg) else False
+        early, pipe = self._early, self.pipe
+        held = (pipe.held if pipe is not None else early).get(sid)
+        got = bool(held) if held is not None else sid < len(self.mrg) and bool(self.mrg[sid])
         # PAD-1225: what the table READ, each time it changes - Batman 66's
         # turntable and crane follow the machine by reading its position
         # switches, and a report of a turntable that never moved could not
