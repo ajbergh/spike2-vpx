@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""padlink.py - a run's lights, coils and switches for a Windows host, pushed
-from INSIDE WSL (PAD-1306).
+"""Push a run's lights, coils, switches and pause status from WSL to Windows.
 
 This helper runs beside the game, maps padled and padsw, and checks for
 changes every 2 ms by default. Spike2Vpx.Controller reads the changes from
@@ -14,6 +13,7 @@ THE LINES IT WRITES (one line = one coherent look at the blocks):
     G <hex>                     the whole merged switch array mrg[]
     L <off>:<hex> ...           padled bytes that changed since the last look
     M <off>:<hex> ...           mrg[] bytes that changed
+    S <paused> <requests>      pause flag and toggle request counter
     P <looks> <frames> <again> <lost>   alive, every PING_S, with its counts
     LOST <id> <level>           a switch the game never took (padsw.Confirmer)
     ERR <words>                 and exit: no block to map
@@ -36,6 +36,7 @@ replacement helper starts.
 import mmap
 import os
 import select
+import struct
 import sys
 import time
 
@@ -134,6 +135,7 @@ class Link:
         self.out, self.led, self.sw, self.hold = out, led, sw, hold
         self.clock = clock
         self.last_led = self.last_mrg = None
+        self.last_pause = None
         self.looks = self.frames = 0
         self.next_ping = self.next_remap = 0.0
 
@@ -144,7 +146,17 @@ class Link:
     def full(self):
         self.last_led = self.led.read()
         self.last_mrg = self.sw.read(*MRG)
-        self.send("F %s\nG %s\n" % (self.last_led.hex(), self.last_mrg.hex()))
+        self.last_pause = None
+        self.send("F %s\nG %s\n" % (self.last_led.hex(), self.last_mrg.hex()) + self.pause_update())
+
+    def pause_update(self):
+        data = self.sw.read(padsw.OFF_PAUSED, padsw.OFF_PAUSE_REQ + 4)
+        paused, _, requests = struct.unpack("<III", data)
+        state = (paused, requests)
+        if state == self.last_pause:
+            return ""
+        self.last_pause = state
+        return "S %d %d\n" % state
 
     def hello(self):
         self.send("HELLO padlink %d led=%d sw=%d\n" % (VERSION, self.led.n, MRG[1] - MRG[0]))
@@ -166,6 +178,7 @@ class Link:
         lr = diff(self.last_led, new)
         mr = diff(self.last_mrg, mrg, chunk=16)
         text = (line("L", lr) if lr else "") + (line("M", mr) if mr else "")
+        text += self.pause_update()
         self.last_led, self.last_mrg = new, mrg
         if now >= self.next_ping:
             self.next_ping = now + PING_S

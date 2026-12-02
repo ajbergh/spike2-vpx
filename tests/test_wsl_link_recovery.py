@@ -1,6 +1,6 @@
 """Reconnect to the WSL runtime without releasing the fallback's switches."""
 
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import struct
 import sys
@@ -12,6 +12,7 @@ RIG = Path(__file__).resolve().parents[1] / "tools" / "spike2_emu"
 sys.path[:0] = [str(RIG), str(RIG / "vpx")]
 import padsw  # noqa: E402
 import padcontroller as pc  # noqa: E402
+import padlink  # noqa: E402
 import swkeys  # noqa: E402
 from test_spike2_switch_delivery import Block, Shim  # noqa: E402
 
@@ -59,50 +60,44 @@ def test_switch_release_during_fallback_replay_reaches_the_helper(monkeypatch):
     assert fallback.mock_calls == [call.set(66, 1), call._send(b"66 0\n"), call._send(b"66 1\n")]
 
 
-@pytest.mark.parametrize("flag", [None, b"\0", struct.pack("<I", 2)])
-def test_pause_ignores_unavailable_or_invalid_flag(monkeypatch, flag):
+@pytest.fixture
+def pause_bridge(monkeypatch):
     bridge = pc.Bridge()
     bridge.attached = True
-    bridge.pipe = Mock()
-    bridge.rig = Mock(share=True)
-    data = None if flag is None else bytes(padsw.OFF_PAUSED) + flag
-    monkeypatch.setattr(pc, "read_block", Mock(return_value=data))
-    monkeypatch.setattr(pc, "log", Mock())
-
-    bridge.set_pause(False)
-
-    bridge.pipe.pause.assert_not_called()
-
-
-def test_resume_toggles_only_when_the_rig_is_paused(monkeypatch):
-    bridge = pc.Bridge()
-    bridge.attached = True
-    bridge.pipe = Mock()
-    bridge.rig = Mock(share=False)
-    prefix = bytes(padsw.OFF_PAUSED)
-    bridge.rig.wsl_read.side_effect = [prefix + struct.pack("<I", value) for value in (1, 0, 0)]
-    monkeypatch.setattr(pc.time, "sleep", Mock())
-    monkeypatch.setattr(pc, "log", Mock())
-
-    bridge.set_pause(False)
-    bridge.set_pause(False)
-
-    bridge.pipe.pause.assert_called_once_with()
-
-
-def test_pending_resume_is_retried_when_the_flag_becomes_readable(monkeypatch):
-    bridge = pc.Bridge()
-    bridge.attached = True
+    process = Mock()
+    process.poll.return_value = None
     bridge.pipe = Mock(spec=["pause"])
+    bridge.pipe.pause.return_value = process
     bridge.rig = Mock(share=True)
-    prefix = bytes(padsw.OFF_PAUSED)
-    flag_reads = iter([None, prefix + struct.pack("<I", 1), prefix + struct.pack("<I", 0)])
     clock = Mock(return_value=100.0)
     monkeypatch.setattr(pc.time, "monotonic", clock)
-    monkeypatch.setattr(pc.time, "sleep", Mock())
     monkeypatch.setattr(pc, "log", Mock())
+    monkeypatch.setattr(pc, "kit_window_in_front", lambda: False)
+    monkeypatch.setattr(bridge, "_release_buttons", Mock())
+    return bridge, process, clock
+
+
+def pause_snapshot(paused, requests=0):
+    return bytes(padsw.OFF_PAUSED) + struct.pack("<III", paused, 0, requests)
+
+
+@pytest.mark.parametrize("data", [None, bytes(padsw.OFF_PAUSED + 1), pause_snapshot(2)])
+def test_pause_ignores_unavailable_or_invalid_flag(monkeypatch, pause_bridge, data):
+    bridge, _, _ = pause_bridge
+    monkeypatch.setattr(pc, "read_block", Mock(return_value=data))
+
+    bridge.set_pause(False)
+    bridge._retry_pause()
+
+    bridge.pipe.pause.assert_not_called()
+    assert bridge._pending_pause == 0
+
+
+def test_pending_resume_waits_for_confirmation(monkeypatch, pause_bridge):
+    bridge, _, clock = pause_bridge
+    flag_reads = iter([None, pause_snapshot(1), pause_snapshot(1, 1), pause_snapshot(0, 1)])
     monkeypatch.setattr(pc, "read_block",
-                        lambda path, size: next(flag_reads) if size == padsw.OFF_PAUSED + 4 else None)
+                        lambda path, size: next(flag_reads) if size == padsw.OFF_PAUSE_REQ + 4 else None)
 
     bridge.set_pause(False)
     bridge._poll_once()
@@ -110,6 +105,10 @@ def test_pending_resume_is_retried_when_the_flag_becomes_readable(monkeypatch):
 
     clock.return_value += 0.25
     bridge._poll_once()
+    assert bridge._pending_pause == 0
+    clock.return_value += 0.25
+    bridge._poll_once()
+    assert bridge._pending_pause == 0
     clock.return_value += 0.25
     bridge._poll_once()
 
@@ -117,22 +116,121 @@ def test_pending_resume_is_retried_when_the_flag_becomes_readable(monkeypatch):
     assert bridge._pending_pause is None
 
 
-def test_new_pause_request_replaces_an_unapplied_resume(monkeypatch):
-    bridge = pc.Bridge()
-    bridge.attached = True
-    bridge.pipe = Mock()
-    bridge.rig = Mock(share=False)
-    paused = bytes(padsw.OFF_PAUSED) + struct.pack("<I", 1)
-    bridge.rig.wsl_read.side_effect = [None, paused]
-    monkeypatch.setattr(pc, "kit_window_in_front", lambda: False)
-    monkeypatch.setattr(bridge, "_release_buttons", Mock())
-    monkeypatch.setattr(pc, "log", Mock())
+def test_new_pause_request_waits_for_an_inflight_resume(monkeypatch, pause_bridge):
+    bridge, process, clock = pause_bridge
+    read = Mock(side_effect=[pause_snapshot(1), pause_snapshot(1, 1),
+                             pause_snapshot(0, 1), pause_snapshot(1, 2)])
+    monkeypatch.setattr(pc, "read_block", read)
 
     bridge.set_pause(False)
+    bridge._retry_pause()
     bridge.set_pause(True)
+    process.poll.return_value = 0
+    bridge._retry_pause()
+    bridge.pipe.pause.assert_called_once()
+    assert bridge._pending_pause == 1
 
-    bridge.pipe.pause.assert_not_called()
+    clock.return_value += 0.25
+    process.poll.return_value = None
+    bridge._retry_pause()
+    assert bridge.pipe.pause.call_count == 2
+    clock.return_value += 0.25
+    bridge._retry_pause()
     assert bridge._pending_pause is None
+
+
+def test_resume_survives_link_failure_before_hello(monkeypatch, pause_bridge):
+    bridge, _, clock = pause_bridge
+    fallback = bridge.pipe
+    link = bridge.pipe = pc.RigLink(bridge.rig, spawn=lambda: None)
+    read = Mock(side_effect=[pause_snapshot(1), pause_snapshot(1), pause_snapshot(0, 1)])
+    monkeypatch.setattr(pc, "read_block", read)
+    monkeypatch.setattr(pc, "SwitchPipe", Mock(return_value=fallback))
+
+    bridge.set_pause(False)
+    bridge._retry_pause()
+    assert not link._queue
+    assert bridge._pending_pause == 0
+    link._give_up("no HELLO")
+    clock.return_value += 0.25
+    bridge._retry_pause()
+    fallback.pause.assert_called_once()
+    clock.return_value += 0.25
+    bridge._retry_pause()
+    assert bridge._pending_pause is None
+
+
+def test_resume_retries_if_the_helper_exits_before_recording_the_toggle(monkeypatch, pause_bridge):
+    bridge, process, clock = pause_bridge
+    replacement = Mock()
+    replacement.poll.return_value = None
+    bridge.pipe.pause.side_effect = [process, replacement]
+    read = Mock(side_effect=[pause_snapshot(1), pause_snapshot(1), pause_snapshot(0, 1)])
+    monkeypatch.setattr(pc, "read_block", read)
+
+    bridge.set_pause(False)
+    bridge._retry_pause()
+    process.poll.return_value = 0
+    clock.return_value += 0.25
+    bridge._retry_pause()
+    assert bridge.pipe.pause.call_count == 2
+    clock.return_value += 0.25
+    bridge._retry_pause()
+    assert bridge._pending_pause is None
+
+
+def test_unshared_poll_reconnects_and_uses_pushed_pause_state(monkeypatch, pause_bridge):
+    bridge, process, clock = pause_bridge
+    bridge.rig.share = False
+    old = bridge.pipe = Mock(state="down")
+    replacement = Mock(state="up", pause_status=(1, 7))
+    replacement.pause.return_value = process
+    replacement.blocks.return_value = None
+    bridge._relink = Mock(side_effect=lambda _: setattr(bridge, "pipe", replacement))
+    monkeypatch.setattr(pc, "read_block", Mock(return_value=None))
+
+    bridge.set_pause(False)
+    bridge._poll_once()
+    bridge._relink.assert_called_once_with(old)
+    replacement.pause.assert_not_called()
+
+    bridge._poll_once()
+    replacement.pause.assert_called_once()
+    replacement.pause_status = (0, 8)
+    clock.return_value += 0.25
+    bridge._poll_once()
+    bridge.rig.wsl_read.assert_not_called()
+    assert bridge._pending_pause is None
+
+
+def test_link_pushes_pause_status_with_snapshots_and_when_it_changes(monkeypatch):
+    out = StringIO()
+    state = bytearray(pause_snapshot(1, 7))
+    led = Mock(n=4)
+    led.read.return_value = b"PLED"
+    led.moved.return_value = False
+    sw = Mock()
+    sw.read.side_effect = lambda start, end: bytes(state[start:end])
+    holder = Mock()
+    holder.sw.again = holder.sw.lost = 0
+    helper = padlink.Link(out, led, sw, holder)
+    controller = pc.RigLink(None, spawn=lambda: None)
+    monkeypatch.setattr(pc, "log", Mock())
+    helper.hello()
+    for line in out.getvalue().splitlines():
+        assert controller.feed(line)
+    assert controller.pause_status == (1, 7)
+    process = controller._p = Mock(stdin=BytesIO())
+    assert controller.pause() is process
+    assert process.stdin.getvalue() == b"pause\n"
+
+    out.seek(0)
+    out.truncate(0)
+    state[:] = pause_snapshot(0, 8)
+    helper.look()
+    for line in out.getvalue().splitlines():
+        assert controller.feed(line)
+    assert controller.pause_status == (0, 8)
 
 
 def test_unshared_reconnect_serializes_replay_and_preserves_switches_at_eof(monkeypatch):

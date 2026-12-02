@@ -1050,7 +1050,8 @@ class SwitchPipe:
         return self._send(b"%d %d\n" % (sw, level))
 
     def pause(self):
-        return self._send(b"pause\n")
+        """Send a toggle and return the helper process that accepted it."""
+        return self._p if self._send(b"pause\n") else None
 
     def _send(self, line):
         if not self._ensure():
@@ -1114,6 +1115,7 @@ class RigLink:
         self.why = ""
         self.led = None
         self.mrg = None
+        self.pause_status = None
         self.frames = 0
         self.news = threading.Event()   # set on every change pushed (the poll waits on it)
         self.sent = 0
@@ -1172,6 +1174,10 @@ class RigLink:
                     self.led = bytearray.fromhex(rest)
                 elif tag == "G":
                     self.mrg = bytearray.fromhex(rest)
+                elif tag == "S":
+                    paused, requests = map(int, rest.split())
+                    if paused in (0, 1) and 0 <= requests <= 0xFFFFFFFF:
+                        self.pause_status = (paused, requests)
                 elif tag in ("L", "M") and self.led is not None and self.mrg is not None:
                     into = self.led if tag == "L" else self.mrg
                     for run in rest.split():
@@ -1218,7 +1224,23 @@ class RigLink:
         return self._send(b"%d %d\n" % (sw, level))
 
     def pause(self):
-        return self._send(b"pause\n")
+        """Send a toggle on an active transport and return its helper process."""
+        with self._lock:
+            if self._closing is not None:
+                return None
+            fallback = self._fallback
+            process = self._p if self.state == "up" else None
+        if fallback is not None:
+            return fallback.pause()
+        if process is None:
+            return None
+        try:
+            process.stdin.write(b"pause\n")
+            process.stdin.flush()
+            return process
+        except (OSError, ValueError) as exc:
+            self._give_up("pause write failed: %s" % exc)
+            return None
 
     def _send(self, line):
         self.alive()
@@ -2035,6 +2057,7 @@ class Bridge:
         self.paused = False
         self._pending_pause = None
         self._pause_retry_at = 0.0
+        self._pause_inflight = None
         self._thread = None
         # lamps: number -> 0/1, as last published; pending: numbers changed
         self.lamp_state = {}
@@ -2306,6 +2329,7 @@ class Bridge:
         self._link_retry_at = None
         self._link_retry_delay = self.RELINK_S
         self._pending_pause = None
+        self._pause_inflight = None
         self.launch = None
         self.attached = False
         self.boot = None
@@ -2916,18 +2940,21 @@ class Bridge:
                     log("pause from the kit's own window in front: the game runs on")
                     return
             self._pending_pause = int(self.paused)
-            self._apply_pause()
+            self._pause_retry_at = 0.0
 
-    def _pause_flag(self):
-        size = padsw.OFF_PAUSED + 4
-        if getattr(self.rig, "share", True):
-            sw = read_block(self.rig.sw_path(), size)
-        else:
-            sw = self.rig.wsl_read("padsw", size)
+    def _read_pause_status(self):
+        if getattr(self.pipe, "state", None) == "up":
+            reading = self.pipe.pause_status
+            if reading is not None:
+                return reading
+        if not getattr(self.rig, "share", True):
+            return None
+        size = padsw.OFF_PAUSE_REQ + 4
+        sw = read_block(self.rig.sw_path(), size)
         if sw is not None and len(sw) >= size:
-            flag = struct.unpack_from("<I", sw, padsw.OFF_PAUSED)[0]
-            if flag in (0, 1):
-                return flag
+            paused, _, requests = struct.unpack_from("<III", sw, padsw.OFF_PAUSED)
+            if paused in (0, 1):
+                return paused, requests
         return None
 
     def _retry_pause(self):
@@ -2941,25 +2968,28 @@ class Bridge:
             self._pause_lock.release()
 
     def _apply_pause(self):
-        """Keep the request pending until we can read the flag or send the toggle."""
+        """Apply the latest request once a previous toggle has settled."""
         want = self._pending_pause
         self._pause_retry_at = time.monotonic() + 0.25
-        now = self._pause_flag()
-        if now is None:
+        reading = self._read_pause_status()
+        if reading is None:
             return
-        if now != want:
-            with self._input_lock:
-                if not self.pipe.pause():
-                    return
-            # Wait for the toggle before another pause request reads the flag.
-            # An accepted toggle may still be in flight if confirmation fails.
-            for _ in range(30 if getattr(self.rig, "share", True) else 3):
-                time.sleep(0.01)
-                now = self._pause_flag()
-                if now == want:
-                    break
-        self._pending_pause = None
-        log("pause -> %d (rig now %s)" % (want, now))
+        paused, requests = reading
+        if self._pause_inflight is not None:
+            process, target, previous_requests = self._pause_inflight
+            if paused != target and (process.poll() is None or requests != previous_requests):
+                # A changed counter means the rig can still consume the toggle
+                # even after the helper that sent it has exited.
+                return
+            self._pause_inflight = None
+        if paused == want:
+            self._pending_pause = None
+            log("pause -> %d confirmed" % want)
+            return
+        with self._input_lock:
+            process = self.pipe.pause()
+        if process is not None:
+            self._pause_inflight = process, want, requests
 
     #: the cabinet buttons a player holds down with a key
     BUTTONS = ("start", "launch", "left_flipper", "right_flipper",
@@ -3481,7 +3511,6 @@ class Bridge:
             self.front_done = True       # after the start, a click on the LCD window is the user's own
 
     def _poll_once(self):
-        self._retry_pause()
         link = self.pipe if hasattr(self.pipe, "blocks") else None
         pushed = None
         if (link is not None and not getattr(self.rig, "share", True)
@@ -3491,7 +3520,9 @@ class Bridge:
         if link is not None and getattr(link, "state", "up") == "down":
             self._relink_beside(link)
             link = self.pipe
-        if link is not None and link.alive():
+        link_up = link is not None and link.alive()
+        self._retry_pause()
+        if link_up:
             # PAD-1306: the link's copy, no 9p read - and when the link sent
             # nothing and the table no switch since the last look, nothing
             # can have moved but a coil's own off time, so the block is not
