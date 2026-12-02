@@ -1050,7 +1050,8 @@ class SwitchPipe:
         return self._send(b"%d %d\n" % (sw, level))
 
     def pause(self):
-        return self._send(b"pause\n")
+        """Send a toggle and return the helper process that accepted it."""
+        return self._p if self._send(b"pause\n") else None
 
     def _send(self, line):
         if not self._ensure():
@@ -1114,13 +1115,16 @@ class RigLink:
         self.why = ""
         self.led = None
         self.mrg = None
+        self.pause_status = None
         self.frames = 0
         self.news = threading.Event()   # set on every change pushed (the poll waits on it)
         self.sent = 0
         self.lost = []
-        self._queue = []           # switch lines said before HELLO
+        self._queue = []           # input while the link or fallback starts
         self._fallback = None
+        self._closing = None       # keep flag once close() has been called
         self._lock = threading.Lock()
+        self._fallback_start = threading.Lock()
         self._t = self._last = clock()
         self._p = None
         try:
@@ -1171,6 +1175,11 @@ class RigLink:
                     self.led = bytearray.fromhex(rest)
                 elif tag == "G":
                     self.mrg = bytearray.fromhex(rest)
+                elif tag == "S":
+                    values = tuple(map(int, rest.split()))
+                    if (len(values) in (2, 3) and values[0] in (0, 1)
+                            and all(0 <= value <= 0xFFFFFFFF for value in values[1:])):
+                        self.pause_status = values if len(values) == 3 else (*values, None)
                 elif tag in ("L", "M") and self.led is not None and self.mrg is not None:
                     into = self.led if tag == "L" else self.mrg
                     for run in rest.split():
@@ -1197,13 +1206,20 @@ class RigLink:
         return True
 
     def _up(self):
-        with self._lock:
-            self.state = "up"
-            queued, self._queue = self._queue, []
+        # Keep accepting new edges into the queue until replay finishes.
+        while True:
+            with self._lock:
+                if self.state != "hello":
+                    return
+                if not self._queue:
+                    self.state = "up"
+                    break
+                queued, self._queue = self._queue, []
+            for line in queued:
+                if not self._write(line, forward_on_failure=False):
+                    return
         log("link up after %.1f s: lights, coils and switches pushed from WSL"
             % (self.clock() - self._t))
-        for ln in queued:
-            self._write(ln)
 
     # -- what goes down
     def set(self, sw, level):
@@ -1215,26 +1231,47 @@ class RigLink:
         return self._send(b"%d %d\n" % (sw, level))
 
     def pause(self):
-        return self._send(b"pause\n")
+        """Send a toggle on an active transport and return its helper process."""
+        with self._lock:
+            if self._closing is not None:
+                return None
+            fallback = self._fallback
+            process = self._p if self.state == "up" else None
+        if fallback is not None:
+            return fallback.pause()
+        if process is None:
+            return None
+        try:
+            process.stdin.write(b"pause\n")
+            process.stdin.flush()
+            return process
+        except (OSError, ValueError) as exc:
+            self._give_up("pause write failed: %s" % exc)
+            return None
 
     def _send(self, line):
         self.alive()
         with self._lock:
-            if self._fallback is None and self.state != "up":
+            if self._closing is not None:
+                return False
+            fallback = self._fallback
+            if fallback is None and self.state != "up":
                 self._queue.append(line)
                 return True
-        if self._fallback is not None:
-            return self._fallback._send(line)
+        if fallback is not None:
+            return fallback._send(line)
         return self._write(line)
 
-    def _write(self, line):
+    def _write(self, line, *, forward_on_failure=True):
         try:
             self._p.stdin.write(line)
             self._p.stdin.flush()
             return True
         except Exception as exc:                            # noqa: BLE001
             self._give_up("write failed: %s" % exc)
-            return self._fallback._send(line) if self._fallback else False
+            # Fallback has already replayed the latest levels after a
+            # startup failure. Forwarding a stale queued edge would undo it.
+            return self._fallback._send(line) if forward_on_failure and self._fallback else False
 
     # -- health
     def alive(self):
@@ -1252,18 +1289,41 @@ class RigLink:
         with self._lock:
             return bytes(self.led), bytes(self.mrg)
 
+    def fallback_ready(self):
+        """True after the fallback finishes replaying inputs and is published."""
+        with self._lock:
+            return self._fallback is not None and self._closing is None
+
     def _give_up(self, why):
         with self._lock:
             if self.state == "down":
                 return
             self.state, self.why = "down", why
             self._queue = []
+            held = sorted(self.held.items())
         log("link down (%s): back to reading over \\\\wsl.localhost and swkeys" % why)
         self._kill()
-        fb = SwitchPipe(self.rig)
-        for sw, level in sorted(self.held.items()):
-            fb.set(sw, level)
-        self._fallback = fb
+        with self._fallback_start:
+            with self._lock:
+                if self._closing is not None:
+                    return
+            fb = SwitchPipe(self.rig)
+            for sw, level in held:
+                fb.set(sw, level)
+            # The VPX thread can queue new edges while the snapshot replays.
+            # Drain them before allowing a replacement to take over.
+            while True:
+                with self._lock:
+                    keep = self._closing
+                    if keep is not None:
+                        break
+                    if not self._queue:
+                        self._fallback = fb
+                        return
+                    queued, self._queue = self._queue, []
+                for line in queued:
+                    fb._send(line)
+            fb.close(keep=keep)
 
     def _kill(self):
         p, self._p = self._p, None
@@ -1287,17 +1347,22 @@ class RigLink:
         """Stop the helper and fallback, preserving switch levels for a handoff if requested."""
         with self._lock:
             self.state = "down"
-        process = self._p
-        if keep and process is not None:
-            try:
-                process.stdin.write(b"keep\n")
-                process.stdin.flush()
-            except (OSError, ValueError):
-                pass
-        self._kill()
-        if self._fallback is not None:
-            self._fallback.close(keep=keep)
-        self.held.clear()
+            self._closing = keep
+            self._queue = []
+        # A discarded helper must finish or cancel its replay before close
+        # returns, even if its reader detected the failure first.
+        with self._fallback_start:
+            process = self._p
+            if keep and process is not None:
+                try:
+                    process.stdin.write(b"keep\n")
+                    process.stdin.flush()
+                except (OSError, ValueError):
+                    pass
+            self._kill()
+            if self._fallback is not None:
+                self._fallback.close(keep=keep)
+            self.held.clear()
 
 
 # ---------------------------------------------------------------- the bridge
@@ -1989,6 +2054,7 @@ class Bridge:
     def __init__(self):
         self.lock = threading.Lock()
         self._input_lock = threading.Lock()
+        self._pause_lock = threading.Lock()
         self.map = VpxMap()
         self.title = ""
         self.rig = None
@@ -2010,6 +2076,9 @@ class Bridge:
         self.start_t = 0.0
         self.running = False
         self.paused = False
+        self._pending_pause = None
+        self._pause_retry_at = 0.0
+        self._pause_inflight = None
         self._thread = None
         # lamps: number -> 0/1, as last published; pending: numbers changed
         self.lamp_state = {}
@@ -2280,6 +2349,8 @@ class Bridge:
         self.pipe = None
         self._link_retry_at = None
         self._link_retry_delay = self.RELINK_S
+        self._pending_pause = None
+        self._pause_inflight = None
         self.launch = None
         self.attached = False
         self.boot = None
@@ -2343,9 +2414,6 @@ class Bridge:
             pipe = RigLink(self.rig)       # PAD-1306: pushed from WSL, not read over 9p
         else:
             pipe = SwitchPipe(self.rig)
-        with self.lock:
-            early, self._early = self._early, {}
-            self.pipe = pipe
         # PAD-878: what the table said while the game booted. A table sets its
         # trough once, at Init - Star Wars' physical trough by PadTroughSync,
         # the others by bsTrough.Balls - long before a run it started is up,
@@ -2353,10 +2421,15 @@ class Bridge:
         # covered for it only where the slot had the title's switch list: on
         # Star Wars Pro's first run (its list cannot be read from the binary)
         # the game came up on an empty trough and searched for its balls.
-        # A switch the table has set again since the pipe went up is newer.
-        early = {sid: level for sid, level in sorted(early.items()) if sid not in pipe.held}
-        for sid, level in early.items():
-            pipe.set(sid, level)
+        # Publish the pipe only after replay so a live edge cannot overtake
+        # an older boot input. Preserve levels already written on the pipe.
+        with self._input_lock:
+            early = {sid: level for sid, level in sorted(self._early.items()) if sid not in pipe.held}
+            for sid, level in early.items():
+                pipe.set(sid, level)
+            with self.lock:
+                self.pipe = pipe
+                self._early = {}
         if early:
             log("handed the game %d switch(es) the table set while it booted: %s"
                 % (len(early), " ".join("%d=%d" % kv for kv in early.items())))
@@ -2696,19 +2769,23 @@ class Bridge:
     def _relink(self, link):
         """A run the share cannot reach has nothing to fall back on: its link
         is started again, every held switch handed over (PAD-1437)."""
+        if not link.fallback_ready():
+            return
         now = time.monotonic()
         if now - getattr(self, "_relink_t", -1e9) < self.RELINK_S:
             return
         self._relink_t = now
         new = RigLink(self.rig)
-        for sw, level in sorted(link.held.items()):
-            new.set(sw, level)
-        with self.lock:
-            if self.pipe is not link:
-                new.close()
-                return
-            self.pipe = new
-        link.close()
+        with self._input_lock:
+            if (self.pipe is link and link.fallback_ready() and new.state != "down"
+                    and all(new.set(sw, level) for sw, level in sorted(link.held.items()))
+                    and new.state != "down"):
+                link.close(keep=True)
+                self.pipe = new
+                self._link_mark = None
+        if self.pipe is not new:
+            new.close(keep=True)
+            return
         log("link started again (the run's files cannot be read over the share)")
 
     def _relink_beside(self, link):
@@ -2722,19 +2799,21 @@ class Bridge:
         standby = self._standby_link
         if standby is not None:
             if standby.alive():
+                if not link.fallback_ready():
+                    return
                 self._standby_link = None
                 with self._input_lock:
                     # A failed transport write can still succeed through the
                     # standby's own fallback. Check it stayed up after replay.
-                    if (self.pipe is link
+                    if (self.pipe is link and link.fallback_ready()
                             and all(standby.set(sw, level) for sw, level in sorted(link.held.items()))
                             and standby.alive()):
+                        link.close(keep=True)
                         self.pipe = standby
                         self._link_retry_at = None
                         self._link_retry_delay = self.RELINK_S
                         self._link_mark = None
                 if self.pipe is standby:
-                    link.close(keep=True)
                     log("link back up: lights, coils and switches pushed from WSL again")
                 else:
                     standby.close(keep=True)
@@ -2876,48 +2955,64 @@ class Bridge:
             self.launch = None
 
     def set_pause(self, want):
-        """VPX pauses when its window loses focus and says so through
-        Controller.Pause, a LEVEL; the rig's pause is a TRUE freeze of the
-        game (PAD-204) that one `pause` line TOGGLES. So read the rig's own
-        `paused` flag (padsw) and toggle only when it differs from what VPX
-        wants: two Pause=True in a row must not un-freeze the game."""
-        want = 1 if want else 0
-        if not self.attached or not self.pipe:
-            self.paused = bool(want)         # nothing to freeze yet
-            return
-        self.paused = bool(want)
-        if not self.pipe or not self.rig:
-            return
-        if want:
-            self._release_buttons()
-        if want and kit_window_in_front():
-            # the player clicked the game's own LCD or playfield window (to
-            # move it, to look at it): Visual Pinball pauses, the GAME does
-            # not - freezing it here left the screen dead under the mouse
-            log("pause from the kit's own window in front: the game runs on")
-            return
+        """Translate VPX's desired pause level into a rig toggle when needed."""
+        with self._pause_lock:
+            self.paused = bool(want)
+            self._pending_pause = None
+            if not self.attached or not self.pipe or not self.rig:
+                return
+            if want:
+                self._release_buttons()
+                if kit_window_in_front():
+                    log("pause from the kit's own window in front: the game runs on")
+                    return
+            self._pending_pause = int(self.paused)
+            self._pause_retry_at = 0.0
 
-        def rig_flag():
-            if not getattr(self.rig, "share", True):          # PAD-1437
-                sw = self.rig.wsl_read("padsw", padsw.OFF_PAUSED + 4)
-            else:
-                sw = read_block(self.rig.sw_path(), padsw.OFF_PAUSED + 4)
-            return struct.unpack_from("<I", sw, padsw.OFF_PAUSED)[0] if sw and len(sw) > padsw.OFF_PAUSED else -1
+    def _read_pause_status(self):
+        if getattr(self.pipe, "state", None) == "up":
+            reading = self.pipe.pause_status
+            if reading is not None:
+                return reading
+        if not getattr(self.rig, "share", True):
+            return None
+        return padsw.pause_status(read_block(self.rig.sw_path(), padsw.PAUSE_STATUS_SIZE))
 
-        now = rig_flag()
-        if now != want:
-            with self._input_lock:
-                self.pipe.pause()
-            # VPX flips Pause twice within a few ms as its player starts; the
-            # rig takes ~10 ms to act on a toggle, so wait for the flag to
-            # follow before the next call reads it - or the second call sees
-            # the old value, sends nothing, and the game stays frozen.
-            for _ in range(30 if getattr(self.rig, "share", True) else 3):
-                time.sleep(0.01)
-                now = rig_flag()
-                if now == want:
-                    break
-        log("pause -> %d (rig now %d)" % (want, now))
+    def _retry_pause(self):
+        if (self._pending_pause is None or time.monotonic() < self._pause_retry_at
+                or not self._pause_lock.acquire(blocking=False)):
+            return
+        try:
+            if self._pending_pause is not None and time.monotonic() >= self._pause_retry_at:
+                self._apply_pause()
+        finally:
+            self._pause_lock.release()
+
+    def _apply_pause(self):
+        """Apply the latest request once a previous toggle has settled."""
+        want = self._pending_pause
+        self._pause_retry_at = time.monotonic() + 0.25
+        reading = self._read_pause_status()
+        if reading is None:
+            return
+        paused, requests, handled = reading
+        if handled is not None and handled != requests:
+            return
+        if self._pause_inflight is not None:
+            process, target, previous_requests = self._pause_inflight
+            # Older renderers can only confirm a successful state change.
+            settled = requests != previous_requests if handled is not None else paused == target
+            if not settled and (process.poll() is None or requests != previous_requests):
+                return
+            self._pause_inflight = None
+        if paused == want:
+            self._pending_pause = None
+            log("pause -> %d confirmed" % want)
+            return
+        with self._input_lock:
+            process = self.pipe.pause()
+        if process is not None:
+            self._pause_inflight = process, want, requests
 
     #: the cabinet buttons a player holds down with a key
     BUTTONS = ("start", "launch", "left_flipper", "right_flipper",
@@ -2991,12 +3086,9 @@ class Bridge:
         sid = self.switch_id(n)
         if sid <= 0:
             return False
-        if not self.pipe and sid in self._early:
-            got = bool(self._early[sid])
-        elif self.pipe and sid in self.pipe.held:
-            got = bool(self.pipe.held[sid])
-        else:
-            got = bool(self.mrg[sid]) if sid < len(self.mrg) else False
+        early, pipe = self._early, self.pipe
+        held = (pipe.held if pipe is not None else early).get(sid)
+        got = bool(held) if held is not None else sid < len(self.mrg) and bool(self.mrg[sid])
         # PAD-1225: what the table READ, each time it changes - Batman 66's
         # turntable and crane follow the machine by reading its position
         # switches, and a report of a turntable that never moved could not
@@ -3448,7 +3540,9 @@ class Bridge:
         if link is not None and getattr(link, "state", "up") == "down":
             self._relink_beside(link)
             link = self.pipe
-        if link is not None and link.alive():
+        link_up = link is not None and link.alive()
+        self._retry_pause()
+        if link_up:
             # PAD-1306: the link's copy, no 9p read - and when the link sent
             # nothing and the table no switch since the last look, nothing
             # can have moved but a coil's own off time, so the block is not

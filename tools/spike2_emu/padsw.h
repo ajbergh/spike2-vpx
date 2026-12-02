@@ -257,6 +257,8 @@ struct padsw_shm {
      * 0 is "never asked" and means 1x. One writer per field, as everywhere. */
     unsigned speed_req;                  /* x1000 asked for; padspeed.py only   */
     unsigned speed_now;                  /* x1000 in effect;  the shim only     */
+    unsigned pause_ack;                  /* last pause_req handled by padglhost */
+    unsigned pause_ack_ready;            /* 1 when the renderer publishes it    */
 };
 
 #endif

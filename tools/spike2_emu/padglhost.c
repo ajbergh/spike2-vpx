@@ -2121,6 +2121,8 @@ static void pause_poll(void)
         pause_toggle();
     }
     pause_req_seen = req;
+    __sync_synchronize();
+    swshm->pause_ack = req;
 }
 
 /* One key edge. Called for EVERY key event, before the binds[] lookup. */
@@ -2244,8 +2246,10 @@ static void sw_shm_open(void)
     }
     swshm->magic = PADSW_MAGIC;
     pause_req_seen = swshm->pause_req;  /* PAD-204: old presses are not ours */
+    swshm->pause_ack = pause_req_seen;
     swshm->stop_want = 0;               /* ...and no stale freeze request      */
     __sync_synchronize();
+    swshm->pause_ack_ready = 1;
     swshm->gen = 1;
     fprintf(stderr, "[padglhost] keyboard -> switches via %s\n", path);
 }
