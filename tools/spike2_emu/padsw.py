@@ -88,7 +88,10 @@ OFF_STOP_N = OFF_STOP_GEN + 4        # 1104 games signalled    (pausekeep.py wri
 OFF_STOP_ACK = OFF_STOP_N + 4        # 1108 request served     (pausekeep.py writes)
 OFF_SPEED_REQ = OFF_STOP_ACK + 4     # 1112 game speed x1000   (padspeed.py writes)
 OFF_SPEED_NOW = OFF_SPEED_REQ + 4    # 1116 speed in effect    (the shim writes)
-SIZE = OFF_SPEED_NOW + 4             # 1120, in a 4096-byte block
+SIZE = OFF_SPEED_NOW + 4             # minimum switch block layout, 1120 bytes
+OFF_PAUSE_ACK = SIZE                 # 1120 last handled request (padglhost writes)
+OFF_PAUSE_ACK_READY = OFF_PAUSE_ACK + 4  # 1124 acknowledgement support
+PAUSE_STATUS_SIZE = OFF_PAUSE_ACK_READY + 4
 
 
 def open_block(path=PATH):
@@ -323,6 +326,21 @@ def request_speed(m, k):
     speed() says when it has been."""
     struct.pack_into("<I", m, OFF_SPEED_REQ, max(0, int(round(k * 1000))))
     m.flush()
+
+
+def pause_status(data):
+    """Return (paused, requested, handled) from a switch block snapshot."""
+    if data is None or len(data) < OFF_PAUSE_REQ + 4:
+        return None
+    paused, _, requested = struct.unpack_from("<III", data, OFF_PAUSED)
+    if paused not in (0, 1):
+        return None
+    handled = None
+    if len(data) >= PAUSE_STATUS_SIZE:
+        ack, ready = struct.unpack_from("<II", data, OFF_PAUSE_ACK)
+        if ready == 1:
+            handled = ack
+    return paused, requested, handled
 
 
 def request_pause(m):

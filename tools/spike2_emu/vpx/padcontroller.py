@@ -1175,9 +1175,10 @@ class RigLink:
                 elif tag == "G":
                     self.mrg = bytearray.fromhex(rest)
                 elif tag == "S":
-                    paused, requests = map(int, rest.split())
-                    if paused in (0, 1) and 0 <= requests <= 0xFFFFFFFF:
-                        self.pause_status = (paused, requests)
+                    values = tuple(map(int, rest.split()))
+                    if (len(values) in (2, 3) and values[0] in (0, 1)
+                            and all(0 <= value <= 0xFFFFFFFF for value in values[1:])):
+                        self.pause_status = values if len(values) == 3 else (*values, None)
                 elif tag in ("L", "M") and self.led is not None and self.mrg is not None:
                     into = self.led if tag == "L" else self.mrg
                     for run in rest.split():
@@ -1204,15 +1205,20 @@ class RigLink:
         return True
 
     def _up(self):
-        with self._lock:
-            if self.state != "hello":
-                return
-            self.state = "up"
-            queued, self._queue = self._queue, []
+        # Keep accepting new edges into the queue until replay finishes.
+        while True:
+            with self._lock:
+                if self.state != "hello":
+                    return
+                if not self._queue:
+                    self.state = "up"
+                    break
+                queued, self._queue = self._queue, []
+            for line in queued:
+                if not self._write(line, forward_on_failure=False):
+                    return
         log("link up after %.1f s: lights, coils and switches pushed from WSL"
             % (self.clock() - self._t))
-        for ln in queued:
-            self._write(ln)
 
     # -- what goes down
     def set(self, sw, level):
@@ -1255,14 +1261,16 @@ class RigLink:
             return fallback._send(line)
         return self._write(line)
 
-    def _write(self, line):
+    def _write(self, line, *, forward_on_failure=True):
         try:
             self._p.stdin.write(line)
             self._p.stdin.flush()
             return True
         except Exception as exc:                            # noqa: BLE001
             self._give_up("write failed: %s" % exc)
-            return self._fallback._send(line) if self._fallback else False
+            # Fallback has already replayed the latest levels after a
+            # startup failure. Forwarding a stale queued edge would undo it.
+            return self._fallback._send(line) if forward_on_failure and self._fallback else False
 
     # -- health
     def alive(self):
@@ -2949,13 +2957,7 @@ class Bridge:
                 return reading
         if not getattr(self.rig, "share", True):
             return None
-        size = padsw.OFF_PAUSE_REQ + 4
-        sw = read_block(self.rig.sw_path(), size)
-        if sw is not None and len(sw) >= size:
-            paused, _, requests = struct.unpack_from("<III", sw, padsw.OFF_PAUSED)
-            if paused in (0, 1):
-                return paused, requests
-        return None
+        return padsw.pause_status(read_block(self.rig.sw_path(), padsw.PAUSE_STATUS_SIZE))
 
     def _retry_pause(self):
         if (self._pending_pause is None or time.monotonic() < self._pause_retry_at
@@ -2974,12 +2976,14 @@ class Bridge:
         reading = self._read_pause_status()
         if reading is None:
             return
-        paused, requests = reading
+        paused, requests, handled = reading
+        if handled is not None and handled != requests:
+            return
         if self._pause_inflight is not None:
             process, target, previous_requests = self._pause_inflight
-            if paused != target and (process.poll() is None or requests != previous_requests):
-                # A changed counter means the rig can still consume the toggle
-                # even after the helper that sent it has exited.
+            # Older renderers can only confirm a successful state change.
+            settled = requests != previous_requests if handled is not None else paused == target
+            if not settled and (process.poll() is None or requests != previous_requests):
                 return
             self._pause_inflight = None
         if paused == want:

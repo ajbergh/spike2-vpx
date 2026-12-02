@@ -60,6 +60,49 @@ def test_switch_release_during_fallback_replay_reaches_the_helper(monkeypatch):
     assert fallback.mock_calls == [call.set(66, 1), call._send(b"66 0\n"), call._send(b"66 1\n")]
 
 
+def test_switch_release_during_hello_replays_after_the_older_press(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    link = pc.RigLink(None, spawn=lambda: None)
+    assert link.set(66, 1)
+
+    def inject_release(line, *, forward_on_failure):
+        assert not forward_on_failure
+        assert link.state == "hello"
+        if line == b"66 1\n":
+            assert link.set(66, 0)
+        return True
+
+    write = Mock(side_effect=inject_release)
+    monkeypatch.setattr(link, "_write", write)
+    for line in ("HELLO padlink", "F 00", "G 00"):
+        assert link.feed(line)
+
+    assert write.call_args_list == [
+        call(b"66 1\n", forward_on_failure=False),
+        call(b"66 0\n", forward_on_failure=False),
+    ]
+    assert link.state == "up"
+    assert link.held[66] == 0
+
+
+def test_failed_hello_replay_does_not_forward_an_obsolete_press(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    link = pc.RigLink(None, spawn=lambda: None)
+    process = link._p = Mock()
+    process.poll.return_value = 0
+    process.stdin.write.side_effect = BrokenPipeError
+    fallback = Mock()
+    monkeypatch.setattr(pc, "SwitchPipe", Mock(return_value=fallback))
+    assert link.set(66, 1)
+    assert link.set(66, 0)
+    for line in ("HELLO padlink", "F 00", "G 00"):
+        assert link.feed(line)
+
+    assert link.state == "down"
+    fallback.set.assert_called_once_with(66, 0)
+    fallback._send.assert_not_called()
+
+
 @pytest.fixture
 def pause_bridge(monkeypatch):
     bridge = pc.Bridge()
@@ -77,8 +120,12 @@ def pause_bridge(monkeypatch):
     return bridge, process, clock
 
 
-def pause_snapshot(paused, requests=0):
-    return bytes(padsw.OFF_PAUSED) + struct.pack("<III", paused, 0, requests)
+def pause_snapshot(paused, requests=0, handled=None):
+    data = bytearray(padsw.PAUSE_STATUS_SIZE)
+    struct.pack_into("<III", data, padsw.OFF_PAUSED, paused, 0, requests)
+    if handled is not None:
+        struct.pack_into("<II", data, padsw.OFF_PAUSE_ACK, handled, 1)
+    return bytes(data)
 
 
 @pytest.mark.parametrize("data", [None, bytes(padsw.OFF_PAUSED + 1), pause_snapshot(2)])
@@ -97,7 +144,7 @@ def test_pending_resume_waits_for_confirmation(monkeypatch, pause_bridge):
     bridge, _, clock = pause_bridge
     flag_reads = iter([None, pause_snapshot(1), pause_snapshot(1, 1), pause_snapshot(0, 1)])
     monkeypatch.setattr(pc, "read_block",
-                        lambda path, size: next(flag_reads) if size == padsw.OFF_PAUSE_REQ + 4 else None)
+                        lambda path, size: next(flag_reads) if size == padsw.PAUSE_STATUS_SIZE else None)
 
     bridge.set_pause(False)
     bridge._poll_once()
@@ -179,11 +226,40 @@ def test_resume_retries_if_the_helper_exits_before_recording_the_toggle(monkeypa
     assert bridge._pending_pause is None
 
 
+def test_pause_retries_after_acknowledged_failure(monkeypatch, pause_bridge):
+    bridge, _, clock = pause_bridge
+    read = Mock(side_effect=[
+        pause_snapshot(0, 0, 0),
+        pause_snapshot(0, 1, 0),  # queued in the switch block
+        pause_snapshot(0, 1, 1),  # the renderer finished, but could not pause
+        pause_snapshot(1, 2, 1),  # new attempt is still waiting for the keeper
+        pause_snapshot(1, 2, 2),  # the renderer finished and the rig is paused
+    ])
+    monkeypatch.setattr(pc, "read_block", read)
+    bridge.set_pause(True)
+
+    bridge._retry_pause()
+    clock.return_value += 0.25
+    bridge._retry_pause()
+    bridge.pipe.pause.assert_called_once()
+    clock.return_value += 0.25
+    bridge._retry_pause()
+    assert bridge.pipe.pause.call_count == 2
+    clock.return_value += 0.25
+    bridge._retry_pause()
+    assert bridge._pending_pause == 1
+    clock.return_value += 0.25
+    bridge._retry_pause()
+
+    assert bridge._pending_pause is None
+    assert bridge.pipe.pause.call_count == 2
+
+
 def test_unshared_poll_reconnects_and_uses_pushed_pause_state(monkeypatch, pause_bridge):
     bridge, process, clock = pause_bridge
     bridge.rig.share = False
     old = bridge.pipe = Mock(state="down")
-    replacement = Mock(state="up", pause_status=(1, 7))
+    replacement = Mock(state="up", pause_status=(1, 7, 7))
     replacement.pause.return_value = process
     replacement.blocks.return_value = None
     bridge._relink = Mock(side_effect=lambda _: setattr(bridge, "pipe", replacement))
@@ -196,7 +272,7 @@ def test_unshared_poll_reconnects_and_uses_pushed_pause_state(monkeypatch, pause
 
     bridge._poll_once()
     replacement.pause.assert_called_once()
-    replacement.pause_status = (0, 8)
+    replacement.pause_status = (0, 8, 8)
     clock.return_value += 0.25
     bridge._poll_once()
     bridge.rig.wsl_read.assert_not_called()
@@ -205,7 +281,7 @@ def test_unshared_poll_reconnects_and_uses_pushed_pause_state(monkeypatch, pause
 
 def test_link_pushes_pause_status_with_snapshots_and_when_it_changes(monkeypatch):
     out = StringIO()
-    state = bytearray(pause_snapshot(1, 7))
+    state = bytearray(pause_snapshot(1, 7, 7))
     led = Mock(n=4)
     led.read.return_value = b"PLED"
     led.moved.return_value = False
@@ -219,18 +295,20 @@ def test_link_pushes_pause_status_with_snapshots_and_when_it_changes(monkeypatch
     helper.hello()
     for line in out.getvalue().splitlines():
         assert controller.feed(line)
-    assert controller.pause_status == (1, 7)
+    assert controller.pause_status == (1, 7, 7)
     process = controller._p = Mock(stdin=BytesIO())
     assert controller.pause() is process
     assert process.stdin.getvalue() == b"pause\n"
 
     out.seek(0)
     out.truncate(0)
-    state[:] = pause_snapshot(0, 8)
+    state[:] = pause_snapshot(0, 8, 8)
     helper.look()
     for line in out.getvalue().splitlines():
         assert controller.feed(line)
-    assert controller.pause_status == (0, 8)
+    assert controller.pause_status == (0, 8, 8)
+    assert controller.feed("S 0 8")
+    assert controller.pause_status == (0, 8, None)
 
 
 def test_unshared_reconnect_serializes_replay_and_preserves_switches_at_eof(monkeypatch):

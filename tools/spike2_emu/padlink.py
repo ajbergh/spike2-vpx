@@ -13,7 +13,7 @@ THE LINES IT WRITES (one line = one coherent look at the blocks):
     G <hex>                     the whole merged switch array mrg[]
     L <off>:<hex> ...           padled bytes that changed since the last look
     M <off>:<hex> ...           mrg[] bytes that changed
-    S <paused> <requests>      pause flag and toggle request counter
+    S <paused> <requests> [handled]  pause flag and toggle counters
     P <looks> <frames> <again> <lost>   alive, every PING_S, with its counts
     LOST <id> <level>           a switch the game never took (padsw.Confirmer)
     ERR <words>                 and exit: no block to map
@@ -36,7 +36,6 @@ replacement helper starts.
 import mmap
 import os
 import select
-import struct
 import sys
 import time
 
@@ -150,13 +149,13 @@ class Link:
         self.send("F %s\nG %s\n" % (self.last_led.hex(), self.last_mrg.hex()) + self.pause_update())
 
     def pause_update(self):
-        data = self.sw.read(padsw.OFF_PAUSED, padsw.OFF_PAUSE_REQ + 4)
-        paused, _, requests = struct.unpack("<III", data)
-        state = (paused, requests)
-        if state == self.last_pause:
+        state = padsw.pause_status(self.sw.read(0, padsw.PAUSE_STATUS_SIZE))
+        if state is None or state == self.last_pause:
             return ""
         self.last_pause = state
-        return "S %d %d\n" % state
+        paused, requests, handled = state
+        counts = "%d %d" % (paused, requests)
+        return "S %s\n" % (counts if handled is None else "%s %d" % (counts, handled))
 
     def hello(self):
         self.send("HELLO padlink %d led=%d sw=%d\n" % (VERSION, self.led.n, MRG[1] - MRG[0]))
