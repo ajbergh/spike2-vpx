@@ -94,3 +94,13 @@ def test_failed_switch_transfer_does_not_replace_the_fallback(reconnect):
     assert bridge.pipe is old
     old.close.assert_not_called()
     candidate.close.assert_called_once_with(keep=True)
+
+
+def test_replacement_that_drops_during_switch_transfer_is_discarded(reconnect):
+    bridge, old, candidate, _, _ = reconnect
+    candidate.alive.side_effect = [True, False]
+    bridge._relink_beside(old)
+    assert candidate.set.call_count == 2
+    assert bridge.pipe is old
+    old.close.assert_not_called()
+    candidate.close.assert_called_once_with(keep=True)

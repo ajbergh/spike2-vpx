@@ -2727,8 +2727,11 @@ class Bridge:
             if standby.alive():
                 self._standby_link = None
                 with self._input_lock:
-                    if self.pipe is link and all(standby.set(sw, level)
-                                                 for sw, level in sorted(link.held.items())):
+                    # A failed transport write can still succeed through the
+                    # standby's own fallback. Check it stayed up after replay.
+                    if (self.pipe is link
+                            and all(standby.set(sw, level) for sw, level in sorted(link.held.items()))
+                            and standby.alive()):
                         self.pipe = standby
                         self._link_retry_at = None
                         self._link_retry_delay = self.RELINK_S
