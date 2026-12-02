@@ -1,4 +1,4 @@
-"""Run a prepared SPIKE 2 title alongside its PAD-patched VPX table."""
+"""Start a SPIKE 2 session, launch its prepared VPX table, and clean up on exit."""
 
 import argparse
 from base64 import b64decode
@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-# PAD's embedded Windows Python does not add the script directory to sys.path.
+# The bundled Windows Python does not add the script directory to sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controller_id  # noqa: E402
 import padcontroller  # noqa: E402
@@ -304,7 +304,7 @@ def vr_ini(exe, vr, ini=None):
 
 
 def split_vpx_arguments(text):
-    """Read arguments with Windows quoting rules, including backslashes in paths."""
+    """Split a single line of custom arguments with CommandLineToArgvW."""
     if not isinstance(text, str) or any(char in text for char in "\x00\r\n"):
         raise ValueError("Enter VPX command-line arguments on a single line.")
     if not text.strip():

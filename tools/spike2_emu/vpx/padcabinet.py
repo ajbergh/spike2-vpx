@@ -6,15 +6,15 @@ BACKBOX GI, the START and LOCKDOWN (or ACTION) buttons - have nothing to
 follow under Visual Pinball. This module is everything about that which is
 not the controller's live poll:
 
-* the kit's `cabinet` settings (~/.pad-vpx.json), with their defaults;
+* the kit's `cabinet` settings in the app's vpx.json, with their defaults;
 * `cabinet_leds`: where each of those lights is on the title's boards, read
   from the rig's device_xy.txt (the game's own device table, with the group
   -> node map coilmap derives), led_io.txt when that has none;
 * `write_res`: `<table>.res` beside a patched table - B2S.Server's own
   table-specific ScreenRes.txt - with the backglass put on the screen chosen,
   and the B2S DMD hidden through B2STableSettings.xml when asked;
-* `bulb_names`: the named bulbs of a .directb2s, which the Visual Pinball
-  tab offers for BACKBOX GI to light (B2SSetIllumination sets a bulb by name).
+* `bulb_names`: the named bulbs of a .directb2s for BACKBOX GI mappings
+  (B2SSetIllumination sets a bulb by name).
 
 The controller (padcontroller.py) reads the settings and the lights, sends
 the buttons, the shaker and the light strips (`strip_events`, PAD-1571) to
@@ -100,7 +100,7 @@ def settings(kit):
 
 
 def update(kit, **changes):
-    """The kit with its cabinet settings changed (unknown keys refused)."""
+    """Copy the kit with updated cabinet settings. Use set_bulbs for GI bulbs."""
     c = settings(kit)
     for k, v in changes.items():
         if k not in c or k == "gi_bulbs":
@@ -147,11 +147,12 @@ SPIKE2_PLACES = {"backbox_gi": [(0, 0)], "start": [(1, 2)], "lockdown": [(1, 4),
 
 
 def cabinet_leds(tables_dir):
-    """{key: [(node, index), ...]} of the LIGHTS a title's boards have, from
-    its tables folder (the rig's dump/tables/<title>). The device table is
-    the game's own and names every LED, the cabinet board's too; led_io.txt
-    (which leaves the cabinet's rows out on many titles) only where the
-    device table gives none. A light the title does not have is left out."""
+    """Map cabinet light keys to (node, index) pairs.
+
+    Prefer device_xy.txt and use led_io.txt for any keys still missing.
+    Use the standard SPIKE 2 positions when the device table has no rows
+    and led_io.txt yields no cabinet lights.
+    """
     out = {}
     dev = os.path.join(tables_dir, "device_xy.txt")
     rows = [r for r in coilmap.parse_rows(_lines(dev)) if r.get("kind") == "led"]
@@ -235,9 +236,11 @@ def strip_colour(rgb):
 
 
 def _parts(n, parts):
-    """[(start, end)] of a side of *n* pixels cut into *parts*, bottom first.
-    More parts than pixels (24 on a 23-light speaker ring, PAD-1730): a part
-    shares its pixel with the next, so no part of the strip stays dark."""
+    """Return bottom-first (start, end) slices for one side's pixels.
+
+    When there are more parts than pixels, adjacent slices can share a
+    pixel so every part has a source. An empty side gives empty slices.
+    """
     parts = max(1, parts)
     if n <= 0:
         return [(0, 0)] * parts

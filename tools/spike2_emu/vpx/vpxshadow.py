@@ -7,13 +7,12 @@ A tribute has no ROM: its rules live in its own script, wound through every
 hit sub, timer and light. Rewriting that is a table of its own, so this does
 the smaller thing that makes the real game playable on it:
 
-  * the whole original script stays - physics tweaks, flipper tricks, ball
-    rolling, ramp sounds, GI, flasher shows, PuP calls - and its rules keep
-    running as a SHADOW GAME that never gets a Start, so its lights and
-    sounds stay lively while its ball logic never fires;
-  * every switch object the map names gets a new event sub that hands the
-    edge to PAD.Controller and then calls the original sub (renamed `_orig`)
-    for its sound and animation;
+  * the patch keeps compatible original effects, physics, and sound
+    handlers. It routes Start to the machine and suppresses original
+    handlers that would interfere with the machine's rules;
+  * mapped switch objects get event handlers that report edges to
+    Spike2Vpx.Controller, then call the renamed original handlers where the
+    map allows them;
   * the ball goes where the REAL game says: Drain feeds a cvpmBallStack on
     the machine's trough switches, each scoop/VUK is a saucer stack whose
     coil the game fires, the auto plunger fires on the game's coil, posts and
@@ -21,7 +20,7 @@ the smaller thing that makes the real game playable on it:
   * the original's own ball creation and auto-launch lines are commented out
     (`neuter`), so the shadow game cannot add balls;
   * DOF and the backglass stay on the B2S.Server the tribute's LoadEM made:
-    Table1_Init keeps it as PadB2S before `Controller` becomes PAD.Controller,
+    Table1_Init keeps it as PadB2S before `Controller` becomes Spike2Vpx.Controller,
     and every `Controller.B2S...` call (the script's own and controller.vbs's
     DOF sub) goes to it; the DOF calls of the table's own subs the bridge
     stands in for (a bumper's Hit, the sub that kicks a saucer, the trough
@@ -29,10 +28,10 @@ the smaller thing that makes the real game playable on it:
     and the map's `b2s_name` renames cGameName, the name DOF looks for;
   * keys: Start, launch, coins and the flipper BUTTONS go to the machine, and
     Table1_KeyDown passes everything else on to the original handler;
-  * the flippers are the MACHINE's coils: core.vbs's sLLFlipper/sLRFlipper
-    callbacks go to the table's own SolLFlipper/SolRFlipper (their tricks and
-    sounds stay), since a tribute flips from the key only while ITS game is
-    in play, which it never is. The map's `flippers` can name other subs.
+  * the machine's coils drive the flippers. The callbacks can use the
+    table's own SolLFlipper/SolRFlipper handlers or the map's `flippers`
+    overrides. Color Rush uses overrides to arm its nFozzy flippers before
+    calling the original handlers.
 
 Lamps: the map's `lamps` put table lights on the machine's LEDs (an RGB
 insert's three, `rgb`, also give the light the insert's colour);
@@ -51,10 +50,10 @@ machine, a cvpmMagnet in `extra_vbs` that its coil turns on and off).
 `retrofit_items` copy any other kind of object (a kicker, a wall) the same
 way, moved to `at` or laid along a `shape`, with `fields` of their own.
 
-The map (<title>.shadow.json) says which object is which switch; see
-rush_le.shadow.json for the fields. The patched table is re-signed and gets
-a PinMAMETimer (core.vbs's) and a PadTestTimer (vpxkeys.py) cloned from an
-existing timer.
+See rush_le.shadow.json for an example map. A variant can inherit fields
+from a sibling map with `base_map`. If the map declares a script release,
+the patcher checks it before writing. It clones any timers specified by
+`retrofit_timers` and re-signs the patched table.
 """
 import json
 import math
@@ -317,7 +316,7 @@ CONTROLLER_VBS_RE = re.compile(r'ExecuteGlobal\s+(GetTextFile\s*\(\s*"controller
 def route_b2s(lines, rep):
     """A tribute's LoadEM (controller.vbs) puts B2S.Server in `Controller`,
     and DOF and the backglass go through it (`Controller.B2SSetData`). Once
-    Table1_Init hands `Controller` to PAD.Controller those calls must still
+    Table1_Init hands `Controller` to Spike2Vpx.Controller those calls must still
     reach the B2S server: the table's own become `PadB2SCtl.B2S...`, and
     controller.vbs gets the same rewrite as it loads (PadB2SText), which
     covers its DOF sub. `\\b` keeps B2SController.B2S... (DOFALT) as it is."""
@@ -1037,7 +1036,7 @@ LAMP_READ_RE = re.compile(r"\bController\.ChangedLamps\b", re.I)
 def own_lamp_reads(lines, rep):
     """A tribute that once ran a ROM keeps a lamp loop of its own
     (Batman 66's and Aerosmith's LampTimer, `If B2SOn Then chglamp =
-    Controller.ChangedLamps`). `Controller` is PAD.Controller now, and each
+    Controller.ChangedLamps`). `Controller` is Spike2Vpx.Controller now, and each
     such read takes the changes PadUpdateLamps waits for: the lights it
     missed stayed as they were. The table's reads come back Empty."""
     n = 0
@@ -1926,13 +1925,11 @@ def flipper_flag(m):
 
 
 def ramp_roll_off(lines):
-    """PAD-1622: a Fleep / nFozzy table's ramp-roll sounds. `WireRampOn` puts
-    the ActiveBall on a RampBalls list of 5, `WireRampOff` takes it off; on its
-    own a ball leaves the list only once it is down on the playfield (Z < 30).
-    The table's own kicker subs up on a ramp call WireRampOff before they
-    swallow the ball; the bridge's stand-ins must too, or each ball a lock on
-    a ramp takes stays on the list for good (Deadpool Color Rush: the Katana
-    lock's four balls, their wire loop never stopping, one slot left)."""
+    """Detect the table's callable, no-argument WireRampOff subroutine.
+
+    Generated kicker handlers can then remove the active ball from the
+    ramp-roll list before holding or replacing it (PAD-1622).
+    """
     pat = re.compile(r"^\s*(?:Public\s+)?Sub\s+WireRampOff\s*(?:\(\s*\))?\s*(?::|'|$)", re.I)
     return any(pat.match(ln) for ln in lines)
 
@@ -1979,6 +1976,7 @@ def dof_calls(lines, m):
 
 
 def patch(script, m):
+    """Return the generated VBScript and patch notes for a resolved shadow map."""
     rep = []
     lines = script.split("\n")
     pulse_scripted_start(lines, m, rep)
@@ -2291,11 +2289,11 @@ def item_fields(table, m):
     ints), a list as that many floats ({"VCEN": [-400.0, -400.0]}: JAWS
     50th's spinner the machine has not, moved off the table, PAD-1366), a
     string as a name ({"IMAG": "", "TOMA": "Metal"}: JP 30th's up posts with
-    no playfield photo on top, PAD-1511).
+    no playfield photo on top, PAD-1511). Prefix an `item_fields` name with
+    "?" to allow that item to be absent in a supported table variant.
+    The returned streams also include any `round_lights` edits.
     GameItems are not in the MAC, so each stream is replaced."""
     want = {k.lower(): v for k, v in m.get("item_fields", {}).items() if k != "_"}
-    # A name starting "?" is optional: a mod of the table may have removed that
-    # object already (JAWS 50th's center post sleeve, gone in Marty Burger's mod)
     optional = {k[1:] for k in want if k.startswith("?")}
     want = {k.lstrip("?"): v for k, v in want.items()}
     rounds = {k.lower() for k in m.get("round_lights", []) if k != "_"}

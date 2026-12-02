@@ -12,5 +12,6 @@ start the game before opening the table and to stop the game when VPX exits.
 
 If the WSL link drops and Windows can still read the runtime's files, the
 controller keeps polling the files and sending switches through its fallback.
-It retries the link after five seconds, with retries capped at one minute.
+It retries the link after five seconds, with a maximum delay of one minute
+between attempts.
 The held switch states transfer to the replacement link when it reconnects.

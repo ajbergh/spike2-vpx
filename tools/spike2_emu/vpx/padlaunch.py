@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
 """padlaunch.py - start a Spike 2 run for a Visual Pinball table, and stop it.
 
-Visual Pinball opens a patched table, the table creates PAD.Controller and
-names its title, and the controller looks for a run of that title on the rig
-board. When there is none, this starts one - no app in the loop:
+The desktop and PowerShell launchers can start a run before opening VPX.
+When VPX opens a patched table, Spike2Vpx.Controller looks for the matching
+run and can start one itself if needed.
 
-  * the CARD for the title: PAD_VPX_CARD, else the card `padvpx patch --card`
-    (or `padvpx card`) recorded for the title in the app’s vpx.json, else the
-    newest `<title>-*.sdcard.raw` in the kit's library directory
-    (PAD_VPX_LIBRARY or the kit's `library`);
+  * `card_for` checks PAD_VPX_CARD, then saved cards for the patch title or
+    its game ID, then the newest matching image in the first configured
+    library with a match.
   * the Linux it runs in: PAD_WSL_DISTRO, else the kit's `distro`, else
-    PAD-Runtime when that distro is installed, else the machine's default;
-  * a rig slot of its own, taken with riglock.sh (`PAD-VPX` as its holder),
-    so the app's and a session's rigs are never disturbed - on the app's own
-    board (.pad-rig in the Windows profile, where the controller looks for
-    the run)
-    and in the app's own rig (its data disk, when the app keeps one);
+    SPIKE2-VPX when installed, else WSL's default.
+  * A run takes a rig slot through riglock.sh (`PAD-VPX` as its holder).
+    The controller discovers the run through the app's rig-board directory
+    under the Spike2Vpx data folder.
   * `watch.sh` as the desktop user, VISIBLE (the LCD window on the desktop)
     and with SOUND, since this run is for playing, and the Windows Python
     beside this one for the sound bridge (PAD-95) when there is one.
@@ -178,7 +175,11 @@ RUNTIME_DISTRO = "SPIKE2-VPX"
 
 
 def read_table_map(path):
-    """Read a map, optionally sharing the wiring from a sibling shadow map."""
+    """Overlay a map's top-level fields on an optional sibling shadow map.
+
+    The base must provide its own wiring. A variant field replaces the
+    corresponding base value in full, including dictionaries and lists.
+    """
     with open(path, encoding="utf-8") as file:
         mapping = json.load(file)
     if not isinstance(mapping, dict):
@@ -196,7 +197,7 @@ def read_table_map(path):
 
 
 def table_map(title):
-    """Map metadata in PAD.Controller's user/kit lookup order."""
+    """Look up a SPIKE 2 map in the user directory, then the bundled kit."""
     if title:
         for directory in (USER_MAPS, HERE):
             for suffix in (".vpxmap.json", ".shadow.json"):

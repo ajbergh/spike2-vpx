@@ -2,14 +2,10 @@
 """padlink.py - a run's lights, coils and switches for a Windows host, pushed
 from INSIDE WSL (PAD-1306).
 
-PAD.Controller (vpx/padcontroller.py) used to re-open and read padled and
-padsw over \\\\wsl.localhost every 8 ms: two 9p round trips a tick, ~14 KB
-each, a fresh open each time (a held handle reads a frozen cache over 9p) and
-no mmap from Windows. This runs beside the game instead, maps both blocks,
-compares them here every couple of milliseconds and writes only what changed
-down its stdout, which the controller reads through the wsl.exe that started
-it. Its stdin takes the switch lines swkeys.py takes, through the same holder,
-so one helper replaces the swkeys pipe as well.
+This helper runs beside the game, maps padled and padsw, and checks for
+changes every 2 ms by default. Spike2Vpx.Controller reads the changes from
+stdout through wsl.exe and sends switch commands on stdin. The command
+parser and switch holder are shared with swkeys.py.
 
 THE LINES IT WRITES (one line = one coherent look at the blocks):
 
@@ -25,16 +21,13 @@ THE LINES IT WRITES (one line = one coherent look at the blocks):
 The fire counters in padled are what make a short coil pulse visible, so a
 look the host skips loses nothing; a look this side skips cannot either.
 
-A PIPE, NOT A SOCKET. The reporter's sketch put the pushes on a TCP line on
-127.0.0.1; the wsl.exe pipe the controller already started swkeys through
-does the same job with nothing to listen on: no port to pick per rig, no
-dependence on WSL's localhost relay (which accepts a connection with nothing
-behind it, and is off in some networking modes), and the helper's death is an
-EOF on the Windows side. HELLO and the ping are kept: the controller trusts
-the link only after HELLO and drops back to its 9p reads if the pings stop
-for 6 s (a wsl.exe wedged on forkpty says nothing at all).
+The wsl.exe process pipes carry the protocol. The controller waits for
+HELLO and both initial snapshots. It treats EOF or six seconds of silence
+as a failed link.
 
-EOF ON STDIN RELEASES EVERYTHING STILL HELD, as swkeys.py does.
+EOF on stdin releases held inputs unless the controller sent "keep" for a
+handoff. The controller can keep using the shared-file fallback while a
+replacement helper starts.
 
     PAD_LED_FILE / PAD_SW_FILE   other blocks than the run's (tests)
     PAD_LINK_LOOK_MS             how often the blocks are compared (2)

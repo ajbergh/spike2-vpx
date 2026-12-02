@@ -1,4 +1,4 @@
-"""Image, table and saved-game operations used by the desktop window."""
+"""Manage the desktop player's images, prepared tables, library, and launch sessions."""
 
 from dataclasses import asdict, dataclass, replace
 from base64 import b64encode
@@ -456,6 +456,7 @@ class Player:
         return destination
 
     def export(self, game, path):
+        """Write a Windows batch launcher with a snapshot of the current VPX arguments."""
         warnings = self.preflight(game)
         table = file_of_type(game.table, ".vpx")
         image = file_of_type(game.image, ".raw")
@@ -509,6 +510,7 @@ class Player:
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
 
     def prepare_table(self, game, path, progress):
+        """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         script = play_spike2.embedded_script(table)
         if play_spike2.patched_script(script):
@@ -651,6 +653,7 @@ class Player:
         self.setup.save()
 
     def vpx_arguments(self):
+        """Read the saved custom argument line, defaulting to empty for non-string settings."""
         arguments = self.setup.settings.get("vpx_arguments", "")
         return arguments if isinstance(arguments, str) else ""
 

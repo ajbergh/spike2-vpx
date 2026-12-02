@@ -37,10 +37,11 @@ _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 # ------------------------------------------------------------ the tables --
 
 def maps():
-    """Every map in this folder: {title: {"kind": shadow|mashup, "map": path,
-    "detect": [words], "output": name, "model": "Pro"|"LE"|"",
-    "preferred": bool}}. Several maps can fit one download (JP's Foo Fighters
-    is a Pro's playfield, and has an LE map too): the preferred one first."""
+    """Return bundled SPIKE 2 map metadata keyed by patch title.
+
+    Metadata includes the native game ID, output filename, detection markers,
+    and supported table release. Maps marked preferred come first.
+    """
     out = {}
     for f in sorted(os.listdir(HERE)):
         if f.endswith(".shadow.json") or f.endswith(".vpxmap.json"):
@@ -94,12 +95,12 @@ def require_script_release(script, mapping):
 
 
 def fitting(table_path, script=None):
-    """The titles whose map fits this table, preferred first: every `detect`
-    word of the map is in the table's script and none of its `detect_not`
-    words is (case does not matter). `detect_not` keeps a map off a later
-    mod of its table that has a map of its own (PAD-1491: burger's Munsters
-    MOD still names Allknowing2012 and mmunsters, so the 1.05 map would take
-    it, and a card for munsters_pro picks that map by name)."""
+    """Return matching (patch title, metadata) pairs, preferred first.
+
+    The script must contain all required markers and no excluded markers,
+    matched case-insensitively. If a map sets a script version, the script
+    must also declare one of the allowed values.
+    """
     if script is None:
         from play_spike2 import embedded_script
 

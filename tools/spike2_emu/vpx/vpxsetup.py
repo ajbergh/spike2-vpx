@@ -29,11 +29,11 @@ VPX_DEFAULT_DIR = r"C:\Visual Pinball"
 VPX_MIN = (10, 8, 0)
 
 def controller_registration():
-    """(registered, the folder PAD.Controller is registered to): registered
-    only when what it points at is still there (PAD-850). The key alone said
-    "Registered" while the folder it named had been deleted, and every table
-    then stopped on "Can't load PAD.Controller: ActiveX component can't
-    create object"; now the tab offers Register again instead."""
+    """Return (usable, registered folder) for Spike2Vpx.Controller.
+
+    A usable registration points to an existing controller script and
+    Python server executable. Use registered_here to check who owns it.
+    """
     try:
         import winreg
         root = winreg.HKEY_CLASSES_ROOT
@@ -45,10 +45,7 @@ def controller_registration():
     return registration_ok(path, server), path or ""
 
 def registered_here(path):
-    """The registered folder is THIS kit's (PAD-943). A table patched by
-    one copy of the app calls whichever PAD.Controller the registry names:
-    David's Spike 1 tables stopped on "no Spike 2 run is up" because the
-    registration was an older checkout's, with no Spike 1 in it."""
+    """Check whether the registered folder resolves to this copy of the kit."""
     if not path:
         return False
     try:
@@ -102,8 +99,9 @@ def registration_ok(com_path, server_cmd):
     return (bool(com_path) and os.path.isfile(os.path.join(com_path, "padcontroller.py"))
             and bool(exe) and os.path.isfile(exe))
 
-#: Players in desktop preference order. The BGFX beta supports OpenXR, but
-#: SPIKE 2's VR LCD capture currently requires the 10.8 OpenGL player.
+#: Players in desktop preference order. The vr flag denotes the OpenGL
+#: external LCD capture path. BGFX VR uses the native LCD plugin and is
+#: checked separately.
 VPX_BGFX = "VPinballX_BGFX64.exe"
 NATIVE_LCD_MIN_BUILD = (10, 9, 0, 7092)
 NATIVE_LCD_FILES = ("plugin.cfg", "plugin-spike2lcd64.dll")

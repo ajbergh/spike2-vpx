@@ -16,27 +16,18 @@ switch, `Controller.ChangedSolenoids` and `Controller.ChangedLamps` every
 timer tick for what the game did, `Controller.Solenoid(n)` from cvpmMagnet,
 `Run`/`Stop`/`Pause` around the session.
 
-BEHIND IT IS THE RIG, NOT A ROM. The game is the real Spike 2 binary running
-under tools/spike2_emu (watch.sh) in WSL. This
-server attaches to that run through the two shared blocks every other host
-tool uses:
+The real Spike 2 game runs under watch.sh in WSL. The controller normally
+uses padlink.py (PAD-1306), which maps padled and padsw beside the game. It
+checks for changes every 2 ms by default and pushes lamp, coil and merged
+switch changes over the wsl.exe pipe. It accepts "<id> <level>" switch lines
+on stdin and confirms delivery through padsw.Confirmer.
 
-  switches IN   padsw   (padsw.h) - written from INSIDE WSL by swkeys.py,
-                one helper for the session, fed "<id> <level>" lines down a
-                pipe, because a Windows write to the guest's mmap races it
-                across the 9p boundary (playfield.py, the same rule).
-  lamps, coils  padled  (padled.h) - re-opened and read over \\wsl.localhost
-  OUT           by a poll thread (never mapped, never held open: a held
-                handle reads a frozen cache over 9p).
-
-PAD-1306: BOTH NOW GO THROUGH ONE HELPER, padlink.py, run inside WSL beside
-the game. It maps padled and padsw there, compares them every 2 ms and
-pushes only the changes up the wsl.exe pipe (RigLink keeps the copy the poll
-reads), and takes the switch lines swkeys.py took, reading each back off the
-merge and writing it again until the game has it (padsw.Confirmer). The two
-lines above are the fallback: no HELLO, an ERR, or 6 s without a ping and the
-session drops back to them, every held switch handed over. PAD_VPX_LINK=0
-starts there.
+If the link fails and the Windows share is available, the controller reads
+fresh snapshots over \\wsl.localhost and sends switches through swkeys.py.
+It keeps that path active while retrying padlink.py and transfers held
+switches before switching back (PAD-1617). When the share is unavailable,
+it retries the link directly. PAD_VPX_LINK=0 disables the pushed link and
+uses the shared-file path.
 
 The LCD is the game's own window: nothing to bridge. Sound is the rig's.
 
@@ -1075,6 +1066,7 @@ class SwitchPipe:
             return False
 
     def close(self, keep=False):
+        """Close swkeys, preserving switch levels on EOF when handing off."""
         try:
             if self._p is not None and self._p.poll() is None:
                 if keep:
@@ -1083,7 +1075,7 @@ class SwitchPipe:
                         self._p.stdin.flush()
                     except (OSError, ValueError):
                         pass
-                self._p.stdin.close()          # EOF: the helper releases all
+                self._p.stdin.close()
                 self._p.wait(timeout=3)
         except Exception:                                   # noqa: BLE001
             pass
@@ -1106,10 +1098,10 @@ class RigLink:
 
     SwitchPipe's interface (set / pause / close / held), plus `blocks()`: the
     newest (padled, mrg) the helper sent, or None while the link is not up -
-    the poll then reads over 9p as it always did. The link is trusted from
-    its HELLO; it is given up when the helper ends, says ERR, or sends nothing
-    for SILENT_S (it pings every 2 s). SwitchPipe and 9p reads keep the session
-    running while the bridge starts a replacement link."""
+    the poll can read over 9p when the share is available. The helper must
+    send HELLO and full snapshots before the link becomes usable. The link
+    is given up when the helper ends, says ERR, or sends nothing for
+    SILENT_S (it pings every 2 s)."""
 
     HELLO_S = 20.0             # wsl.exe + python3 starting on a busy machine
     SILENT_S = 6.0
@@ -1279,7 +1271,7 @@ class RigLink:
             return
         try:
             if p.poll() is None:
-                p.stdin.close()            # EOF: the helper releases what it held
+                p.stdin.close()
                 p.wait(timeout=3)
         except Exception:                                   # noqa: BLE001
             try:
@@ -1292,6 +1284,7 @@ class RigLink:
                 "lost": list(self.lost[-8:])}
 
     def close(self, keep=False):
+        """Stop the helper and fallback, preserving switch levels for a handoff if requested."""
         with self._lock:
             self.state = "down"
         process = self._p
@@ -2696,7 +2689,7 @@ class Bridge:
         self._go_unshared()
         return True
 
-    #: how often a run through WSL starts its link again once it dropped
+    #: Retry interval without the share and initial delay with the share.
     RELINK_S = 5.0
     RELINK_MAX_S = 60.0
 
@@ -2719,7 +2712,11 @@ class Bridge:
         log("link started again (the run's files cannot be read over the share)")
 
     def _relink_beside(self, link):
-        """Keep the shared-file fallback active while a replacement link starts."""
+        """Retry with bounded backoff while the shared-file fallback stays active.
+
+        Replay held levels under the switch input lock and promote the
+        replacement once the replay succeeds and the transport is still up.
+        """
         if not LINK_ON:
             return
         standby = self._standby_link
@@ -2755,7 +2752,7 @@ class Bridge:
             self._standby_link = RigLink(self.rig)
 
     def _poll_starting(self):
-        """Once a second until the run this bridge started is up."""
+        """Wait for a bridge-owned or launcher-owned run and attach when ready."""
         if self.launch is None and not self.external_start:
             return
         if self.rig is None and self.launch is not None:

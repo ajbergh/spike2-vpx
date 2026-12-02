@@ -23,18 +23,22 @@ python tools/spike2_emu/vpx/padvpx.py patch "C:\Tables\Godzilla limited edition.
 ```
 
 The PowerShell launcher also accepts `-VpxExe` and `-Distro` overrides.
+Use `-VpxArguments` to pass a single line of custom VPX arguments. Use
+Windows command-line quoting inside the PowerShell string for arguments
+that contain spaces. Batch scripts exported from the desktop player
+capture the saved **VPX launch arguments** value at export time.
 See [VR launch options](User-Guide.md#play-in-vr) for OpenVR and OpenXR.
 
 ## Build a Windows installer
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
-Enter a version such as `0.1.0`. The workflow runs the tests, compiles the
+Enter the version you intend to build. The workflow runs the tests, compiles the
 installer, and smoke-tests it by installing it on a Windows runner and
 loading the installed application with its bundled Python. Download the
 versioned x64 installer and its SHA-256 file from the workflow run's
 **Artifacts** section.
 
-Pushing a tag such as `v0.1.0` uses the tag as the installer version and
+Pushing a version tag uses that version for the installer and
 attaches the tested installer and checksum to a draft GitHub Release.
 The installer is currently unsigned. Review the draft and its assets in
 **Releases**. For `v0.5.1`, use the [0.5.1 release notes](Release-Notes-0.5.1.md)
@@ -42,8 +46,9 @@ as the draft description before publishing.
 
 ### Build locally
 
-Run `.\scripts\build-windows-installer.ps1` with full x64 Python with Tcl/Tk
-and Inno Setup 6.3 or later. The build writes
+Run `.\scripts\build-windows-installer.ps1 -AppVersion 0.5.1` with full x64
+Python with Tcl/Tk, CMake, Visual C++, and Inno Setup 6.3 or later. Use
+the version you intend to build. The build writes
 `installer\Output\SPIKE2-VPX-Setup.exe`. The installer bundles the tools and
 Python. The first setup downloads the upstream runtime image and verifies
 its pinned SHA-256.

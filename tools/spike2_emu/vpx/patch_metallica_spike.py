@@ -13,7 +13,7 @@ the patched script as `<output name less .vpx>.script.vbs`. The table is re-sign
 
 WHAT CHANGES, all of it driven by metallica_spike.vpxmap.json:
 
-  script   controller.vbs + sam.VBS -> PADSPIKE2.vbs (PAD.Controller), with
+  script   controller.vbs + sam.VBS -> PADSPIKE2.vbs (Spike2Vpx.Controller), with
            this title's flipper buttons; GameName metallica_spike;
            UseSolenoids 2 (fast flips on the controller's game-on solenoid),
            UseLamps 0, UseVPMModSol 0 (the controller reports 0/1);

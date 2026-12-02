@@ -1,4 +1,5 @@
-# Launch a prepared SPIKE 2 title and its PAD-patched Visual Pinball table.
+# Launch a SPIKE 2 card or prepared game folder with its patched VPX table.
+# -VpxArguments accepts a single line in Windows command-line syntax.
 [CmdletBinding(DefaultParameterSetName = 'GameDir')]
 param(
     [Parameter(Mandatory = $true, ParameterSetName = 'GameDir')][string]$GameDir,

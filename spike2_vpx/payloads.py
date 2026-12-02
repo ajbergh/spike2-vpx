@@ -28,14 +28,12 @@ class Payload:
 
 
 def is_published(payload: Payload) -> bool:
-    """False while a payload has no pinned hash yet - the app then builds from
-    source as it always did.  This is what lets the mechanism ship before the
-    first payload release is cut, rather than in the same breath."""
+    """Check whether the payload metadata supplies a hash and positive size."""
     return bool(payload.sha256) and payload.size > 0
 
 
 def asset_url(payload: Payload, repo: str = GITHUB_REPO) -> str:
-    """The direct release-asset URL.  No API call - see the module docstring."""
+    """Build the direct release download URL from the tag and asset filename."""
     return "https://github.com/%s/releases/download/%s/%s" % (
         repo, payload.release_tag, payload.filename)
 
@@ -56,12 +54,7 @@ def cache_root() -> str:
 
 
 def cache_path(payload: Payload) -> str:
-    """The cached file for this EXACT payload.
-
-    Named with the hash prefix, so a payload that is re-cut lands beside the
-    old one instead of on top of it: a stale file can then never masquerade as
-    the new one, and rolling back is deleting a file rather than re-downloading
-    the previous build."""
+    """Return the cache path keyed by filename and the pinned hash prefix."""
     stamp = payload.sha256[:12] if payload.sha256 else "unpinned"
     return os.path.join(cache_root(), "%s-%s" % (stamp, payload.filename))
 
