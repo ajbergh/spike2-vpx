@@ -752,6 +752,40 @@ def test_recovery_refuses_records_owned_by_another_distribution(player, monkeypa
     assert record.is_file()
 
 
+def test_desktop_settings_save_preserves_a_frontend_play_timestamp(player, tmp_path, monkeypatch):
+    from spike2_vpx import player as module
+
+    game = Game("godzilla_le", str(tmp_path / "card.raw"), str(tmp_path / "table.vpx"))
+    player.save(game)
+    frontend = Player(Setup(tmp_path, log_to_file=False))
+    player.update_game(game, favorite=True)
+
+    frontend.record_played(game)
+    played = frontend.library()[0].last_played
+    assert played
+    assert frontend.library()[0].favorite
+    assert not player.library()[0].last_played
+
+    monkeypatch.setattr(module.padlaunch, "set_cache_on", Mock())
+    player.save_preferences(55, True)
+    saved = Setup(tmp_path, log_to_file=False)
+    assert saved.settings["volume"] == 55
+    assert Player(saved).library()[0].last_played == played
+    assert player.library()[0].last_played == played
+
+
+def test_frontend_play_does_not_restore_a_removed_pairing(player, tmp_path):
+    game = Game("godzilla_le", str(tmp_path / "card.raw"), str(tmp_path / "table.vpx"))
+    player.save(game)
+    frontend = Player(Setup(tmp_path, log_to_file=False))
+    player.remove(game)
+
+    frontend.record_played(game)
+
+    assert not frontend.library()
+    assert not Player(Setup(tmp_path, log_to_file=False)).library()
+
+
 def test_game_metadata_and_backup_round_trip_without_machine_registration(player, tmp_path, monkeypatch):
     from spike2_vpx import support
     from spike2_vpx import player as module

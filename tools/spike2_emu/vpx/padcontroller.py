@@ -1118,8 +1118,9 @@ class RigLink:
         self.news = threading.Event()   # set on every change pushed (the poll waits on it)
         self.sent = 0
         self.lost = []
-        self._queue = []           # switch lines said before HELLO
+        self._queue = []           # input while the link or fallback starts
         self._fallback = None
+        self._closing = None       # keep flag once close() has been called
         self._lock = threading.Lock()
         self._t = self._last = clock()
         self._p = None
@@ -1198,6 +1199,8 @@ class RigLink:
 
     def _up(self):
         with self._lock:
+            if self.state != "hello":
+                return
             self.state = "up"
             queued, self._queue = self._queue, []
         log("link up after %.1f s: lights, coils and switches pushed from WSL"
@@ -1220,11 +1223,14 @@ class RigLink:
     def _send(self, line):
         self.alive()
         with self._lock:
-            if self._fallback is None and self.state != "up":
+            if self._closing is not None:
+                return False
+            fallback = self._fallback
+            if fallback is None and self.state != "up":
                 self._queue.append(line)
                 return True
-        if self._fallback is not None:
-            return self._fallback._send(line)
+        if fallback is not None:
+            return fallback._send(line)
         return self._write(line)
 
     def _write(self, line):
@@ -1258,12 +1264,26 @@ class RigLink:
                 return
             self.state, self.why = "down", why
             self._queue = []
+            held = sorted(self.held.items())
         log("link down (%s): back to reading over \\\\wsl.localhost and swkeys" % why)
         self._kill()
         fb = SwitchPipe(self.rig)
-        for sw, level in sorted(self.held.items()):
+        for sw, level in held:
             fb.set(sw, level)
-        self._fallback = fb
+        # The VPX thread can send new edges while the reader replays the
+        # snapshot. Drain them before publishing the fallback to preserve order.
+        while True:
+            with self._lock:
+                keep = self._closing
+                if keep is not None:
+                    break
+                if not self._queue:
+                    self._fallback = fb
+                    return
+                queued, self._queue = self._queue, []
+            for line in queued:
+                fb._send(line)
+        fb.close(keep=keep)
 
     def _kill(self):
         p, self._p = self._p, None
@@ -1287,6 +1307,8 @@ class RigLink:
         """Stop the helper and fallback, preserving switch levels for a handoff if requested."""
         with self._lock:
             self.state = "down"
+            self._closing = keep
+            self._queue = []
         process = self._p
         if keep and process is not None:
             try:
@@ -2898,26 +2920,30 @@ class Bridge:
             return
 
         def rig_flag():
+            size = padsw.OFF_PAUSED + 4
             if not getattr(self.rig, "share", True):          # PAD-1437
-                sw = self.rig.wsl_read("padsw", padsw.OFF_PAUSED + 4)
+                sw = self.rig.wsl_read("padsw", size)
             else:
-                sw = read_block(self.rig.sw_path(), padsw.OFF_PAUSED + 4)
-            return struct.unpack_from("<I", sw, padsw.OFF_PAUSED)[0] if sw and len(sw) > padsw.OFF_PAUSED else -1
+                sw = read_block(self.rig.sw_path(), size)
+            if sw is not None and len(sw) >= size:
+                flag = struct.unpack_from("<I", sw, padsw.OFF_PAUSED)[0]
+                if flag in (0, 1):
+                    return flag
 
         now = rig_flag()
+        if now is None:
+            log("pause -> %d skipped: could not read the rig's pause flag" % want)
+            return
         if now != want:
             with self._input_lock:
                 self.pipe.pause()
-            # VPX flips Pause twice within a few ms as its player starts; the
-            # rig takes ~10 ms to act on a toggle, so wait for the flag to
-            # follow before the next call reads it - or the second call sees
-            # the old value, sends nothing, and the game stays frozen.
+            # Wait for the toggle to take effect before another pause request reads the flag.
             for _ in range(30 if getattr(self.rig, "share", True) else 3):
                 time.sleep(0.01)
                 now = rig_flag()
                 if now == want:
                     break
-        log("pause -> %d (rig now %d)" % (want, now))
+        log("pause -> %d (rig now %s)" % (want, now))
 
     #: the cabinet buttons a player holds down with a key
     BUTTONS = ("start", "launch", "left_flipper", "right_flipper",

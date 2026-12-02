@@ -2,8 +2,9 @@
 
 from io import BytesIO
 from pathlib import Path
+import struct
 import sys
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -35,6 +36,58 @@ def test_switch_pipe_requests_keep_before_closing_input():
     pipe.close(keep=True)
     assert stream.getvalue() == b"keep\n"
     stream.close.assert_called_once_with()
+
+
+def test_switch_release_during_fallback_replay_reaches_the_helper(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    link = pc.RigLink(None, spawn=lambda: None)
+    for line in ("HELLO padlink", "F 00", "G 00"):
+        assert link.feed(line)
+    monkeypatch.setattr(link, "_write", Mock(return_value=True))
+    assert link.set(66, 1)
+
+    fallback = Mock()
+    monkeypatch.setattr(pc, "SwitchPipe", Mock(return_value=fallback))
+
+    def release_during_replay(sw, level):
+        assert (sw, level) == (66, 1)
+        assert link.set(66, 0)
+
+    fallback.set.side_effect = release_during_replay
+    link._give_up("test EOF")
+    assert link.set(66, 1)
+    assert fallback.mock_calls == [call.set(66, 1), call._send(b"66 0\n"), call._send(b"66 1\n")]
+
+
+@pytest.mark.parametrize("flag", [None, b"\0", struct.pack("<I", 2)])
+def test_pause_ignores_unavailable_or_invalid_flag(monkeypatch, flag):
+    bridge = pc.Bridge()
+    bridge.attached = True
+    bridge.pipe = Mock()
+    bridge.rig = Mock(share=True)
+    data = None if flag is None else bytes(padsw.OFF_PAUSED) + flag
+    monkeypatch.setattr(pc, "read_block", Mock(return_value=data))
+    monkeypatch.setattr(pc, "log", Mock())
+
+    bridge.set_pause(False)
+
+    bridge.pipe.pause.assert_not_called()
+
+
+def test_resume_toggles_only_when_the_rig_is_paused(monkeypatch):
+    bridge = pc.Bridge()
+    bridge.attached = True
+    bridge.pipe = Mock()
+    bridge.rig = Mock(share=False)
+    prefix = bytes(padsw.OFF_PAUSED)
+    bridge.rig.wsl_read.side_effect = [prefix + struct.pack("<I", value) for value in (1, 0, 0)]
+    monkeypatch.setattr(pc.time, "sleep", Mock())
+    monkeypatch.setattr(pc, "log", Mock())
+
+    bridge.set_pause(False)
+    bridge.set_pause(False)
+
+    bridge.pipe.pause.assert_called_once_with()
 
 
 @pytest.fixture
