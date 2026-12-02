@@ -90,6 +90,79 @@ def test_resume_toggles_only_when_the_rig_is_paused(monkeypatch):
     bridge.pipe.pause.assert_called_once_with()
 
 
+def test_pending_resume_is_retried_when_the_flag_becomes_readable(monkeypatch):
+    bridge = pc.Bridge()
+    bridge.attached = True
+    bridge.pipe = Mock(spec=["pause"])
+    bridge.rig = Mock(share=True)
+    prefix = bytes(padsw.OFF_PAUSED)
+    flag_reads = iter([None, prefix + struct.pack("<I", 1), prefix + struct.pack("<I", 0)])
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    monkeypatch.setattr(pc.time, "sleep", Mock())
+    monkeypatch.setattr(pc, "log", Mock())
+    monkeypatch.setattr(pc, "read_block",
+                        lambda path, size: next(flag_reads) if size == padsw.OFF_PAUSED + 4 else None)
+
+    bridge.set_pause(False)
+    bridge._poll_once()
+    bridge.pipe.pause.assert_not_called()
+
+    clock.return_value += 0.25
+    bridge._poll_once()
+    clock.return_value += 0.25
+    bridge._poll_once()
+
+    bridge.pipe.pause.assert_called_once_with()
+    assert bridge._pending_pause is None
+
+
+def test_new_pause_request_replaces_an_unapplied_resume(monkeypatch):
+    bridge = pc.Bridge()
+    bridge.attached = True
+    bridge.pipe = Mock()
+    bridge.rig = Mock(share=False)
+    paused = bytes(padsw.OFF_PAUSED) + struct.pack("<I", 1)
+    bridge.rig.wsl_read.side_effect = [None, paused]
+    monkeypatch.setattr(pc, "kit_window_in_front", lambda: False)
+    monkeypatch.setattr(bridge, "_release_buttons", Mock())
+    monkeypatch.setattr(pc, "log", Mock())
+
+    bridge.set_pause(False)
+    bridge.set_pause(True)
+
+    bridge.pipe.pause.assert_not_called()
+    assert bridge._pending_pause is None
+
+
+def test_unshared_reconnect_serializes_replay_and_preserves_switches_at_eof(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    old = bridge.pipe = Mock(held={66: 1, 67: 1})
+    replacement = Mock(state="starting", held={})
+    monkeypatch.setattr(pc, "RigLink", Mock(return_value=replacement))
+    levels = old.held.copy()
+
+    def retire_old_pipe(keep=False):
+        if not keep:
+            levels.update({sw: 0 for sw in old.held})
+
+    def apply_switch(sw, level):
+        assert bridge._input_lock.locked()
+        levels[sw] = level
+        replacement.held[sw] = level
+        return True
+
+    old.close.side_effect = retire_old_pipe
+    replacement.set.side_effect = apply_switch
+    bridge._relink(old)
+    bridge.set_switch(1066, False)
+
+    assert bridge.pipe is replacement
+    assert levels == {66: 0, 67: 1}
+    old.close.assert_called_once_with(keep=True)
+
+
 @pytest.fixture
 def reconnect(monkeypatch):
     monkeypatch.setattr(pc, "log", Mock())

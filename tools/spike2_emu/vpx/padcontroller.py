@@ -2011,6 +2011,7 @@ class Bridge:
     def __init__(self):
         self.lock = threading.Lock()
         self._input_lock = threading.Lock()
+        self._pause_lock = threading.Lock()
         self.map = VpxMap()
         self.title = ""
         self.rig = None
@@ -2032,6 +2033,8 @@ class Bridge:
         self.start_t = 0.0
         self.running = False
         self.paused = False
+        self._pending_pause = None
+        self._pause_retry_at = 0.0
         self._thread = None
         # lamps: number -> 0/1, as last published; pending: numbers changed
         self.lamp_state = {}
@@ -2302,6 +2305,7 @@ class Bridge:
         self.pipe = None
         self._link_retry_at = None
         self._link_retry_delay = self.RELINK_S
+        self._pending_pause = None
         self.launch = None
         self.attached = False
         self.boot = None
@@ -2723,14 +2727,16 @@ class Bridge:
             return
         self._relink_t = now
         new = RigLink(self.rig)
-        for sw, level in sorted(link.held.items()):
-            new.set(sw, level)
-        with self.lock:
-            if self.pipe is not link:
-                new.close()
-                return
-            self.pipe = new
-        link.close()
+        with self._input_lock:
+            if (self.pipe is link and new.state != "down"
+                    and all(new.set(sw, level) for sw, level in sorted(link.held.items()))
+                    and new.state != "down"):
+                self.pipe = new
+                self._link_mark = None
+        if self.pipe is not new:
+            new.close(keep=True)
+            return
+        link.close(keep=True)
         log("link started again (the run's files cannot be read over the share)")
 
     def _relink_beside(self, link):
@@ -2898,51 +2904,61 @@ class Bridge:
             self.launch = None
 
     def set_pause(self, want):
-        """VPX pauses when its window loses focus and says so through
-        Controller.Pause, a LEVEL; the rig's pause is a TRUE freeze of the
-        game (PAD-204) that one `pause` line TOGGLES. So read the rig's own
-        `paused` flag (padsw) and toggle only when it differs from what VPX
-        wants: two Pause=True in a row must not un-freeze the game."""
-        want = 1 if want else 0
-        if not self.attached or not self.pipe:
-            self.paused = bool(want)         # nothing to freeze yet
-            return
-        self.paused = bool(want)
-        if not self.pipe or not self.rig:
-            return
-        if want:
-            self._release_buttons()
-        if want and kit_window_in_front():
-            # the player clicked the game's own LCD or playfield window (to
-            # move it, to look at it): Visual Pinball pauses, the GAME does
-            # not - freezing it here left the screen dead under the mouse
-            log("pause from the kit's own window in front: the game runs on")
-            return
+        """Translate VPX's desired pause level into a rig toggle when needed."""
+        with self._pause_lock:
+            self.paused = bool(want)
+            self._pending_pause = None
+            if not self.attached or not self.pipe or not self.rig:
+                return
+            if want:
+                self._release_buttons()
+                if kit_window_in_front():
+                    log("pause from the kit's own window in front: the game runs on")
+                    return
+            self._pending_pause = int(self.paused)
+            self._apply_pause()
 
-        def rig_flag():
-            size = padsw.OFF_PAUSED + 4
-            if not getattr(self.rig, "share", True):          # PAD-1437
-                sw = self.rig.wsl_read("padsw", size)
-            else:
-                sw = read_block(self.rig.sw_path(), size)
-            if sw is not None and len(sw) >= size:
-                flag = struct.unpack_from("<I", sw, padsw.OFF_PAUSED)[0]
-                if flag in (0, 1):
-                    return flag
+    def _pause_flag(self):
+        size = padsw.OFF_PAUSED + 4
+        if getattr(self.rig, "share", True):
+            sw = read_block(self.rig.sw_path(), size)
+        else:
+            sw = self.rig.wsl_read("padsw", size)
+        if sw is not None and len(sw) >= size:
+            flag = struct.unpack_from("<I", sw, padsw.OFF_PAUSED)[0]
+            if flag in (0, 1):
+                return flag
+        return None
 
-        now = rig_flag()
+    def _retry_pause(self):
+        if (self._pending_pause is None or time.monotonic() < self._pause_retry_at
+                or not self._pause_lock.acquire(blocking=False)):
+            return
+        try:
+            if self._pending_pause is not None and time.monotonic() >= self._pause_retry_at:
+                self._apply_pause()
+        finally:
+            self._pause_lock.release()
+
+    def _apply_pause(self):
+        """Keep the request pending until we can read the flag or send the toggle."""
+        want = self._pending_pause
+        self._pause_retry_at = time.monotonic() + 0.25
+        now = self._pause_flag()
         if now is None:
-            log("pause -> %d skipped: could not read the rig's pause flag" % want)
             return
         if now != want:
             with self._input_lock:
-                self.pipe.pause()
-            # Wait for the toggle to take effect before another pause request reads the flag.
+                if not self.pipe.pause():
+                    return
+            # Wait for the toggle before another pause request reads the flag.
+            # An accepted toggle may still be in flight if confirmation fails.
             for _ in range(30 if getattr(self.rig, "share", True) else 3):
                 time.sleep(0.01)
-                now = rig_flag()
+                now = self._pause_flag()
                 if now == want:
                     break
+        self._pending_pause = None
         log("pause -> %d (rig now %s)" % (want, now))
 
     #: the cabinet buttons a player holds down with a key
@@ -3465,6 +3481,7 @@ class Bridge:
             self.front_done = True       # after the start, a click on the LCD window is the user's own
 
     def _poll_once(self):
+        self._retry_pause()
         link = self.pipe if hasattr(self.pipe, "blocks") else None
         pushed = None
         if (link is not None and not getattr(self.rig, "share", True)
