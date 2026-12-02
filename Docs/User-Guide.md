@@ -244,11 +244,15 @@ inspect another `Cabinet.xml`.
 
 1. Open **DOF** and enter the first unused E event in a consecutive block.
    E200 is a suggested starting point. Each side uses eight events per part.
-2. Set **Parts per side** to 1–8. Parts run from bottom to top so each section
-   can follow a chase independently. Select **Save DOF settings**.
+2. Set **Parts per side** to 1–24. Parts run from bottom to top so each section
+   can follow a chase independently. At 24 parts, each pair of Expression
+   Lighting blade pixels drives its own segment. Select **Save DOF settings**.
 3. Select **DOF lines…** and paste each line into the game's corresponding
    left or right addressable strip column in the DOF Config Tool.
    Apply the updated DOF configuration before starting the game.
+
+With 24 parts, the two strips use 384 consecutive events. If you change the
+number of parts later, generate and apply new lines for both strips.
 
 The old fixture assignments do not map to DOF event numbers. Configure the
 two strip columns once for each DOF game entry you use. Scripted tables use
