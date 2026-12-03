@@ -9,14 +9,14 @@ parser and switch holder are shared with swkeys.py.
 THE LINES IT WRITES (one line = one coherent look at the blocks):
 
     HELLO padlink 1 led=<bytes> sw=<bytes>   the link is up; nothing before it counts
-    F <hex>                     the whole padled read (first, and after a remap)
+    F <hex>                     the whole padled read
     G <hex>                     the whole merged switch array mrg[]
     L <off>:<hex> ...           padled bytes that changed since the last look
     M <off>:<hex> ...           mrg[] bytes that changed
     S <paused> <requests> [handled]  pause flag and toggle counters
     P <looks> <frames> <again> <lost>   alive, every PING_S, with its counts
     LOST <id> <level>           a switch the game never took (padsw.Confirmer)
-    ERR <words>                 and exit: no block to map
+    ERR <words>                 and exit: a block is unavailable or replaced
 
 The fire counters in padled are what make a short coil pulse visible, so a
 look the host skips loses nothing; a look this side skips cannot either.
@@ -101,8 +101,8 @@ def vpx_led_diff(old, new):
     """Only the padled planes read by the VPX controller, at their wire offsets."""
     if old == new:
         return []
-    ranges = ((0, 8), (20, coilmap.LVL_OFF),
-              (coilmap.DRIVE_TPS_OFF, coilmap.DRIVE_FIRES_OFF),
+    ranges = ((0, 8), (20, coilmap.LVL_OFF), (coilmap.COIL_DECODED_OFF, coilmap.PADLED_READ),
+              (coilmap.DRIVE_T0_OFF, coilmap.DRIVE_FIRES_OFF),
               (coilmap.HI_OFF, coilmap.HI_READ),
               (coilmap.RULE_PWR_OFF, coilmap.RULE_SETS_OFF),
               (coilmap.STEP_CFG_OFF, coilmap.MAG_MODE_READ))
@@ -111,7 +111,7 @@ def vpx_led_diff(old, new):
 
 
 class Block:
-    """One file mapped read-only, remapped when the run puts a new one there."""
+    """One file mapped read-only, with its identity checked during the run."""
 
     def __init__(self, path, want):
         self.path, self.want = path, want
@@ -122,8 +122,8 @@ class Block:
     def open(self):
         self.close()
         try:
-            st = os.stat(self.path)
             with open(self.path, "rb") as f:
+                st = os.fstat(f.fileno())
                 self.m = mmap.mmap(f.fileno(), st.st_size, access=mmap.ACCESS_READ)
         except (OSError, ValueError):
             self.m = None
@@ -133,10 +133,7 @@ class Block:
         return True
 
     def moved(self):
-        try:
-            st = os.stat(self.path)
-        except OSError:
-            return False
+        st = os.stat(self.path)
         return (st.st_dev, st.st_ino) != self.ino
 
     def read(self, lo=0, hi=None):
@@ -188,10 +185,12 @@ class Link:
         self.looks += 1
         if now >= self.next_remap:
             self.next_remap = now + REMAP_S
-            if self.led.moved() and self.led.open():
-                self.full()
-                return
+            if self.led.moved():
+                # Restart the helper so the LED and switch mappings come from the same run.
+                raise OSError("padled was replaced")
         new = self.led.read()
+        if new[:4] != LED_MAGIC:
+            raise OSError("padled lost its header")
         if len(new) != len(self.last_led):
             self.full()
             return
@@ -254,8 +253,13 @@ def main(stdin=None, out=None):
                         hold.handle(edge)
             hold.tick()
             link.look()
-    except (BrokenPipeError, OSError):
+    except BrokenPipeError:
         pass                       # the controller went away: release below
+    except OSError as exc:
+        try:
+            link.send("ERR %s\n" % exc)
+        except BrokenPipeError:
+            pass
     finally:
         hold.release()
         m.close()
