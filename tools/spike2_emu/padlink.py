@@ -46,6 +46,7 @@ if HERE not in sys.path:
 import padpath  # noqa: E402
 import padsw    # noqa: E402
 import swkeys   # noqa: E402
+import coilmap  # noqa: E402
 
 padsw.set_source("v")   # Visual Pinball's tag; PAD_SW_SRC overrides
 
@@ -68,24 +69,45 @@ def diff(old, new, chunk=CHUNK):
     out = []
     if old == new:
         return out
+    old, new = bytes(old), bytes(new)
     n = len(new)
-    mo, mn = memoryview(old), memoryview(new)
+    window = 8 * chunk
     start = None
-    for off in range(0, n, chunk):
-        end = min(n, off + chunk)
-        if mo[off:end] != mn[off:end]:
-            if start is None:
-                start = off
-        elif start is not None:
-            out.append((start, bytes(mn[start:off])))
-            start = None
+    for base in range(0, n, window):
+        limit = min(n, base + window)
+        if old[base:limit] == new[base:limit]:
+            if start is not None:
+                out.append((start, new[start:base]))
+                start = None
+            continue
+        for off in range(base, limit, chunk):
+            end = min(n, off + chunk)
+            if old[off:end] != new[off:end]:
+                if start is None:
+                    start = off
+            elif start is not None:
+                out.append((start, new[start:off]))
+                start = None
     if start is not None:
-        out.append((start, bytes(mn[start:n])))
+        out.append((start, new[start:]))
     return out
 
 
 def line(tag, runs):
     return "%s %s\n" % (tag, " ".join("%d:%s" % (o, b.hex()) for o, b in runs))
+
+
+def vpx_led_diff(old, new):
+    """Only the padled planes read by the VPX controller, at their wire offsets."""
+    if old == new:
+        return []
+    ranges = ((0, 8), (20, coilmap.LVL_OFF),
+              (coilmap.DRIVE_TPS_OFF, coilmap.DRIVE_FIRES_OFF),
+              (coilmap.HI_OFF, coilmap.HI_READ),
+              (coilmap.RULE_PWR_OFF, coilmap.RULE_SETS_OFF),
+              (coilmap.STEP_CFG_OFF, coilmap.MAG_MODE_READ))
+    return [(start + offset, data) for start, end in ranges
+            for offset, data in diff(old[start:end], new[start:end])]
 
 
 class Block:
@@ -174,7 +196,7 @@ class Link:
             self.full()
             return
         mrg = self.sw.read(*MRG)
-        lr = diff(self.last_led, new)
+        lr = vpx_led_diff(self.last_led, new)
         mr = diff(self.last_mrg, mrg, chunk=16)
         text = (line("L", lr) if lr else "") + (line("M", mr) if mr else "")
         text += self.pause_update()

@@ -17,6 +17,15 @@ LEGACY_SCRIPT = ("' PAD.Controller once Table1_Init has run\n"
                  "\tSet Controller = CreateObject(\"PAD.Controller\")\n"
                  "\tIf Err Then MsgBox \"Can't load PAD.Controller: \" & Err.Description\n")
 
+BATCHABLE_SCRIPT = """Sub PadLampsInit
+	Set PadCalls = CreateObject("Scripting.Dictionary")
+End Sub
+Sub PadUpdateLamps
+	Dim chg
+	chg = Controller.ChangedLamps
+End Sub
+"""
+
 
 class IdentityTest(unittest.TestCase):
     def test_nothing_in_the_kit_creates_the_legacy_controller(self):
@@ -46,6 +55,48 @@ class IdentityTest(unittest.TestCase):
 
 
 class MoveTest(unittest.TestCase):
+    def test_generated_scripts_batch_the_known_hot_paths(self):
+        from collections import defaultdict
+        import padlaunch
+        import patch_metallica_spike
+        import vpxshadow
+
+        for name, optimized in (("batman", "Controller.PadGetSwitches(Array("),
+                                ("rush_le", "PadReadMech(0, 100)")):
+            mapping = padlaunch.read_table_map(KIT / (name + ".shadow.json"))
+            original = vpxshadow.gen(mapping, defaultdict(bool))
+            prepared = padmigrate.batch_table_script(original)
+            self.assertIn(optimized, prepared)
+            self.assertIn("PadReadLampFrame = Controller.ChangedLamps", prepared)
+            self.assertEqual(padmigrate.batch_table_script(prepared), prepared)
+
+        mapping = padlaunch.read_table_map(KIT / "metallica_spike.vpxmap.json")
+        script = "\n".join(patch_metallica_spike.gen_lamp_block(mapping)
+                           + patch_metallica_spike.gen_magnet_timer(mapping)
+                           + patch_metallica_spike.gen_test_timer())
+        prepared = padmigrate.batch_table_script(script)
+        self.assertIn("Controller.PadSwitchBatch edges", prepared)
+        self.assertIn("Controller.Switch(edges(i)) = edges(i + 1)", prepared)
+        self.assertIn("mode = PadReadMech(", prepared)
+        self.assertEqual(padmigrate.batch_table_script(prepared), prepared)
+
+    def test_metallica_batching_preserves_custom_switch_and_mech_code(self):
+        import padlaunch
+        import patch_metallica_spike
+
+        mapping = padlaunch.read_table_map(KIT / "metallica_spike.vpxmap.json")
+        switch = "\t\tController.Switch(DTArray(i).sw) = DTArray(i).isDropped"
+        custom_switch = switch.replace("= DTArray", "= Not DTArray")
+        custom_mech = "Sub CustomTimer_Timer\n\tDim mode\n\tmode = Controller.GetMech(2)\nEnd Sub\n"
+        original = custom_mech + "\n".join(patch_metallica_spike.gen_lamp_block(mapping)
+                                          + patch_metallica_spike.gen_magnet_timer(mapping)
+                                          + patch_metallica_spike.gen_test_timer())
+        prepared = padmigrate.batch_table_script(original.replace(switch, custom_switch))
+        self.assertIn(custom_switch, prepared)
+        self.assertNotIn("Controller.PadSwitchBatch edges", prepared)
+        self.assertIn(custom_mech, prepared)
+        self.assertIn("mode = PadReadMech(", prepared)
+
     def test_creation_and_its_error_message_move_and_comments_stay(self):
         moved = padmigrate.moved(LEGACY_SCRIPT)
         new, old = controller_id.PROGID, controller_id.LEGACY_PROGID
@@ -81,6 +132,52 @@ class MoveTest(unittest.TestCase):
         fake = SimpleNamespace(VpxTable=self.Table, patch_in_place=lambda path, script=None: False)
         with patch.dict(sys.modules, vpxfile=fake), self.assertRaises(OSError):
             padmigrate.controller_in_place("Table (PAD).vpx", LEGACY_SCRIPT)
+
+    def test_rejected_batch_is_reported_and_retried_after_the_source_changes(self):
+        class Table(self.Table):
+            EXACT = BATCHABLE_SCRIPT
+
+        attempt = Mock(return_value=False)
+        fake = SimpleNamespace(VpxTable=Table, patch_in_place=attempt)
+        with TemporaryDirectory() as folder, patch.dict(sys.modules, vpxfile=fake):
+            table = Path(folder) / "Table.vpx"
+            cache = Path(folder) / "native-tables"
+            table.write_bytes(b"original")
+
+            def upgrade():
+                return padmigrate.controller_in_place(str(table), BATCHABLE_SCRIPT, cache_dir=cache)
+
+            self.assertIn("did not verify", upgrade()[0])
+            self.assertIn("earlier verification failure", upgrade()[0])
+            self.assertEqual(attempt.call_count, 1)
+            table.write_bytes(b"modified table")
+            self.assertIn("did not verify", upgrade()[0])
+            self.assertEqual(attempt.call_count, 2)
+
+    def test_transient_batch_error_is_reported_and_allows_a_later_retry(self):
+        class Table(self.Table):
+            EXACT = BATCHABLE_SCRIPT
+
+        attempt = Mock(side_effect=[OSError("file is busy"), True])
+        fake = SimpleNamespace(VpxTable=Table, patch_in_place=attempt)
+        with patch.dict(sys.modules, vpxfile=fake):
+            lines = padmigrate.controller_in_place("Table.vpx", BATCHABLE_SCRIPT)
+            self.assertIn("file is busy", lines[0])
+            self.assertIn("using scalar calls", lines[0])
+            self.assertEqual(padmigrate.controller_in_place("Table.vpx", BATCHABLE_SCRIPT),
+                             ["controller: batched lamp, switch and mechanism calls"])
+
+    def test_optional_batch_failure_still_migrates_the_legacy_controller(self):
+        class Table(self.Table):
+            EXACT = LEGACY_SCRIPT + BATCHABLE_SCRIPT
+
+        attempt = Mock(side_effect=[False, True])
+        fake = SimpleNamespace(VpxTable=Table, patch_in_place=attempt)
+        with patch.dict(sys.modules, vpxfile=fake):
+            lines = padmigrate.controller_in_place("Table.vpx", Table.EXACT)
+        self.assertIn("did not verify", lines[0])
+        self.assertIn(controller_id.PROGID, lines[1])
+        self.assertEqual(attempt.call_args.kwargs["script"], padmigrate.moved(Table.EXACT))
 
     class Table:
         EXACT = LEGACY_SCRIPT.replace("\n", "\r\n")

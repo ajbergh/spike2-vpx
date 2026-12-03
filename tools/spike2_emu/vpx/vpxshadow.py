@@ -67,6 +67,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import controller_id  # noqa: E402
+import padmigrate  # noqa: E402
 import vpxfile  # noqa: E402
 import vpxsounds  # noqa: E402
 
@@ -2068,7 +2069,7 @@ def patch(script, m):
                      if re.match(r"\s*Sub\s+Table1_Init\b", ln, re.I)), len(lines))
         lines.insert(init, 'ExecuteGlobal GetTextFile("core.vbs")   \' PAD: the bridge needs core.vbs (vpxshadow.py)')
     text = "\n".join(lines) + gen(m, had, quiet, dof) + stub
-    return text, rep
+    return padmigrate.batch_table_script(text), rep
 
 
 def retrofit_items(table, m):

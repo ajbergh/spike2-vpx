@@ -9,6 +9,7 @@ import sys
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike2_vpx_setup import APP, DISTRO, Setup, distro_registration, run, runtime, storage  # noqa: E402
+from play_spike2 import native_table_cache  # noqa: E402
 
 
 def stop_bundled_processes():
@@ -79,6 +80,7 @@ def remove_player_files(data, caches):
         remove_owned_tree(cache)
     for name in ("downloads", "images", "lighting-scans", "logs", "rig-board"):
         remove_owned_tree(data / name)
+    remove_owned_tree(native_table_cache(data))
     # Attempt only the named app files. Keep any backups or other files saved here by the user.
     if data.is_dir():
         if data.resolve() != data:

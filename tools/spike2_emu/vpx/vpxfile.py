@@ -46,6 +46,7 @@ import os
 import shutil
 import struct
 import sys
+from tempfile import NamedTemporaryFile
 
 TABLE_KEY = b"Visual Pinball"
 INFO_HASHED = ("TableName", "AuthorName", "TableVersion", "ReleaseDate", "AuthorEmail",
@@ -362,7 +363,9 @@ def patch_in_place(path, **changes):
     written beside it, verified, then swapped in, so a failure never leaves a
     half-written table. Returns False, the table left as it was, when the
     result doesn't verify."""
-    tmp = path + ".patch.tmp"
+    with NamedTemporaryFile(prefix=".spike2-vpx-", suffix=".patch.tmp",
+                            dir=os.path.dirname(os.path.abspath(path)), delete=False) as pending:
+        tmp = pending.name
     try:
         write_patched(path, tmp, **changes)
         check = VpxTable(tmp)

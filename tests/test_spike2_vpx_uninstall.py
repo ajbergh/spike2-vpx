@@ -44,6 +44,9 @@ def test_uninstall_cleans_local_data_and_dedicated_cache_only(tmp_path):
     (data / "setup.json").touch()
     (data / "vpx.json").write_text('{"card_cache": false}', encoding="utf-8")
     (data / "vpx.json.tmp").touch()
+    prepared_tables = data / "native-tables" / "example"
+    prepared_tables.mkdir(parents=True)
+    (prepared_tables / "desktop-example.vpx").touch()
     backup = data / "my-library-backup.json"
     backup.touch()
     cache = tmp_path / "Cards" / "SPIKE2-VPX-cardcache"

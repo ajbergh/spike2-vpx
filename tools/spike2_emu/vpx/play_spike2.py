@@ -3,13 +3,15 @@
 import argparse
 from base64 import b64decode
 from contextlib import ExitStack
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
 from shutil import copyfile, copytree
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 
 # The bundled Windows Python does not add the script directory to sys.path.
@@ -49,7 +51,7 @@ def read_title(table, script=None):
     return title
 
 
-def prepare_in_place(table, script, title, vr):
+def prepare_in_place(table, script, title, vr, *, cache_dir=None):
     """Bring the table up to date where it is before a run: this app's
     controller (padmigrate), its own score display hidden because the Stern
     LCD replaces it (scoredisplay) and, for VR, its backbox DMD fitted to the
@@ -60,7 +62,7 @@ def prepare_in_place(table, script, title, vr):
 
     path = str(table)
     steps = [(f"move this table to the {controller_id.PROGID} controller",
-              lambda: padmigrate.controller_in_place(path, script)),
+              lambda: padmigrate.controller_in_place(path, script, cache_dir=cache_dir)),
              ("hide this table's own score display", lambda: scoredisplay.hide_in_place(path, script))]
     if vr:
         steps.append(("fit this table's VR backbox to the LCD",
@@ -74,25 +76,83 @@ def prepare_in_place(table, script, title, vr):
     return lines
 
 
-def prepare_launch_table(cleanup, table, script, title, vr, native_lcd):
+def native_table_cache(data=None):
+    return Path(padlaunch.DATA_ROOT if data is None else data) / "native-tables"
+
+
+def _prepared_table_path(cache_dir, source, script, mapping, vr):
+    source = source.resolve()
+    info = source.stat()
+    key = sha256(json.dumps((str(source), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+                             info.st_ctime_ns, script, mapping, vr), sort_keys=True).encode("utf-8"))
+    for module in ("play_spike2", "padmigrate", "vrfit", "scoredisplay", "vpxfile"):
+        key.update(Path(__file__).with_name(module + ".py").read_bytes())
+    scope = sha256(str(source).encode("utf-8")).hexdigest()[:24]
+    return cache_dir / scope / (("vr-" if vr else "desktop-") + key.hexdigest() + ".vpx")
+
+
+def _cache_prepared_table(table, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+        pending = Path(stream.name)
+    try:
+        copyfile(table, pending)
+        pending.replace(target)
+    finally:
+        pending.unlink(missing_ok=True)
+    for stale in target.parent.glob(target.name.split("-", 1)[0] + "-*.vpx"):
+        if stale != target:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+
+
+def _stage_media(source, dest):
+    """Keep large media in place when the filesystem can expose it to VPX."""
+    try:
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(source.resolve()), str(dest))
+        else:
+            dest.symlink_to(source.resolve(), target_is_directory=True)
+    except OSError:
+        copytree(source, dest)
+
+
+def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache_dir=None):
     """Prepare the native display on a disposable copy with table-local assets."""
     if not native_lcd:
-        return table, prepare_in_place(table, script, title, vr)
+        return table, prepare_in_place(table, script, title, vr, cache_dir=cache_dir)
 
     import vrfit
 
     stage = Path(cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-table-")))
     staged_table = stage / table.name
-    copyfile(table, staged_table)
+    mapping = padlaunch.table_map(title)
+    cached = None
+    cache_path = None
+    if cache_dir is not None:
+        try:
+            cache_path = _prepared_table_path(cache_dir, table, script, mapping, vr)
+            copyfile(cache_path, staged_table)
+            cached = cache_path
+        except OSError:
+            pass
+    if cached is None:
+        copyfile(table, staged_table)
     stem = table.stem.casefold()
     folder_name = table.parent.name.casefold()
     sibling_types = {".ini", ".directb2s", ".res", ".pov", ".vbs", ".nix", ".info"}
-    asset_folders = {"altsound", "altcolor", "assets", "medias", "music", "pinmame",
-                     "pupvideos", "scripts", "serum", "user", "vni"}
+    media_folders = {"altsound", "altcolor", "medias", "music", "pupvideos", "serum", "vni"}
+    private_folders = {"assets", "pinmame", "scripts", "user", stem + ".ultradmd", stem + ".flexdmd"}
     for item in table.parent.iterdir():
         name = item.name.casefold()
         if item.is_dir():
-            if name in asset_folders or name in {stem + ".ultradmd", stem + ".flexdmd"}:
+            if name in media_folders:
+                _stage_media(item, stage / item.name)
+            elif name in private_folders:
                 copytree(item, stage / item.name)
         elif item.is_file() and item.suffix.casefold() in sibling_types:
             if item.suffix.casefold() == ".vbs" or item.stem.casefold() == stem or (
@@ -103,8 +163,16 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd):
                 copyfile(item, stage / (stage.name + item.suffix))
                 if item.suffix.casefold() == ".directb2s" and not table.with_suffix(".directb2s").is_file():
                     copyfile(item, staged_table.with_suffix(".directb2s"))
+    if cached is not None:
+        return staged_table, padmigrate.companion_in_place(staged_table, script)
     lines = prepare_in_place(staged_table, script, title, False)
-    lines += vrfit.backbox_in_place(str(staged_table), padlaunch.table_map(title), native=True, vr=vr)
+    lines += vrfit.backbox_in_place(str(staged_table), mapping, native=True, vr=vr)
+    if cache_path is not None and not any(line.startswith(padmigrate.BATCH_RETRY) for line in lines):
+        try:
+            if _prepared_table_path(cache_dir, table, script, mapping, vr) == cache_path:
+                _cache_prepared_table(staged_table, cache_path)
+        except OSError:
+            pass
     return staged_table, lines
 
 
@@ -486,7 +554,8 @@ def main():
         if native_lcd:
             require_native_lcd(exe, args.vr)
         overlap = check_controller()
-        table, lines = prepare_launch_table(cleanup, table, script, title, args.vr, native_lcd)
+        table, lines = prepare_launch_table(cleanup, table, script, title, args.vr, native_lcd,
+                                            cache_dir=native_table_cache())
         for line in lines:
             print(line, flush=True)
 

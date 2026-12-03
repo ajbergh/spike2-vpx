@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO, StringIO
 from pathlib import Path
 import struct
+import subprocess
 import sys
 from threading import Event
 from unittest.mock import Mock, call
@@ -311,6 +312,188 @@ def test_link_pushes_pause_status_with_snapshots_and_when_it_changes(monkeypatch
     assert controller.pause_status == (0, 8, 8)
     assert controller.feed("S 0 8")
     assert controller.pause_status == (0, 8, None)
+
+
+def test_link_omits_diagnostics_but_publishes_lamps_coils_and_mechs(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    data = bytearray(pc.READ_N)
+    struct.pack_into("<II", data, 0, pc.coilmap.PADLED_MAGIC, 9)
+    out = StringIO()
+    led = Mock(n=len(data))
+    led.read.side_effect = lambda: bytes(data)
+    led.moved.return_value = False
+    sw = Mock()
+    sw.read.side_effect = lambda start, end: bytes(end - start)
+    helper = padlink.Link(out, led, sw, Mock(), clock=lambda: 0)
+    helper.next_ping = 100
+    bridge = pc.Bridge()
+    bridge.set_game("metallica_spike")
+    bridge.sw_ids = {(0, 0): 1}
+    bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+
+    def read_lines():
+        lines = out.getvalue().splitlines()
+        for line in lines:
+            assert bridge.pipe.feed(line)
+        out.seek(0)
+        out.truncate(0)
+        return lines
+
+    helper.hello()
+    read_lines()
+    bridge._poll_once()
+    bridge.changed_lamps()
+    bridge.changed_solenoids()
+    struct.pack_into("<I", data, 8, 99)  # padled diagnostic generation
+    struct.pack_into("<I", data, pc.coilmap.RULE_SETS_OFF, 9)
+    helper.look()
+    assert not read_lines()
+    assert padlink.vpx_led_diff(bytes(data), bytes(data)) == []
+
+    data[20] = 255
+    data[pc.coilmap.COIL_OFF] = 1
+    data[pc.coilmap.STEP_READ] = 3
+    helper.look()
+    assert read_lines()
+    bridge._poll_once()
+    assert bridge.lamp(1000)
+    assert bridge.solenoid(1000)
+    assert bridge.get_mech(bridge.map.magnet_mode_mech) == 3
+    # Expire the pulse even if padled has sent no other updates.
+    clock.return_value += .1
+    bridge._poll_once()
+    assert not bridge.solenoid(1000)
+
+
+@pytest.mark.parametrize("chunk", [16, 64])
+def test_delta_runs_span_an_eight_chunk_boundary_and_keep_the_partial_tail(chunk):
+    original = bytes(16 * chunk + 3)
+    updated = bytearray(original)
+    offsets = (7 * chunk + 1, 8 * chunk + 1, 16 * chunk + 2)
+    for offset in offsets:
+        updated[offset] = 255
+    assert padlink.diff(original, memoryview(updated), chunk) == [
+        (7 * chunk, bytes(updated[7 * chunk:9 * chunk])),
+        (16 * chunk, b"\0\0\xff"),
+    ]
+
+
+def test_bulk_coil_decode_preserves_pulse_duration_and_old_shim_flipper_rules(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    cm = pc.coilmap
+    data = bytearray(cm.DRIVE_READ)
+    struct.pack_into("<II", data, 0, cm.PADLED_MAGIC, 5)
+    struct.pack_into("<I", data, cm.DRIVE_TPS_OFF, 3000)
+    bridge._button_coils = {(0, 1): 0}
+    bridge.sw_ids = {(0, 0): 66}
+    bridge.pipe = Mock(held={66: 1})
+    bridge._poll_coils(bytes(data), 10)
+    assert bridge.solenoid(1001)
+    assert not bridge.solenoid(1000)
+
+    struct.pack_into("<I", data, cm.DRIVE_UNTIL_OFF, 500)
+    struct.pack_into("<H", data, cm.DRIVE_PULSE_T_OFF, 62)
+    struct.pack_into("<H", data, cm.DRIVE_HOLD_T_OFF, 64)
+    bridge.pipe.held[66] = 0
+    bridge._poll_coils(bytes(data), 20)
+    assert not bridge.solenoid(1001)
+    assert bridge.solenoid(1000)
+    assert bridge._coil_off_at[(0, 0)] == pytest.approx(20.041)
+    bridge._poll_coils(bytes(data), 20.040)
+    assert bridge.solenoid(1000)
+    bridge._poll_coils(bytes(data), 20.042)
+    assert not bridge.solenoid(1000)
+
+
+def test_slow_switch_writer_does_not_block_table_and_keeps_edge_order(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    entered, release = Event(), Event()
+    pipe = bridge.pipe = Mock(held={})
+    bridge._rule_coils = {66: [((0, 0), True)]}
+
+    def write(sw, level):
+        if level:
+            entered.set()
+            assert release.wait(2)
+        pipe.held[sw] = int(level)
+
+    pipe.set.side_effect = write
+    bridge._start_input_worker()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(bridge.set_switch, 1066, True).result(timeout=1)
+            assert entered.wait(1)
+            assert bridge.get_switch(1066)
+            assert bridge.solenoid(1000)
+            executor.submit(bridge.set_switch, 1066, False).result(timeout=1)
+            assert not bridge.get_switch(1066)
+            assert not bridge.solenoid(1000)
+            assert pipe.set.call_count == 1
+    finally:
+        release.set()
+        bridge.stop()
+    assert pipe.set.call_args_list == [call(66, True), call(66, False)]
+    assert pipe.held[66] == 0
+
+
+@pytest.mark.parametrize("transport", ["shared-file", "link", "link-fallback"])
+def test_stop_aborts_stalled_helper_before_closing_its_input(monkeypatch, transport):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    bridge.INPUT_DRAIN_S = 0.05
+    bridge.INPUT_CLOSE_S = 1
+    blocked = Event()
+    stream_closed = Event()
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"],
+                             stdin=subprocess.PIPE, creationflags=pc._CREATE_NO_WINDOW)
+    raw = child.stdin
+
+    class StalledInput:
+        def write(self, line):
+            raw.write(line)
+
+        def flush(self):
+            blocked.set()
+            raw.write(b"\0" * (4 * 1024 * 1024))
+            raw.flush()
+
+        def close(self):
+            raw.close()
+            stream_closed.set()
+
+    child.stdin = StalledInput()
+    if transport == "shared-file":
+        helper = bridge.pipe = pc.SwitchPipe(None)
+    else:
+        link = bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+        if transport == "link":
+            helper = link
+            link.state = "up"
+        else:
+            helper = link._fallback = pc.SwitchPipe(None)
+            link.state = "down"
+    helper._p = child
+    bridge._start_input_worker()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            bridge.set_switch(1066, True)
+            assert blocked.wait(2)
+            executor.submit(bridge.stop).result(timeout=3)
+            assert child.wait(timeout=2) != 0
+            assert bridge.pipe is None
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=2)
+            if not stream_closed.is_set():
+                try:
+                    raw.close()
+                except OSError:
+                    pass
 
 
 def test_initial_attach_replays_boot_press_before_live_release(monkeypatch):

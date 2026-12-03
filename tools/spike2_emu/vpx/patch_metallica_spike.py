@@ -40,6 +40,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import padmigrate  # noqa: E402
 import vpxfile  # noqa: E402
 import vpxsounds  # noqa: E402
 
@@ -223,7 +224,7 @@ def patch_script(src, m):
     text += "\n".join([""] + gen_lamp_block(m) + gen_magnet_timer(m) + gen_test_timer() + [""])
     rep.append("literal switch numbers rewritten: %d; left on SAM numbers (no Spike 2 switch): %d"
                % (rewritten, dropped))
-    return text, rep
+    return padmigrate.batch_table_script(text), rep
 
 
 def gen_lamp_block(m):
