@@ -115,82 +115,81 @@ class PadLcdStreamLinuxTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             lcd_path = Path(folder) / "lcd.rgb"
             port_path = Path(folder) / "lcd.rgb.port"
-            proc = subprocess.Popen(
+            with subprocess.Popen(
                 [str(self.exe), str(lcd_path), "auto"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
-            )
-            try:
-                ready = proc.stdout.readline().strip()
-                self.assertTrue(ready.startswith("READY "), ready)
-                port = int(ready.split()[1])
-                self.assertGreater(port, 0)
-                self.assertEqual(int(port_path.read_text(encoding="ascii").strip()), port)
+            ) as proc:
+                try:
+                    ready = proc.stdout.readline().strip()
+                    self.assertTrue(ready.startswith("READY "), ready)
+                    port = int(ready.split()[1])
+                    self.assertGreater(port, 0)
+                    self.assertEqual(int(port_path.read_text(encoding="ascii").strip()), port)
 
-                # Before any TCP client attaches, frames publish via file fallback.
-                proc.stdin.write("FRAME 10 11 22 33\n")
-                proc.stdin.flush()
-                self.assertEqual(proc.stdout.readline().strip(), "OK 10")
-                file_data = self._wait_file_seq(lcd_path, 10)
-                # Bottom GL row (y=0) flips to bottom RGB row (y=HEIGHT-1) -> wait:
-                # sy = height - 1 - y, so GL y=0 lands at RGB y = HEIGHT - 1.
-                bottom_offset = 16 + (PADLCD_FRAME_HEIGHT - 1) * PADLCD_FRAME_WIDTH * 3
-                self.assertEqual(file_data[bottom_offset:bottom_offset + 3], bytes([11, 22, 33]))
-
-                # Connect TCP client: should immediately receive latest buffered frame (seq 10).
-                with socket.create_connection(("127.0.0.1", port), timeout=2.0) as client:
-                    client.settimeout(2.0)
-                    pkt10 = _recv_exact(client, PACKET_BYTES)
-                    self.assertEqual(struct.unpack_from("<QQ", pkt10, 0), (PADLCD_FRAME_MAGIC, 10))
-
-                    # While TCP client is connected, seq 20 streams over TCP without rewriting lcd.rgb.
-                    proc.stdin.write("FRAME 20 44 55 66\n")
+                    # Before any TCP client attaches, frames publish via file fallback.
+                    proc.stdin.write("FRAME 10 11 22 33\n")
                     proc.stdin.flush()
-                    self.assertEqual(proc.stdout.readline().strip(), "OK 20")
-                    pkt20 = _recv_exact(client, PACKET_BYTES)
-                    self.assertEqual(struct.unpack_from("<QQ", pkt20, 0), (PADLCD_FRAME_MAGIC, 20))
-                    self.assertEqual(pkt20[bottom_offset:bottom_offset + 3], bytes([44, 55, 66]))
-                    # File should still contain seq 10 (no /dev/shm rewrite while TCP active).
-                    self.assertEqual(struct.unpack_from("<QQ", lcd_path.read_bytes(), 0)[1], 10)
+                    self.assertEqual(proc.stdout.readline().strip(), "OK 10")
+                    file_data = self._wait_file_seq(lcd_path, 10)
+                    # sy = height - 1 - y, so GL y=0 lands at RGB y = HEIGHT - 1.
+                    bottom_offset = 16 + (PADLCD_FRAME_HEIGHT - 1) * PADLCD_FRAME_WIDTH * 3
+                    self.assertEqual(file_data[bottom_offset:bottom_offset + 3], bytes([11, 22, 33]))
 
-                # After client disconnects, next frame falls back to file.
-                time.sleep(0.05)
-                proc.stdin.write("FRAME 30 77 88 99\n")
-                proc.stdin.flush()
-                self.assertEqual(proc.stdout.readline().strip(), "OK 30")
-                self._wait_file_seq(lcd_path, 30)
+                    # Connect TCP client: should immediately receive latest buffered frame (seq 10).
+                    with socket.create_connection(("127.0.0.1", port), timeout=2.0) as client:
+                        client.settimeout(2.0)
+                        pkt10 = _recv_exact(client, PACKET_BYTES)
+                        self.assertEqual(struct.unpack_from("<QQ", pkt10, 0), (PADLCD_FRAME_MAGIC, 10))
 
-                proc.stdin.write("QUIT\n")
-                proc.stdin.flush()
-                self.assertEqual(proc.stdout.readline().strip(), "STOPPED")
-                self.assertEqual(proc.wait(timeout=2), 0)
-                self.assertFalse(port_path.exists())
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
+                        # While TCP client is connected, seq 20 streams over TCP without rewriting lcd.rgb.
+                        proc.stdin.write("FRAME 20 44 55 66\n")
+                        proc.stdin.flush()
+                        self.assertEqual(proc.stdout.readline().strip(), "OK 20")
+                        pkt20 = _recv_exact(client, PACKET_BYTES)
+                        self.assertEqual(struct.unpack_from("<QQ", pkt20, 0), (PADLCD_FRAME_MAGIC, 20))
+                        self.assertEqual(pkt20[bottom_offset:bottom_offset + 3], bytes([44, 55, 66]))
+                        # File should still contain seq 10 (no /dev/shm rewrite while TCP active).
+                        self.assertEqual(struct.unpack_from("<QQ", lcd_path.read_bytes(), 0)[1], 10)
+
+                    # After client disconnects, next frame falls back to file.
+                    time.sleep(0.05)
+                    proc.stdin.write("FRAME 30 77 88 99\n")
+                    proc.stdin.flush()
+                    self.assertEqual(proc.stdout.readline().strip(), "OK 30")
+                    self._wait_file_seq(lcd_path, 30)
+
+                    proc.stdin.write("QUIT\n")
+                    proc.stdin.flush()
+                    self.assertEqual(proc.stdout.readline().strip(), "STOPPED")
+                    self.assertEqual(proc.wait(timeout=2), 0)
+                    self.assertFalse(port_path.exists())
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
 
     def test_file_transport_override_skips_tcp_listener(self):
         with TemporaryDirectory() as folder:
             lcd_path = Path(folder) / "lcd.rgb"
             port_path = Path(folder) / "lcd.rgb.port"
-            proc = subprocess.Popen(
+            with subprocess.Popen(
                 [str(self.exe), str(lcd_path), "file"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
-            )
-            try:
-                self.assertEqual(proc.stdout.readline().strip(), "READY 0")
-                self.assertFalse(port_path.exists())
-                proc.stdin.write("FRAME 42 1 2 3\n")
-                proc.stdin.flush()
-                self.assertEqual(proc.stdout.readline().strip(), "OK 42")
-                self._wait_file_seq(lcd_path, 42)
-                proc.stdin.write("QUIT\n")
-                proc.stdin.flush()
-                self.assertEqual(proc.stdout.readline().strip(), "STOPPED")
-                self.assertEqual(proc.wait(timeout=2), 0)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
+            ) as proc:
+                try:
+                    self.assertEqual(proc.stdout.readline().strip(), "READY 0")
+                    self.assertFalse(port_path.exists())
+                    proc.stdin.write("FRAME 42 1 2 3\n")
+                    proc.stdin.flush()
+                    self.assertEqual(proc.stdout.readline().strip(), "OK 42")
+                    self._wait_file_seq(lcd_path, 42)
+                    proc.stdin.write("QUIT\n")
+                    proc.stdin.flush()
+                    self.assertEqual(proc.stdout.readline().strip(), "STOPPED")
+                    self.assertEqual(proc.wait(timeout=2), 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
