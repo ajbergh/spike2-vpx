@@ -1840,12 +1840,17 @@ def dof_rom_for(rom, table_file="", dirs=None):
 #: environment, then one "<kind> <number> <value>" line per event on stdin
 _DOF_PS = r"""
 $ErrorActionPreference = 'Stop'
+$d = $null
 try {
   $a = [Reflection.Assembly]::LoadFrom($env:PAD_DOF_DLL)
   $d = $a.CreateInstance('DirectOutputCom.ComObject')
   $d.Init($env:PAD_DOF_HOST, $env:PAD_DOF_TABLE, $env:PAD_DOF_ROM)
 } catch {
-  [Console]::Out.WriteLine('PADDOF ERR ' + $_.Exception.GetBaseException().Message)
+  $why = $_.Exception.GetBaseException().Message
+  if ($null -ne $d) {
+    try { $d.Finish() } catch { $why += '; cleanup failed: ' + $_.Exception.GetBaseException().Message }
+  }
+  [Console]::Out.WriteLine('PADDOF ERR ' + $why)
   exit 1
 }
 [Console]::Out.WriteLine('PADDOF UP')
@@ -1955,6 +1960,7 @@ class DofHost:
         self.sent = 0
         self.state = {}
         self.cabinet_snapshot = None
+        self.cabinet_state = {}
         self._dlls = dlls
         self._q = queue.Queue()
         self._start_lock = threading.Lock()
@@ -1972,30 +1978,50 @@ class DofHost:
 
     def _open(self, table_file, rom):
         """DOF's object, Init'ed: by ProgID, by class id, else DOF's own DLL."""
-        import win32com.client
         tried = []
-        for name in (self.PROGID, self.CLSID):
-            try:
-                dof = win32com.client.Dispatch(name)
-            except Exception as exc:                        # noqa: BLE001
-                tried.append("no %s (%s)" % (name, exc))
-                continue
-            dof.Init(self.HOST, table_file, rom)
-            if name == self.CLSID:
-                self.how = "by its class id; the %s name is not registered" % self.PROGID
-            return dof
+        try:
+            from win32com.client import Dispatch
+        except ImportError as exc:
+            tried.append("COM activation unavailable: %s" % exc)
+        else:
+            for name in (self.PROGID, self.CLSID):
+                if self._startup_done.is_set():
+                    raise RuntimeError("DOF startup timed out")
+                try:
+                    dof = Dispatch(name)
+                except Exception as exc:                    # noqa: BLE001
+                    tried.append("activation of %s failed: %s" % (name, exc))
+                    continue
+                if self._startup_done.is_set():
+                    raise RuntimeError("DOF startup timed out")
+                try:
+                    dof.Init(self.HOST, table_file, rom)
+                except Exception as exc:                    # noqa: BLE001
+                    tried.append("Init through %s failed: %s" % (name, exc))
+                    try:
+                        dof.Finish()
+                    except Exception as cleanup:            # noqa: BLE001
+                        tried.append("cleanup of %s failed: %s" % (name, cleanup))
+                        raise RuntimeError("; ".join(tried)) from cleanup
+                    del dof
+                    continue
+                if tried:
+                    self.how = "by its class id after " + "; ".join(tried)
+                return dof
         dlls = self._dlls if self._dlls is not None else dof_dll_candidates()
         if not dlls:
             tried.append("no DirectOutputComObject.dll in DOF's folder either")
         for dll, shells in dlls:
             for shell in shells:
+                if self._startup_done.is_set():
+                    raise RuntimeError("DOF startup timed out")
                 try:
                     dof = _DofProcess(dll, shell)
                     dof.Init(self.HOST, table_file, rom)
                 except Exception as exc:                    # noqa: BLE001
                     tried.append("%s: %s" % (dll, exc))
                     continue
-                self.how = "DOF's own %s; DOF's COM registration is missing" % dll
+                self.how = "DOF's own %s after %s" % (dll, "; ".join(tried))
                 return dof
         raise RuntimeError("; ".join(tried))
 
@@ -2055,6 +2081,9 @@ class DofHost:
         if self.up and self.state.get(key) != value:
             self.state[key] = value
             self.send(kind, number, value)
+
+    def data(self, number, value):
+        self.send("E", number, value)
 
     def finish(self):
         if self.up:
@@ -2138,6 +2167,8 @@ class Bridge:
     """Everything that is not COM: the poll thread, the state, the pipe.
     Testable on its own (see --selftest and tests/test_vpx_bridge.py)."""
 
+    OUTPUT_LOSS_GRACE_S = 0.25
+
     def __init__(self):
         self.lock = threading.Lock()
         self._input_lock = threading.Lock()
@@ -2211,9 +2242,12 @@ class Bridge:
         self._coil_block = None
         self._mech_block = None
         self._coil_data = None
+        self._coil_generation = None      # (guest clock origin, total fire count)
         self._coil_time = 0.0
         self._coil_input_mark = 0
         self._input_revision = 0
+        self._output_missing_since = None
+        self._outputs_cleared = False
         self._next_table_read = time.monotonic() + 2.0
         self.last_poll_ms = 0.0
         self._fake = {}                    # name -> state for switch_fakes
@@ -2312,12 +2346,7 @@ class Bridge:
         for n, leds in m.dof_flashers.items():
             level = max(self._led_level(data, nd, ix) for nd, ix in leds)
             host.send_state("S", n, level if level >= LAMP_ON else 0)
-        snapshot = self._cab_snapshot(data)
-        if snapshot != host.cabinet_snapshot:
-            for events in snapshot:
-                for n, v in events:
-                    host.send_state("E", n, v)
-            host.cabinet_snapshot = snapshot
+        self._apply_cabinet_events(host, self._cab_snapshot(data))
         self._note_strips("PAD's own DOF", host.cabinet_snapshot[1])
 
     #: how often the controller log says what the strips sent DOF (PAD-1603)
@@ -2420,22 +2449,26 @@ class Bridge:
         if host is None or not host.up:
             return
         snapshot = self._cab_snapshot(data)
-        previous = host.cabinet_snapshot
-        if snapshot == previous:
-            # Log the snapshot already sent so unchanged DOF levels reuse their decoded state.
-            self._note_strips("the DOF in B2S.Server", previous[1])
+        if not host.cabinet_state and any(snapshot):
+            log("DOF: the cabinet's E events (start E%s, lockdown E%s, shaker E%s, strips %s) go to"
+                " the DOF in B2S.Server" % (self.cab["dof_start"] or "-", self.cab["dof_lockdown"] or "-",
+                                            self.cab["dof_shaker"] or "-", self._strips_words()))
+        self._apply_cabinet_events(host, snapshot)
+        self._note_strips("the DOF in B2S.Server", host.cabinet_snapshot[1])
+
+    @staticmethod
+    def _apply_cabinet_events(host, snapshot):
+        if snapshot == host.cabinet_snapshot:
             return
-        self._note_strips("the DOF in B2S.Server", snapshot[1])
-        for events in snapshot:
-            for n, v in events:
-                if host.cabinet_state.get(n) != v:
-                    if not host.cabinet_state:
-                        log("DOF: the cabinet's E events (start E%s, lockdown E%s, shaker E%s, strips %s) go to"
-                            " the DOF in B2S.Server" % (self.cab["dof_start"] or "-", self.cab["dof_lockdown"]
-                                                        or "-", self.cab["dof_shaker"] or "-",
-                                                        self._strips_words()))
-                    host.cabinet_state[n] = v
-                    host.data(n, v)
+        previous = host.cabinet_state
+        levels = {n: v for events in snapshot for n, v in events}
+        for n, v in previous.items():
+            if v and n not in levels:
+                host.data(n, 0)
+        for n, v in levels.items():
+            if previous.get(n) != v:
+                host.data(n, v)
+        host.cabinet_state = levels
         host.cabinet_snapshot = snapshot
 
     def _tell_no_e_route(self):
@@ -2503,6 +2536,11 @@ class Bridge:
         self.launch = None
         self.attached = False
         self._lamp_block = self._coil_block = self._mech_block = None
+        self._coil_generation = None
+        self._output_missing_since = None
+        self._outputs_cleared = False
+        self._coil_seen.clear()
+        self._coil_off_at.clear()
         self._frame_mechs.clear()
         self._link_mark = None
         self._next_table_read = time.monotonic() + 2.0
@@ -3784,6 +3822,7 @@ class Bridge:
         pushed = None
         if (link is not None and not getattr(self.rig, "share", True)
                 and getattr(link, "state", "up") == "down"):
+            self._output_loss()
             self._relink(link)
             return
         if link is not None and getattr(link, "state", "up") == "down":
@@ -3797,8 +3836,9 @@ class Bridge:
             # can have moved but a coil's own off time, so the block is not
             # decoded again (that decode was most of the poll's CPU)
             now0 = time.monotonic()
-            mark = (getattr(link, "frames", None), getattr(link, "sent", None), self._input_revision)
+            mark = (link, getattr(link, "frames", None), getattr(link, "sent", None), self._input_revision)
             if (mark == self._link_mark and now0 - self._link_t < self.LINK_STALE_S
+                    and self._output_missing_since is None
                     and now0 < self._next_table_read and not self._coil_due(now0)):
                 self.link_idle += 1
                 return
@@ -3812,6 +3852,7 @@ class Bridge:
             mrg = None
         if not data or len(data) < coilmap.DRIVE_READ or not coilmap.has_magic(data):
             self.poll_fail += 1
+            self._output_loss()
             return
         self.polls += 1
         now = time.monotonic()
@@ -3829,6 +3870,20 @@ class Bridge:
                 mrg = sw[padsw.OFF_MRG:padsw.OFF_MRG + padsw.MAX_ID]
         mapping = self.map
         header = (len(data), data[:8])
+        version = struct.unpack_from("<I", data, 4)[0]
+        origin, rate = struct.unpack_from("<II", data, coilmap.DRIVE_T0_OFF)
+        total = struct.unpack_from("<I", data, coilmap.COIL_DECODED_OFF)[0]
+        origin = origin if version >= 5 and rate and origin else None
+        generation = origin, total
+        reseed = self._outputs_cleared
+        if self._coil_generation is not None:
+            old_origin, old_total = self._coil_generation
+            if origin is not None and old_origin is not None:
+                reseed |= origin != old_origin
+            else:
+                # The aggregate wraps independently of each coil's one-byte counter.
+                advance = (total - old_total) & 0xFFFFFFFF
+                reseed |= advance > 0x80000000
         lamp_block = (header, data[20:coilmap.COIL_OFF], data[coilmap.HI_OFF:coilmap.HI_READ])
         coil_block = (header, data[coilmap.COIL_OFF:coilmap.LVL_OFF],
                       data[coilmap.DRIVE_TPS_OFF:coilmap.DRIVE_FIRES_OFF],
@@ -3841,12 +3896,19 @@ class Bridge:
             self._coil_data = self._read_coils(data)
         input_mark = self._input_revision
         switches_changed = mrg and mrg != self.mrg
-        coils_due = (coil_changed or switches_changed or input_mark != self._coil_input_mark or self._coil_due(now))
+        coils_due = (reseed or coil_changed or switches_changed or input_mark != self._coil_input_mark
+                     or self._coil_due(now))
         mech_block = (header, data[coilmap.STEP_CFG_OFF:coilmap.MAG_MODE_READ])
         if lamp_changed or coils_due or mech_block != self._mech_block:
             with self.lock:
                 if mapping is not self.map:
                     return
+                if reseed:
+                    self._coil_seen.clear()
+                    self._coil_off_at.clear()
+                    self.sol_unread_on.clear()
+                    if mrg is None:
+                        self.mrg = bytes(padsw.MAX_ID)
                 if switches_changed:
                     self.mrg = mrg
                 if lamp_changed:
@@ -3866,9 +3928,28 @@ class Bridge:
                     if mapping.magnet_mode_mech is not None:
                         self.mech_pos[mapping.magnet_mode_mech] = coilmap.mag_sensor_mode(data)
                     self._mech_block = mech_block
+        self._coil_generation = generation
+        self._output_missing_since = None
+        self._outputs_cleared = False
         # Cabinet events queue to their own workers. They do not need to hold
         # the lock shared with the table's synchronous state reads.
         self._poll_cabinet(data)
+
+    def _output_loss(self):
+        now = time.monotonic()
+        if self._output_missing_since is None:
+            self._output_missing_since = now
+        if self._outputs_cleared or now - self._output_missing_since < self.OUTPUT_LOSS_GRACE_S:
+            return
+        self._outputs_cleared = True
+        dof, b2s = self.dof, self.b2s
+        if dof and dof.up:
+            for (kind, number), level in tuple(dof.state.items()):
+                if level and kind in ("S", "L"):
+                    dof.send_state(kind, number, 0)
+            self._apply_cabinet_events(dof, ((), ()))
+        if b2s and b2s.up:
+            self._apply_cabinet_events(b2s, ((), ()))
 
     def _poll_cabinet(self, data):
         dof = self.dof
@@ -3963,7 +4044,7 @@ class Bridge:
                 seen = self._coil_seen.get(key)
                 on = self.sol_state.get(self._sol_num(key), 0)
                 if seen is None:
-                    pass   # Seed the counters from the first snapshot.
+                    on = 0   # Seed counters without replaying old fires.
                 elif count != seen[0] or (until and until != seen[1]):
                     # a fire landed: on for the command's pulse + hold
                     length = 0
