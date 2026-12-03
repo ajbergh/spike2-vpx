@@ -35,13 +35,141 @@ def legacy(script):
     return bool(_LEGACY.search(script))
 
 
+_FRAME_SCRIPT = """
+' SPIKE 2 VPX batched state
+Dim PadBatchApi, PadFrameMechs, PadFrameAt
+Sub PadInitFrame(lights, callbacks)
+	PadBatchApi = False
+	On Error Resume Next
+	Err.Clear
+	PadBatchApi = (Controller.PadBatchVersion >= 1)
+	If PadBatchApi Then
+		Controller.PadFrameLamps lights.Keys, callbacks.Keys
+		Set PadFrameMechs = CreateObject("Scripting.Dictionary")
+	End If
+	If Err.Number <> 0 Then PadBatchApi = False
+	Err.Clear
+	On Error Goto 0
+End Sub
+Function PadReadLampFrame()
+	Dim frame, i, k
+	If Not PadBatchApi Then
+		PadReadLampFrame = Controller.ChangedLamps
+		Exit Function
+	End If
+	frame = Controller.PadLampFrame
+	PadFrameAt = GameTime
+	If IsArray(frame) Then
+		For i = 0 To UBound(frame)
+			k = CStr(frame(i, 0))
+			If Left(k, 5) = "mech:" Then PadFrameMechs(k) = frame(i, 1)
+		Next
+	End If
+	PadReadLampFrame = frame
+End Function
+Function PadReadMech(n, maxAge)
+	If PadBatchApi And (GameTime - PadFrameAt < maxAge) Then
+		If PadFrameMechs.Exists("mech:" & n) Then
+			PadReadMech = PadFrameMechs("mech:" & n)
+			Exit Function
+		End If
+	End If
+	PadReadMech = Controller.GetMech(n)
+End Function
+"""
+
+
+_METALLICA_SYNC = re.compile(
+    r"(?m)^Sub PadSync\n\tDim i\n"
+    r"\tController\.Switch\(1070\) = 1 : Controller\.Switch\(1071\) = 1 : Controller\.Switch\(1076\) = 0\n"
+    r"\tController\.Switch\(1075\) = \(sw21\.BallCntOver > 0\)\n"
+    r"\tController\.Switch\(1074\) = \(sw20\.BallCntOver > 0\)\n"
+    r"\tController\.Switch\(1073\) = \(sw19\.BallCntOver > 0\)\n"
+    r"\tController\.Switch\(1072\) = \(sw18\.BallCntOver > 0\)\n"
+    r"\tFor i = 0 To UBound\(DTArray\)\n[^\n]*\n\tNext\n"
+    r"\tController\.Switch\(1093\) = \(CrossPos >= CrossMax\)\n"
+    r"\tController\.Switch\(1092\) = \(CrossPos <= CrossMin\)\nEnd Sub$")
+
+_METALLICA_BATCH = """Sub PadSync
+	Dim edges, i, at
+	edges = Array(1070, 1, 1071, 1, 1076, 0, _
+		1075, sw21.BallCntOver > 0, 1074, sw20.BallCntOver > 0, _
+		1073, sw19.BallCntOver > 0, 1072, sw18.BallCntOver > 0)
+	at = UBound(edges) + 1
+	ReDim Preserve edges(at + 2 * (UBound(DTArray) + 1) + 3)
+	For i = 0 To UBound(DTArray)
+		edges(at) = DTArray(i).sw
+		edges(at + 1) = DTArray(i).isDropped
+		at = at + 2
+	Next
+	edges(at) = 1093 : edges(at + 1) = (CrossPos >= CrossMax)
+	edges(at + 2) = 1092 : edges(at + 3) = (CrossPos <= CrossMin)
+	If PadBatchApi Then
+		Controller.PadSwitchBatch edges
+	Else
+		For i = 0 To UBound(edges) Step 2
+			Controller.Switch(edges(i)) = edges(i + 1)
+		Next
+	End If
+End Sub"""
+
+
+def batch_table_script(script):
+    """Upgrade the generated lamp loop and its known mechanism polling sites."""
+    marker = "' SPIKE 2 VPX batched state"
+    if marker in script or "\tchg = Controller.ChangedLamps" not in script:
+        return script
+    newline = "\r\n" if "\r\n" in script else "\n"
+    # Work on the generated routines only. Custom scripts may use the same
+    # controller while consuming ChangedLamps in a different way.
+    def add_frame(match):
+        init = match[0]
+        if '\tSet PadCalls = CreateObject("Scripting.Dictionary")' in init:
+            return init + "\tPadInitFrame PadLamps, PadCalls\n"
+        if 'Dim PadFlash : Set PadFlash = CreateObject("Scripting.Dictionary")' in text:
+            return init + "\tPadInitFrame PadLamps, PadFlash\n"
+        return init
+
+    text = script.replace("\r\n", "\n")
+    text = re.sub(r"(?m)^Sub PadLampsInit\n(?:(?!^End Sub$).*\n)*?(?=^End Sub\nSub PadUpdateLamps$)",
+                  add_frame, text, count=1)
+    if "PadInitFrame PadLamps," not in text:
+        return script
+    text = re.sub(r"(?m)(^Sub PadUpdateLamps\n\tDim [^\n]+\n)\tchg = Controller\.ChangedLamps$",
+                  r"\1\tchg = PadReadLampFrame()", text, count=1)
+    if "\tchg = PadReadLampFrame()" not in text:
+        return script
+    text = _METALLICA_SYNC.sub(_METALLICA_BATCH, text, count=1)
+    text = re.sub(r"(?m)^(\tmode = )Controller\.GetMech\((\d+)\)$",
+                  r"\1PadReadMech(\2, 1)", text, count=1) if "Sub PadMagnetTimer_Timer()" in text else text
+    if "Sub PadDrumClockTimer_Timer" in text:
+        text = text.replace("\tm = -CLng(Controller.GetMech(0))", "\tm = -CLng(PadReadMech(0, 100))", 1)
+    if "\tIf PadSw(1077) Then want = kTT_TV" in text and "\t\tIf PadSw(1087 - i) Then" in text:
+        text = text.replace("\tIf PadSw(1077) Then", "\tPadReadBatmanSwitches\n\tIf PadSw(1077) Then", 1)
+        text = text.replace("\tPadSw = CBool(Controller.Switch(n + 0))", """	If IsArray(PadBatmanSwitches) Then
+		If (n >= 1077 And n <= 1079) Or (n >= 1082 And n <= 1087) Then
+			PadSw = CBool(PadBatmanSwitches(n - 1077))
+			Exit Function
+		End If
+	End If
+	PadSw = CBool(Controller.Switch(n + 0))""", 1)
+        text += """
+Dim PadBatmanSwitches
+Sub PadReadBatmanSwitches
+	If PadBatchApi Then PadBatmanSwitches = Controller.PadGetSwitches(Array(1077, 1078, 1079, _
+		0, 0, 1082, 1083, 1084, 1085, 1086, 1087))
+End Sub
+"""
+    return (text + "\n" + _FRAME_SCRIPT).replace("\n", newline)
+
+
 def controller_in_place(path, script):
     """Move the table at *path*, whose embedded script is *script*, and its
     helper to this app's controller. Returns report lines, [] when there was
     nothing to do. Raises OSError when the table or its folder cannot be
     written."""
     rep = []
-    if legacy(script):
+    if legacy(script) or batch_table_script(script) != script:
         import vpxfile
 
         # The script as vpxfile reads and writes it, so nothing else in it changes.
@@ -50,10 +178,26 @@ def controller_in_place(path, script):
             exact = table.script()
         finally:
             table.ole.close()
-        if not vpxfile.patch_in_place(path, script=moved(exact)):
-            raise OSError("%s does not verify with the new controller name; it was left as it was. "
-                          "Choose the original VPX file to prepare a new copy." % os.path.basename(path))
-        rep.append("controller: %s now creates %s" % (os.path.basename(path), controller_id.PROGID))
+        renamed = moved(exact)
+        updated = batch_table_script(renamed)
+        if updated != renamed:
+            try:
+                if vpxfile.patch_in_place(path, script=updated):
+                    rep.append("controller: batched lamp, switch and mechanism calls")
+            except Exception:                                  # noqa: BLE001
+                # A prepared table can still use the legacy scalar API.
+                pass
+        if renamed != exact:
+            if not rep and not vpxfile.patch_in_place(path, script=renamed):
+                raise OSError("%s does not verify with the new controller name; it was left as it was. "
+                              "Choose the original VPX file to prepare a new copy." % os.path.basename(path))
+            rep.append("controller: %s now creates %s" % (os.path.basename(path), controller_id.PROGID))
+    return rep + companion_in_place(path, script)
+
+
+def companion_in_place(path, script):
+    """Update the companion independently of the embedded VPX script."""
+    rep = []
     helper = os.path.join(os.path.dirname(path), HELPER)
     if HELPER.lower() in script.lower() and os.path.isfile(helper):
         with open(helper, encoding="utf-8", errors="replace") as f:

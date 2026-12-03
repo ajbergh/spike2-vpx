@@ -46,6 +46,7 @@ if HERE not in sys.path:
 import padpath  # noqa: E402
 import padsw    # noqa: E402
 import swkeys   # noqa: E402
+import coilmap  # noqa: E402
 
 padsw.set_source("v")   # Visual Pinball's tag; PAD_SW_SRC overrides
 
@@ -86,6 +87,20 @@ def diff(old, new, chunk=CHUNK):
 
 def line(tag, runs):
     return "%s %s\n" % (tag, " ".join("%d:%s" % (o, b.hex()) for o, b in runs))
+
+
+def vpx_led_diff(old, new):
+    """Only the padled planes read by the VPX controller, at their wire offsets."""
+    if old == new:
+        return []
+    before, after = memoryview(old), memoryview(new)
+    ranges = ((0, 8), (20, coilmap.LVL_OFF),
+              (coilmap.DRIVE_TPS_OFF, coilmap.DRIVE_FIRES_OFF),
+              (coilmap.HI_OFF, coilmap.HI_READ),
+              (coilmap.RULE_PWR_OFF, coilmap.RULE_SETS_OFF),
+              (coilmap.STEP_CFG_OFF, coilmap.MAG_MODE_READ))
+    return [(start + offset, data) for start, end in ranges
+            for offset, data in diff(before[start:end], after[start:end])]
 
 
 class Block:
@@ -174,7 +189,7 @@ class Link:
             self.full()
             return
         mrg = self.sw.read(*MRG)
-        lr = diff(self.last_led, new)
+        lr = vpx_led_diff(self.last_led, new)
         mr = diff(self.last_mrg, mrg, chunk=16)
         text = (line("L", lr) if lr else "") + (line("M", mr) if mr else "")
         text += self.pause_update()

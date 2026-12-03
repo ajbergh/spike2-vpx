@@ -541,6 +541,19 @@ def test_bridge_sends_the_shaker_through_b2s_without_a_dof_of_its_own(tmp_path):
 
 
 def test_poll_routes_cabinet_events_to_one_dof_only():
-    src = open(os.path.join(VPX, "padcontroller.py"), encoding="utf-8").read()
-    i = src.index("            if self.b2s and self.b2s.up:\n                self._poll_b2s(data)")
-    assert "if not (self.dof and self.dof.up):\n                    self._poll_b2s_dof(data)" in src[i:i + 200]
+    import padcontroller as pc
+    from unittest.mock import Mock
+
+    bridge = pc.Bridge()
+    bridge.dof = Mock(up=True)
+    bridge.b2s = Mock(up=True)
+    bridge._poll_dof = Mock()
+    bridge._poll_b2s = Mock()
+    bridge._poll_b2s_dof = Mock()
+    bridge._poll_cabinet(b"")
+    bridge._poll_dof.assert_called_once_with(b"")
+    bridge._poll_b2s.assert_called_once_with(b"")
+    bridge._poll_b2s_dof.assert_not_called()
+    bridge.dof.up = False
+    bridge._poll_cabinet(b"")
+    bridge._poll_b2s_dof.assert_called_once_with(b"")

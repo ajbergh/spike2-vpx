@@ -60,8 +60,8 @@ sees the user's environment: set those three in the shell that starts VPX
 to aim at another rig.
 
 COM. One out-of-process server (pythonw.exe, LocalServer32 under HKCU):
-Visual Pinball is 64-bit and this Python need not be; the calls are
-~50 us round trips, and core.vbs makes a few hundred a second. DynamicPolicy
+Visual Pinball is 64-bit and this Python need not be. Generated scripts can
+batch state and switch calls to reduce synchronous COM round trips. DynamicPolicy
 answers every name, so a VPinMAME member this does not model (DIP, NVRAM,
 the DMD) is a no-op rather than a script error - the table scripts wrap
 those in On Error Resume Next anyway.
@@ -463,6 +463,7 @@ class VpxMap:
         self.game = title                   # variants may share one native game
         self.switch_rewrite = {}            # old table number -> Spike 2 id
         self.solenoids = {}                 # number -> (node, index)
+        self.coil_aliases = {}
         self.lamp_groups = {}               # number -> [(node, index), ...]
         self.raw_lamp_rewrite = {}          # legacy number -> one LED read as its raw level
         self.rgb_groups = set()             # numbers whose LEDs are an insert's R, G, B
@@ -520,6 +521,7 @@ class VpxMap:
         for k, v in m.get("solenoids", {}).items():
             if k != "_":
                 self.solenoids[int(k)] = tuple(v["coil"])
+        self.index_coil_aliases()
         for sect in ("lamps", "lamp_calls", m.get("retrofit_lights", {}).get("lights", {})):
             table = m.get(sect, {}) if isinstance(sect, str) else sect
             for name, v in table.items():
@@ -542,6 +544,13 @@ class VpxMap:
                 self.mechs[int(k)] = (int(v["stepper"][0]), int(v["stepper"][1]))
         self.magnet_mode_mech = m.get("magnet_mode_mech")
         self._load_dof(m)
+
+    def index_coil_aliases(self):
+        aliases = {}
+        for number, coil in self.solenoids.items():
+            if number != sol_number(*coil):
+                aliases.setdefault(coil, []).append(number)
+        self.coil_aliases = aliases
 
     def _load_dof(self, m):
         """What DOF hears, in the ORIGINAL ROM's numbers (PAD-879): the
@@ -1173,8 +1182,14 @@ class RigLink:
                     self.state = "hello"
                 elif tag == "F":
                     self.led = bytearray.fromhex(rest)
+                    if self.state == "up":
+                        self.frames += 1
+                        self.news.set()
                 elif tag == "G":
                     self.mrg = bytearray.fromhex(rest)
+                    if self.state == "up":
+                        self.frames += 1
+                        self.news.set()
                 elif tag == "S":
                     values = tuple(map(int, rest.split()))
                     if (len(values) in (2, 3) and values[0] in (0, 1)
@@ -2054,6 +2069,9 @@ class Bridge:
     def __init__(self):
         self.lock = threading.Lock()
         self._input_lock = threading.Lock()
+        self._input_queue = None
+        self._input_thread = None
+        self._held_input = {}
         self._pause_lock = threading.Lock()
         self.map = VpxMap()
         self.title = ""
@@ -2106,12 +2124,22 @@ class Bridge:
         self._rule_coils = {}
         self.mrg = bytes(padsw.MAX_ID)     # the guest's merged switch truth
         self.mech_pos = {}                 # GetMech number -> steps (PAD-1228)
+        self._frame_mechs = {}
+        self.frame_lamps = None
         self.max_id = padsw.MAX_ID         # one past the highest switch id (set_game)
         self.polls = 0
         self.poll_fail = 0
         self.link_polls = 0             # polls served by the pushed copy (PAD-1306)
         self.link_idle = 0              # ...and those with nothing new to decode
         self._link_mark, self._link_t = None, 0.0
+        self._lamp_block = None
+        self._coil_block = None
+        self._mech_block = None
+        self._coil_data = None
+        self._coil_time = 0.0
+        self._coil_input_mark = 0
+        self._input_revision = 0
+        self._next_table_read = time.monotonic() + 2.0
         self.last_poll_ms = 0.0
         self._fake = {}                    # name -> state for switch_fakes
         self._early = {}                   # switch id -> level the table set before the run was up
@@ -2121,12 +2149,17 @@ class Bridge:
 
     # -- lifecycle
     def set_game(self, title):
-        self.title = title
-        self.map = VpxMap(title)
+        mapping = VpxMap(title)
         # a coil number the table's own script gave (padvpx stubs, PAD-1303)
         # outlives the map: tables name their game in Table_Init, after the
         # stubs' top-level code has said its numbers
-        self.map.solenoids.update(getattr(self, "own_sols", {}))
+        with self.lock:
+            self.title = title
+            self.map = mapping
+            self.map.solenoids.update(self.own_sols)
+            self.map.index_coil_aliases()
+            self._lamp_block = self._coil_block = self._mech_block = None
+            self._frame_mechs.clear()
         self.max_id = padsw.MAX_ID
         log("game %s: map %s (%s): switches=%d solenoids=%d lamp groups=%d"
             % (title, self.map.path or "NONE", self.map.platform, len(self.map.switch_rewrite),
@@ -2153,6 +2186,10 @@ class Bridge:
         with self.lock:
             self.own_sols[n] = (node, idx)
             self.map.solenoids[n] = (node, idx)
+            self.map.index_coil_aliases()
+            primary = self._sol_number(node, idx)
+            if primary in self.sol_state:
+                self._sol_set(n, self.sol_state[primary])
         log("table: coil (%d, %d) is solenoid %d" % (node, idx, n))
         return True
 
@@ -2353,6 +2390,10 @@ class Bridge:
         self._pause_inflight = None
         self.launch = None
         self.attached = False
+        self._lamp_block = self._coil_block = self._mech_block = None
+        self._frame_mechs.clear()
+        self._link_mark = None
+        self._next_table_read = time.monotonic() + 2.0
         self.boot = None
         self.ready_t = 0.0
         self.start_t = time.monotonic()
@@ -2396,6 +2437,7 @@ class Bridge:
             self.rig = None
             log("starting %s on slot %d; the table plays once the game is up" % (self.title, slot))
         self.running = True
+        self._start_input_worker()
         self._thread = threading.Thread(target=self._poll_loop, daemon=True)
         self._thread.start()
         if sys.platform == "win32" and not getattr(self, "_grips", None):
@@ -2931,6 +2973,11 @@ class Bridge:
         if getattr(self, "_grips", None):
             self._grips.stop()
             self._grips = None
+        if self._input_queue is not None:
+            self._input_queue.put(None)
+            self._input_thread.join(timeout=2)
+            self._input_queue = self._input_thread = None
+            self._held_input.clear()
         if self.pipe:
             self.pipe.close()
         standby, self._standby_link = self._standby_link, None
@@ -3009,6 +3056,9 @@ class Bridge:
             self._pending_pause = None
             log("pause -> %d confirmed" % want)
             return
+        if self._input_queue is not None and self._input_queue.unfinished_tasks:
+            self._pause_retry_at = time.monotonic() + self.LINK_MIN_S
+            return
         with self._input_lock:
             process = self.pipe.pause()
         if process is not None:
@@ -3032,12 +3082,12 @@ class Bridge:
             if not n or not self.pipe:
                 continue
             sid = self.map.switch_id(int(n))
-            if sid > 0 and self.pipe.held.get(sid) == 1:
+            if sid > 0 and self._held_level(sid) == 1:
                 self.set_switch(int(n), 0)
                 log("focus lost: %s (switch %d) let go" % (key, sid))
         for n in SERVICE if self.pipe else ():
             sid = self.switch_id(n)
-            if sid > 0 and self.pipe.held.get(sid) == 1:
+            if sid > 0 and self._held_level(sid) == 1:
                 self.set_switch(n, 0)
                 log("focus lost: service %d (switch %d) let go" % (n, sid))
 
@@ -3059,36 +3109,96 @@ class Bridge:
                 self._dof_set("W", w, 1 if level else 0)
         if not 0 < sid < getattr(self, "max_id", padsw.MAX_ID):
             return
-        with self._input_lock:
-            if not self.pipe:
-                with self.lock:
-                    if not self.pipe:
-                        # the run is not up yet: kept for _attach, which hands it over
-                        self._early[sid] = 1 if level else 0
+        self._set_switch_id(sid, level, n)
+
+    def _start_input_worker(self):
+        if self._input_queue is not None:
+            return
+        self._input_queue = queue.Queue()
+        self._input_thread = threading.Thread(target=self._send_inputs, args=(self._input_queue,),
+                                              name="switch-writer", daemon=True)
+        self._input_thread.start()
+
+    def _send_inputs(self, pending):
+        while True:
+            edge = pending.get()
+            try:
+                if edge is None or self._input_queue is not pending:
+                    return
+                with self._input_lock:
+                    if self._input_queue is not pending:
                         return
-            if self.pipe.held.get(sid) != (1 if level else 0):
-                log("sw %s -> id %d = %d" % (n, sid, 1 if level else 0))
+                    self._deliver_switch(*edge)
+            except Exception as exc:                            # noqa: BLE001
+                log("switch writer: %s" % exc)
+            finally:
+                pending.task_done()
+
+    def _deliver_switch(self, sid, level):
+        # The caller owns the transport lock. Startup and reconnect replay
+        # finish before any later input can be written to the helper.
+        if self.pipe is None:
+            self._early[sid] = int(bool(level))
+        else:
             self.pipe.set(sid, level)
+
+    def _held_level(self, sid):
+        if sid in self._held_input:
+            return self._held_input[sid]
+        early, pipe = self._early, self.pipe
+        return (pipe.held if pipe is not None else early).get(sid)
+
+    def _set_switch_id(self, sid, level, number):
+        if self._input_queue is not None:
+            with self.lock:
+                if self._queue_switch(sid, level):
+                    log("sw %s -> id %d = %d" % (number, sid, bool(level)))
+                self._follow_switch(sid, level)
+            return
+        with self._input_lock:
+            if self.pipe is None:
+                self._deliver_switch(sid, level)
+                return
+            if self._held_level(sid) != int(bool(level)):
+                log("sw %s -> id %d = %d" % (number, sid, bool(level)))
+            self._deliver_switch(sid, level)
+        with self.lock:
+            self._follow_switch(sid, level)
+
+    def _queue_switch(self, sid, level):
+        if self._held_level(sid) == int(bool(level)):
+            return False
+        self._held_input[sid] = int(bool(level))
+        self._input_revision += 1
+        self._input_queue.put((sid, level))
+        return True
+
+    def _set_fake_switch(self, sid, level):
+        if self._input_queue is not None:
+            self._queue_switch(sid, level)
+        else:
+            self.pipe.set(sid, level)
+
+    def _follow_switch(self, sid, level):
         # A board-fired coil (a flipper) follows its switch NOW, not on the
         # next poll (~25-30 ms a cycle over \\wsl.localhost): the same answer
         # _poll_coils gives from pipe.held, so the next poll agrees with it.
-        rc = (getattr(self, "_rule_coils", None) or {}).get(sid)
+        rc = self._rule_coils.get(sid)
         if rc:
             now = time.monotonic()
-            with self.lock:
-                for key, release_now in rc:
-                    if level:
-                        self._coil_set(key, 1)
-                    elif release_now and self._coil_off_at.get(key, 0) <= now:
-                        self._coil_set(key, 0)
+            for key, release_now in rc:
+                if level:
+                    self._coil_set(key, 1)
+                elif release_now and self._coil_off_at.get(key, 0) <= now:
+                    self._coil_set(key, 0)
 
     def get_switch(self, n):
         sid = self.switch_id(n)
         if sid <= 0:
             return False
-        early, pipe = self._early, self.pipe
-        held = (pipe.held if pipe is not None else early).get(sid)
-        got = bool(held) if held is not None else sid < len(self.mrg) and bool(self.mrg[sid])
+        held = self._held_level(sid)
+        merged = self.mrg
+        got = bool(held) if held is not None else sid < len(merged) and bool(merged[sid])
         # PAD-1225: what the table READ, each time it changes - Batman 66's
         # turntable and crane follow the machine by reading its position
         # switches, and a report of a turntable that never moved could not
@@ -3548,10 +3658,9 @@ class Bridge:
             # can have moved but a coil's own off time, so the block is not
             # decoded again (that decode was most of the poll's CPU)
             now0 = time.monotonic()
-            mark = (getattr(link, "frames", None), getattr(link, "sent", None))
+            mark = (getattr(link, "frames", None), getattr(link, "sent", None), self._input_revision)
             if (mark == self._link_mark and now0 - self._link_t < self.LINK_STALE_S
-                    and not any(st.get("moving") and st["moving"] <= now0 for st in self._fake.values())
-                    and not any(self._link_t < t <= now0 for t in self._coil_off_at.values())):
+                    and now0 < self._next_table_read and not self._coil_due(now0)):
                 self.link_idle += 1
                 return
             pushed = link.blocks()
@@ -3566,34 +3675,75 @@ class Bridge:
             self.poll_fail += 1
             return
         self.polls += 1
-        if not self.sw_ids and self.polls % 250 == 0:      # ~ every 2 s until the rig wrote it
+        now = time.monotonic()
+        if not self.sw_ids and now >= self._next_table_read:
             self._read_tables(data)
+            self._coil_block = None
+            self._next_table_read = now + 2.0
             if self.sw_ids:
                 log("switch table arrived: %d ids" % len(self.sw_ids))
+        elif self.sw_ids:
+            self._next_table_read = float("inf")
         if mrg is None:
             sw = read_block(self.rig.sw_path(), padsw.OFF_MRG + padsw.MAX_ID)
             if sw and len(sw) >= padsw.OFF_MRG + padsw.MAX_ID:
                 mrg = sw[padsw.OFF_MRG:padsw.OFF_MRG + padsw.MAX_ID]
-        now = time.monotonic()
-        with self.lock:
-            if mrg:
-                self.mrg = mrg
-            self._poll_lamps(data)
-            self._poll_coils(data, now)
-            for n, (node, motor) in self.map.mechs.items():
-                pos = coilmap.stepper(data, node, motor)
-                if pos is not None:
-                    self.mech_pos[n] = pos
-            if self.map.magnet_mode_mech is not None:
-                self.mech_pos[self.map.magnet_mode_mech] = coilmap.mag_sensor_mode(data)
-            if self.dof and self.dof.up:
-                self._poll_dof(data)
-            if self.b2s and self.b2s.up:
-                self._poll_b2s(data)
-                if not (self.dof and self.dof.up):
-                    self._poll_b2s_dof(data)
-            elif self.polls == 1250 and not (self.dof and self.dof.up):
-                self._tell_no_e_route()
+        mapping = self.map
+        header = (len(data), data[:8])
+        lamp_block = (header, data[20:coilmap.COIL_OFF], data[coilmap.HI_OFF:coilmap.HI_READ])
+        coil_block = (header, data[coilmap.COIL_OFF:coilmap.LVL_OFF],
+                      data[coilmap.DRIVE_TPS_OFF:coilmap.DRIVE_FIRES_OFF],
+                      data[coilmap.RULE_PWR_OFF:coilmap.RULE_SETS_OFF])
+        previous_lamps = self._lamp_block
+        lamp_changed = lamp_block != previous_lamps
+        lamps = self._lamp_updates(mapping, data, previous_lamps) if lamp_changed else ()
+        coil_changed = coil_block != self._coil_block
+        if coil_changed:
+            self._coil_data = self._read_coils(data)
+        input_mark = self._input_revision
+        switches_changed = mrg and mrg != self.mrg
+        coils_due = (coil_changed or switches_changed or input_mark != self._coil_input_mark or self._coil_due(now))
+        mech_block = (header, data[coilmap.STEP_CFG_OFF:coilmap.MAG_MODE_READ])
+        if lamp_changed or coils_due or mech_block != self._mech_block:
+            with self.lock:
+                if mapping is not self.map:
+                    return
+                if switches_changed:
+                    self.mrg = mrg
+                if lamp_changed:
+                    for n, level in lamps:
+                        self._lamp_set(n, level)
+                    self._lamp_block = lamp_block
+                if coils_due:
+                    self._poll_coils(data, now, self._coil_data)
+                    self._coil_block = coil_block
+                    self._coil_time = now
+                    self._coil_input_mark = input_mark
+                if mech_block != self._mech_block:
+                    for n, (node, motor) in mapping.mechs.items():
+                        pos = coilmap.stepper(data, node, motor)
+                        if pos is not None:
+                            self.mech_pos[n] = pos
+                    if mapping.magnet_mode_mech is not None:
+                        self.mech_pos[mapping.magnet_mode_mech] = coilmap.mag_sensor_mode(data)
+                    self._mech_block = mech_block
+        # Cabinet events queue to their own workers. They do not need to hold
+        # the lock shared with the table's synchronous state reads.
+        self._poll_cabinet(data)
+
+    def _poll_cabinet(self, data):
+        if self.dof and self.dof.up:
+            self._poll_dof(data)
+        if self.b2s and self.b2s.up:
+            self._poll_b2s(data)
+            if not (self.dof and self.dof.up):
+                self._poll_b2s_dof(data)
+        elif self.polls == 1250 and not (self.dof and self.dof.up):
+            self._tell_no_e_route()
+
+    def _coil_due(self, now):
+        return (any(st.get("moving") and st["moving"] <= now for st in self._fake.values())
+                or any(self._coil_time < t <= now for t in self._coil_off_at.values()))
 
     @staticmethod
     def _led_level(data, node, idx):
@@ -3605,47 +3755,63 @@ class Bridge:
             return data[coilmap.HI_OFF + node * coilmap.HI_IDX + idx - 96]
         return 0
 
-    def _poll_lamps(self, data):
+    def _lamp_updates(self, mapping, data, previous):
         # raw channels (a mechanism's position, a mono level), then the
         # mapped groups, then every LED any table might name directly
-        for n, (node, idx) in self.map.raw_lamp_rewrite.items():
-            self._lamp_set(n, self._led_level(data, node, idx))
-        for n, leds in self.map.lamp_groups.items():
+        result = []
+        m = mapping
+        for n, (node, idx) in m.raw_lamp_rewrite.items():
+            result.append((n, self._led_level(data, node, idx)))
+        for n, leds in m.lamp_groups.items():
             levels = [self._led_level(data, nd, ix) for nd, ix in leds]
             if max(levels) < LAMP_ON:
-                self._lamp_set(n, 0)
-            elif n in self.map.rgb_groups:
-                self._lamp_set(n, rgb_value(*rgb_levels(levels, getattr(self.map, "rgb_order", {}).get(n))))
+                on = 0
+            elif n in m.rgb_groups:
+                on = rgb_value(*rgb_levels(levels, m.rgb_order.get(n)))
             else:
-                self._lamp_set(n, 1)
+                on = 1
+            result.append((n, on))
+        old = previous[1] if previous is not None else None
         for node in range(16):
             base = 20 + node * 96
+            offset = node * 96
+            if old is not None and old[offset:offset + 96] == data[base:base + 96]:
+                continue
             for idx in range(96):
-                n = lamp_number(node, idx)
-                if n in self.map.lamp_groups:
+                on = data[base + idx] >= LAMP_ON
+                if old is not None and on == (old[offset + idx] >= LAMP_ON):
                     continue
-                self._lamp_set(n, 1 if data[base + idx] >= LAMP_ON else 0)
+                n = lamp_number(node, idx)
+                if n not in m.lamp_groups:
+                    result.append((n, int(on)))
+        return result
 
     def _lamp_set(self, n, on):
         if self.lamp_state.get(n) != on:
             self.lamp_state[n] = on
             self.lamp_pending.add(n)
 
-    def _poll_coils(self, data, now):
-        fires = struct.unpack_from("<I", data, coilmap.DRIVE_FIRES_OFF)[0]
+    @staticmethod
+    def _read_coils(data):
+        return [(coilmap.drive(data, node, idx), coilmap.rule(data, node, idx))
+                for node in range(16) for idx in range(16)]
+
+    def _poll_coils(self, data, now, decoded=None):
+        if decoded is None:
+            decoded = self._read_coils(data)
         rule_coils = {}
         for node in range(16):
             for idx in range(16):
                 key = (node, idx)
-                count = data[coilmap.COIL_OFF + node * 16 + idx]
-                d = coilmap.drive(data, node, idx)
+                offset = node * 16 + idx
+                count = data[coilmap.COIL_OFF + offset]
+                d, r = decoded[offset]
                 until = d["until"] if d else 0
                 seen = self._coil_seen.get(key)
                 on = self.sol_state.get(self._sol_num(key), 0)
                 if seen is None:
-                    self._coil_seen[key] = (count, until)
-                    continue
-                if count != seen[0] or (until and until != seen[1]):
+                    pass   # Seed the counters from the first snapshot.
+                elif count != seen[0] or (until and until != seen[1]):
                     # a fire landed: on for the command's pulse + hold
                     length = (d["pulse_ms"] + d["hold_ms"]) if d else 0
                     self._coil_off_at[key] = now + max(length, MIN_PULSE_MS) / 1000.0
@@ -3660,7 +3826,6 @@ class Bridge:
                 # - flippers, slingshots, pop bumpers. Nothing crosses the bus
                 # per flip, so the coil is ON exactly while that switch is made
                 # and the rule is live; the switch is one this bridge wrote.
-                r = coilmap.rule(data, node, idx)
                 if r is None and key in self._button_coils:
                     # A run on a shim without the rule plane (padled < 7, the
                     # app's bundled rig until PAD-775 ships): the flippers are
@@ -3670,8 +3835,9 @@ class Bridge:
                     sid = self.sw_ids.get((node, r["input"]))
                     if sid:
                         rule_coils.setdefault(sid, []).append((key, True))
-                        made = (self.pipe.held.get(sid) if self.pipe and sid in self.pipe.held
-                                else (self.mrg[sid] if sid < len(self.mrg) else 0))
+                        made = self._held_level(sid)
+                        if made is None:
+                            made = self.mrg[sid] if sid < len(self.mrg) else 0
                         if made:
                             on = 1
                         elif self._coil_off_at.get(key, 0) <= now:
@@ -3687,20 +3853,9 @@ class Bridge:
                     armed = 1
             self._sol_set(num, armed)
         self._fakes_tick(now)
-        self._fires = fires
-
-    def _sol_nums(self, key):
-        """Every number a coil is reported under: its 1000+ number and any
-        the map gives it (core.vbs's flipper Consts, a table's own number)."""
-        node, idx = key
-        nums = [self._sol_number(node, idx)]
-        for n, coil in self.map.solenoids.items():
-            if coil == key and n not in nums:
-                nums.append(n)
-        return nums
 
     def _sol_num(self, key):
-        return self._sol_nums(key)[0]
+        return self._sol_number(*key)
 
     def _sol_set(self, n, on):
         if self.sol_state.get(n) != on:
@@ -3712,7 +3867,8 @@ class Bridge:
                 log("sol %d -> %d" % (n, on))
 
     def _coil_set(self, key, on):
-        for n in self._sol_nums(key):
+        self._sol_set(self._sol_num(key), on)
+        for n in self.map.coil_aliases.get(key, ()):
             self._sol_set(n, on)
 
     def _fakes_tick(self, now):
@@ -3727,11 +3883,11 @@ class Bridge:
             n = self._sol_num(tuple(f["coil"]))
             if self.sol_state.get(n) and not st.get("moving"):
                 st["moving"] = now + f.get("travel_ms", 400) / 1000.0
-                self.pipe.set(f["open" if st["open"] else "closed"], 0)
+                self._set_fake_switch(f["open" if st["open"] else "closed"], 0)
             if st.get("moving") and now >= st["moving"]:
                 st["moving"] = None
                 st["open"] = 0 if st["open"] else 1
-                self.pipe.set(f["open" if st["open"] else "closed"], 1)
+                self._set_fake_switch(f["open" if st["open"] else "closed"], 1)
 
     def _latch_tick(self, name, f):
         """A latched post the table has no switch for (PAD-968, Foo Fighters'
@@ -3755,7 +3911,7 @@ class Bridge:
         st["was"] = (up_on, down_on)
         if state != st["up"]:
             st["up"] = state
-            self.pipe.set(f["switch"], state)
+            self._set_fake_switch(f["switch"], state)
             self._sol_set(int(f["solenoid"]), state)
 
     # -- what core.vbs asks
@@ -3766,6 +3922,18 @@ class Bridge:
             out = [[n, self.lamp_state[n]] for n in sorted(self.lamp_pending)]
             self.lamp_pending.clear()
         return out
+
+    def lamp_frame(self):
+        """One automation reply for generated lamp callbacks and mechanisms."""
+        with self.lock:
+            lamps = self.lamp_pending if self.frame_lamps is None else self.lamp_pending & self.frame_lamps
+            rows = [[n, self.lamp_state[n]] for n in sorted(lamps)]
+            self.lamp_pending.clear()
+            for n, position in self.mech_pos.items():
+                if self._frame_mechs.get(n) != position:
+                    rows.append(["mech:%d" % n, position])
+            self._frame_mechs.update(self.mech_pos)
+        return rows or None
 
     def changed_solenoids(self):
         """Every coil that changed since the table last asked. A pulse that
@@ -3953,6 +4121,24 @@ class PadController:
         empty = pythoncom.Empty if pythoncom else None
         if key == "switch":
             return b.get_switch(args[0])
+        if key == "padbatchversion":
+            return 1
+        if key == "padgetswitches":
+            with b.lock:
+                return [b.get_switch(n) for n in args[0]]
+        if key == "padframelamps":
+            b.frame_lamps = {int(n) for group in args for n in group}
+            return None
+        if key == "padswitchbatch":
+            edges = args[0]
+            if len(edges) % 2:
+                raise ValueError("PadSwitchBatch expects number and level pairs")
+            for number, level in zip(edges[::2], edges[1::2]):
+                b.set_switch(number, level)
+            return None
+        if key == "padlampframe":
+            chg = b.lamp_frame()
+            return empty if chg is None else chg
         if key == "changedlamps":
             chg = b.changed_lamps()
             return empty if chg is None else chg

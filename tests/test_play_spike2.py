@@ -28,6 +28,49 @@ class ResolveVpxTest(unittest.TestCase):
 
 
 class PrepareInPlaceTest(unittest.TestCase):
+    def test_native_lcd_reuses_prepared_table_and_original_media(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "Table.vpx"
+            cache = root / "cache"
+            table.write_bytes(b"first table")
+            (root / "music").mkdir()
+            media = root / "music" / "theme.ogg"
+            media.write_bytes(b"first song")
+            (root / "user").mkdir()
+            (root / "user" / "settings.ini").write_bytes(b"original settings")
+
+            def configure(path, *_args, **_kw):
+                staged = Path(path)
+                staged.write_bytes(staged.read_bytes() + b" with LCD")
+                return []
+
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", side_effect=configure) as fit:
+                with ExitStack() as cleanup:
+                    staged, _ = play.prepare_launch_table(
+                        cleanup, table, "script", "godzilla_le", True, True, cache_dir=cache)
+                    self.assertEqual(staged.read_bytes(), b"first table with LCD")
+                    self.assertTrue((staged.parent / "music" / media.name).samefile(media))
+                    (staged.parent / "user" / "settings.ini").write_bytes(b"session changes")
+                    staged.write_bytes(b"session changes")
+                self.assertTrue(media.is_file())  # deleting staging didn't follow the media link
+                media.write_bytes(b"new song")
+                with ExitStack() as cleanup:
+                    staged, _ = play.prepare_launch_table(
+                        cleanup, table, "script", "godzilla_le", True, True, cache_dir=cache)
+                    self.assertEqual(staged.read_bytes(), b"first table with LCD")
+                    self.assertEqual((staged.parent / "music" / media.name).read_bytes(), b"new song")
+                    self.assertEqual((staged.parent / "user" / "settings.ini").read_bytes(),
+                                     b"original settings")
+                self.assertEqual(fit.call_count, 1)
+                table.write_bytes(b"a revised table")
+                with ExitStack() as cleanup:
+                    staged, _ = play.prepare_launch_table(
+                        cleanup, table, "script", "godzilla_le", True, True, cache_dir=cache)
+                    self.assertEqual(staged.read_bytes(), b"a revised table with LCD")
+                self.assertEqual(fit.call_count, 2)
+
     def test_native_lcd_stages_companions_and_edits_only_the_disposable_copy(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

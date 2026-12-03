@@ -313,6 +313,91 @@ def test_link_pushes_pause_status_with_snapshots_and_when_it_changes(monkeypatch
     assert controller.pause_status == (0, 8, None)
 
 
+def test_link_omits_diagnostics_but_publishes_lamps_coils_and_mechs(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    data = bytearray(pc.READ_N)
+    struct.pack_into("<II", data, 0, pc.coilmap.PADLED_MAGIC, 9)
+    out = StringIO()
+    led = Mock(n=len(data))
+    led.read.side_effect = lambda: bytes(data)
+    led.moved.return_value = False
+    sw = Mock()
+    sw.read.side_effect = lambda start, end: bytes(end - start)
+    helper = padlink.Link(out, led, sw, Mock(), clock=lambda: 0)
+    helper.next_ping = 100
+    bridge = pc.Bridge()
+    bridge.set_game("metallica_spike")
+    bridge.sw_ids = {(0, 0): 1}
+    bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+
+    def read_lines():
+        lines = out.getvalue().splitlines()
+        for line in lines:
+            assert bridge.pipe.feed(line)
+        out.seek(0)
+        out.truncate(0)
+        return lines
+
+    helper.hello()
+    read_lines()
+    bridge._poll_once()
+    bridge.changed_lamps()
+    bridge.changed_solenoids()
+    struct.pack_into("<I", data, 8, 99)  # padled diagnostic generation
+    struct.pack_into("<I", data, pc.coilmap.RULE_SETS_OFF, 9)
+    helper.look()
+    assert not read_lines()
+    assert padlink.vpx_led_diff(bytes(data), bytes(data)) == []
+
+    data[20] = 255
+    data[pc.coilmap.COIL_OFF] = 1
+    data[pc.coilmap.STEP_READ] = 3
+    helper.look()
+    assert read_lines()
+    bridge._poll_once()
+    assert bridge.lamp(1000)
+    assert bridge.solenoid(1000)
+    assert bridge.get_mech(bridge.map.magnet_mode_mech) == 3
+    # Expire the pulse even if padled has sent no other updates.
+    clock.return_value += .1
+    bridge._poll_once()
+    assert not bridge.solenoid(1000)
+
+
+def test_slow_switch_writer_does_not_block_table_and_keeps_edge_order(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    entered, release = Event(), Event()
+    pipe = bridge.pipe = Mock(held={})
+    bridge._rule_coils = {66: [((0, 0), True)]}
+
+    def write(sw, level):
+        if level:
+            entered.set()
+            assert release.wait(2)
+        pipe.held[sw] = int(level)
+
+    pipe.set.side_effect = write
+    bridge._start_input_worker()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(bridge.set_switch, 1066, True).result(timeout=1)
+            assert entered.wait(1)
+            assert bridge.get_switch(1066)
+            assert bridge.solenoid(1000)
+            executor.submit(bridge.set_switch, 1066, False).result(timeout=1)
+            assert not bridge.get_switch(1066)
+            assert not bridge.solenoid(1000)
+            assert pipe.set.call_count == 1
+    finally:
+        release.set()
+        bridge.stop()
+    assert pipe.set.call_args_list == [call(66, True), call(66, False)]
+    assert pipe.held[66] == 0
+
+
 def test_initial_attach_replays_boot_press_before_live_release(monkeypatch):
     monkeypatch.setattr(pc, "log", Mock())
     bridge = pc.Bridge()
