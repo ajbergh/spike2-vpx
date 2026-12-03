@@ -1957,12 +1957,16 @@ class DofHost:
         self.cabinet_snapshot = None
         self._dlls = dlls
         self._q = queue.Queue()
-        self._ready = threading.Event()
+        self._start_lock = threading.Lock()
+        self._startup_done = threading.Event()
         self._factory = factory
         self._thread = threading.Thread(target=self._run, args=(rom, table_file), daemon=True)
         self._thread.start()
-        if not self._ready.wait(self.INIT_WAIT_S):
-            self.why = "DOF did not finish starting in %d s" % self.INIT_WAIT_S
+        if not self._startup_done.wait(self.INIT_WAIT_S):
+            with self._start_lock:
+                if not self._startup_done.is_set():
+                    self.why = "DOF did not finish starting in %d s" % self.INIT_WAIT_S
+                    self._startup_done.set()
         log("DOF for %s: %s" % (rom, ("up" + (" (%s)" % self.how if self.how else ""))
                                 if self.up else "off - " + self.why))
 
@@ -1999,6 +2003,13 @@ class DofHost:
         if pythoncom:
             pythoncom.CoInitialize()
         try:
+            self._serve(rom, table_file)
+        finally:
+            if pythoncom:
+                pythoncom.CoUninitialize()
+
+    def _serve(self, rom, table_file):
+        try:
             if self._factory:
                 try:
                     dof = self._factory()
@@ -2007,14 +2018,18 @@ class DofHost:
                 dof.Init(self.HOST, table_file, rom)
             else:
                 dof = self._open(table_file, rom)
-            self.up = True
         except Exception as exc:                            # noqa: BLE001
-            self.why = str(exc)
-        self._ready.set()
-        if not self.up:
+            with self._start_lock:
+                if not self._startup_done.is_set():
+                    self.why = str(exc)
+                    self._startup_done.set()
             return
+        with self._start_lock:
+            # A timed-out caller may have started B2S. Release any devices Init opened late.
+            serve = self.up = not self._startup_done.is_set()
+            self._startup_done.set()
         failed = False
-        while True:
+        while serve:
             item = self._q.get()
             if item is None:
                 break

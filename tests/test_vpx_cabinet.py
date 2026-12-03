@@ -6,6 +6,7 @@ import os
 import shutil
 import struct
 import sys
+from threading import Event
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -197,6 +198,34 @@ class FakeDOF:
 
     def Finish(self):
         pass
+
+
+def test_dof_host_releases_devices_if_init_succeeds_after_the_timeout(monkeypatch):
+    pc = pytest.importorskip("padcontroller")
+    resume_init, finished = Event(), Event()
+
+    class SlowDOF(FakeDOF):
+        def Init(self, host, table, rom):
+            assert resume_init.wait(5)
+
+        def Finish(self):
+            finished.set()
+
+    monkeypatch.setattr(pc.DofHost, "INIT_WAIT_S", 0)
+    device = SlowDOF()
+    host = pc.DofHost("test_rom", "x.vpx", factory=lambda: device)
+    try:
+        assert not host.up
+        assert "did not finish starting" in host.why
+        resume_init.set()
+        assert finished.wait(2)
+        host._thread.join(2)
+        assert not host._thread.is_alive()
+        assert not host.up
+        assert not device.got
+    finally:
+        resume_init.set()
+        host.finish()
 
 
 class FakeB2S:
