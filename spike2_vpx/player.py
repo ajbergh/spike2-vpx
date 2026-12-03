@@ -602,7 +602,7 @@ class Player:
         if native_lcd:
             progress("Preparing the native LCD table", False)
         table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, native_lcd,
-                                                       cache_dir=self.setup.data / "native-tables")
+                                                       cache_dir=play_spike2.native_table_cache(self.setup.data))
         for line in lines:
             self.setup.log.info("%s", line)
         monitors = padisplay.monitors()

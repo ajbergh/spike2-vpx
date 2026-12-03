@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO, StringIO
 from pathlib import Path
 import struct
+import subprocess
 import sys
 from threading import Event
 from unittest.mock import Mock, call
@@ -437,6 +438,62 @@ def test_slow_switch_writer_does_not_block_table_and_keeps_edge_order(monkeypatc
         bridge.stop()
     assert pipe.set.call_args_list == [call(66, True), call(66, False)]
     assert pipe.held[66] == 0
+
+
+@pytest.mark.parametrize("transport", ["shared-file", "link", "link-fallback"])
+def test_stop_aborts_stalled_helper_before_closing_its_input(monkeypatch, transport):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    bridge.INPUT_DRAIN_S = 0.05
+    bridge.INPUT_CLOSE_S = 1
+    blocked = Event()
+    stream_closed = Event()
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"],
+                             stdin=subprocess.PIPE, creationflags=pc._CREATE_NO_WINDOW)
+    raw = child.stdin
+
+    class StalledInput:
+        def write(self, line):
+            raw.write(line)
+
+        def flush(self):
+            blocked.set()
+            raw.write(b"\0" * (4 * 1024 * 1024))
+            raw.flush()
+
+        def close(self):
+            raw.close()
+            stream_closed.set()
+
+    child.stdin = StalledInput()
+    if transport == "shared-file":
+        helper = bridge.pipe = pc.SwitchPipe(None)
+    else:
+        link = bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+        if transport == "link":
+            helper = link
+            link.state = "up"
+        else:
+            helper = link._fallback = pc.SwitchPipe(None)
+            link.state = "down"
+    helper._p = child
+    bridge._start_input_worker()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            bridge.set_switch(1066, True)
+            assert blocked.wait(2)
+            executor.submit(bridge.stop).result(timeout=3)
+            assert child.wait(timeout=2) != 0
+            assert bridge.pipe is None
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=2)
+            if not stream_closed.is_set():
+                try:
+                    raw.close()
+                except OSError:
+                    pass
 
 
 def test_initial_attach_replays_boot_press_before_live_release(monkeypatch):

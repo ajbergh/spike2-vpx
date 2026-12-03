@@ -11,14 +11,22 @@ is, once, so it never has to be prepared again from its download:
   app's copy (preparing a table already does that).
 """
 
+from hashlib import sha256
 import os
+from pathlib import Path
 import re
 import shutil
 
 import controller_id
 
+try:
+    from pywintypes import com_error
+except ImportError:
+    com_error = OSError
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 HELPER = "PADSPIKE2.vbs"
+BATCH_RETRY = "controller: batched script upgrade deferred for"
 
 #: The legacy name where a script creates the controller or names it in the
 #: message shown when that fails. Other mentions (comments) are left as they are.
@@ -163,7 +171,20 @@ End Sub
     return (text + "\n" + _FRAME_SCRIPT).replace("\n", newline)
 
 
-def controller_in_place(path, script):
+def _rejected_batch(path, updated, cache_dir):
+    """Remember verified rejections for an unchanged table and patcher."""
+    if cache_dir is None:
+        return None, None
+    source = Path(path).resolve()
+    info = source.stat()
+    signature = sha256(repr((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+                            info.st_ctime_ns, updated)).encode("utf-8"))
+    signature.update(Path(__file__).with_name("vpxfile.py").read_bytes())
+    key = sha256(os.fsencode(source)).hexdigest()
+    return Path(cache_dir) / "script-upgrades" / key, signature.hexdigest()
+
+
+def controller_in_place(path, script, *, cache_dir=None):
     """Move the table at *path*, whose embedded script is *script*, and its
     helper to this app's controller. Returns report lines, [] when there was
     nothing to do. Raises OSError when the table or its folder cannot be
@@ -180,15 +201,35 @@ def controller_in_place(path, script):
             table.ole.close()
         renamed = moved(exact)
         updated = batch_table_script(renamed)
+        batch_applied = False
         if updated != renamed:
+            rejection, signature = None, None
+            previous = None
             try:
-                if vpxfile.patch_in_place(path, script=updated):
-                    rep.append("controller: batched lamp, switch and mechanism calls")
-            except Exception:                                  # noqa: BLE001
-                # A prepared table can still use the legacy scalar API.
+                rejection, signature = _rejected_batch(path, updated, cache_dir)
+                if rejection is not None:
+                    previous = rejection.read_bytes()
+            except OSError:
                 pass
+            label = os.path.basename(path)
+            try:
+                if signature is not None and previous == signature.encode("ascii"):
+                    rep.append(f"controller: {label} uses scalar calls after an earlier verification failure")
+                elif vpxfile.patch_in_place(path, script=updated):
+                    batch_applied = True
+                    rep.append("controller: batched lamp, switch and mechanism calls")
+                else:
+                    rep.append(f"controller: batched script for {label} did not verify; using scalar calls")
+                    if rejection is not None:
+                        try:
+                            rejection.parent.mkdir(parents=True, exist_ok=True)
+                            rejection.write_text(signature, encoding="ascii")
+                        except OSError:
+                            pass
+            except (OSError, ValueError, com_error) as exc:
+                rep.append(f"{BATCH_RETRY} {label}; using scalar calls ({exc})")
         if renamed != exact:
-            if not rep and not vpxfile.patch_in_place(path, script=renamed):
+            if not batch_applied and not vpxfile.patch_in_place(path, script=renamed):
                 raise OSError("%s does not verify with the new controller name; it was left as it was. "
                               "Choose the original VPX file to prepare a new copy." % os.path.basename(path))
             rep.append("controller: %s now creates %s" % (os.path.basename(path), controller_id.PROGID))

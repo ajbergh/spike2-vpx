@@ -1021,6 +1021,16 @@ WSL_STUCK = ("WSL's link to Windows is stuck: the game runs inside WSL, but the 
              "then open the table again.")
 
 
+def _terminate_helper(process):
+    """Stop an owned helper without touching its possibly blocked stdin."""
+    if process is not None:
+        try:
+            if process.poll() is None:
+                process.kill()
+        except OSError as exc:
+            log("could not terminate switch helper: %s" % exc)
+
+
 class SwitchPipe:
     """The session's swkeys.py, fed "<id> <level>" lines (playfield.py's
     KeyWriter, minus the per-action fallback: VPX has no mouse to wait on)."""
@@ -1029,9 +1039,12 @@ class SwitchPipe:
         self.rig = rig
         self._p = None
         self._failed = 0
+        self._aborted = False
         self.held = {}
 
     def _ensure(self):
+        if self._aborted:
+            return False
         if self._p is not None and self._p.poll() is None:
             return True
         if self._failed >= 2:
@@ -1046,6 +1059,9 @@ class SwitchPipe:
                                        stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL,
                                        creationflags=_CREATE_NO_WINDOW)
+            if self._aborted:
+                _terminate_helper(self._p)
+                return False
             log("swkeys up: %s" % " ".join(cmd))
             return True
         except Exception as exc:                            # noqa: BLE001
@@ -1090,10 +1106,16 @@ class SwitchPipe:
                         pass
                 self._p.stdin.close()
                 self._p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            _terminate_helper(self._p)
         except Exception:                                   # noqa: BLE001
             pass
         self._p = None
         self.held.clear()
+
+    def abort(self):
+        self._aborted = True
+        _terminate_helper(self._p)
 
 
 #: PAD-1306: PAD_VPX_LINK=0 keeps the old way (9p reads + swkeys) for a session
@@ -1134,11 +1156,13 @@ class RigLink:
         self.lost = []
         self._queue = []           # input while the link or fallback starts
         self._fallback = None
+        self._replaying_fallback = None
         self._closing = None       # keep flag once close() has been called
         self._lock = threading.Lock()
         self._fallback_start = threading.Lock()
         self._t = self._last = clock()
         self._p = None
+        self._retiring_process = None
         try:
             self._p = (spawn or self._spawn)()
         except Exception as exc:                            # noqa: BLE001
@@ -1325,37 +1349,43 @@ class RigLink:
             with self._lock:
                 if self._closing is not None:
                     return
-            fb = SwitchPipe(self.rig)
-            for sw, level in held:
-                fb.set(sw, level)
-            # The VPX thread can queue new edges while the snapshot replays.
-            # Drain them before allowing a replacement to take over.
-            while True:
+                fb = self._replaying_fallback = SwitchPipe(self.rig)
+            try:
+                for sw, level in held:
+                    fb.set(sw, level)
+                # Drain edges queued during replay before publishing the fallback.
+                while True:
+                    with self._lock:
+                        keep = self._closing
+                        if keep is not None:
+                            break
+                        if not self._queue:
+                            self._fallback = fb
+                            return
+                        queued, self._queue = self._queue, []
+                    for line in queued:
+                        fb._send(line)
+                fb.close(keep=keep)
+            finally:
                 with self._lock:
-                    keep = self._closing
-                    if keep is not None:
-                        break
-                    if not self._queue:
-                        self._fallback = fb
-                        return
-                    queued, self._queue = self._queue, []
-                for line in queued:
-                    fb._send(line)
-            fb.close(keep=keep)
+                    self._replaying_fallback = None
 
     def _kill(self):
-        p, self._p = self._p, None
-        if p is None:
-            return
+        with self._lock:
+            p = self._p
+            if p is None:
+                return
+            self._p = None
+            self._retiring_process = p
         try:
             if p.poll() is None:
                 p.stdin.close()
                 p.wait(timeout=3)
         except Exception:                                   # noqa: BLE001
-            try:
-                p.kill()
-            except Exception:                               # noqa: BLE001
-                pass
+            _terminate_helper(p)
+        finally:
+            with self._lock:
+                self._retiring_process = None
 
     def status(self):
         return {"state": self.state, "why": self.why, "frames": self.frames,
@@ -1381,6 +1411,18 @@ class RigLink:
             if self._fallback is not None:
                 self._fallback.close(keep=keep)
             self.held.clear()
+
+    def abort(self):
+        with self._lock:
+            self.state, self._closing = "down", False
+            self._queue = []
+            active, retiring = self._p, self._retiring_process
+            fallback, replay = self._fallback, self._replaying_fallback
+        _terminate_helper(active)
+        _terminate_helper(retiring)
+        for pipe in (fallback, replay):
+            if pipe is not None:
+                pipe.abort()
 
 
 # ---------------------------------------------------------------- the bridge
@@ -1911,6 +1953,8 @@ class DofHost:
         self.why = ""
         self.how = ""
         self.sent = 0
+        self.state = {}
+        self.cabinet_snapshot = None
         self._dlls = dlls
         self._q = queue.Queue()
         self._ready = threading.Event()
@@ -1991,6 +2035,12 @@ class DofHost:
         if self.up:
             self._q.put((kind, int(number), int(value)))
 
+    def send_state(self, kind, number, value):
+        key = kind, number
+        if self.up and self.state.get(key) != value:
+            self.state[key] = value
+            self.send(kind, number, value)
+
     def finish(self):
         if self.up:
             self.up = False
@@ -2011,6 +2061,10 @@ class B2SHost:
         self.up = True
         self.sent = 0
         self.why = ""
+        self.cabinet_snapshot = None
+        self.cabinet_state = {}
+        self.gi_state = {}
+        self.gi_seen = False
         self._obj = obj
         self._stream = None
         if not direct and pythoncom:
@@ -2121,12 +2175,9 @@ class Bridge:
         self._strip_planes = ()
         self._strip_pixels = None
         self._strip_output = ()
-        self._dof_cab_snapshot = None
-        self._b2s_cab_snapshot = None
         self.cab_shaker = None             # PAD-1460: (node, idx) of the SHAKER MOTOR, None = none
         self.cab = padcabinet.settings({})
         self.b2s = None
-        self._b2s_state = {}
         # switch id -> [((node, idx), release_now)]: the board-fired coils
         # each switch fires, from the last poll, so set_switch can turn the
         # coil on (and off) at once instead of a poll later
@@ -2153,7 +2204,6 @@ class Bridge:
         self._fake = {}                    # name -> state for switch_fakes
         self._early = {}                   # switch id -> level the table set before the run was up
         self.dof = None                    # DofHost, when the table asked for DOF
-        self._dof_state = {}               # (kind, number) -> value last sent
         self.own_sols = {}                 # number -> (node, index) the table's script gave (PAD-1303)
 
     # -- lifecycle
@@ -2218,45 +2268,41 @@ class Bridge:
         if self.dof and self.dof.up and self.dof.rom == rom:
             return True
         self.dof_finish()
-        self._dof_state = {}
-        self._dof_cab_snapshot = None
         self.dof = DofHost(rom, table_file, factory=factory)
         return self.dof.up
 
     def dof_send(self, kind, number, value):
-        if self.dof:
-            self.dof.send(kind, number, value)
+        host = self.dof
+        if host:
+            host.send(kind, number, value)
 
     def dof_finish(self):
-        if self.dof:
-            self.dof.finish()
-            self.dof = None
-
-    def _dof_set(self, kind, number, value):
-        host = self.dof
-        if host and host.up and self._dof_state.get((kind, number)) != value:
-            self._dof_state[(kind, number)] = value
-            host.send(kind, number, value)
+        host, self.dof = self.dof, None
+        if host:
+            host.finish()
 
     def _poll_dof(self, data):
         """The machine's coils and lights, as the ROM's S and L for DOF: a
         coil on its state (the board-fired ones included), a lamp lit when
         any of its LEDs is, a flasher at its LED's level."""
+        host = self.dof
+        if host is None or not host.up:
+            return
         m = self.map
         for n, key in m.dof_sols.items():
-            self._dof_set("S", n, 1 if self.sol_state.get(sol_number(*key)) else 0)
+            host.send_state("S", n, 1 if self.sol_state.get(sol_number(*key)) else 0)
         for n, leds in m.dof_lamps.items():
             level = max(self._led_level(data, nd, ix) for nd, ix in leds)
-            self._dof_set("L", n, 1 if level >= LAMP_ON else 0)
+            host.send_state("L", n, 1 if level >= LAMP_ON else 0)
         for n, leds in m.dof_flashers.items():
             level = max(self._led_level(data, nd, ix) for nd, ix in leds)
-            self._dof_set("S", n, level if level >= LAMP_ON else 0)
+            host.send_state("S", n, level if level >= LAMP_ON else 0)
         snapshot = self._cab_snapshot(data)
-        if snapshot != self._dof_cab_snapshot:
-            self._dof_cab_snapshot = snapshot
+        if snapshot != host.cabinet_snapshot:
             for events in snapshot:
                 for n, v in events:
-                    self._dof_set("E", n, v)
+                    host.send_state("E", n, v)
+            host.cabinet_snapshot = snapshot
         self._note_strips("PAD's own DOF", snapshot[1])
 
     #: how often the controller log says what the strips sent DOF (PAD-1603)
@@ -2355,21 +2401,24 @@ class Bridge:
         its own (PAD-1480): an original table PAD drives (vpxshadow) keeps the
         DOF its controller.vbs started inside B2S.Server, and Mike St P's Jaws
         shaker never reached it."""
+        host = self.b2s
+        if host is None or not host.up:
+            return
         snapshot = self._cab_snapshot(data)
         self._note_strips("the DOF in B2S.Server", snapshot[1])
-        if snapshot == self._b2s_cab_snapshot:
+        if snapshot == host.cabinet_snapshot:
             return
-        self._b2s_cab_snapshot = snapshot
         for events in snapshot:
             for n, v in events:
-                if self._b2s_dof.get(n) != v:
-                    if not self._b2s_dof:
+                if host.cabinet_state.get(n) != v:
+                    if not host.cabinet_state:
                         log("DOF: the cabinet's E events (start E%s, lockdown E%s, shaker E%s, strips %s) go to"
                             " the DOF in B2S.Server" % (self.cab["dof_start"] or "-", self.cab["dof_lockdown"]
                                                         or "-", self.cab["dof_shaker"] or "-",
                                                         self._strips_words()))
-                    self._b2s_dof[n] = v
-                    self.b2s.data(n, v)
+                    host.cabinet_state[n] = v
+                    host.data(n, v)
+        host.cabinet_snapshot = snapshot
 
     def _tell_no_e_route(self):
         if any(self.cab.get(key) for key in ("dof_start", "dof_lockdown", "dof_shaker", "dof_strips")):
@@ -2386,19 +2435,15 @@ class Bridge:
             log("B2S.Server not taken: %s" % exc)
             self.b2s = None
             return False
-        self._b2s_state = {}
-        self._b2s_dof = {}
-        self._b2s_cab_snapshot = None
-        self._b2s_gi_seen = False
         self.b2s = host
         log("B2S.Server handed over; BACKBOX GI bulbs for %s: %s"
             % (self.title, ", ".join(self.cab["gi_bulbs"].get(self.title, [])) or "none named"))
         return True
 
     def b2s_finish(self):
-        if self.b2s:
-            self.b2s.finish()
-            self.b2s = None
+        host, self.b2s = self.b2s, None
+        if host:
+            host.finish()
 
     def _poll_b2s(self, data):
         """BACKBOX GI on the backglass: each bulb the kit names for the
@@ -2407,19 +2452,22 @@ class Bridge:
         the emulator (node 0 dark throughout, 2026-11-14), and a backglass
         put dark by a light the run does not drive would be worse than one
         left as B2S shows it."""
+        host = self.b2s
+        if host is None or not host.up:
+            return
         bulbs = self.cab["gi_bulbs"].get(self.title)
         leds = self.cab_leds.get("backbox_gi")
         if not bulbs or not leds:
             return
         on = 1 if max(self._led_level(data, nd, ix) for nd, ix in leds) >= LAMP_ON else 0
         if on:
-            self._b2s_gi_seen = True
-        elif not getattr(self, "_b2s_gi_seen", False):
+            host.gi_seen = True
+        elif not host.gi_seen:
             return
         for name in bulbs:
-            if self._b2s_state.get(name) != on:
-                self._b2s_state[name] = on
-                self.b2s.set(name, on)
+            if host.gi_state.get(name) != on:
+                host.gi_state[name] = on
+                host.set(name, on)
 
     def run(self):
         """Attach to the title's run, or START one (padlaunch) when none is
@@ -3019,19 +3067,7 @@ class Bridge:
         if getattr(self, "_grips", None):
             self._grips.stop()
             self._grips = None
-        if self._input_queue is not None:
-            self._input_queue.put(None)
-            self._input_thread.join(timeout=2)
-            self._input_queue = self._input_thread = None
-            self._held_input.clear()
-        if self.pipe:
-            self.pipe.close()
-        standby, self._standby_link = self._standby_link, None
-        if standby is not None:
-            standby.close()
-        link, self._unshared = getattr(self, "_unshared", None), None
-        if link is not None:
-            link.close()
+        self._stop_inputs()
         if self.rig:
             if hasattr(self.rig, "ballfeed_off"):
                 self.rig.ballfeed_off(False)
@@ -3046,6 +3082,43 @@ class Bridge:
         if self.launch is not None:
             self.launch.stop()           # what this bridge started, it stops
             self.launch = None
+
+    INPUT_DRAIN_S = 2.0
+    INPUT_CLOSE_S = 3.0
+
+    def _stop_inputs(self):
+        writer = self._input_thread
+        if writer is not None:
+            self._input_queue.put(None)
+            writer.join(timeout=self.INPUT_DRAIN_S)
+        with self.lock:
+            self._input_queue = self._input_thread = None
+            self._held_input.clear()
+            pipes = tuple(p for p in (self.pipe, self._standby_link, getattr(self, "_unshared", None))
+                          if p is not None)
+            self.pipe = self._standby_link = self._unshared = None
+        if not pipes:
+            return
+
+        def abort_pipes():
+            for pipe in pipes:
+                pipe.abort()
+
+        def close_pipes():
+            if writer is not None:
+                writer.join()
+            for pipe in pipes:
+                pipe.close()
+
+        if writer is not None and writer.is_alive():
+            log("switch writer did not drain; terminating the input helpers")
+            abort_pipes()
+        closer = threading.Thread(target=close_pipes, name="switch-cleanup", daemon=True)
+        closer.start()
+        closer.join(timeout=self.INPUT_CLOSE_S)
+        if closer.is_alive():
+            log("switch transport did not close; terminating the input helpers")
+            abort_pipes()
 
     def set_pause(self, want):
         """Translate VPX's desired pause level into a rig toggle when needed."""
@@ -3150,9 +3223,10 @@ class Bridge:
 
     def set_switch(self, n, level):
         sid = self.switch_id(n)
-        if getattr(self, "dof", None) and self.dof.up:
+        host = self.dof
+        if host and host.up:
             for w in self.map.dof_switches.get(sid, ()):
-                self._dof_set("W", w, 1 if level else 0)
+                host.send_state("W", w, 1 if level else 0)
         if not 0 < sid < getattr(self, "max_id", padsw.MAX_ID):
             return
         self._set_switch_id(sid, level, n)
@@ -3183,10 +3257,11 @@ class Bridge:
     def _deliver_switch(self, sid, level):
         # The caller owns the transport lock. Startup and reconnect replay
         # finish before any later input can be written to the helper.
-        if self.pipe is None:
+        pipe = self.pipe
+        if pipe is None:
             self._early[sid] = int(bool(level))
         else:
-            self.pipe.set(sid, level)
+            pipe.set(sid, level)
 
     def _held_level(self, sid):
         if sid in self._held_input:
@@ -3195,12 +3270,12 @@ class Bridge:
         return (pipe.held if pipe is not None else early).get(sid)
 
     def _set_switch_id(self, sid, level, number):
-        if self._input_queue is not None:
-            with self.lock:
+        with self.lock:
+            if self._input_queue is not None:
                 if self._queue_switch(sid, level):
                     log("sw %s -> id %d = %d" % (number, sid, bool(level)))
                 self._follow_switch(sid, level)
-            return
+                return
         with self._input_lock:
             if self.pipe is None:
                 self._deliver_switch(sid, level)
@@ -3778,13 +3853,15 @@ class Bridge:
         self._poll_cabinet(data)
 
     def _poll_cabinet(self, data):
-        if self.dof and self.dof.up:
+        dof = self.dof
+        if dof and dof.up:
             self._poll_dof(data)
-        if self.b2s and self.b2s.up:
+        dof, b2s = self.dof, self.b2s
+        if b2s and b2s.up:
             self._poll_b2s(data)
-            if not (self.dof and self.dof.up):
+            if not (dof and dof.up):
                 self._poll_b2s_dof(data)
-        elif self.polls == 1250 and not (self.dof and self.dof.up):
+        elif self.polls == 1250 and not (dof and dof.up):
             self._tell_no_e_route()
 
     def _coil_due(self, now):

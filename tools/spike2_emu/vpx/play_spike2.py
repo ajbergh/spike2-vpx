@@ -51,7 +51,7 @@ def read_title(table, script=None):
     return title
 
 
-def prepare_in_place(table, script, title, vr):
+def prepare_in_place(table, script, title, vr, *, cache_dir=None):
     """Bring the table up to date where it is before a run: this app's
     controller (padmigrate), its own score display hidden because the Stern
     LCD replaces it (scoredisplay) and, for VR, its backbox DMD fitted to the
@@ -62,7 +62,7 @@ def prepare_in_place(table, script, title, vr):
 
     path = str(table)
     steps = [(f"move this table to the {controller_id.PROGID} controller",
-              lambda: padmigrate.controller_in_place(path, script)),
+              lambda: padmigrate.controller_in_place(path, script, cache_dir=cache_dir)),
              ("hide this table's own score display", lambda: scoredisplay.hide_in_place(path, script))]
     if vr:
         steps.append(("fit this table's VR backbox to the LCD",
@@ -76,8 +76,8 @@ def prepare_in_place(table, script, title, vr):
     return lines
 
 
-def native_table_cache():
-    return Path(padlaunch.DATA_ROOT) / "native-tables"
+def native_table_cache(data=None):
+    return Path(padlaunch.DATA_ROOT if data is None else data) / "native-tables"
 
 
 def _prepared_table_path(cache_dir, source, script, mapping, vr):
@@ -124,7 +124,7 @@ def _stage_media(source, dest):
 def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache_dir=None):
     """Prepare the native display on a disposable copy with table-local assets."""
     if not native_lcd:
-        return table, prepare_in_place(table, script, title, vr)
+        return table, prepare_in_place(table, script, title, vr, cache_dir=cache_dir)
 
     import vrfit
 
@@ -167,7 +167,7 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
         return staged_table, padmigrate.companion_in_place(staged_table, script)
     lines = prepare_in_place(staged_table, script, title, False)
     lines += vrfit.backbox_in_place(str(staged_table), mapping, native=True, vr=vr)
-    if cache_path is not None:
+    if cache_path is not None and not any(line.startswith(padmigrate.BATCH_RETRY) for line in lines):
         try:
             if _prepared_table_path(cache_dir, table, script, mapping, vr) == cache_path:
                 _cache_prepared_table(staged_table, cache_path)

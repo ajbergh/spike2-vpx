@@ -18,8 +18,10 @@ worth failing on:
     the value is a brightness, AT/AH bottom part last.
   * BOTH ROUTES: PAD's own DOF and, for an original table, B2S.Server's.
 """
+from concurrent.futures import ThreadPoolExecutor
 import os
 import sys
+from threading import Event
 
 import pytest
 
@@ -317,6 +319,44 @@ def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(t
     assert [(n, value) for _, n, value in replacement.got[len(first.got):]] == [
         (n, 0) for _, n, value in first.got if value
     ]
+
+
+def test_poll_during_dof_replacement_preserves_the_new_hosts_initial_state(tmp_path, monkeypatch):
+    pc, bridge = _bridge(tmp_path, padcabinet.update({}, dof_strips=200))
+    monkeypatch.setattr(pc, "dof_rom_for", lambda rom, _table: rom)
+    assert bridge.dof_init("first", "x.vpx", factory=FakeDOF)
+    snapshot = bridge._cab_snapshot
+    in_poll, finish_poll, starting, finish_init = (Event() for _ in range(4))
+    lit = _data(pc, {(2, 241): 255})
+
+    def delayed_snapshot(data):
+        in_poll.set()
+        assert finish_poll.wait(3)
+        return snapshot(data)
+
+    def make_replacement():
+        starting.set()
+        assert finish_init.wait(3)
+        return replacement
+
+    replacement = FakeDOF()
+    monkeypatch.setattr(bridge, "_cab_snapshot", delayed_snapshot)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        try:
+            poll = executor.submit(bridge._poll_dof, lit)
+            assert in_poll.wait(2)
+            attach = executor.submit(bridge.dof_init, "replacement", "x.vpx", make_replacement)
+            assert starting.wait(2)
+            finish_poll.set()
+            poll.result(timeout=2)
+            finish_init.set()
+            assert attach.result(timeout=2)
+            bridge._poll_dof(lit)
+        finally:
+            finish_poll.set()
+            finish_init.set()
+    bridge.dof_finish()
+    assert any(kind == "E" and value == 255 for kind, _, value in replacement.got)
 
 
 # ---------------------------------------------- PAD-1603: the strips logged --
