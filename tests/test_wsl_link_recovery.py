@@ -366,6 +366,47 @@ def test_link_omits_diagnostics_but_publishes_lamps_coils_and_mechs(monkeypatch)
     assert not bridge.solenoid(1000)
 
 
+@pytest.mark.parametrize("chunk", [16, 64])
+def test_delta_runs_span_an_eight_chunk_boundary_and_keep_the_partial_tail(chunk):
+    original = bytes(16 * chunk + 3)
+    updated = bytearray(original)
+    offsets = (7 * chunk + 1, 8 * chunk + 1, 16 * chunk + 2)
+    for offset in offsets:
+        updated[offset] = 255
+    assert padlink.diff(original, memoryview(updated), chunk) == [
+        (7 * chunk, bytes(updated[7 * chunk:9 * chunk])),
+        (16 * chunk, b"\0\0\xff"),
+    ]
+
+
+def test_bulk_coil_decode_preserves_pulse_duration_and_old_shim_flipper_rules(monkeypatch):
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    cm = pc.coilmap
+    data = bytearray(cm.DRIVE_READ)
+    struct.pack_into("<II", data, 0, cm.PADLED_MAGIC, 5)
+    struct.pack_into("<I", data, cm.DRIVE_TPS_OFF, 3000)
+    bridge._button_coils = {(0, 1): 0}
+    bridge.sw_ids = {(0, 0): 66}
+    bridge.pipe = Mock(held={66: 1})
+    bridge._poll_coils(bytes(data), 10)
+    assert bridge.solenoid(1001)
+    assert not bridge.solenoid(1000)
+
+    struct.pack_into("<I", data, cm.DRIVE_UNTIL_OFF, 500)
+    struct.pack_into("<H", data, cm.DRIVE_PULSE_T_OFF, 62)
+    struct.pack_into("<H", data, cm.DRIVE_HOLD_T_OFF, 64)
+    bridge.pipe.held[66] = 0
+    bridge._poll_coils(bytes(data), 20)
+    assert not bridge.solenoid(1001)
+    assert bridge.solenoid(1000)
+    assert bridge._coil_off_at[(0, 0)] == pytest.approx(20.041)
+    bridge._poll_coils(bytes(data), 20.040)
+    assert bridge.solenoid(1000)
+    bridge._poll_coils(bytes(data), 20.042)
+    assert not bridge.solenoid(1000)
+
+
 def test_slow_switch_writer_does_not_block_table_and_keeps_edge_order(monkeypatch):
     monkeypatch.setattr(pc, "log", Mock())
     bridge = pc.Bridge()

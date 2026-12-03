@@ -20,6 +20,7 @@ The controller (padcontroller.py) reads the settings and the lights, sends
 the buttons, the shaker and the light strips (`strip_events`, PAD-1571) to
 DOF as E events and BACKBOX GI to the bulbs named.
 """
+import colorsys
 import os
 import re
 import sys
@@ -221,7 +222,6 @@ def cabinet_strips(tables_dir):
 def strip_colour(rgb):
     """(STRIP_COLOURS index, brightness 0..255) of a lit colour, or (None, 0)
     for black: white when its channels are near alike, else the hue's."""
-    import colorsys
     r, g, b = (max(0, min(255, int(round(v)))) for v in rgb)
     top = max(r, g, b)
     if top <= 0:
@@ -267,21 +267,26 @@ def strip_events(base, parts, strips, level, lamp_on=1):
     so a fading strip is not a stream of events DOF cannot show anyway."""
     if not base or not strips:
         return []
-    nums = strip_numbers(base, parts)
+    colours = len(STRIP_COLOURS)
     out = []
     for side, pixels in enumerate(strips["sides"][:2]):
         for part, (a, b) in enumerate(_parts(len(pixels), parts)):
-            tot, top = [0, 0, 0], 0
-            for P in pixels[a:b]:
-                lv = [level(*P[c]) if c in P else 0 for c in ("R", "G", "B")]
-                lv = [v if v >= lamp_on else 0 for v in lv]
-                tot = [t + v for t, v in zip(tot, lv)]
-                top = max([top] + lv)
-            mx = max(tot)
-            ci = strip_colour([t * 255.0 / mx for t in tot])[0] if mx else None
+            red = green = blue = top = 0
+            for pixel in pixels[a:b]:
+                r_addr, g_addr, b_addr = pixel.get("R"), pixel.get("G"), pixel.get("B")
+                r = level(*r_addr) if r_addr is not None else 0
+                g = level(*g_addr) if g_addr is not None else 0
+                b_level = level(*b_addr) if b_addr is not None else 0
+                red += r if r >= lamp_on else 0
+                green += g if g >= lamp_on else 0
+                blue += b_level if b_level >= lamp_on else 0
+                top = max(top, r, g, b_level)
+            mx = max(red, green, blue)
+            ci = strip_colour([t * 255.0 / mx for t in (red, green, blue)])[0] if mx else None
             val = 0 if ci is None else max(17, int(round(top / 17.0)) * 17)
-            for c in range(len(STRIP_COLOURS)):
-                out.append((nums[(side, part, c)], val if c == ci else 0))
+            first = base + (side * parts + part) * colours
+            for c in range(colours):
+                out.append((first + c, val if c == ci else 0))
     return out
 
 
@@ -291,11 +296,13 @@ def strip_lit(base, parts, events):
     sent the strips anything); "left p2 red" with parts, part 1 the bottom."""
     if not base:
         return []
-    names = {n: k for k, n in strip_numbers(base, parts).items()}
+    colours = len(STRIP_COLOURS)
+    width = parts * colours
     out = []
     for n, v in events:
-        if v and n in names:
-            side, part, c = names[n]
+        if v and 0 <= n - base < 2 * width:
+            side, offset = divmod(n - base, width)
+            part, c = divmod(offset, colours)
             out.append((n, "%s%s %s" % (("left", "right")[side], "" if parts == 1 else " p%d" % (part + 1),
                                         STRIP_COLOURS[c][0]), v))
     return out

@@ -69,19 +69,27 @@ def diff(old, new, chunk=CHUNK):
     out = []
     if old == new:
         return out
+    old, new = bytes(old), bytes(new)
     n = len(new)
-    mo, mn = memoryview(old), memoryview(new)
+    window = 8 * chunk
     start = None
-    for off in range(0, n, chunk):
-        end = min(n, off + chunk)
-        if mo[off:end] != mn[off:end]:
-            if start is None:
-                start = off
-        elif start is not None:
-            out.append((start, bytes(mn[start:off])))
-            start = None
+    for base in range(0, n, window):
+        limit = min(n, base + window)
+        if old[base:limit] == new[base:limit]:
+            if start is not None:
+                out.append((start, new[start:base]))
+                start = None
+            continue
+        for off in range(base, limit, chunk):
+            end = min(n, off + chunk)
+            if old[off:end] != new[off:end]:
+                if start is None:
+                    start = off
+            elif start is not None:
+                out.append((start, new[start:off]))
+                start = None
     if start is not None:
-        out.append((start, bytes(mn[start:n])))
+        out.append((start, new[start:]))
     return out
 
 
@@ -93,14 +101,13 @@ def vpx_led_diff(old, new):
     """Only the padled planes read by the VPX controller, at their wire offsets."""
     if old == new:
         return []
-    before, after = memoryview(old), memoryview(new)
     ranges = ((0, 8), (20, coilmap.LVL_OFF),
               (coilmap.DRIVE_TPS_OFF, coilmap.DRIVE_FIRES_OFF),
               (coilmap.HI_OFF, coilmap.HI_READ),
               (coilmap.RULE_PWR_OFF, coilmap.RULE_SETS_OFF),
               (coilmap.STEP_CFG_OFF, coilmap.MAG_MODE_READ))
     return [(start + offset, data) for start, end in ranges
-            for offset, data in diff(before[start:end], after[start:end])]
+            for offset, data in diff(old[start:end], new[start:end])]
 
 
 class Block:

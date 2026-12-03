@@ -108,6 +108,9 @@ VERSION = "03060000"            # what core.vbs compares; modulated solenoids of
 SW_SRC = "v"                    # padsw.h's writer tag for Visual Pinball
 POLL_S = 0.008                  # padled poll; a 9p read is ~1-3 ms
 READ_N = max(coilmap.HI_READ, coilmap.MAG_MODE_READ)   # one read takes every plane
+COIL_COUNT = coilmap.NODES * coilmap.COIL_N
+COIL_UNTIL = struct.Struct("<%dI" % COIL_COUNT)
+COIL_TICKS = struct.Struct("<%dH" % COIL_COUNT)
 LAMP_ON = int(os.environ.get("PAD_VPX_LAMP_ON", "1"))   # LED level that is "lit"
 MIN_PULSE_MS = 40               # a coil pulse shorter than a poll still shows
 FRONT_WATCH_S = 300             # how long after Run a started run's windows are watched
@@ -2114,6 +2117,12 @@ class Bridge:
         # cabinet settings, and the backglass handed over for BACKBOX GI
         self.cab_leds = {}
         self.cab_strips = None             # PAD-1571: padcabinet.cabinet_strips
+        self._strip_layout = None
+        self._strip_planes = ()
+        self._strip_pixels = None
+        self._strip_output = ()
+        self._dof_cab_snapshot = None
+        self._b2s_cab_snapshot = None
         self.cab_shaker = None             # PAD-1460: (node, idx) of the SHAKER MOTOR, None = none
         self.cab = padcabinet.settings({})
         self.b2s = None
@@ -2209,8 +2218,9 @@ class Bridge:
         if self.dof and self.dof.up and self.dof.rom == rom:
             return True
         self.dof_finish()
-        self.dof = DofHost(rom, table_file, factory=factory)
         self._dof_state = {}
+        self._dof_cab_snapshot = None
+        self.dof = DofHost(rom, table_file, factory=factory)
         return self.dof.up
 
     def dof_send(self, kind, number, value):
@@ -2223,9 +2233,10 @@ class Bridge:
             self.dof = None
 
     def _dof_set(self, kind, number, value):
-        if self._dof_state.get((kind, number)) != value:
+        host = self.dof
+        if host and host.up and self._dof_state.get((kind, number)) != value:
             self._dof_state[(kind, number)] = value
-            self.dof.send(kind, number, value)
+            host.send(kind, number, value)
 
     def _poll_dof(self, data):
         """The machine's coils and lights, as the ROM's S and L for DOF: a
@@ -2240,10 +2251,13 @@ class Bridge:
         for n, leds in m.dof_flashers.items():
             level = max(self._led_level(data, nd, ix) for nd, ix in leds)
             self._dof_set("S", n, level if level >= LAMP_ON else 0)
-        ev = self._cab_events(data)
-        for n, v in ev:
-            self._dof_set("E", n, v)
-        self._note_strips("PAD's own DOF", ev)
+        snapshot = self._cab_snapshot(data)
+        if snapshot != self._dof_cab_snapshot:
+            self._dof_cab_snapshot = snapshot
+            for events in snapshot:
+                for n, v in events:
+                    self._dof_set("E", n, v)
+        self._note_strips("PAD's own DOF", snapshot[1])
 
     #: how often the controller log says what the strips sent DOF (PAD-1603)
     STRIP_LOG_S = 30.0
@@ -2260,15 +2274,19 @@ class Bridge:
             return
         now = time.monotonic() if now is None else now
         top = base + 2 * parts * len(padcabinet.STRIP_COLOURS)
-        st = {n: v for n, v in events if base <= n < top}
         sl = getattr(self, "_strip_log", None)
         if sl is None:
             sl = self._strip_log = {"t": now, "prev": {}, "sent": 0, "polls": 0, "lit": 0,
-                                    "shown": [], "first": True}
-        sl["sent"] += sum(1 for n, v in st.items() if sl["prev"].get(n) != v)
-        sl["prev"] = st
+                                    "shown": [], "first": True, "events": None, "lights": []}
+        if sl["events"] is not events or sl.get("range") != (base, parts):
+            st = {n: v for n, v in events if base <= n < top}
+            sl["sent"] += sum(1 for n, v in st.items() if sl["prev"].get(n) != v)
+            sl["prev"] = st
+            sl["range"] = base, parts
+            sl["lights"] = padcabinet.strip_lit(base, parts, sorted(st.items()))
+            sl["events"] = events if isinstance(events, tuple) else None
         sl["polls"] += 1
-        lit = padcabinet.strip_lit(base, parts, sorted(st.items()))
+        lit = sl["lights"]
         if lit:
             sl["lit"] += 1
             for _n, w, _v in lit:
@@ -2292,6 +2310,10 @@ class Bridge:
         sl.update(t=now, sent=0, polls=0, lit=0, shown=[])
 
     def _cab_events(self, data):
+        buttons_and_shaker, strips = self._cab_snapshot(data)
+        return [*buttons_and_shaker, *strips]
+
+    def _cab_snapshot(self, data):
         """[(E number, value)] of the cabinet's own DOF events: the buttons'
         LEDs (PAD-1304) and the machine's shaker motor, on while the game
         drives it (PAD-1460; the board stops a timed shake itself)."""
@@ -2304,28 +2326,50 @@ class Bridge:
         n = self.cab["dof_shaker"]
         if n and self.cab_shaker:
             out.append((n, 1 if self.sol_state.get(self._sol_num(self.cab_shaker)) else 0))
-        # PAD-1571: the cabinet's light strips (blades, else speaker lights)
-        out += padcabinet.strip_events(self.cab.get("dof_strips"), self.cab.get("strip_parts", 1),
-                                       getattr(self, "cab_strips", None),
-                                       lambda nd, ix: self._led_level(data, nd, ix), LAMP_ON)
-        return out
+        return tuple(out), self._cab_strip_events(data)
+
+    def _cab_strip_events(self, data):
+        base, parts = self.cab.get("dof_strips"), self.cab.get("strip_parts", 1)
+        strips = self.cab_strips
+        if not base or not strips:
+            return ()
+        if self._strip_layout is None or self._strip_layout[0] is not strips or self._strip_layout[1:] != (base, parts):
+            # Compare complete LED banks for each node used by the strip.
+            # Slices compare in bulk and unrelated nodes can animate freely.
+            banks = {(node, idx >= 96) for side in strips["sides"][:2] for pixel in side
+                     for node, idx in pixel.values()}
+            self._strip_planes = tuple(
+                (coilmap.HI_OFF + node * coilmap.HI_IDX, coilmap.HI_IDX) if high else (20 + node * 96, 96)
+                for node, high in sorted(banks))
+            self._strip_layout = strips, base, parts
+            self._strip_pixels = None
+        pixels = (len(data) >= coilmap.HI_READ, *(data[start:start + size] for start, size in self._strip_planes))
+        if pixels != self._strip_pixels:
+            self._strip_output = tuple(padcabinet.strip_events(
+                base, parts, strips, lambda node, index: self._led_level(data, node, index), LAMP_ON))
+            self._strip_pixels = pixels
+        return self._strip_output
 
     def _poll_b2s_dof(self, data):
         """The cabinet's E events through B2S.Server when PAD hosts no DOF of
         its own (PAD-1480): an original table PAD drives (vpxshadow) keeps the
         DOF its controller.vbs started inside B2S.Server, and Mike St P's Jaws
         shaker never reached it."""
-        ev = self._cab_events(data)
-        self._note_strips("the DOF in B2S.Server", ev)
-        for n, v in ev:
-            if self._b2s_dof.get(n) != v:
-                if not self._b2s_dof:
-                    log("DOF: the cabinet's E events (start E%s, lockdown E%s, shaker E%s, strips %s) go to"
-                        " the DOF in B2S.Server" % (self.cab["dof_start"] or "-", self.cab["dof_lockdown"]
-                                                    or "-", self.cab["dof_shaker"] or "-",
-                                                    self._strips_words()))
-                self._b2s_dof[n] = v
-                self.b2s.data(n, v)
+        snapshot = self._cab_snapshot(data)
+        self._note_strips("the DOF in B2S.Server", snapshot[1])
+        if snapshot == self._b2s_cab_snapshot:
+            return
+        self._b2s_cab_snapshot = snapshot
+        for events in snapshot:
+            for n, v in events:
+                if self._b2s_dof.get(n) != v:
+                    if not self._b2s_dof:
+                        log("DOF: the cabinet's E events (start E%s, lockdown E%s, shaker E%s, strips %s) go to"
+                            " the DOF in B2S.Server" % (self.cab["dof_start"] or "-", self.cab["dof_lockdown"]
+                                                        or "-", self.cab["dof_shaker"] or "-",
+                                                        self._strips_words()))
+                    self._b2s_dof[n] = v
+                    self.b2s.data(n, v)
 
     def _tell_no_e_route(self):
         if any(self.cab.get(key) for key in ("dof_start", "dof_lockdown", "dof_shaker", "dof_strips")):
@@ -2337,14 +2381,16 @@ class Bridge:
         call (the table's Reset) replaces the first."""
         self.b2s_finish()
         try:
-            self.b2s = B2SHost(obj, direct=direct)
+            host = B2SHost(obj, direct=direct)
         except Exception as exc:                            # noqa: BLE001
             log("B2S.Server not taken: %s" % exc)
             self.b2s = None
             return False
         self._b2s_state = {}
         self._b2s_dof = {}
+        self._b2s_cab_snapshot = None
         self._b2s_gi_seen = False
+        self.b2s = host
         log("B2S.Server handed over; BACKBOX GI bulbs for %s: %s"
             % (self.title, ", ".join(self.cab["gi_bulbs"].get(self.title, [])) or "none named"))
         return True
@@ -3793,46 +3839,65 @@ class Bridge:
 
     @staticmethod
     def _read_coils(data):
-        return [(coilmap.drive(data, node, idx), coilmap.rule(data, node, idx))
-                for node in range(16) for idx in range(16)]
+        """Decode the drive and rule planes once per snapshot."""
+        version = struct.unpack_from("<I", data, 4)[0] if coilmap.has_magic(data) else 0
+        until = pulse = hold = rule_power = rule_inputs = None
+        ticks_per_second = 0
+        if version >= 5 and len(data) >= coilmap.DRIVE_READ:
+            ticks_per_second = struct.unpack_from("<I", data, coilmap.DRIVE_TPS_OFF)[0]
+            until = COIL_UNTIL.unpack_from(data, coilmap.DRIVE_UNTIL_OFF)
+            if ticks_per_second:
+                pulse = COIL_TICKS.unpack_from(data, coilmap.DRIVE_PULSE_T_OFF)
+                hold = COIL_TICKS.unpack_from(data, coilmap.DRIVE_HOLD_T_OFF)
+        if version >= 7 and len(data) >= coilmap.RULE_READ:
+            rule_power = data[coilmap.RULE_PWR_OFF:coilmap.RULE_IN_OFF]
+            rule_inputs = data[coilmap.RULE_IN_OFF:coilmap.RULE_SETS_OFF]
+        return until, pulse, hold, ticks_per_second, rule_power, rule_inputs
 
     def _poll_coils(self, data, now, decoded=None):
         if decoded is None:
             decoded = self._read_coils(data)
+        until_plane, pulse, hold, ticks_per_second, rule_power, rule_inputs = decoded
         rule_coils = {}
-        for node in range(16):
-            for idx in range(16):
+        for node in range(coilmap.NODES):
+            for idx in range(coilmap.COIL_N):
                 key = (node, idx)
-                offset = node * 16 + idx
+                offset = node * coilmap.COIL_N + idx
                 count = data[coilmap.COIL_OFF + offset]
-                d, r = decoded[offset]
-                until = d["until"] if d else 0
+                until = until_plane[offset] if until_plane is not None else 0
                 seen = self._coil_seen.get(key)
                 on = self.sol_state.get(self._sol_num(key), 0)
                 if seen is None:
                     pass   # Seed the counters from the first snapshot.
                 elif count != seen[0] or (until and until != seen[1]):
                     # a fire landed: on for the command's pulse + hold
-                    length = (d["pulse_ms"] + d["hold_ms"]) if d else 0
+                    length = 0
+                    if ticks_per_second:
+                        length = (pulse[offset] * 1000 // ticks_per_second
+                                  + hold[offset] * 1000 // ticks_per_second)
                     self._coil_off_at[key] = now + max(length, MIN_PULSE_MS) / 1000.0
                     on = 1
                 elif until == 0 and seen[1] != 0:
                     on = 0                           # an OFF (cmd 4d) landed
                 elif on and now >= self._coil_off_at.get(key, 0):
                     on = 0
-                self._coil_seen[key] = (count, until)
+                if seen != (count, until):
+                    self._coil_seen[key] = (count, until)
                 # A BOARD-FIRED COIL (padled v7): the game installed a rule
                 # naming the input that fires it, and the board does the rest
                 # - flippers, slingshots, pop bumpers. Nothing crosses the bus
                 # per flip, so the coil is ON exactly while that switch is made
                 # and the rule is live; the switch is one this bridge wrote.
-                if r is None and key in self._button_coils:
+                if rule_inputs is None:
                     # A run on a shim without the rule plane (padled < 7, the
                     # app's bundled rig until PAD-775 ships): the flippers are
                     # assumed live, so a held button is a held coil.
-                    r = {"power": 1, "input": self._button_coils[key]}
-                if r and r["power"] and r["input"] is not None:
-                    sid = self.sw_ids.get((node, r["input"]))
+                    rule_input = self._button_coils.get(key)
+                else:
+                    raw_input = rule_inputs[offset]
+                    rule_input = raw_input & 0x3F if raw_input & 0x40 and rule_power[offset] else None
+                if rule_input is not None:
+                    sid = self.sw_ids.get((node, rule_input))
                     if sid:
                         rule_coils.setdefault(sid, []).append((key, True))
                         made = self._held_level(sid)

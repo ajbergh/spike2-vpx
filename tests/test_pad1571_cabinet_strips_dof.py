@@ -289,6 +289,36 @@ def test_bridge_sends_no_strips_unless_asked(tmp_path):
     assert b._strips_words().startswith("off (blades, node 2")
 
 
+def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    kit = padcabinet.update({}, dof_strips=200, strip_parts=24)
+    pc, b = _bridge(tmp_path, kit)
+    evaluate = Mock(wraps=padcabinet.strip_events)
+    monkeypatch.setattr(padcabinet, "strip_events", evaluate)
+    lit = _data(pc, {(2, 241): 255})
+    unrelated = _data(pc, {(2, 241): 255, (9, 5): 255})
+    first = FakeB2SData()
+    replacement = FakeB2SData()
+    assert b.b2s_attach(first, direct=True)
+    try:
+        b._poll_b2s_dof(lit)
+        b._poll_b2s_dof(unrelated)
+        assert evaluate.call_count == 1
+        assert b.b2s_attach(replacement, direct=True)
+        b._poll_b2s_dof(lit)
+        assert evaluate.call_count == 1
+        b._poll_b2s_dof(unrelated[:coilmap.DRIVE_READ])
+        assert evaluate.call_count == 2
+    finally:
+        b.b2s_finish()
+    assert len(first.got) == 24 * 2 * 8
+    assert replacement.got[:len(first.got)] == first.got
+    assert [(n, value) for _, n, value in replacement.got[len(first.got):]] == [
+        (n, 0) for _, n, value in first.got if value
+    ]
+
+
 # ---------------------------------------------- PAD-1603: the strips logged --
 
 def test_strip_lit_names_side_part_and_colour():
