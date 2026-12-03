@@ -314,11 +314,12 @@ def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(t
         assert evaluate.call_count == 2
     finally:
         b.b2s_finish()
-    assert len(first.got) == 24 * 2 * 8
-    assert replacement.got[:len(first.got)] == first.got
-    assert [(n, value) for _, n, value in replacement.got[len(first.got):]] == [
-        (n, 0) for _, n, value in first.got if value
-    ]
+    initial = replacement.got[:24 * 2 * 8]
+    release = [("E", n, 0) for _, n, value in initial if value]
+    assert len(release) == 1
+    assert replacement.got[len(initial):] == release
+    assert sorted(first.got) == sorted(initial + release)
+    assert [value for _, n, value in first.got if n == release[0][1]] == [255, 0]
 
 
 def test_poll_during_dof_replacement_preserves_the_new_hosts_initial_state(tmp_path, monkeypatch):

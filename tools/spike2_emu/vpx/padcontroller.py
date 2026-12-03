@@ -67,6 +67,8 @@ the DMD) is a no-op rather than a script error - the table scripts wrap
 those in On Error Resume Next anyway.
 """
 import atexit
+from collections import OrderedDict, deque
+from collections import OrderedDict
 import json
 import os
 import queue
@@ -564,6 +566,7 @@ class VpxMap:
         l<n> (lamp n) or f<n> (the flasher solenoid n), and every table
         switch number the rewrite sends to a Spike 2 id."""
         self.dof_sols = {}                  # S number -> (node, index)
+        self.dof_coils = {}                 # (node, index) -> S numbers
         self.dof_lamps = {}                 # L number -> [(node, index), ...]
         self.dof_flashers = {}              # S number -> [(node, index), ...]
         self.dof_switches = {}              # Spike 2 id -> [W numbers]
@@ -583,6 +586,8 @@ class VpxMap:
         for k, v in m.get("switch_rewrite", {}).items():
             if k != "_" and int(v) > 0:
                 self.dof_switches.setdefault(int(v), []).append(int(k))
+        for n, coil in self.dof_sols.items():
+            self.dof_coils.setdefault(coil, []).append(n)
 
     # -- resolution. A VBScript Empty arrives as None: VPinMAME reads that as
     # switch 0 and ignores it (core.vbs's classes hand one over for a slot
@@ -1149,6 +1154,7 @@ class RigLink:
         self.why = ""
         self.led = None
         self.mrg = None
+        self._mrg_edges = deque(maxlen=4 * padsw.MAX_ID)
         self.pause_status = None
         self.frames = 0
         self.news = threading.Event()   # set on every change pushed (the poll waits on it)
@@ -1228,6 +1234,10 @@ class RigLink:
                         off, _, hx = run.partition(":")
                         b = bytes.fromhex(hx)
                         o = int(off)
+                        if tag == "M":
+                            self._mrg_edges.extend((i, int(bool(level)))
+                                                   for i, (old, level) in enumerate(zip(into[o:o + len(b)], b), o)
+                                                   if bool(old) != bool(level))
                         into[o:o + len(b)] = b
                     self.frames += 1
                     self.news.set()
@@ -1325,11 +1335,16 @@ class RigLink:
             self._give_up("no HELLO in %.0f s" % self.HELLO_S)
         return self.state == "up"
 
-    def blocks(self):
+    def blocks(self, *, with_switch_edges=False):
         if not self.alive():
             return None
         with self._lock:
-            return bytes(self.led), bytes(self.mrg)
+            snapshot = bytes(self.led), bytes(self.mrg)
+            if with_switch_edges:
+                edges = tuple(self._mrg_edges)
+                self._mrg_edges.clear()
+                return (*snapshot, edges)
+            return snapshot
 
     def fallback_ready(self):
         """True after the fallback finishes replaying inputs and is published."""
@@ -1855,13 +1870,21 @@ try {
 }
 [Console]::Out.WriteLine('PADDOF UP')
 [Console]::Out.Flush()
+$reply = [Console]::Out
 [Console]::SetOut([IO.TextWriter]::Null)
 $in = [Console]::In
 while ($true) {
   $l = $in.ReadLine()
   if ($l -eq $null -or $l -eq 'END') { break }
   $p = $l.Split(' ')
-  try { $d.UpdateTableElement($p[0], [int]$p[1], [int]$p[2]) } catch {}
+  try {
+    $d.UpdateTableElement($p[0], [int]$p[1], [int]$p[2])
+    $reply.WriteLine('PADDOF OK')
+  } catch {
+    $why = $_.Exception.GetBaseException().Message -replace '[\r\n]+', ' '
+    $reply.WriteLine('PADDOF ERR ' + $why)
+  }
+  $reply.Flush()
 }
 $d.Finish()
 """
@@ -1873,11 +1896,13 @@ class _DofProcess:
     its stdin. Same three methods DofHost calls on the COM object."""
 
     INIT_WAIT_S = 15
+    UPDATE_WAIT_S = 2
 
     def __init__(self, dll, shell):
         self.dll = dll
         self.shell = shell
         self.proc = None
+        self._replies = queue.Queue()
 
     def Init(self, host, table_file, rom):                 # noqa: N802  DOF's own name
         import base64
@@ -1894,24 +1919,34 @@ class _DofProcess:
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, env=env, cwd=cwd,
                                      creationflags=_CREATE_NO_WINDOW)
-        said = []
-
         def read():
-            for raw in self.proc.stdout:
-                line = raw.decode("utf-8", "replace").strip()
-                if line.startswith("PADDOF "):
-                    said.append(line[7:])
-                    return
-        t = threading.Thread(target=read, daemon=True)
-        t.start()
-        t.join(self.INIT_WAIT_S)
-        if said[:1] != ["UP"]:
+            try:
+                for raw in self.proc.stdout:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if line.startswith("PADDOF "):
+                        self._replies.put(line[7:])
+            finally:
+                self._replies.put(None)
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            self._expect_reply("UP", self.INIT_WAIT_S)
+        except RuntimeError:
             self._kill()
-            raise RuntimeError(said[0] if said else "DOF did not start in %d s" % self.INIT_WAIT_S)
+            raise
+
+    def _expect_reply(self, expected, timeout):
+        try:
+            reply = self._replies.get(timeout=timeout)
+        except queue.Empty:
+            self._kill()   # A later reply could otherwise be mistaken for the next command's reply.
+            raise RuntimeError("DOF helper did not respond in %g s" % timeout) from None
+        if reply != expected:
+            raise RuntimeError(reply or "DOF helper exited without replying")
 
     def UpdateTableElement(self, kind, number, value):     # noqa: N802
         self.proc.stdin.write(b"%s %d %d\n" % (kind.encode("ascii"), number, value))
         self.proc.stdin.flush()
+        self._expect_reply("OK", self.UPDATE_WAIT_S)
 
     def Finish(self):                                       # noqa: N802
         try:
@@ -1923,9 +1958,110 @@ class _DofProcess:
 
     def _kill(self):
         try:
-            self.proc.kill()
-        except Exception:                                   # noqa: BLE001
+            if self.proc is not None and self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
             pass
+
+
+class _DofEvent:
+    __slots__ = ("args", "key", "stateful", "supersedable", "delivered", "final_retry")
+
+    def __init__(self, args, stateful):
+        self.args = args
+        self.key = args[:-1]
+        self.stateful = stateful
+        self.supersedable = False
+        self.delivered = False
+        self.final_retry = False
+
+
+class _DofOutput:
+    """One worker's ordered events, with retries and backpressure for levels."""
+
+    BRIGHTNESS_BACKLOG = 64
+    RETRY_S = 0.05
+
+    def __init__(self):
+        self._ready = threading.Condition()
+        self._pending = OrderedDict()
+        self._ordered = OrderedDict()
+        self._desired = {}
+        self._brightness = {}
+        self._retries = OrderedDict()
+        self._closing = False
+
+    def put(self, args, *, stateful=False, brightness=False):
+        key = args[:-1]
+        with self._ready:
+            if self._closing:
+                return None
+            if stateful:
+                previous = self._desired.get(key)
+                if previous is not None and previous.args == args:
+                    return previous
+            self._retries.pop(key, None)
+            event = _DofEvent(args, stateful)
+            prior = self._brightness.pop(key, None)
+            if brightness:
+                if prior is not None:
+                    event.supersedable = True
+                    # Keep the first value and the latest value for a backed-up light.
+                    if prior.supersedable and len(self._pending) >= self.BRIGHTNESS_BACKLOG:
+                        self._pending.pop(prior, None)
+                self._brightness[key] = event
+            else:
+                self._ordered[event] = None
+            if stateful:
+                self._desired[key] = event
+            else:
+                self._desired.pop(key, None)
+            self._pending[event] = None
+            self._ready.notify()
+            return event
+
+    def levels(self):
+        with self._ready:
+            return tuple(event.args for event in self._desired.values())
+
+    def take(self):
+        with self._ready:
+            while True:
+                delay = None
+                if self._retries:
+                    key = next(iter(self._retries))
+                    event, at = self._retries[key]
+                    delay = at - time.monotonic()
+                    if delay <= 0 or self._closing:
+                        del self._retries[key]
+                        event.final_retry = self._closing
+                        return event
+                if self._pending:
+                    if self._ordered and len(self._pending) >= self.BRIGHTNESS_BACKLOG:
+                        # Skip unrelated brightness traffic while preserving order on the same output.
+                        priority = next(iter(self._ordered))
+                        event = next(queued for queued in self._pending if queued.key == priority.key)
+                        del self._pending[event]
+                    else:
+                        event, _ = self._pending.popitem(last=False)
+                    self._ordered.pop(event, None)
+                    if self._brightness.get(event.key) is event:
+                        del self._brightness[event.key]
+                    return event
+                if self._closing:
+                    return None
+                self._ready.wait(delay)
+
+    def failed(self, event):
+        with self._ready:
+            if event.stateful and not event.final_retry and self._desired.get(event.key) is event:
+                self._retries[event.key] = event, time.monotonic() + self.RETRY_S
+
+    def close(self):
+        with self._ready:
+            self._closing = True
+            self._ready.notify()
 
 
 class DofHost:
@@ -1951,6 +2087,7 @@ class DofHost:
     CLSID = "{A23BFDBC-9A8A-46C0-8672-60F23D54FFB6}"   # DOF's ComObject.ClassId
     HOST = "B2SServer"
     INIT_WAIT_S = 20
+    FINISH_WAIT_S = 5
 
     def __init__(self, rom, table_file, factory=None, dlls=None):
         self.rom = rom
@@ -1958,11 +2095,14 @@ class DofHost:
         self.why = ""
         self.how = ""
         self.sent = 0
-        self.state = {}
         self.cabinet_snapshot = None
         self.cabinet_state = {}
+        self.cabinet_releases = {}
+        self.lamp_source = None
+        self.switch_source = None
+        self.flashers = {}
         self._dlls = dlls
-        self._q = queue.Queue()
+        self._output = _DofOutput()
         self._start_lock = threading.Lock()
         self._startup_done = threading.Event()
         self._factory = factory
@@ -2054,18 +2194,21 @@ class DofHost:
             # A timed-out caller may have started B2S. Release any devices Init opened late.
             serve = self.up = not self._startup_done.is_set()
             self._startup_done.set()
-        failed = False
+        failed = set()
         while serve:
-            item = self._q.get()
-            if item is None:
+            event = self._output.take()
+            if event is None:
                 break
             try:
-                dof.UpdateTableElement(*item)
+                dof.UpdateTableElement(*event.args)
+                event.delivered = True
                 self.sent += 1
+                failed.discard(event.key)
             except Exception as exc:                        # noqa: BLE001
-                if not failed:
-                    log("DOF UpdateTableElement%r failed: %s" % (item, exc))
-                failed = True
+                if event.key not in failed:
+                    log("DOF UpdateTableElement%r failed: %s" % (event.args, exc))
+                failed.add(event.key)
+                self._output.failed(event)
         try:
             dof.Finish()
         except Exception as exc:                            # noqa: BLE001
@@ -2074,22 +2217,25 @@ class DofHost:
 
     def send(self, kind, number, value):
         if self.up:
-            self._q.put((kind, int(number), int(value)))
+            self._output.put((kind, int(number), int(value)))
 
-    def send_state(self, kind, number, value):
-        key = kind, number
-        if self.up and self.state.get(key) != value:
-            self.state[key] = value
-            self.send(kind, number, value)
+    def send_state(self, kind, number, value, *, brightness=False):
+        if self.up:
+            return self._output.put((kind, int(number), int(value)), stateful=True, brightness=brightness)
 
-    def data(self, number, value):
-        self.send("E", number, value)
+    def data(self, number, value, *, brightness=False):
+        return self.send_state("E", number, value, brightness=brightness)
 
     def finish(self):
         if self.up:
             self.up = False
-            self._q.put(None)
-            self._thread.join(timeout=5)
+            self._output.close()
+            self._thread.join(timeout=self.FINISH_WAIT_S)
+        return self.closed
+
+    @property
+    def closed(self):
+        return not self._thread.is_alive()
 
 
 class B2SHost:
@@ -2101,12 +2247,13 @@ class B2SHost:
     to it; *direct* hands a plain object over as it is (the tests')."""
 
     def __init__(self, obj, direct=False):
-        self._q = queue.Queue()
+        self._output = _DofOutput()
         self.up = True
         self.sent = 0
         self.why = ""
         self.cabinet_snapshot = None
         self.cabinet_state = {}
+        self.cabinet_releases = {}
         self.gi_state = {}
         self.gi_seen = False
         self._obj = obj
@@ -2118,13 +2265,23 @@ class B2SHost:
         self._thread.start()
 
     def _run(self):
+        if self._stream is None:
+            self._serve()
+            return
+        pythoncom.CoInitialize()
+        try:
+            self._serve()
+        finally:
+            pythoncom.CoUninitialize()
+
+    def _serve(self):
         b2s = self._obj
         if self._stream is not None:
-            pythoncom.CoInitialize()
             try:
                 import win32com.client
+                stream, self._stream = self._stream, None
                 b2s = win32com.client.Dispatch(pythoncom.CoGetInterfaceAndReleaseStream(
-                    self._stream, pythoncom.IID_IDispatch))
+                    stream, pythoncom.IID_IDispatch))
             except Exception as exc:                        # noqa: BLE001
                 self.up = False
                 self.why = "B2S.Server could not be reached: %s" % exc
@@ -2132,35 +2289,43 @@ class B2SHost:
                 return
         failed = set()
         while True:
-            item = self._q.get()
-            if item is None:
+            event = self._output.take()
+            if event is None:
                 break
-            call, args = item
+            call, *args = event.args
             try:
                 getattr(b2s, call)(*args)
+                event.delivered = True
                 self.sent += 1
+                failed.discard(call)
             except Exception as exc:                        # noqa: BLE001
                 if call not in failed:
                     log("%s%r failed: %s" % (call, args, exc))
                 failed.add(call)
+                self._output.failed(event)
         b2s = None
 
     def set(self, name, value):
         if self.up:
-            self._q.put(("B2SSetIllumination", (str(name), int(value))))
+            self._output.put(("B2SSetIllumination", str(name), int(value)), stateful=True, brightness=True)
 
-    def data(self, number, value):
+    def data(self, number, value, *, brightness=False):
         """A DOF E event through B2S.Server (PAD-1480): B2SSetData with a
         number is what controller.vbs's own DOF sub sends, and B2S.Server's
         DOF plugin takes it as E<number>."""
         if self.up:
-            self._q.put(("B2SSetData", (int(number), int(value))))
+            return self._output.put(("B2SSetData", int(number), int(value)), stateful=True, brightness=brightness)
 
     def finish(self):
         if self.up:
             self.up = False
-            self._q.put(None)
+            self._output.close()
             self._thread.join(timeout=5)
+        return self.closed
+
+    @property
+    def closed(self):
+        return not self._thread.is_alive()
 
 
 class Bridge:
@@ -2171,6 +2336,11 @@ class Bridge:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self._dof_lock = threading.RLock()
+        self._cabinet_lock = threading.Lock()
+        self._retiring_dof = self._retiring_b2s = None
+        self._cabinet_host = self._cabinet_release = None
+        self._switch_echoes = {}
         self._input_lock = threading.Lock()
         self._input_queue = None
         self._input_thread = None
@@ -2268,6 +2438,7 @@ class Bridge:
             self.map.index_coil_aliases()
             self._lamp_block = self._coil_block = self._mech_block = None
             self._frame_mechs.clear()
+            self._switch_echoes.clear()
         self.max_id = padsw.MAX_ID
         log("game %s: map %s (%s): switches=%d solenoids=%d lamp groups=%d"
             % (title, self.map.path or "NONE", self.map.platform, len(self.map.switch_rewrite),
@@ -2314,11 +2485,17 @@ class Bridge:
         name keeps the one that is up (the table's Reset key). A clone ROM
         whose config DOF keys by its parent gets the parent's (PAD-948)."""
         rom = dof_rom_for(rom, table_file)
-        if self.dof and self.dof.up and self.dof.rom == rom:
-            return True
-        self.dof_finish()
-        self.dof = DofHost(rom, table_file, factory=factory)
-        return self.dof.up
+        with self._dof_lock:
+            if self.dof and self.dof.up and self.dof.rom == rom:
+                return True
+            if not self.dof_finish():
+                log("DOF for %s is waiting for the previous host to release its devices" % rom)
+                return False
+            if self._retiring_b2s is not None and not self._retiring_b2s.closed:
+                log("DOF for %s is waiting for the previous B2S output worker" % rom)
+                return False
+            self.dof = DofHost(rom, table_file, factory=factory)
+            return self.dof.up
 
     def dof_send(self, kind, number, value):
         host = self.dof
@@ -2326,11 +2503,16 @@ class Bridge:
             host.send(kind, number, value)
 
     def dof_finish(self):
-        host, self.dof = self.dof, None
-        if host:
-            host.finish()
+        with self._dof_lock:
+            if self.dof is not None:
+                self._retiring_dof, self.dof = self.dof, None
+                if self._retiring_dof.finish() is not False:
+                    self._retiring_dof = None
+            if self._retiring_dof is not None and self._retiring_dof.closed:
+                self._retiring_dof = None
+            return self._retiring_dof is None
 
-    def _poll_dof(self, data):
+    def _poll_dof(self, data, *, cabinet=True):
         """The machine's coils and lights, as the ROM's S and L for DOF: a
         coil on its state (the board-fired ones included), a lamp lit when
         any of its LEDs is, a flasher at its LED's level."""
@@ -2338,16 +2520,37 @@ class Bridge:
         if host is None or not host.up:
             return
         m = self.map
+        self._poll_dof_lamps(host, m, data)
         for n, key in m.dof_sols.items():
-            host.send_state("S", n, 1 if self.sol_state.get(sol_number(*key)) else 0)
-        for n, leds in m.dof_lamps.items():
-            level = max(self._led_level(data, nd, ix) for nd, ix in leds)
-            host.send_state("L", n, 1 if level >= LAMP_ON else 0)
-        for n, leds in m.dof_flashers.items():
-            level = max(self._led_level(data, nd, ix) for nd, ix in leds)
-            host.send_state("S", n, level if level >= LAMP_ON else 0)
-        self._apply_cabinet_events(host, self._cab_snapshot(data))
-        self._note_strips("PAD's own DOF", host.cabinet_snapshot[1])
+            level = max(host.flashers.get(n, 0), int(bool(self.sol_state.get(sol_number(*key)))))
+            host.send_state("S", n, level)
+        if cabinet:
+            self._apply_cabinet_events(host, self._cab_snapshot(data))
+            if host.cabinet_snapshot is not None:
+                self._note_strips("PAD's own DOF", host.cabinet_snapshot[1])
+
+    def _poll_dof_lamps(self, host, mapping, data):
+        source = (mapping, data[20:coilmap.COIL_OFF],
+                  data[coilmap.HI_OFF:coilmap.HI_READ] if len(data) >= coilmap.HI_READ else b"")
+        previous = host.lamp_source
+        if source == previous:
+            return
+        if previous is not None and previous[0] is not mapping:
+            old = previous[0]
+            for n in old.dof_lamps.keys() - mapping.dof_lamps.keys():
+                host.send_state("L", n, 0, brightness=True)
+            for n in (old.dof_sols.keys() | old.dof_flashers.keys()) - (mapping.dof_sols.keys() | mapping.dof_flashers.keys()):
+                host.send_state("S", n, 0)
+        for n, leds in mapping.dof_lamps.items():
+            on = any(self._led_level(data, node, index) >= LAMP_ON for node, index in leds)
+            host.send_state("L", n, on, brightness=True)
+        flashers = {}
+        for n, leds in mapping.dof_flashers.items():
+            level = max(self._led_level(data, node, index) for node, index in leds)
+            flashers[n] = level if level >= LAMP_ON else 0
+            if n not in mapping.dof_sols:
+                host.send_state("S", n, flashers[n], brightness=True)
+        host.lamp_source, host.flashers = source, flashers
 
     #: how often the controller log says what the strips sent DOF (PAD-1603)
     STRIP_LOG_S = 30.0
@@ -2454,22 +2657,32 @@ class Bridge:
                 " the DOF in B2S.Server" % (self.cab["dof_start"] or "-", self.cab["dof_lockdown"] or "-",
                                             self.cab["dof_shaker"] or "-", self._strips_words()))
         self._apply_cabinet_events(host, snapshot)
-        self._note_strips("the DOF in B2S.Server", host.cabinet_snapshot[1])
+        if host.cabinet_snapshot is not None:
+            self._note_strips("the DOF in B2S.Server", host.cabinet_snapshot[1])
 
-    @staticmethod
-    def _apply_cabinet_events(host, snapshot):
-        if snapshot == host.cabinet_snapshot:
-            return
-        previous = host.cabinet_state
-        levels = {n: v for events in snapshot for n, v in events}
-        for n, v in previous.items():
-            if v and n not in levels:
-                host.data(n, 0)
-        for n, v in levels.items():
-            if previous.get(n) != v:
-                host.data(n, v)
-        host.cabinet_state = levels
-        host.cabinet_snapshot = snapshot
+    def _apply_cabinet_events(self, host, snapshot, *, release=False):
+        with self._cabinet_lock:
+            if not release and (snapshot == host.cabinet_snapshot or host not in (self.dof, self.b2s)):
+                return ()
+            previous = host.cabinet_state
+            fixed, strips = snapshot
+            strip_levels = dict(strips)
+            levels = dict(fixed)
+            levels.update(strip_levels)
+            retired = {n: event for n, event in host.cabinet_releases.items() if not event.delivered}
+            for n, v in previous.items():
+                if (v or release) and n not in levels:
+                    event = host.data(n, 0)
+                    if event is not None and not event.delivered:
+                        retired[n] = event
+            for n, v in levels.items():
+                retired.pop(n, None)
+                if previous.get(n) != v:
+                    host.data(n, v, brightness=n in strip_levels)
+            host.cabinet_releases = retired
+            host.cabinet_state = levels
+            host.cabinet_snapshot = snapshot
+            return tuple(retired.values())
 
     def _tell_no_e_route(self):
         if any(self.cab.get(key) for key in ("dof_start", "dof_lockdown", "dof_shaker", "dof_strips")):
@@ -2479,22 +2692,30 @@ class Bridge:
     def b2s_attach(self, obj, direct=False):
         """PADSPIKE2.vbs's B2S.Server, once it runs (PAD-1304). A second
         call (the table's Reset) replaces the first."""
-        self.b2s_finish()
-        try:
-            host = B2SHost(obj, direct=direct)
-        except Exception as exc:                            # noqa: BLE001
-            log("B2S.Server not taken: %s" % exc)
-            self.b2s = None
-            return False
-        self.b2s = host
+        with self._dof_lock:
+            if not self.b2s_finish(replaced=True):
+                log("B2S.Server is waiting for the previous output worker")
+                return False
+            try:
+                self.b2s = B2SHost(obj, direct=direct)
+            except Exception as exc:                        # noqa: BLE001
+                log("B2S.Server not taken: %s" % exc)
+                return False
         log("B2S.Server handed over; BACKBOX GI bulbs for %s: %s"
             % (self.title, ", ".join(self.cab["gi_bulbs"].get(self.title, [])) or "none named"))
         return True
 
-    def b2s_finish(self):
-        host, self.b2s = self.b2s, None
-        if host:
-            host.finish()
+    def b2s_finish(self, *, replaced=False):
+        with self._dof_lock:
+            if self.b2s is not None:
+                self._retiring_b2s, self.b2s = self.b2s, None
+                if replaced:
+                    self._apply_cabinet_events(self._retiring_b2s, ((), ()), release=True)
+                if self._retiring_b2s.finish() is not False:
+                    self._retiring_b2s = None
+            if self._retiring_b2s is not None and self._retiring_b2s.closed:
+                self._retiring_b2s = None
+            return self._retiring_b2s is None
 
     def _poll_b2s(self, data):
         """BACKBOX GI on the backglass: each bulb the kit names for the
@@ -3279,10 +3500,6 @@ class Bridge:
 
     def set_switch(self, n, level):
         sid = self.switch_id(n)
-        host = self.dof
-        if host and host.up:
-            for w in self.map.dof_switches.get(sid, ()):
-                host.send_state("W", w, 1 if level else 0)
         if not 0 < sid < getattr(self, "max_id", padsw.MAX_ID):
             return
         self._set_switch_id(sid, level, n)
@@ -3327,6 +3544,7 @@ class Bridge:
 
     def _set_switch_id(self, sid, level, number):
         with self.lock:
+            self._dof_script_switch(sid, level)
             if self._input_queue is not None:
                 if self._queue_switch(sid, level):
                     log("sw %s -> id %d = %d" % (number, sid, bool(level)))
@@ -3341,6 +3559,59 @@ class Bridge:
             self._deliver_switch(sid, level)
         with self.lock:
             self._follow_switch(sid, level)
+
+    def _dof_script_switch(self, sid, level):
+        host = self.dof
+        numbers = self.map.dof_switches.get(sid)
+        if not numbers or not host or not host.up or self._outputs_cleared:
+            return
+        level = int(bool(level))
+        if self._held_level(sid) != level:
+            self._switch_echoes[sid] = level, time.monotonic() + padsw.CONFIRM_S
+            for number in numbers:
+                host.send_state("W", number, level)
+
+    def _poll_dof_switches(self, merged, now, edges):
+        host = self.dof
+        if host is None or not host.up or merged is None:
+            return
+        mapping = self.map
+        source = mapping, merged
+        if source == host.switch_source and not self._switch_echoes and not edges:
+            return
+        with self.lock:
+            old_source = host.switch_source
+            old_merged = old_source[1] if old_source and old_source[0] is mapping else b""
+            if old_source and old_source[0] is not mapping:
+                old_numbers = {n for numbers in old_source[0].dof_switches.values() for n in numbers}
+                new_numbers = {n for numbers in mapping.dof_switches.values() for n in numbers}
+                for number in old_numbers - new_numbers:
+                    host.send_state("W", number, 0)
+            for sid, level in edges:
+                pending = self._switch_echoes.get(sid)
+                if pending is not None and now < pending[1]:
+                    if level == pending[0]:
+                        del self._switch_echoes[sid]
+                    else:
+                        continue  # An intermediate echo of an edge already sent by the script.
+                for number in mapping.dof_switches.get(sid, ()):
+                    host.send_state("W", number, level)
+            for sid, numbers in mapping.dof_switches.items():
+                if not 0 < sid < len(merged):
+                    continue
+                level = int(bool(merged[sid]))
+                pending = self._switch_echoes.get(sid)
+                if pending is not None:
+                    wanted, until = pending
+                    acknowledged = level == wanted and (sid >= len(old_merged) or merged[sid] != old_merged[sid])
+                    if acknowledged or now >= until:
+                        del self._switch_echoes[sid]
+                    else:
+                        # The script edge went to DOF immediately. Wait out older echoes from WSL.
+                        level = wanted
+                for number in numbers:
+                    host.send_state("W", number, level)
+            host.switch_source = source
 
     def _queue_switch(self, sid, level):
         if self._held_level(sid) == int(bool(level)):
@@ -3820,6 +4091,7 @@ class Bridge:
     def _poll_once(self):
         link = self.pipe if hasattr(self.pipe, "blocks") else None
         pushed = None
+        switch_edges = ()
         if (link is not None and not getattr(self.rig, "share", True)
                 and getattr(link, "state", "up") == "down"):
             self._output_loss()
@@ -3836,16 +4108,19 @@ class Bridge:
             # can have moved but a coil's own off time, so the block is not
             # decoded again (that decode was most of the poll's CPU)
             now0 = time.monotonic()
-            mark = (link, getattr(link, "frames", None), getattr(link, "sent", None), self._input_revision)
+            mark = (link, getattr(link, "frames", None), getattr(link, "sent", None),
+                    self._input_revision, self.dof, self.b2s)
             if (mark == self._link_mark and now0 - self._link_t < self.LINK_STALE_S
                     and self._output_missing_since is None
                     and now0 < self._next_table_read and not self._coil_due(now0)):
                 self.link_idle += 1
                 return
-            pushed = link.blocks()
+            pushed = link.blocks(with_switch_edges=True)
             self._link_mark, self._link_t = mark, now0
         if pushed:
-            data, mrg = pushed
+            data, mrg, *extra = pushed
+            if extra:
+                switch_edges = extra[0]
             self.link_polls += 1
         else:
             data = read_block(self.rig.led_path(), READ_N)
@@ -3907,6 +4182,7 @@ class Bridge:
                     self._coil_seen.clear()
                     self._coil_off_at.clear()
                     self.sol_unread_on.clear()
+                    self._switch_echoes.clear()
                     if mrg is None:
                         self.mrg = bytes(padsw.MAX_ID)
                 if switches_changed:
@@ -3931,6 +4207,7 @@ class Bridge:
         self._coil_generation = generation
         self._output_missing_since = None
         self._outputs_cleared = False
+        self._poll_dof_switches(mrg, now, () if reseed else switch_edges)
         # Cabinet events queue to their own workers. They do not need to hold
         # the lock shared with the table's synchronous state reads.
         self._poll_cabinet(data)
@@ -3942,26 +4219,53 @@ class Bridge:
         if self._outputs_cleared or now - self._output_missing_since < self.OUTPUT_LOSS_GRACE_S:
             return
         self._outputs_cleared = True
+        with self.lock:
+            self._switch_echoes.clear()
         dof, b2s = self.dof, self.b2s
         if dof and dof.up:
-            for (kind, number), level in tuple(dof.state.items()):
-                if level and kind in ("S", "L"):
+            for kind, number, level in dof._output.levels():
+                if level and kind in ("S", "L", "W"):
                     dof.send_state(kind, number, 0)
+            dof.lamp_source = dof.switch_source = None
+            dof.flashers = {}
             self._apply_cabinet_events(dof, ((), ()))
         if b2s and b2s.up:
             self._apply_cabinet_events(b2s, ((), ()))
 
     def _poll_cabinet(self, data):
-        dof = self.dof
-        if dof and dof.up:
-            self._poll_dof(data)
         dof, b2s = self.dof, self.b2s
+        if dof and not dof.up:
+            dof = None
+        route = dof or (b2s if b2s and b2s.up else None)
+        ready = self._cabinet_route_ready(route)
+        if dof:
+            if ready:
+                self._poll_dof(data)
+            else:
+                self._poll_dof(data, cabinet=False)
         if b2s and b2s.up:
             self._poll_b2s(data)
-            if not (dof and dof.up):
+            if ready and route is b2s:
                 self._poll_b2s_dof(data)
-        elif self.polls == 1250 and not (dof and dof.up):
+        elif self.polls == 1250 and not dof:
             self._tell_no_e_route()
+
+    def _cabinet_route_ready(self, route):
+        for retiring in (self._retiring_dof, self._retiring_b2s):
+            if retiring is not None and not retiring.closed:
+                return False
+        dof = self.dof
+        if dof is not None and not dof.up and not dof.closed:
+            return False
+        previous = self._cabinet_host
+        if previous is route and self._cabinet_release is None:
+            return True
+        if previous is not None and self._cabinet_release is None:
+            self._cabinet_release = self._apply_cabinet_events(previous, ((), ()), release=True) if previous.up else ()
+        if previous is not None and previous.up and any(not event.delivered for event in self._cabinet_release):
+            return False
+        self._cabinet_host, self._cabinet_release = route, None
+        return True
 
     def _coil_due(self, now):
         return (any(st.get("moving") and st["moving"] <= now for st in self._fake.values())
@@ -4106,11 +4410,18 @@ class Bridge:
                 self.sol_unread_on.add(n)
             if n <= self.map.sol_max:
                 log("sol %d -> %d" % (n, on))
+            return True
+        return False
 
     def _coil_set(self, key, on):
-        self._sol_set(self._sol_num(key), on)
+        changed = self._sol_set(self._sol_num(key), on)
         for n in self.map.coil_aliases.get(key, ()):
             self._sol_set(n, on)
+        host = self.dof
+        if changed and host and host.up and not self._outputs_cleared:
+            flashers = host.flashers if host.lamp_source and host.lamp_source[0] is self.map else {}
+            for n in self.map.dof_coils.get(key, ()):
+                host.send_state("S", n, max(on, flashers.get(n, 0)))
 
     def _fakes_tick(self, now):
         """A motor the table has no object for: when its coil fires, the end
