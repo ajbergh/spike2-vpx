@@ -367,6 +367,86 @@ def test_link_omits_diagnostics_but_publishes_lamps_coils_and_mechs(monkeypatch)
     assert not bridge.solenoid(1000)
 
 
+@pytest.mark.parametrize("removed", [True, False])
+def test_helper_stops_publishing_when_its_led_file_disappears_or_is_replaced(monkeypatch, tmp_path, removed):
+    path = tmp_path / "padled"
+    path.write_bytes(b"PLED" + bytes(pc.READ_N - 4))
+    led = padlink.Block(path, pc.READ_N)
+    assert led.open()
+    out, sw = StringIO(), Mock()
+    sw.read.side_effect = lambda start, end: bytes(end - start)
+    link = padlink.Link(out, led, sw, Mock(), clock=lambda: 10.0)
+    try:
+        link.hello()
+        if removed:
+            status = Mock(side_effect=FileNotFoundError(path))
+        else:
+            status = Mock(return_value=Mock(st_dev=led.ino[0], st_ino=led.ino[1] + 1))
+        greeting = out.getvalue()
+        with monkeypatch.context() as patch:
+            patch.setattr(padlink.os, "stat", status)
+            with pytest.raises(OSError):
+                link.look()
+        status.assert_called_once_with(path)
+        assert out.getvalue() == greeting
+    finally:
+        led.close()
+
+
+@pytest.mark.parametrize("version", [4, 9])
+def test_coil_counters_survive_link_reconnect_and_reseed_when_the_game_restarts(monkeypatch, version):
+    bridge = pc.Bridge()
+    bridge.sw_ids = {(1, 0): 1}
+    monkeypatch.setattr(pc, "log", Mock())
+    monkeypatch.setattr(pc.time, "monotonic", lambda: 100.0)
+    led = bytearray(pc.READ_N)
+    struct.pack_into("<II", led, 0, pc.coilmap.PADLED_MAGIC, version)
+    sw = Mock()
+    sw.read.side_effect = lambda start, end: bytes(end - start)
+    out = StringIO()
+    source = Mock(n=len(led))
+    source.read.side_effect = lambda: bytes(led)
+    helper = padlink.Link(out, source, sw, Mock(), clock=lambda: 0.0)
+    helper.next_ping = helper.next_remap = 1000.0
+
+    def set_counter(count, total, origin):
+        led[pc.coilmap.COIL_OFF] = count
+        struct.pack_into("<I", led, pc.coilmap.COIL_DECODED_OFF, total)
+        if version >= 5:
+            struct.pack_into("<II", led, pc.coilmap.DRIVE_T0_OFF, origin, 1000)
+
+    def publish(reconnect=False):
+        if reconnect:
+            bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+            helper.hello()
+        else:
+            helper.look()
+        for line in out.getvalue().splitlines():
+            assert bridge.pipe.feed(line)
+        out.seek(0)
+        out.truncate(0)
+        bridge._poll_once()
+
+    set_counter(255, 0xFFFFFFFF, 1000)
+    publish(reconnect=True)
+    assert not bridge.solenoid(1000)
+    # Reconnect in the same run as both counters wrap. The real fire still arrives.
+    set_counter(0, 0, 1000)
+    publish(reconnect=True)
+    assert bridge.solenoid(1000)
+    set_counter(1, 1, 1000)
+    publish()
+    assert bridge.solenoid(1000)
+    # A new game can already have fired other coils by the first readable frame.
+    fresh_total = 2 if version >= 5 else 0
+    set_counter(0, fresh_total, 2000)
+    publish()
+    assert not bridge.solenoid(1000)
+    set_counter(1, fresh_total + 1, 2000)
+    publish()
+    assert bridge.solenoid(1000)
+
+
 @pytest.mark.parametrize("chunk", [16, 64])
 def test_delta_runs_span_an_eight_chunk_boundary_and_keep_the_partial_tail(chunk):
     original = bytes(16 * chunk + 3)
