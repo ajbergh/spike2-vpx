@@ -86,8 +86,22 @@ remembers previous Windows cache folders for uninstall.
 
 Leave the storage fields blank to use `%LOCALAPPDATA%\Spike2Vpx\runtime`
 for a new runtime and WSL storage for card imports and first-load copies.
+Keeping card imports and first-load copies in WSL storage (the default) uses
+native Linux filesystem I/O for the fastest game boot times. Choosing a custom
+Windows cache folder keeps large card copies off the WSL virtual disk, but
+trades native Linux I/O for cross-OS Windows drive reads. If you want to move
+the WSL virtual disk itself off `C:`, choose a custom **Emulator runtime
+folder** on another drive and leave the cache location blank.
 Windows settings, app logs, and the runtime download archive are stored
 under `%LOCALAPPDATA%\Spike2Vpx`.
+
+WSL may stay running in the background after VPX closes so subsequent games
+start faster. When you are done playing and want to return its memory to
+Windows, run `wsl --terminate SPIKE2-VPX` in PowerShell. Users who want WSL 2
+to gradually reclaim Linux page cache automatically across all distributions
+can also opt into `[experimental] autoMemoryReclaim=gradual` in
+`%UserProfile%\.wslconfig` (global to all WSL 2 distros; takes effect after
+`wsl --shutdown`).
 
 ### Troubleshoot setup
 

@@ -300,7 +300,10 @@ def distro():
     kit = kit_load().get("distro")
     if kit:
         return kit
-    if RUNTIME_DISTRO in distros():
+    names = registered()
+    if names is None:
+        names = distros()
+    if any(name.casefold() == RUNTIME_DISTRO.casefold() for name in names):
         return RUNTIME_DISTRO
     return None
 
@@ -407,23 +410,28 @@ _ACCOUNT = {}
 
 
 def account(dist=None):
-    """(user, home) of the account wsl.exe logs into with no -u, asked of
-    `whoami` and `getent` (no shell variables: wsl.exe re-parses its line and
-    a `$HOME` comes out empty). ('', '') when WSL does not answer."""
+    """(user, home) of the account wsl.exe logs into with no -u, asked in a
+    single invocation (`id -un` + `getent passwd`, falling back to `$HOME`).
+    ('', '') when WSL does not answer."""
     if dist in _ACCOUNT:
         return _ACCOUNT[dist]
     user = home = ""
     try:
-        user = _text(_run(wsl_head(dist) + ["-e", "whoami"], timeout=30).stdout).strip()
-        if user:
-            row = _text(_run(wsl_head(dist) + ["-e", "getent", "passwd", user], timeout=30).stdout)
-            parts = row.strip().split(":")
-            if len(parts) >= 6:
-                home = parts[5]
+        row = _text(_run(
+            wsl_head(dist) + [
+                "-e", "sh", "-c",
+                'u=$(id -un) && { getent passwd "$u" 2>/dev/null || printf "%s:::::%s:\\n" "$u" "$HOME"; }',
+            ],
+            timeout=30,
+        ).stdout).strip()
+        parts = row.split(":")
+        if len(parts) >= 6 and parts[0]:
+            user, home = parts[0], parts[5]
     except Exception:                                       # noqa: BLE001
         pass
-    _ACCOUNT[dist] = (user, home)
-    return _ACCOUNT[dist]
+    if user:
+        _ACCOUNT[dist] = (user, home)
+    return (user, home)
 
 
 def _run(args, timeout=60):
@@ -580,6 +588,9 @@ class Launch:
             # Windows reads this packet through the distro share while the
             # renderer only touches the corresponding Linux tmpfs directory.
             env.append(f"PAD_NATIVE_LCD=/dev/shm/{self.native_lcd.parent.name}/{self.native_lcd.name}")
+            transport = (os.environ.get("PAD_NATIVE_LCD_TRANSPORT") or "").strip()
+            if transport:
+                env.append("PAD_NATIVE_LCD_TRANSPORT=" + transport)
         if self.audio_control:
             env.append("PAD_AUDIO_CTL=" + self.audio_control)
         if self.windows_lcd:
@@ -620,11 +631,43 @@ class Launch:
         _, home = account(self.distro)
         return home + "/spike2root" if home else ""
 
+    def _warm_paths(self):
+        """Translate the launch's Windows paths in one batched wsl.exe call."""
+        if sys.platform != "win32" or self.game_dir:
+            return
+        paths = [BOARD]
+        if self.card:
+            paths.append(str(self.card))
+        py = win_python()
+        if py:
+            paths.append(py)
+        if cache_on():
+            if (self.distro or "").casefold() == RUNTIME_DISTRO.casefold():
+                app = Path(RIG).parents[1]
+                if str(app) not in sys.path:
+                    sys.path.append(str(app))
+                from spike2_vpx.storage import cache_folder
+
+                folder = cache_folder(app)
+                if folder is not None:
+                    paths.extend([str(folder), folder.anchor])
+                else:
+                    from spike2_vpx.wsl_up import distribution_record
+                    try:
+                        record = distribution_record(self.distro)
+                        letter = os.path.splitdrive(record[0])[0] if record else ""
+                        if letter:
+                            paths.append(letter + "\\")
+                    except (OSError, RuntimeError):
+                        pass
+        padpath.to_wsl_many(paths, self.distro)
+
     def start(self):
         why = no_linux(self.distro)
         if why:
             log(why)
             raise RuntimeError(why)
+        self._warm_paths()
         if self.prepared and self.distro == "SPIKE2-VPX":
             if self.activity:
                 self.activity("Checking ARM execution in the SPIKE 2 runtime…")

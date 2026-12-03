@@ -140,6 +140,12 @@ def to_win(path, distro=None):
     return _WIN_CACHE[key]
 
 
+def _fallback_to_wsl(path):
+    if len(path) > 2 and path[1] == ":" and path[0].isalpha():
+        return "/mnt/%s%s" % (path[0].lower(), path[2:].replace("\\", "/"))
+    return path
+
+
 def to_wsl(path, distro=None):
     """A Windows path as WSL sees it, or `path` unchanged if it already is one.
 
@@ -161,27 +167,61 @@ def to_wsl(path, distro=None):
     if key in _WIN_CACHE:
         return _WIN_CACHE[key]
     got = _wsl(["wslpath", "-u", path], distro)
-    if not got and len(path) > 2 and path[1] == ":" and path[0].isalpha():
-        got = "/mnt/%s%s" % (path[0].lower(), path[2:].replace("\\", "/"))
+    if not got:
+        got = _fallback_to_wsl(path)
     _WIN_CACHE[key] = got or path
     return _WIN_CACHE[key]
 
 
+_TO_WSL = to_wsl
+
+
 def to_wsl_many(paths, distro=None):
-    """to_wsl for a list of paths, one wslpath per FOLDER rather than per
-    path (PAD-964: the Visual Pinball tab's check of 53 cards in one folder
-    spent 9 s in 53 wsl.exe calls against 3 s in the check itself; wslpath
-    takes one path). A file's WSL path is its folder's with the name joined
-    on - the mount is the folder's. Paths already known are not asked again."""
+    """to_wsl for a list of paths, resolving distinct uncached folders in a
+    single wsl.exe invocation when more than one folder needs translation
+    (PAD-964: one wslpath per folder, batched across folders). A file's WSL
+    path is its folder's with the name joined on - the mount is the folder's.
+    Paths already known are not asked again."""
+    pending = []
+    targets = []
+    seen_targets = set()
+    prefix = "u:%s:" % (distro or "")
     for p in dict.fromkeys(paths):
-        if not p or not is_windows_path(p) or "u:%s:%s" % (distro or "", p) in _WIN_CACHE:
+        if not p or not is_windows_path(p) or (prefix + p) in _WIN_CACHE:
             continue
         folder, name = ntpath.split(p)          # a Windows path, on whichever side asks
-        if not name or not folder or folder == p:
-            continue
-        got = to_wsl(folder, distro)
-        if got and not is_windows_path(got):
-            _WIN_CACHE["u:%s:%s" % (distro or "", p)] = got.rstrip("/") + "/" + name
+        if name and folder and folder != p:
+            pending.append((p, folder, name))
+            target = folder
+        else:
+            pending.append((p, None, None))
+            target = p
+        if (prefix + target) not in _WIN_CACHE and target not in seen_targets:
+            seen_targets.add(target)
+            targets.append(target)
+    if (to_wsl is _TO_WSL and len(targets) > 1
+            and all("\n" not in t and "\r" not in t for t in targets)):
+        raw = _wsl(
+            [
+                "sh", "-c",
+                'for p in "$@"; do out=$(wslpath -u "$p" 2>/dev/null) || out=; printf "=%s\\n" "$out"; done',
+                "_",
+            ] + targets,
+            distro,
+        )
+        if raw is not None:
+            lines = raw.splitlines()
+            if len(lines) == len(targets) and all(line.startswith("=") for line in lines):
+                for target, line in zip(targets, lines):
+                    got = line[1:].strip() or _fallback_to_wsl(target)
+                    _WIN_CACHE[prefix + target] = got or target
+    for p, folder, name in pending:
+        if folder is None:
+            to_wsl(p, distro)
+        else:
+            got = to_wsl(folder, distro)
+            if got and not is_windows_path(got):
+                _WIN_CACHE[prefix + p] = got.rstrip("/") + "/" + name
     return [to_wsl(p, distro) for p in paths]
 
 
