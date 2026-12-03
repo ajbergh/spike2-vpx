@@ -37,6 +37,21 @@ class StandaloneSetupTest(unittest.TestCase):
             self.assertEqual(reopened.check_wsl().state, "Ready")
         self.assertNotIn("restart_boot", reopened.settings_path.read_text())
 
+    @unittest.skipUnless(sys.platform == "win32", "The window's lock is a Windows byte-range lock")
+    def test_settings_save_while_the_window_holds_its_lock(self):
+        import msvcrt
+
+        # As Spike2Vpx.pyw's main() holds it for as long as the window is open.
+        with self.app.window_lock_path.open("a+b") as lock:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            self.app.settings["native_lcd"] = True
+            self.app.save()
+            self.app.update_settings(lambda settings: settings.update(vr=True) or True)
+        saved = setup.Setup(self.app.data, log_to_file=False).settings
+        self.assertTrue(saved["native_lcd"])
+        self.assertTrue(saved["vr"])
+
     def test_wsl_failure_has_a_retry_and_does_not_set_a_restart(self):
         def checks():
             return {"wsl": self.app.probe("wsl", self.app.check_wsl)}

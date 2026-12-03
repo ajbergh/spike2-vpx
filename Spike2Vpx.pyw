@@ -1630,7 +1630,7 @@ def main():
         # A second setup window must not share an active download or import.
         import msvcrt
 
-        with (Path(setup.data) / "setup.lock").open("a+b") as lock:
+        with setup.window_lock_path.open("a+b") as lock:
             lock.seek(0)
             try:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)

@@ -83,7 +83,7 @@ def remove_player_files(data, caches):
     if data.is_dir():
         if data.resolve() != data:
             raise RuntimeError(f"Uninstall cannot safely clean the redirected folder {data}.")
-        for name in ("audio.json", "setup.json", "setup.lock", "vpx.json", "vpx.json.tmp"):
+        for name in ("audio.json", "settings.lock", "setup.json", "setup.lock", "vpx.json", "vpx.json.tmp"):
             (data / name).unlink(missing_ok=True)
         if next(data.iterdir(), None) is None:
             data.rmdir()

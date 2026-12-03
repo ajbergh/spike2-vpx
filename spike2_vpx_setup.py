@@ -158,6 +158,10 @@ class Setup:
         self.platform_log = self.log_path.with_name("wsl-platform.log")
         self.controller_log = self.log_path.with_name("controller-registration.log")
         self.settings_path = self.data / "setup.json"
+        # The window holds its lock while open, so saving settings locks
+        # another file: the window's lock would block the window's own saves.
+        self.window_lock_path = self.data / "setup.lock"
+        self.settings_lock_path = self.data / "settings.lock"
         self.log = logging.Logger("spike2-vpx-setup")
         if log_to_file:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +194,7 @@ class Setup:
     def _settings_lock(self):
         """Serialize settings read-modify-write operations across app instances."""
         # Lock a stable file because writing setup.json replaces its directory entry.
-        with self.settings_path.with_suffix(".lock").open("a+b") as file:
+        with self.settings_lock_path.open("a+b") as file:
             file.seek(0)
             if os.name == "nt":
                 import msvcrt
