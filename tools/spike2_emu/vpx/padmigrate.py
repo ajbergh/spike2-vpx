@@ -94,7 +94,9 @@ _METALLICA_SYNC = re.compile(
     r"\tController\.Switch\(1074\) = \(sw20\.BallCntOver > 0\)\n"
     r"\tController\.Switch\(1073\) = \(sw19\.BallCntOver > 0\)\n"
     r"\tController\.Switch\(1072\) = \(sw18\.BallCntOver > 0\)\n"
-    r"\tFor i = 0 To UBound\(DTArray\)\n[^\n]*\n\tNext\n"
+    r"\tFor i = 0 To UBound\(DTArray\)\n"
+    r"\t\tController\.Switch\(DTArray\(i\)\.sw\) = DTArray\(i\)\.isDropped[ \t]*(?:'[^\n]*)?\n"
+    r"\tNext\n"
     r"\tController\.Switch\(1093\) = \(CrossPos >= CrossMax\)\n"
     r"\tController\.Switch\(1092\) = \(CrossPos <= CrossMin\)\nEnd Sub$")
 
@@ -148,10 +150,11 @@ def batch_table_script(script):
     if "\tchg = PadReadLampFrame()" not in text:
         return script
     text = _METALLICA_SYNC.sub(_METALLICA_BATCH, text, count=1)
-    text = re.sub(r"(?m)^(\tmode = )Controller\.GetMech\((\d+)\)$",
-                  r"\1PadReadMech(\2, 1)", text, count=1) if "Sub PadMagnetTimer_Timer()" in text else text
-    if "Sub PadDrumClockTimer_Timer" in text:
-        text = text.replace("\tm = -CLng(Controller.GetMech(0))", "\tm = -CLng(PadReadMech(0, 100))", 1)
+    text = re.sub(r"(?m)^(Sub PadMagnetTimer_Timer\(\)\n\tIf Not IsObject\(HMag\) Then Exit Sub\n"
+                  r"\tDim mode, grabbing, grabbed, ball, dx, dy\n\tmode = )Controller\.GetMech\((\d+)\)$",
+                  r"\1PadReadMech(\2, 1)", text, count=1)
+    text = text.replace("Sub PadDrumClockTimer_Timer\n\tDim m, h, f\n\tm = -CLng(Controller.GetMech(0))",
+                        "Sub PadDrumClockTimer_Timer\n\tDim m, h, f\n\tm = -CLng(PadReadMech(0, 100))", 1)
     if "\tIf PadSw(1077) Then want = kTT_TV" in text and "\t\tIf PadSw(1087 - i) Then" in text:
         text = text.replace("\tIf PadSw(1077) Then", "\tPadReadBatmanSwitches\n\tIf PadSw(1077) Then", 1)
         text = text.replace("\tPadSw = CBool(Controller.Switch(n + 0))", """	If IsArray(PadBatmanSwitches) Then
@@ -164,6 +167,7 @@ def batch_table_script(script):
         text += """
 Dim PadBatmanSwitches
 Sub PadReadBatmanSwitches
+	PadBatmanSwitches = Empty
 	If PadBatchApi Then PadBatmanSwitches = Controller.PadGetSwitches(Array(1077, 1078, 1079, _
 		0, 0, 1082, 1083, 1084, 1085, 1086, 1087))
 End Sub

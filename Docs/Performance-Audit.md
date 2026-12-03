@@ -59,3 +59,11 @@ This pass used [commit `475580127`](https://github.com/ajbergh/spike2-vpx/tree/4
 The timings are medians of seven batches on the Windows audit host. Each bridge batch ran 350 synthetic updates through `RigLink.feed` and the poll, with a stub DOF output when enabled. Each encoder batch ran 3,000 calls. These tests isolate bridge and encoder work. Live VPX frame times, WSL scheduling, and cabinet hardware remain unmeasured.
 
 The Windows regression suite passed with **281 tests passed, 10 skipped, and 90 passing subtests**. The old and new implementations also agreed on **600 randomized LED deltas, 600 coil snapshots across old and current shim versions, and 300 cabinet strip layouts**. Added regression tests cover delta window boundaries, pulse timing, legacy flipper rules, strip cache invalidation, and replay to a replacement B2S host.
+
+## Final review
+
+Cabinet strips now reuse their decoded logging state when the cabinet's DOF output stays the same. With 24 parts per side and a simulated B2S host, alternating red levels of 251 and 255 reduced median CPU time per poll from **938 µs to 688 µs** across nine 500-poll batches. Alternating between different DOF brightness steps took **1,375 µs per poll** in both versions. Both workloads produced identical B2S event sequences and decoded logging state. [Strip polling](../tools/spike2_emu/vpx/padcontroller.py)
+
+Table migration now preserves customized Metallica drop-target switch logic and only batches the mechanism reads in the generated Metallica and Rush timers. Batman falls back to scalar reads when a switch batch fails. The Windows VBScript smoke test injected that failure after a successful batch and verified the fallback. The compiled LCD harness also passed its scaling, deferred mapping, orientation, fallback, and graphics-state checks. Live cabinet DOF and VPX frame times were outside this test run. [Script migration](../tools/spike2_emu/vpx/padmigrate.py)
+
+The Windows regression suite passed with **290 tests passed, 10 skipped, and 90 passing subtests**.

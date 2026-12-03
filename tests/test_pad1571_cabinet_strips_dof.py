@@ -368,6 +368,28 @@ def test_strip_lit_names_side_part_and_colour():
     assert padcabinet.strip_lit(0, 1, [(208, 51)]) == []
 
 
+def test_strip_log_reuses_decoded_output_at_the_same_dof_brightness(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    pc, b = _bridge(tmp_path, padcabinet.update({}, dof_strips=200, strip_parts=24))
+    decode = Mock(wraps=padcabinet.strip_lit)
+    monkeypatch.setattr(padcabinet, "strip_lit", decode)
+    host = FakeB2SData()
+    assert b.b2s_attach(host, direct=True)
+    try:
+        b._poll_b2s_dof(_data(pc, {(2, 1): 255}))
+        assert decode.call_count == 1
+
+        b._poll_b2s_dof(_data(pc, {(2, 1): 251}))
+        assert decode.call_count == 1
+
+        b._poll_b2s_dof(_data(pc, {(2, 1): 238}))
+        assert decode.call_count == 2
+    finally:
+        b.b2s_finish()
+    assert host.got == [("E", 200, 255)] + [("E", n, 0) for n in range(201, 584)] + [("E", 200, 238)]
+
+
 def test_the_log_says_what_the_strips_sent_and_when_they_stayed_dark(tmp_path, monkeypatch):
     kit = padcabinet.update({}, dof_strips=836)
     pc, b = _bridge(tmp_path, kit, blades=False)

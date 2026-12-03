@@ -2303,7 +2303,7 @@ class Bridge:
                 for n, v in events:
                     host.send_state("E", n, v)
             host.cabinet_snapshot = snapshot
-        self._note_strips("PAD's own DOF", snapshot[1])
+        self._note_strips("PAD's own DOF", host.cabinet_snapshot[1])
 
     #: how often the controller log says what the strips sent DOF (PAD-1603)
     STRIP_LOG_S = 30.0
@@ -2405,9 +2405,12 @@ class Bridge:
         if host is None or not host.up:
             return
         snapshot = self._cab_snapshot(data)
-        self._note_strips("the DOF in B2S.Server", snapshot[1])
-        if snapshot == host.cabinet_snapshot:
+        previous = host.cabinet_snapshot
+        if snapshot == previous:
+            # Log the snapshot already sent so unchanged DOF levels reuse their decoded state.
+            self._note_strips("the DOF in B2S.Server", previous[1])
             return
+        self._note_strips("the DOF in B2S.Server", snapshot[1])
         for events in snapshot:
             for n, v in events:
                 if host.cabinet_state.get(n) != v:

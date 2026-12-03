@@ -80,6 +80,23 @@ class MoveTest(unittest.TestCase):
         self.assertIn("mode = PadReadMech(", prepared)
         self.assertEqual(padmigrate.batch_table_script(prepared), prepared)
 
+    def test_metallica_batching_preserves_custom_switch_and_mech_code(self):
+        import padlaunch
+        import patch_metallica_spike
+
+        mapping = padlaunch.read_table_map(KIT / "metallica_spike.vpxmap.json")
+        switch = "\t\tController.Switch(DTArray(i).sw) = DTArray(i).isDropped"
+        custom_switch = switch.replace("= DTArray", "= Not DTArray")
+        custom_mech = "Sub CustomTimer_Timer\n\tDim mode\n\tmode = Controller.GetMech(2)\nEnd Sub\n"
+        original = custom_mech + "\n".join(patch_metallica_spike.gen_lamp_block(mapping)
+                                          + patch_metallica_spike.gen_magnet_timer(mapping)
+                                          + patch_metallica_spike.gen_test_timer())
+        prepared = padmigrate.batch_table_script(original.replace(switch, custom_switch))
+        self.assertIn(custom_switch, prepared)
+        self.assertNotIn("Controller.PadSwitchBatch edges", prepared)
+        self.assertIn(custom_mech, prepared)
+        self.assertIn("mode = PadReadMech(", prepared)
+
     def test_creation_and_its_error_message_move_and_comments_stay(self):
         moved = padmigrate.moved(LEGACY_SCRIPT)
         new, old = controller_id.PROGID, controller_id.LEGACY_PROGID
