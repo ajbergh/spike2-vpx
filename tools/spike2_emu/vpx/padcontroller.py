@@ -1991,6 +1991,7 @@ class _DofOutput:
         self._brightness = {}
         self._retries = OrderedDict()
         self._closing = False
+        self._release_before_close = None
 
     def put(self, args, *, stateful=False, brightness=False):
         key = args[:-1]
@@ -2028,6 +2029,10 @@ class _DofOutput:
     def take(self):
         with self._ready:
             while True:
+                if self._release_before_close is not None and all(
+                        event.delivered for event in self._release_before_close):
+                    self._closing = True
+                    self._release_before_close = None
                 delay = None
                 if self._retries:
                     key = next(iter(self._retries))
@@ -2061,6 +2066,11 @@ class _DofOutput:
     def close(self):
         with self._ready:
             self._closing = True
+            self._ready.notify()
+
+    def close_after_release(self, events):
+        with self._ready:
+            self._release_before_close = events
             self._ready.notify()
 
 
@@ -2304,6 +2314,7 @@ class B2SHost:
                 failed.add(call)
                 self._output.failed(event)
         b2s = None
+        self.up = False
 
     def set(self, name, value):
         if self.up:
@@ -2693,26 +2704,31 @@ class Bridge:
         """PADSPIKE2.vbs's B2S.Server, once it runs (PAD-1304). A second
         call (the table's Reset) replaces the first."""
         with self._dof_lock:
-            if not self.b2s_finish(replaced=True):
+            if self._retiring_b2s is not None and not self._retiring_b2s.closed:
                 log("B2S.Server is waiting for the previous output worker")
                 return False
             try:
-                self.b2s = B2SHost(obj, direct=direct)
+                replacement = B2SHost(obj, direct=direct)
             except Exception as exc:                        # noqa: BLE001
                 log("B2S.Server not taken: %s" % exc)
                 return False
+            self._retiring_b2s, self.b2s = self.b2s, replacement
+            if self._retiring_b2s is not None:
+                releases = self._apply_cabinet_events(self._retiring_b2s, ((), ()), release=True)
+                self._retiring_b2s._output.close_after_release(releases)
         log("B2S.Server handed over; BACKBOX GI bulbs for %s: %s"
             % (self.title, ", ".join(self.cab["gi_bulbs"].get(self.title, [])) or "none named"))
         return True
 
-    def b2s_finish(self, *, replaced=False):
+    def b2s_finish(self):
         with self._dof_lock:
+            retiring = self._retiring_b2s
+            if retiring is not None and retiring.finish():
+                self._retiring_b2s = None
             if self.b2s is not None:
-                self._retiring_b2s, self.b2s = self.b2s, None
-                if replaced:
-                    self._apply_cabinet_events(self._retiring_b2s, ((), ()), release=True)
-                if self._retiring_b2s.finish() is not False:
-                    self._retiring_b2s = None
+                host, self.b2s = self.b2s, None
+                if host.finish() is False and self._retiring_b2s is None:
+                    self._retiring_b2s = host
             if self._retiring_b2s is not None and self._retiring_b2s.closed:
                 self._retiring_b2s = None
             return self._retiring_b2s is None
@@ -4243,7 +4259,7 @@ class Bridge:
                 self._poll_dof(data)
             else:
                 self._poll_dof(data, cabinet=False)
-        if b2s and b2s.up:
+        if b2s and b2s.up and (self._retiring_b2s is None or self._retiring_b2s.closed):
             self._poll_b2s(data)
             if ready and route is b2s:
                 self._poll_b2s_dof(data)

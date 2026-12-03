@@ -308,6 +308,8 @@ def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(t
         b._poll_b2s_dof(unrelated)
         assert evaluate.call_count == 1
         assert b.b2s_attach(replacement, direct=True)
+        b._retiring_b2s._thread.join(2)
+        assert b._retiring_b2s.closed
         b._poll_b2s_dof(lit)
         assert evaluate.call_count == 1
         b._poll_b2s_dof(unrelated[:coilmap.DRIVE_READ])

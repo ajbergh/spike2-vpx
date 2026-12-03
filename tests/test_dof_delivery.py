@@ -143,6 +143,46 @@ def test_handoff_waits_for_b2s_to_deliver_off_before_replaying_on_pad(already_re
     assert order == [("B2S", 255), ("B2S", 0), ("PAD", 255)]
 
 
+def test_b2s_replacement_keeps_retrying_off_before_activating_new_host():
+    recover, repeated_failure = Event(), Event()
+    order = []
+
+    class Outgoing(Sink):
+        failures = 0
+
+        def B2SSetData(self, number, value):
+            if value == 0 and not recover.is_set():
+                self.failures += 1
+                if self.failures >= 3:
+                    repeated_failure.set()
+                raise OSError("outgoing B2S rejected OFF")
+            super().B2SSetData(number, value)
+            order.append(("old", value))
+
+    class Incoming(Sink):
+        def B2SSetData(self, number, value):
+            super().B2SSetData(number, value)
+            order.append(("new", value))
+
+    bridge, old, new = cabinet_bridge(), Outgoing(), Incoming()
+    assert bridge.b2s_attach(old, direct=True)
+    try:
+        bridge._poll_cabinet(frame(255))
+        assert bridge.b2s_attach(new, direct=True)
+        assert repeated_failure.wait(2)
+        bridge._poll_cabinet(frame(255))
+        assert not new.events
+        assert not bridge._retiring_b2s.closed
+        recover.set()
+        bridge._retiring_b2s._thread.join(2)
+        assert bridge._retiring_b2s.closed
+        bridge._poll_cabinet(frame(255))
+    finally:
+        recover.set()
+        bridge.b2s_finish()
+    assert order == [("old", 255), ("old", 0), ("new", 255)]
+
+
 def test_blocked_native_worker_prevents_new_host_until_cleanup(monkeypatch):
     entered, resume, released = Event(), Event(), Event()
 
