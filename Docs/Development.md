@@ -41,12 +41,12 @@ versioned x64 installer and its SHA-256 file from the workflow run's
 Pushing a version tag uses that version for the installer and
 attaches the tested installer and checksum to a draft GitHub Release.
 The installer is currently unsigned. Review the draft and its assets in
-**Releases**. For `v0.6.0`, use the [0.6.0 release notes](Release-Notes-0.6.0.md)
+**Releases**. For `v0.6.1`, use the [0.6.1 release notes](Release-Notes-0.6.1.md)
 as the draft description before publishing.
 
 ### Build locally
 
-Run `.\scripts\build-windows-installer.ps1 -AppVersion 0.6.0` with full x64
+Run `.\scripts\build-windows-installer.ps1 -AppVersion 0.6.1` with full x64
 Python with Tcl/Tk, CMake, Visual C++, and Inno Setup 6.3 or later. Use
 the version you intend to build. The build writes
 `installer\Output\SPIKE2-VPX-Setup.exe`. The installer bundles the tools and
