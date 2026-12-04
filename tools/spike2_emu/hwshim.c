@@ -10134,6 +10134,7 @@ struct nb_stepper {
     signed char sw[2];          /* input bit: [0] home end, [1] far end    */
     signed char in[2];          /* the config's byte 7 / byte 8 inputs     */
     unsigned char homed;
+    unsigned char home_done;    /* 0x80: the last cmd 34 finished        */
     signed char going;          /* -1 idle, 0 homing, 1 a move             */
     long pos;                   /* steps from home, either side (PAD-656)   */
     long from, to;              /* the move under way                       */
@@ -10218,7 +10219,7 @@ static void stepper_tick(unsigned nid)
         char b[128];
         if (!s->cfg || s->going < 0 || pad_ms() < s->due) continue;
         s->pos = s->to;
-        if (s->going == 0) s->homed = 1;
+        if (s->going == 0) s->homed = s->home_done = 1;
         snprintf(b, sizeof b, "[stepper] %lu ms node %u motor %u %s, "
                  "position %ld\n", pad_ms(), nid, k,
                  s->going == 0 ? "homed" : "arrived", s->pos);
@@ -10237,6 +10238,7 @@ static void stepper_go(unsigned nid, unsigned k, int going, long to)
     s->from = stepper_pos(s);
     s->to = to;
     s->going = (signed char)going;
+    s->home_done = 0;                   /* until this command finishes */
     s->start = pad_ms();
     d = s->to - s->from;
     if (d < 0) d = -d;
@@ -10354,12 +10356,15 @@ static int stepper_status(unsigned nid, unsigned k, unsigned char *p)
     p[1] = (unsigned char)((pos >> 8) & 0xff);
     p[2] = (unsigned char)(s->to & 0xff);
     p[3] = (unsigned char)((s->to >> 8) & 0xff);
-    p[4] = (unsigned char)((s->going >= 0 ? 0x02 : 0) | (s->homed ? 0x04 : 0));
+    /* 0x80 = the last cmd 34 has finished. The game accepts 0x04 as "homed"
+     * only for the first home after cmd 32; later homes complete on 0x80. */
+    p[4] = (unsigned char)((s->going >= 0 ? 0x02 : 0) | (s->homed ? 0x04 : 0) |
+                           (s->home_done ? 0x80 : 0));
     {   /* what the game was told, each time the flags change */
-        static unsigned char last[64][NB_STEPPERS];
-        if (last[nid][k] != (unsigned char)(p[4] | 0x80)) {
+        static unsigned short last[64][NB_STEPPERS];   /* 0x100 = seen */
+        if (last[nid][k] != (unsigned short)(p[4] | 0x100)) {
             char b[96];
-            last[nid][k] = (unsigned char)(p[4] | 0x80);
+            last[nid][k] = (unsigned short)(p[4] | 0x100);
             snprintf(b, sizeof b, "[stepper] %lu ms node %u motor %u status "
                      "flags %02x position %ld\n", pad_ms(), nid, k, p[4], pos);
             motor_say(b);
