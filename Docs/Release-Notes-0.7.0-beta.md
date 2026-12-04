@@ -41,9 +41,10 @@ output recovery, and updates the Deadpool and Foo Fighters Pro table maps.
 
 ## Install or upgrade
 
-- The Windows x64 installer and the desktop app title display `0.7.0-beta`.
-  Requirements include Windows 10 build 19044 or later, WSL 2, VPX 10.8 or
-  later, and your own SPIKE 2 SD-card image and compatible VPX table.
+- Download `SPIKE2-VPX-Setup-0.7.0-beta-x64.exe` and its matching `.sha256`
+  file from the release assets. The installer and desktop app title show
+  `0.7.0-beta`. Requirements include Windows 10 build 19044 or later, WSL 2,
+  VPX 10.8 or later, and your own SPIKE 2 SD-card image and compatible VPX table.
 - Close the app and VPX before running the beta installer over `0.6.1`.
   Setup keeps the registered WSL runtime in place.
   [Upgrade guide](User-Guide.md#upgrade-an-existing-installation)
@@ -52,5 +53,19 @@ output recovery, and updates the Deadpool and Foo Fighters Pro table maps.
   to the previous prepared table.
   [Supported tables](Supported-Tables.md)
 
-Thanks to panterro for Foo Fighters Pro and Coilspy, and sverrewl for the
-Deadpool eject update.
+## Contributors
+
+- [@panterro](https://github.com/panterro) submitted the Foo Fighters Pro
+  shaker integration and Coilspy. [PR #28](https://github.com/ajbergh/spike2-vpx/pull/28) ·
+  [PR #30](https://github.com/ajbergh/spike2-vpx/pull/30)
+- Thalamus ([@sverrewl](https://github.com/sverrewl)) submitted the Deadpool
+  Hell House eject update based on JP Salas's v7.0.1 table.
+  [PR #31](https://github.com/ajbergh/spike2-vpx/pull/31)
+- Adam Bergh ([@ajbergh](https://github.com/ajbergh)) submitted the startup
+  and LCD improvements, DOF delivery and recovery changes, and beta fixes.
+  [PR #23](https://github.com/ajbergh/spike2-vpx/pull/23) ·
+  [PR #26](https://github.com/ajbergh/spike2-vpx/pull/26) ·
+  [PR #27](https://github.com/ajbergh/spike2-vpx/pull/27) ·
+  [PR #32](https://github.com/ajbergh/spike2-vpx/pull/32)
+
+[Full changelog](https://github.com/ajbergh/spike2-vpx/compare/v0.6.1...v0.7.0-beta)
