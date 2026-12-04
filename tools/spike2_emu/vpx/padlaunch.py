@@ -315,10 +315,7 @@ NO_LINUX = "Open SPIKE 2 VPX and complete Setup before launching a game."
 
 
 def registered():
-    """The WSL distros Windows has registered (HKCU ...\\Lxss), read without
-    wsl.exe: [] when there is no Lxss key at all (WSL never set up), None
-    off Windows or when the registry cannot be read (then nobody knows, and
-    nothing is refused on it)."""
+    """The installed WSL distros from HKCU ...\\Lxss, or None when uncertain."""
     try:
         import winreg
     except ImportError:
@@ -327,18 +324,20 @@ def registered():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Lxss") as k:
-            i = 0
-            while True:
-                try:
-                    sub = winreg.EnumKey(k, i)
-                except OSError:
-                    break
-                i += 1
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                sub = winreg.EnumKey(k, i)
                 try:
                     with winreg.OpenKey(k, sub) as dk:
-                        names.append(winreg.QueryValueEx(dk, "DistributionName")[0])
-                except OSError:
+                        name = winreg.QueryValueEx(dk, "DistributionName")[0]
+                        try:
+                            state = winreg.QueryValueEx(dk, "State")[0]
+                        except FileNotFoundError:
+                            return None
+                except FileNotFoundError:
                     continue
+                # LxssDistributionStateInstalled and LxssDistributionStateRunning.
+                if isinstance(name, str) and name and state in (1, 2):
+                    names.append(name)
     except FileNotFoundError:
         return []
     except OSError:
@@ -658,7 +657,7 @@ class Launch:
                 paths.extend([str(folder), folder.anchor])
             elif drive := _host_drive_path(self.distro):
                 paths.append(drive)
-        padpath.to_wsl_many(paths, self.distro, by_folder=False)
+        padpath.warm_wsl_paths(paths, self.distro)
 
     def start(self):
         why = no_linux(self.distro)

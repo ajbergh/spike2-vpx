@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 RIG = ROOT / "tools" / "spike2_emu"
@@ -101,6 +101,30 @@ class WslLaunchBatchingTest(unittest.TestCase):
             self.assertEqual(padpath.to_wsl(path), "/mnt/external")
         self.assertEqual(wsl.call_count, 2)
 
+    def test_launch_path_warmup_leaves_failed_conversions_for_later(self):
+        board = r"C:\Games\rig-board"
+        paths = [board, r"D:\Images\jaws.raw"]
+        with patch.object(padpath, "_wsl", side_effect=[None, None, "/windows/c/Games/rig-board"]) as wsl:
+            padpath.warm_wsl_paths(paths, "SPIKE2-VPX")
+            self.assertEqual(wsl.call_count, 1)
+            self.assertEqual(padpath.to_wsl(board, "SPIKE2-VPX"), "/mnt/c/Games/rig-board")
+            self.assertEqual(padpath.to_wsl(board, "SPIKE2-VPX"), "/windows/c/Games/rig-board")
+
+    def test_windows_share_lookup_retries_after_wsl_starts(self):
+        share = r"\\wsl.localhost\SPIKE2-VPX\dev\shm"
+        with patch.object(padpath, "_wsl", side_effect=[None, share]) as wsl:
+            self.assertIsNone(padpath.to_win("/dev/shm", "SPIKE2-VPX"))
+            self.assertEqual(padpath.to_win("/dev/shm", "SPIKE2-VPX"), share)
+        self.assertEqual(wsl.call_count, 2)
+
+    def test_path_cache_uses_the_distro_from_the_environment(self):
+        board = r"C:\Games\rig-board"
+        with patch.object(padpath, "_wsl", side_effect=["/mnt/c/Games/rig-board", "/windows/c/Games/rig-board"]):
+            with patch.dict(os.environ, {"PAD_WSL_DISTRO": "Ubuntu"}):
+                self.assertEqual(padpath.to_wsl(board), "/mnt/c/Games/rig-board")
+            with patch.dict(os.environ, {"PAD_WSL_DISTRO": "SPIKE2-VPX"}):
+                self.assertEqual(padpath.to_wsl(board), "/windows/c/Games/rig-board")
+
     def test_distro_uses_registry_before_running_wsl_list(self):
         with patch.dict(os.environ, {}, clear=False), \
                 patch.object(padlaunch, "kit_load", return_value={}), \
@@ -119,6 +143,21 @@ class WslLaunchBatchingTest(unittest.TestCase):
             os.environ.pop("PAD_WSL_DISTRO", None)
             self.assertEqual(padlaunch.distro(), padlaunch.RUNTIME_DISTRO)
         distros.assert_called_once_with()
+
+    def test_registry_ignores_distros_that_are_still_installing(self):
+        records = {"managed": {"DistributionName": "SPIKE2-VPX", "State": 3},
+                   "ubuntu": {"DistributionName": "Ubuntu", "State": 1}}
+        registry = Mock()
+        root, managed, ubuntu = MagicMock(), MagicMock(), MagicMock()
+        root.__enter__.return_value = "root"
+        managed.__enter__.return_value = "managed"
+        ubuntu.__enter__.return_value = "ubuntu"
+        registry.OpenKey.side_effect = [root, managed, ubuntu]
+        registry.QueryInfoKey.return_value = (2, 0, 0)
+        registry.EnumKey.side_effect = list(records)
+        registry.QueryValueEx.side_effect = lambda key, value: (records[key][value], None)
+        with patch.dict(sys.modules, {"winreg": registry}):
+            self.assertEqual(padlaunch.registered(), ["Ubuntu"])
 
     def test_account_uses_single_wsl_call_and_does_not_cache_empty_failure(self):
         fail = Mock(returncode=1, stdout=b"")

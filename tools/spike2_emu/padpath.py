@@ -135,15 +135,22 @@ def to_win(path, distro=None):
     if not path or is_windows_path(path):
         return path
     key = ("win", distro or _env("PAD_WSL_DISTRO"), path)
-    if key not in _WIN_CACHE:
-        _WIN_CACHE[key] = _wsl(["wslpath", "-w", path], distro)
-    return _WIN_CACHE[key]
+    if key in _WIN_CACHE:
+        return _WIN_CACHE[key]
+    got = _wsl(["wslpath", "-w", path], distro)
+    if got:
+        _WIN_CACHE[key] = got
+    return got
 
 
 def _fallback_to_wsl(path):
     if len(path) > 2 and path[1] == ":" and path[0].isalpha():
         return "/mnt/%s%s" % (path[0].lower(), path[2:].replace("\\", "/"))
     return path
+
+
+def _wsl_key(path, distro):
+    return ("wsl", distro or _env("PAD_WSL_DISTRO"), path)
 
 
 def to_wsl(path, distro=None):
@@ -163,38 +170,23 @@ def to_wsl(path, distro=None):
     """
     if not path or not is_windows_path(path):
         return path
-    key = "u:%s:%s" % (distro or "", path)
+    key = _wsl_key(path, distro)
     if key in _WIN_CACHE:
         return _WIN_CACHE[key]
     got = _wsl(["wslpath", "-u", path], distro)
-    if not got:
-        got = _fallback_to_wsl(path)
-    _WIN_CACHE[key] = got or path
-    return _WIN_CACHE[key]
+    if got:
+        _WIN_CACHE[key] = got
+        return got
+    return _fallback_to_wsl(path)
 
 
 _TO_WSL = to_wsl
 
 
-def to_wsl_many(paths, distro=None, *, by_folder=True):
-    """Translate uncached paths in one WSL call. For lists of card images,
-    translate each containing folder once and append the filenames (PAD-964).
-    Pass by_folder=False for launch paths that may be mount points themselves.
-    """
-    folders = {}
-    targets = {}
-    prefix = "u:%s:" % (distro or "")
-    for p in dict.fromkeys(paths):
-        if not p or not is_windows_path(p) or (prefix + p) in _WIN_CACHE:
-            continue
-        folder, name = ntpath.split(p)          # a Windows path, on whichever side asks
-        if by_folder and name and folder and folder != p:
-            folders[p] = (folder, name)
-            target = folder
-        else:
-            target = p
-        if (prefix + target) not in _WIN_CACHE:
-            targets[target] = None
+def warm_wsl_paths(paths, distro=None):
+    """Cache exact translations from one WSL call. Leave misses for callers to retry."""
+    targets = [p for p in dict.fromkeys(paths)
+               if is_windows_path(p) and _wsl_key(p, distro) not in _WIN_CACHE]
     if (to_wsl is _TO_WSL and len(targets) > 1
             and all("\n" not in t and "\r" not in t for t in targets)):
         raw = _wsl(
@@ -202,7 +194,7 @@ def to_wsl_many(paths, distro=None, *, by_folder=True):
                 "sh", "-c",
                 'for p in "$@"; do out=$(wslpath -u "$p" 2>/dev/null) || out=; printf "=%s\\n" "$out"; done',
                 "_",
-            ] + list(targets),
+            ] + targets,
             distro,
         )
         if raw is not None:
@@ -211,13 +203,32 @@ def to_wsl_many(paths, distro=None, *, by_folder=True):
                 for target, line in zip(targets, lines):
                     got = line[1:].removesuffix("\r")
                     if got:
-                        _WIN_CACHE[prefix + target] = got
+                        _WIN_CACHE[_wsl_key(target, distro)] = got
+
+
+def to_wsl_many(paths, distro=None):
+    """For a list of card images, translate each containing folder once (PAD-964)."""
+    folders = {}
+    targets = []
+    for p in dict.fromkeys(paths):
+        if not is_windows_path(p) or _wsl_key(p, distro) in _WIN_CACHE:
+            continue
+        folder, name = ntpath.split(p)          # a Windows path, on whichever side asks
+        if name and folder and folder != p:
+            folders[p] = (folder, name)
+            targets.append(folder)
+        else:
+            targets.append(p)
+    warm_wsl_paths(targets, distro)
+
     # A folder shortcut is local to this lookup. Exact translations for a later
     # launch may differ, for example when the path itself is a mount point.
+    translated = {folder: to_wsl(folder, distro)
+                  for folder in dict.fromkeys(folder for folder, _ in folders.values())}
     joined = {}
     for p, (folder, name) in folders.items():
-        if (prefix + p) not in _WIN_CACHE:
-            got = to_wsl(folder, distro)
+        if _wsl_key(p, distro) not in _WIN_CACHE:
+            got = translated[folder]
             if got and not is_windows_path(got):
                 joined[p] = got.rstrip("/") + "/" + name
     return [joined[p] if p in joined else to_wsl(p, distro) for p in paths]
