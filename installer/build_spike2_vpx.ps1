@@ -34,23 +34,11 @@ $base, $arch, $version = (ConvertFrom-Json -InputObject $info)
 if ($arch -ne 'AMD64') { throw "Build with x64 Python." }
 
 $stage = Join-Path $PSScriptRoot ('build\spike2-vpx-' + [guid]::NewGuid().ToString('N'))
-$sdkHashes = @{
-    "ControllerPlugin.h" = "5E162FA13169852C828AD98DBF8F8D9191C8531803D3C68A98E86BBD32BFC300"
-    "LoggingPlugin.h" = "46E98350F86E34936CC250824421DE366E5DCE5ECD1636BA904FADDAE537F4B0"
-    "MsgPlugin.h" = "CDF932AC0B65C321BE28ECA24407A04C3009AE494806C6E30853FC347DF61DE3"
-}
-if (-not $VpxPluginSdk) {
-    $VpxPluginSdk = Join-Path $stage "vpx-plugin-sdk"
-    New-Item -ItemType Directory -Path $VpxPluginSdk -Force | Out-Null
-    foreach ($header in $sdkHashes.Keys) {
-        $source = "https://raw.githubusercontent.com/vpinball/vpinball/0001745d2/plugins/plugins/$header"
-        Invoke-WebRequest -UseBasicParsing -Uri $source -OutFile (Join-Path $VpxPluginSdk $header)
-    }
-}
-$VpxPluginSdk = (Resolve-Path -LiteralPath $VpxPluginSdk).Path
-foreach ($header in $sdkHashes.Keys) {
-    $actual = (Get-FileHash -LiteralPath (Join-Path $VpxPluginSdk $header)).Hash
-    if ($actual -ne $sdkHashes[$header]) { throw "$header does not match VPX build 10.9.0.7092." }
+$sdkScript = Join-Path $PSScriptRoot "vpx_plugin_sdk.ps1"
+if ($VpxPluginSdk) {
+    $VpxPluginSdk = & $sdkScript -Path $VpxPluginSdk
+} else {
+    $VpxPluginSdk = & $sdkScript -Path (Join-Path $stage "vpx-plugin-sdk") -Download
 }
 $pluginBuild = Join-Path $stage "lcd-build"
 $pluginStage = Join-Path $stage "plugins"

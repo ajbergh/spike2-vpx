@@ -300,7 +300,10 @@ def distro():
     kit = kit_load().get("distro")
     if kit:
         return kit
-    if RUNTIME_DISTRO in distros():
+    names = registered()
+    if names is None:
+        names = distros()
+    if any(name.casefold() == RUNTIME_DISTRO.casefold() for name in names):
         return RUNTIME_DISTRO
     return None
 
@@ -312,10 +315,7 @@ NO_LINUX = "Open SPIKE 2 VPX and complete Setup before launching a game."
 
 
 def registered():
-    """The WSL distros Windows has registered (HKCU ...\\Lxss), read without
-    wsl.exe: [] when there is no Lxss key at all (WSL never set up), None
-    off Windows or when the registry cannot be read (then nobody knows, and
-    nothing is refused on it)."""
+    """The installed WSL distros from HKCU ...\\Lxss, or None when uncertain."""
     try:
         import winreg
     except ImportError:
@@ -324,18 +324,20 @@ def registered():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Lxss") as k:
-            i = 0
-            while True:
-                try:
-                    sub = winreg.EnumKey(k, i)
-                except OSError:
-                    break
-                i += 1
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                sub = winreg.EnumKey(k, i)
                 try:
                     with winreg.OpenKey(k, sub) as dk:
-                        names.append(winreg.QueryValueEx(dk, "DistributionName")[0])
-                except OSError:
+                        name = winreg.QueryValueEx(dk, "DistributionName")[0]
+                        try:
+                            state = winreg.QueryValueEx(dk, "State")[0]
+                        except FileNotFoundError:
+                            return None
+                except FileNotFoundError:
                     continue
+                # LxssDistributionStateInstalled and LxssDistributionStateRunning.
+                if isinstance(name, str) and name and state in (1, 2):
+                    names.append(name)
     except FileNotFoundError:
         return []
     except OSError:
@@ -385,8 +387,8 @@ def wsl_head(dist=None, root=False):
     return head
 
 
-def host_drive(dist):
-    """Find the Windows drive backing this distro for the card-cache disk check."""
+def _host_drive_path(dist):
+    """Find the Windows drive backing this distro."""
     if sys.platform != "win32" or not dist:
         return ""
     app = os.path.dirname(os.path.dirname(RIG))
@@ -397,33 +399,56 @@ def host_drive(dist):
     try:
         record = distribution_record(dist)
         letter = os.path.splitdrive(record[0])[0] if record else ""
-        return padpath.to_wsl(letter + "\\", dist).rstrip("/") if letter else ""
+        return letter + "\\" if letter else ""
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         log("Could not find the distro's host drive: %s" % exc)
         return ""
+
+
+def host_drive(dist):
+    """Find the mounted drive backing this distro for the card-cache disk check."""
+    path = _host_drive_path(dist)
+    return padpath.to_wsl(path, dist).rstrip("/") if path else ""
+
+
+def _windows_cache_folder(dist):
+    if sys.platform != "win32" or (dist or "").casefold() != RUNTIME_DISTRO.casefold():
+        return None
+    app = Path(RIG).parents[1]
+    if str(app) not in sys.path:
+        sys.path.append(str(app))
+    from spike2_vpx.storage import cache_folder
+
+    return cache_folder(app)
 
 
 _ACCOUNT = {}
 
 
 def account(dist=None):
-    """(user, home) of the account wsl.exe logs into with no -u, asked of
-    `whoami` and `getent` (no shell variables: wsl.exe re-parses its line and
-    a `$HOME` comes out empty). ('', '') when WSL does not answer."""
+    """(user, home) of the account wsl.exe logs into with no -u, asked in a
+    single invocation (`id -un` + `getent passwd`, falling back to `$HOME`).
+    ('', '') when WSL does not answer."""
     if dist in _ACCOUNT:
         return _ACCOUNT[dist]
     user = home = ""
     try:
-        user = _text(_run(wsl_head(dist) + ["-e", "whoami"], timeout=30).stdout).strip()
-        if user:
-            row = _text(_run(wsl_head(dist) + ["-e", "getent", "passwd", user], timeout=30).stdout)
-            parts = row.strip().split(":")
-            if len(parts) >= 6:
-                home = parts[5]
+        result = _run(
+            wsl_head(dist) + [
+                "-e", "sh", "-c",
+                'u=$(id -un) && { getent passwd "$u" 2>/dev/null || printf "%s:::::%s:\\n" "$u" "$HOME"; }',
+            ],
+            timeout=30,
+        )
+        if result.returncode == 0:
+            parts = _text(result.stdout).rstrip("\r\n").split(":")
+            if len(parts) == 7:
+                user, home = parts[0], parts[5]
     except Exception:                                       # noqa: BLE001
         pass
-    _ACCOUNT[dist] = (user, home)
-    return _ACCOUNT[dist]
+    if user and home:
+        _ACCOUNT[dist] = (user, home)
+    return (user, home)
 
 
 def _run(args, timeout=60):
@@ -492,17 +517,11 @@ class Launch:
         """Use the same cache and disk-space rules for preflight and launch."""
         if not cache_on():
             return ["PAD_CARD_CACHE=0"]
-        if sys.platform == "win32" and (self.distro or "").casefold() == RUNTIME_DISTRO.casefold():
-            app = Path(RIG).parents[1]
-            if str(app) not in sys.path:
-                sys.path.append(str(app))
-            from spike2_vpx.storage import cache_folder
-
-            folder = cache_folder(app)
-            if folder is not None:
-                cache = padpath.to_wsl(str(folder), self.distro)
-                drive = padpath.to_wsl(folder.anchor, self.distro).rstrip("/")
-                return ["PAD_CARD_CACHE_DIR=" + cache, "PAD_CARD_CACHE_DRIVE=" + drive]
+        folder = _windows_cache_folder(self.distro)
+        if folder is not None:
+            cache = padpath.to_wsl(str(folder), self.distro)
+            drive = padpath.to_wsl(folder.anchor, self.distro).rstrip("/")
+            return ["PAD_CARD_CACHE_DIR=" + cache, "PAD_CARD_CACHE_DRIVE=" + drive]
         drive = host_drive(self.distro)
         return ["PAD_HOST_DRIVE=" + drive] if drive else []
 
@@ -577,9 +596,11 @@ class Launch:
         env = self.board_env() + ["PAD_SLOT=%d" % self.slot, "PAD_LABEL=%s" % self.label,
                                   "PAD_HIDDEN=0", "PAD_AUDIO=1", "PAD_PLAYFIELD=0"]
         if self.native_lcd:
-            # Windows reads this packet through the distro share while the
-            # renderer only touches the corresponding Linux tmpfs directory.
+            # The distro share exposes the TCP port and fallback frame file.
             env.append(f"PAD_NATIVE_LCD=/dev/shm/{self.native_lcd.parent.name}/{self.native_lcd.name}")
+            transport = os.environ.get("PAD_NATIVE_LCD_TRANSPORT")
+            if transport:
+                env.append("PAD_NATIVE_LCD_TRANSPORT=" + transport)
         if self.audio_control:
             env.append("PAD_AUDIO_CTL=" + self.audio_control)
         if self.windows_lcd:
@@ -620,11 +641,30 @@ class Launch:
         _, home = account(self.distro)
         return home + "/spike2root" if home else ""
 
+    def _warm_paths(self):
+        """Translate the launch's Windows paths in one batched wsl.exe call."""
+        if sys.platform != "win32" or self.game_dir:
+            return
+        paths = [BOARD]
+        if self.card:
+            paths.append(str(self.card))
+        py = win_python()
+        if py:
+            paths.append(py)
+        if cache_on():
+            folder = _windows_cache_folder(self.distro)
+            if folder is not None:
+                paths.extend([str(folder), folder.anchor])
+            elif drive := _host_drive_path(self.distro):
+                paths.append(drive)
+        padpath.warm_wsl_paths(paths, self.distro)
+
     def start(self):
         why = no_linux(self.distro)
         if why:
             log(why)
             raise RuntimeError(why)
+        self._warm_paths()
         if self.prepared and self.distro == "SPIKE2-VPX":
             if self.activity:
                 self.activity("Checking ARM execution in the SPIKE 2 runtime…")

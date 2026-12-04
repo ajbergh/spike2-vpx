@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Visual Pinball discovery, table metadata and cabinet settings."""
 
+from filecmp import cmp
 import json
 import os
 from pathlib import Path
@@ -185,45 +186,58 @@ def native_lcd_build_supported(exe):
     version = vpx_file_version(exe)
     return version is not None and version >= NATIVE_LCD_MIN_BUILD
 
+def _native_lcd_at(folder):
+    return all((folder / name).is_file() for name in NATIVE_LCD_FILES)
+
+
 def native_lcd_installed(exe):
-    if not vpx_is_bgfx(exe):
-        return False
-    app_plugins = os.path.join(os.path.dirname(exe), "plugins")
-    user_plugins = native_lcd_user_folder().parent
-    for root in (app_plugins, user_plugins):
-        folder = os.path.join(root, "spike2lcd")
-        if all(os.path.isfile(os.path.join(folder, name))
-               for name in NATIVE_LCD_FILES):
-            return True
-    return False
+    return vpx_is_bgfx(exe) and (
+        _native_lcd_at(Path(exe).parent / "plugins" / "spike2lcd")
+        or _native_lcd_at(native_lcd_user_folder())
+    )
 
 def native_lcd_user_folder():
     return Path(padvpx.vpx_ini_path()).parent / "10.9" / "plugins" / "spike2lcd"
 
 def install_native_lcd(exe):
-    """Install the bundled LCD plugin for the current Windows user."""
-    if not vpx_is_bgfx(exe) or native_lcd_installed(exe):
+    """Install or refresh the bundled LCD plugin for the current Windows user."""
+    if not vpx_is_bgfx(exe) or not native_lcd_build_supported(exe):
         return
-    if not native_lcd_build_supported(exe):
+    if _native_lcd_at(Path(exe).parent / "plugins" / "spike2lcd"):
         return
     app = Path(HERE).parents[2]
     bundled = app / "plugins" / "spike2lcd"
-    if not all((bundled / name).is_file() for name in NATIVE_LCD_FILES):
+    if not _native_lcd_at(bundled):
         bundled = app / "installer" / "build" / "spike2lcd" / "Release"
-    if not all((bundled / name).is_file() for name in NATIVE_LCD_FILES):
+    if not _native_lcd_at(bundled):
+        if native_lcd_installed(exe):
+            return
         raise OSError("This app build has no bundled SPIKE 2 LCD plugin.")
+
     target = native_lcd_user_folder()
+    updates = [name for name in NATIVE_LCD_FILES
+               if not (target / name).is_file() or not cmp(bundled / name, target / name, shallow=False)]
+    if not updates:
+        return
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".spike2lcd-", dir=target.parent) as scratch:
         stage = Path(scratch) / target.name
         stage.mkdir()
-        for name in NATIVE_LCD_FILES:
+        for name in updates:
             copy2(bundled / name, stage / name)
-        try:
-            stage.rename(target)
-        except OSError:
-            if not native_lcd_installed(exe):
-                raise
+        if not target.exists():
+            try:
+                stage.rename(target)
+                return
+            except FileExistsError:
+                pass  # Another launcher installed the plugin while we staged it.
+        for name in updates:
+            try:
+                (stage / name).replace(target / name)
+            except PermissionError:
+                if not _native_lcd_at(target):
+                    raise
+                # VPX can be using this DLL. Keep the working copy and retry next launch.
 
 def vpx_exe_for(folder, vr=False):
     """The player in *folder* for desktop play (the first known one there)

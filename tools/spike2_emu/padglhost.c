@@ -34,6 +34,7 @@
 #include "padgl.h"
 #include "padvid.h"
 #include "padlcdframe.h"
+#include "padlcdstream.h"
 
 typedef void *EGLDisplay, *EGLConfig, *EGLContext, *EGLSurface;
 typedef int EGLint;
@@ -5260,59 +5261,16 @@ static void present2(void)
     dump2();
 }
 
-static pthread_mutex_t lcd_frame_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t lcd_frame_ready = PTHREAD_COND_INITIALIZER;
-static struct padlcd_frame lcd_frame_buffer;
-static int lcd_frame_pending;
+static struct padlcd_stream lcd_stream;
 
-static void *lcd_frame_writer(void *argument)
+static void lcd_stop(void)
 {
-    const char *path = argument;
-    char *staging;
-    struct padlcd_frame *frame = malloc(sizeof *frame);
-    if (!frame || asprintf(&staging, "%s.tmp", path) < 0) {
-        free(frame);
-        return NULL;
-    }
-    for (;;) {
-        pthread_mutex_lock(&lcd_frame_lock);
-        while (!lcd_frame_pending)
-            pthread_cond_wait(&lcd_frame_ready, &lcd_frame_lock);
-        memcpy(frame, &lcd_frame_buffer, sizeof *frame);
-        lcd_frame_pending = 0;
-        pthread_mutex_unlock(&lcd_frame_lock);
-
-        /* Publish only a complete packet. File I/O belongs to this thread. */
-        FILE *file = fopen(staging, "wb");
-        if (file) {
-            const size_t bytes = offsetof(struct padlcd_frame, rgb) + PADLCD_FRAME_BYTES;
-            int complete = fwrite(frame, 1, bytes, file) == bytes;
-            if (fclose(file) == 0 && complete)
-                rename(staging, path);
-        }
-    }
+    padlcd_stream_stop(&lcd_stream);
 }
 
 static void lcd_publish_pixels(const unsigned char *rgba, int width, int height, double now)
 {
-    if (pthread_mutex_trylock(&lcd_frame_lock) != 0)
-        return;
-    lcd_frame_buffer.magic = PADLCD_FRAME_MAGIC;
-    lcd_frame_buffer.sequence = (uint64_t)(now * 1000000);
-    unsigned char *out = lcd_frame_buffer.rgb;
-    for (int y = 0; y < PADLCD_FRAME_HEIGHT; ++y) {
-        const int sy = height - 1 - (y * height / PADLCD_FRAME_HEIGHT);
-        const unsigned char *row = rgba + (size_t)sy * width * 4;
-        for (int x = 0; x < PADLCD_FRAME_WIDTH; ++x) {
-            const unsigned char *pixel = row + (x * width / PADLCD_FRAME_WIDTH) * 4;
-            *out++ = pixel[0];
-            *out++ = pixel[1];
-            *out++ = pixel[2];
-        }
-    }
-    lcd_frame_pending = 1;
-    pthread_cond_signal(&lcd_frame_ready);
-    pthread_mutex_unlock(&lcd_frame_lock);
+    padlcd_stream_publish_rgba(&lcd_stream, rgba, width, height, (uint64_t)(now * 1000000));
 }
 
 enum {
@@ -5412,14 +5370,16 @@ static void publish_lcd_frame(void)
 
     if (enabled == -1) {
         const char *path = getenv("PAD_NATIVE_LCD");
-        pthread_t writer;
-        enabled = path && *path
-            && pthread_create(&writer, NULL, lcd_frame_writer, (void *)path) == 0;
+        const char *transport = getenv("PAD_NATIVE_LCD_TRANSPORT");
+        enabled = padlcd_stream_start(&lcd_stream, path, transport);
         if (enabled) {
-            pthread_detach(writer);
             lcd_async = lcd_init_readback();
-            fprintf(stderr, "[padglhost] publishing native VPX LCD frames (%s readback)\n",
-                    lcd_async ? "asynchronous" : "compatibility");
+            if (lcd_stream.port)
+                fprintf(stderr, "[padglhost] publishing native VPX LCD frames (%s readback, tcp 127.0.0.1:%u with file fallback)\n",
+                        lcd_async ? "asynchronous" : "compatibility", (unsigned)lcd_stream.port);
+            else
+                fprintf(stderr, "[padglhost] publishing native VPX LCD frames (%s readback, file transport)\n",
+                        lcd_async ? "asynchronous" : "compatibility");
         }
     }
     if (!enabled || fb_w <= 0 || fb_h <= 0)
@@ -7221,6 +7181,7 @@ int main(int argc, char **argv)
      * ignored by msrdc, the same UIPI class as the SendInput and PrtScn blocks
      * this rig has already run into. So this makes the shutdown more correct;
      * it does not let anyone claim the ghost is gone. */
+    lcd_stop();
     if (xdpy) {
         if (legend_win) XDestroyWindow(xdpy, legend_win);
         if (xwin2)      XDestroyWindow(xdpy, xwin2);   /* item 44 */

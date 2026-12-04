@@ -121,7 +121,7 @@ def _wsl(args, distro=None):
         return None
     if r.returncode != 0:
         return None
-    return r.stdout.decode("utf-8", "replace").strip() or None
+    return r.stdout.decode("utf-8", "replace").rstrip("\r\n") or None
 
 
 def to_win(path, distro=None):
@@ -135,9 +135,22 @@ def to_win(path, distro=None):
     if not path or is_windows_path(path):
         return path
     key = ("win", distro or _env("PAD_WSL_DISTRO"), path)
-    if key not in _WIN_CACHE:
-        _WIN_CACHE[key] = _wsl(["wslpath", "-w", path], distro)
-    return _WIN_CACHE[key]
+    if key in _WIN_CACHE:
+        return _WIN_CACHE[key]
+    got = _wsl(["wslpath", "-w", path], distro)
+    if got:
+        _WIN_CACHE[key] = got
+    return got
+
+
+def _fallback_to_wsl(path):
+    if len(path) > 2 and path[1] == ":" and path[0].isalpha():
+        return "/mnt/%s%s" % (path[0].lower(), path[2:].replace("\\", "/"))
+    return path
+
+
+def _wsl_key(path, distro):
+    return ("wsl", distro or _env("PAD_WSL_DISTRO"), path)
 
 
 def to_wsl(path, distro=None):
@@ -157,32 +170,68 @@ def to_wsl(path, distro=None):
     """
     if not path or not is_windows_path(path):
         return path
-    key = "u:%s:%s" % (distro or "", path)
+    key = _wsl_key(path, distro)
     if key in _WIN_CACHE:
         return _WIN_CACHE[key]
     got = _wsl(["wslpath", "-u", path], distro)
-    if not got and len(path) > 2 and path[1] == ":" and path[0].isalpha():
-        got = "/mnt/%s%s" % (path[0].lower(), path[2:].replace("\\", "/"))
-    _WIN_CACHE[key] = got or path
-    return _WIN_CACHE[key]
+    if got:
+        _WIN_CACHE[key] = got
+        return got
+    return _fallback_to_wsl(path)
+
+
+_TO_WSL = to_wsl
+
+
+def warm_wsl_paths(paths, distro=None):
+    """Cache exact translations from one WSL call. Leave misses for callers to retry."""
+    targets = [p for p in dict.fromkeys(paths)
+               if is_windows_path(p) and _wsl_key(p, distro) not in _WIN_CACHE]
+    if (to_wsl is _TO_WSL and len(targets) > 1
+            and all("\n" not in t and "\r" not in t for t in targets)):
+        raw = _wsl(
+            [
+                "sh", "-c",
+                'for p in "$@"; do out=$(wslpath -u "$p" 2>/dev/null) || out=; printf "=%s\\n" "$out"; done',
+                "_",
+            ] + targets,
+            distro,
+        )
+        if raw is not None:
+            lines = raw.rstrip("\r\n").split("\n")
+            if len(lines) == len(targets) and all(line.startswith("=") for line in lines):
+                for target, line in zip(targets, lines):
+                    got = line[1:].removesuffix("\r")
+                    if got:
+                        _WIN_CACHE[_wsl_key(target, distro)] = got
 
 
 def to_wsl_many(paths, distro=None):
-    """to_wsl for a list of paths, one wslpath per FOLDER rather than per
-    path (PAD-964: the Visual Pinball tab's check of 53 cards in one folder
-    spent 9 s in 53 wsl.exe calls against 3 s in the check itself; wslpath
-    takes one path). A file's WSL path is its folder's with the name joined
-    on - the mount is the folder's. Paths already known are not asked again."""
+    """For a list of card images, translate each containing folder once (PAD-964)."""
+    folders = {}
+    targets = []
     for p in dict.fromkeys(paths):
-        if not p or not is_windows_path(p) or "u:%s:%s" % (distro or "", p) in _WIN_CACHE:
+        if not is_windows_path(p) or _wsl_key(p, distro) in _WIN_CACHE:
             continue
         folder, name = ntpath.split(p)          # a Windows path, on whichever side asks
-        if not name or not folder or folder == p:
-            continue
-        got = to_wsl(folder, distro)
-        if got and not is_windows_path(got):
-            _WIN_CACHE["u:%s:%s" % (distro or "", p)] = got.rstrip("/") + "/" + name
-    return [to_wsl(p, distro) for p in paths]
+        if name and folder and folder != p:
+            folders[p] = (folder, name)
+            targets.append(folder)
+        else:
+            targets.append(p)
+    warm_wsl_paths(targets, distro)
+
+    # A folder shortcut is local to this lookup. Exact translations for a later
+    # launch may differ, for example when the path itself is a mount point.
+    translated = {folder: to_wsl(folder, distro)
+                  for folder in dict.fromkeys(folder for folder, _ in folders.values())}
+    joined = {}
+    for p, (folder, name) in folders.items():
+        if _wsl_key(p, distro) not in _WIN_CACHE:
+            got = translated[folder]
+            if got and not is_windows_path(got):
+                joined[p] = got.rstrip("/") + "/" + name
+    return [joined[p] if p in joined else to_wsl(p, distro) for p in paths]
 
 
 def wsl_home():

@@ -1,9 +1,10 @@
 #ifndef PADLCDFRAME_H
 #define PADLCDFRAME_H
 
+#include <stddef.h>
 #include <stdint.h>
 
-/* One atomically replaced file, little-endian. Pixels are top-down sRGB. */
+/* One frame packet, little-endian. Pixels are top-down sRGB. */
 #define PADLCD_FRAME_WIDTH 640
 #define PADLCD_FRAME_HEIGHT 360
 #define PADLCD_FRAME_BYTES (PADLCD_FRAME_WIDTH * PADLCD_FRAME_HEIGHT * 3)
@@ -14,5 +15,8 @@ struct padlcd_frame {
     uint64_t sequence;
     unsigned char rgb[PADLCD_FRAME_BYTES];
 };
+
+#define PADLCD_FRAME_HEADER_BYTES offsetof(struct padlcd_frame, rgb)
+#define PADLCD_FRAME_PACKET_BYTES (PADLCD_FRAME_HEADER_BYTES + PADLCD_FRAME_BYTES)
 
 #endif

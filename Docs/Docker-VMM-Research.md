@@ -14,7 +14,7 @@ While Docker VMM achieves dramatic speedups on **Windows-to-Linux bind-mount fil
 1. **No GPU acceleration on Windows:** Docker VMM does not support GPU passthrough (`--gpus` and WSLg's `d3d12` vGPU ICD are WSL 2-only). `padglhost` would fall back from hardware `d3d12` rendering (~914 fps benchmarked) to CPU `llvmpipe` (~214 fps), competing with `qemu-arm` for CPU cores.
 2. **No WSLg windowing or `\\wsl.localhost` file access:** `spike2-vpx` relies on WSLg for non-BGFX/VR window presentation and on `\\wsl.localhost\SPIKE2-VPX\...` for the VPX 10.9 BGFX Native Stern LCD plugin (`PAD_NATIVE_LCD`), controller fallback polling, and managed card storage. Docker VMM explicitly cannot expose VM/container files via `\\wsl.localhost`.
 3. **Severe ease-of-use and distribution regression:** Replacing built-in Windows WSL 2 (`wsl.exe --install --no-distribution`) with Docker VMM would require end users to install, run, license, and configure **Docker Desktop** (minimum 4 GB dedicated VM RAM, manual per-folder/per-drive **File sharing** whitelisting, and Windows Hypervisor Platform setup).
-4. **`spike2-vpx` has already mitigated the 9P bottleneck directly:** Live gameplay I/O uses `wsl.exe` pipes (`padlink.py`) and localhost TCP (`playaudio.sh` / `padrelay.py`), builds/rootfs stay on native Linux ext4 (`PAD_ROOT` / `PAD_STAGE`), and slow 9P reads of SD-card `.raw` images are already bypassed via sparse used-block caching into Linux storage (`cardcopy.py` / `import_vpx_card.py`).
+4. **`spike2-vpx` has already mitigated several cross-OS bottlenecks:** Live gameplay I/O uses `wsl.exe` pipes (`padlink.py`) and localhost TCP (`playaudio.sh` / `padrelay.py`), and builds/rootfs stay on native Linux ext4 (`PAD_ROOT` / `PAD_STAGE`). With the default storage settings, sparse card imports and first-load copies also stay in the WSL filesystem. A user-selected Windows cache folder is a deliberate exception: imports and first-load copies remain on that Windows drive and are accessed by Linux through its mounted-drive layer.
 
 Docker VMM has **narrow developer-only applicability** (for contributors running Linux tests, builds, or searches inside a dev container mounted from a Windows checkout), though even there it cannot execute WSLg, `d3d12`, or `\\wsl.localhost` integration tests.
 
@@ -56,7 +56,7 @@ A review of the repository shows that `spike2-vpx` is deeply integrated with WSL
 | **Native Stern LCD (VPX 10.9 BGFX)** | `padglhost.c` writes 20 fps frames to `/dev/shm/...` (`PAD_NATIVE_LCD`), read from Windows by the C++ VPX plugin (`CreateFileW` / `ReadFile`) over `\\wsl.localhost\SPIKE2-VPX\...`. | [plugins/spike2lcd/spike2lcd.cpp](../plugins/spike2lcd/spike2lcd.cpp), [tools/spike2_emu/vpx/padlaunch.py](../tools/spike2_emu/vpx/padlaunch.py) |
 | **Gameplay I/O (Switches/Lamps/Coils)** | `Spike2Vpx.Controller` (`RigLink`) streams diffs from `padlink.py` over `wsl.exe` stdin/stdout pipes (2 ms poll), falling back to `\\wsl.localhost` + `swkeys.py` if the pipe drops. | [tools/spike2_emu/padlink.py](../tools/spike2_emu/padlink.py), [tools/spike2_emu/vpx/padcontroller.py](../tools/spike2_emu/vpx/padcontroller.py) |
 | **Audio** | Bypasses WSLg's degraded PulseAudio hop (+16.4 dB residual distortion) via `padrelay.py` over localhost TCP (`127.0.0.1:45997+slot`) to Windows `padplay.py` (`sounddevice`). | [tools/spike2_emu/playaudio.sh](../tools/spike2_emu/playaudio.sh), [tools/spike2_emu/padrelay.py](../tools/spike2_emu/padrelay.py) |
-| **SD-Card Images & Caching** | Mounts `.raw` partitions read-only with `fuse2fs` + `fusermount3`. To avoid slow Windows-drive `NTFS -> 9p -> fuse2fs` reads (79–177 s cold boot), `import_vpx_card.py` / `cardcopy.py` copy only used ext4 blocks into Linux storage. | [tools/spike2_emu/cardmount.sh](../tools/spike2_emu/cardmount.sh), [spike2_vpx/player.py](../spike2_vpx/player.py), [tools/spike2_emu/cardcopy.py](../tools/spike2_emu/cardcopy.py) |
+| **SD-Card Images & Caching** | Mounts `.raw` partitions read-only with `fuse2fs` + `fusermount3`. With default storage settings, `import_vpx_card.py` / `cardcopy.py` copy only used ext4 blocks into the WSL filesystem, avoiding repeated Windows-drive reads during play. A custom Windows cache folder instead keeps imports and first-load copies on NTFS, accessed from Linux through the mounted-drive layer. | [tools/spike2_emu/cardmount.sh](../tools/spike2_emu/cardmount.sh), [spike2_vpx/player.py](../spike2_vpx/player.py), [spike2_vpx/storage.py](../spike2_vpx/storage.py), [tools/spike2_emu/cardcopy.py](../tools/spike2_emu/cardcopy.py) |
 
 ---
 
@@ -89,10 +89,10 @@ A review of the repository shows that `spike2-vpx` is deeply integrated with WSL
 The one benchmark in the XDA/Docker report that directly parallels a real `spike2-vpx` bottleneck is:
 > *"Random reads from a large file: 3.2x faster than WSL 2 on Windows"*
 
-In `spike2-vpx`, booting an uncached 8–16 GB `.raw` SD-card image sitting on a Windows drive through `NTFS -> 9p -> fuse2fs` has historically been slow (79–177 s to attract, vs. 9–36 s from WSL ext4). Inspecting an image (`player.py:inspect_image`) and importing/copying an image (`cardcopy.py`) also read across 9P.
+In `spike2-vpx`, booting an uncached 8–16 GB `.raw` SD-card image sitting on a Windows drive through WSL's Windows-drive integration and `fuse2fs` has historically been slow (79–177 s to attract, vs. 9–36 s from WSL ext4). Inspecting an image (`player.py:inspect_image`) and importing/copying an image (`cardcopy.py`) also cross the filesystem boundary. With default storage settings, compact imports and first-load cache copies are placed on WSL ext4, so later gameplay reads avoid that path. If a custom Windows cache folder is selected, the project deliberately puts compact imports and first-load copies there instead; that avoids filling the distro VHDX but forfeits the native-Linux-filesystem I/O path.
 
 However, Docker VMM is still the wrong tool to solve this for `spike2-vpx`:
-- `spike2-vpx` **already eliminates 9P during gameplay** by importing/caching only used ext4 blocks sparsely onto the WSL 2 ext4 disk (`import_vpx_card.py` / `cardcopy.py`), after which Linux kernel page-cache hits are near-instant (measured `2.83 s -> 0.016 s` in `cardmount.sh`).
+- With the default storage settings, `spike2-vpx` **avoids Windows-share reads during cached gameplay** by importing/caching only used ext4 blocks sparsely onto the WSL 2 ext4 disk (`import_vpx_card.py` / `cardcopy.py`), after which Linux kernel page-cache hits are near-instant (measured `2.83 s -> 0.016 s` in `cardmount.sh`). Selecting a Windows cache folder intentionally changes that trade-off: the compact copy remains on the Windows drive and Linux reads it through the mounted-drive layer.
 - Storing the extracted rootfs (`~/spike2root`) still **cannot** live on a Windows-shared mount regardless of how fast Docker VMM's `virtiofs` implementation is—`rootfs.sh` explicitly rejects `9p`, `drvfs`, and `virtiofs` because Linux symlinks (`ld-linux.so.3`), permissions, and `overlayfs` lower layers require a real Linux filesystem (`ext4`/`xfs`).
 - Docker VMM's manual **File sharing** allowlist makes accessing arbitrary user-chosen Windows `.raw` folders harder, not easier.
 
@@ -104,20 +104,6 @@ If a contributor keeps their `spike2-vpx` checkout on a Windows NTFS drive (`C:\
 
 ---
 
-## 4. Better Ways to Improve Performance & Ease of Use Within WSL 2
+## 4. WSL-Native Performance & Ease-of-Use Opportunities
 
-Rather than adopting Docker VMM, `spike2-vpx` can get similar or greater benefits natively inside WSL 2 with zero new external dependencies:
-
-1. **Eliminate the remaining `\\wsl.localhost` 9P hop for Native Stern LCD (`PAD_NATIVE_LCD`):**
-   - Today, `padglhost.c` writes 20 fps RGB frames to `/dev/shm/...` and `plugins/spike2lcd/spike2lcd.cpp` polls that path every 15 ms over `\\wsl.localhost` (`CreateFileW` + `ReadFile`).
-   - Following the pattern already proven by `playaudio.sh` (`padrelay.py` over `127.0.0.1` TCP) and `padcontroller.py` (`padlink.py` over `wsl.exe` pipes), streaming LCD frames over localhost TCP or a `wsl.exe` pipe/shared socket removes 9P file-open/rename overhead per frame completely.
-
-2. **Adopt XFS `reflink` deduplication for the user card cache (upstream PAD pattern):**
-   - `tools/spike2_emu/cardmount.sh` and `cardstore.ps1` document upstream PAD's `pad-cardcache.vhdx` / `storededupe.py` approach (XFS with `FIDEDUPERANGE` block sharing), which saves ~56% disk space across Pro/LE/custom builds of the same title while keeping all reads off 9P on native Linux storage.
-   - `spike2-vpx` currently uses `SPIKE2-VPX`'s `ext4.vhdx` (or a Windows NTFS sparse folder when a custom cache location is set in the installer). Adding optional XFS VHDX caching or ensuring `import_vpx_card.py` is used even when custom cache drives are selected keeps fast native Linux I/O without filling `C:`.
-
-3. **Leverage WSL 2's built-in memory reclamation (`.wslconfig`):**
-   - One of Docker VMM's headline features—returning unused Linux VM RAM back to Windows—is already supported in modern WSL 2 via `autoMemoryReclaim=gradual` (or `dropcache`) in `%UserProfile%\.wslconfig`, without needing a second VM or Docker Desktop.
-
-4. **Pre-cache / overlap card inspection & rootfs prep:**
-   - Avoiding repeated `wsl.exe` cold invocations during setup/library actions (as `spike2_vpx/wsl_up.py` already does via registry reads) and keeping `PAD_STAGE` / `PAD_ROOT` strictly on WSL ext4 preserves native Linux I/O performance without user configuration.
+See the standalone [WSL-Native Performance & Ease-of-Use Research](WSL2-Performance-Research.md) for the project-specific findings, trade-offs, and recommendations.
