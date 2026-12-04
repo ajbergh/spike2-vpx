@@ -22,6 +22,7 @@ UninstallDisplayIcon={app}\assets\spike2_vpx.ico
 ConfirmUninstall=Remove %1, its private emulator runtime, and its local settings and cache? Scores and settings stored inside the emulator will be deleted.
 
 [Files]
+Source: "{#AppVersionFile}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Spike2Vpx.pyw"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\spike2_vpx_setup.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\spike2_vpx_uninstall.py"; DestDir: "{app}"; Flags: ignoreversion

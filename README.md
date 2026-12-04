@@ -34,6 +34,11 @@ Version `0.6.1` fixes a Windows settings save error that could block Setup.
 It includes the **Deadpool Color Rush** table map, WSL recovery improvements,
 and support for up to **24 DOF strip segments per side** from `0.6.0`.
 
+The next release, **0.7.0-beta**, improves game startup, Native Stern LCD
+transport, and DOF output recovery. It adds Coilspy, updates the Deadpool
+Hell House eject, and adds a Foo Fighters Pro shaker callback.
+[0.7.0-beta release notes](Docs/Release-Notes-0.7.0-beta.md)
+
 ## Set up
 
 1. Install SPIKE 2 VPX and open it from the Start menu. Complete the **Setup**

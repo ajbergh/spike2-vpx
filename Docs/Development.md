@@ -11,6 +11,7 @@ python Spike2Vpx.pyw
 ```
 
 Follow the [setup instructions](User-Guide.md#set-up) before playing a table.
+The source checkout shows the version from `VERSION` in the app title.
 
 ## Launch from PowerShell
 
@@ -32,23 +33,25 @@ See [VR launch options](User-Guide.md#play-in-vr) for OpenVR and OpenXR.
 ## Build a Windows installer
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
-Enter the version you intend to build. The workflow runs the tests, compiles the
-installer, and smoke-tests it by installing it on a Windows runner and
-loading the installed application with its bundled Python. Download the
-versioned x64 installer and its SHA-256 file from the workflow run's
-**Artifacts** section.
+Leave the version field blank to build the version in the repository's
+`VERSION` file, currently `0.7.0-beta`. You can enter another version for a
+specific build. The workflow runs the tests, compiles the installer, and checks
+that the executable, Setup wizard, Windows registration, and installed app
+title all report the selected version. Download the x64 installer and its
+SHA-256 file from the run's **Artifacts** section.
 
-Pushing a version tag uses that version for the installer and
-attaches the tested installer and checksum to a draft GitHub Release.
-The installer is currently unsigned. Review the draft and its assets in
-**Releases**. For `v0.6.1`, use the [0.6.1 release notes](Release-Notes-0.6.1.md)
-as the draft description before publishing.
+Pushing a version tag uses the tag's version and attaches the tested installer
+and checksum to a draft GitHub release. The `v0.7.0-beta` tag produces a draft
+marked as a prerelease. The installer is currently unsigned. Review the draft
+and its assets in **Releases** and use the [0.7.0-beta release notes](Release-Notes-0.7.0-beta.md)
+as the description when publishing the beta.
 
 ### Build locally
 
-Run `.\scripts\build-windows-installer.ps1 -AppVersion 0.6.1` with full x64
-Python with Tcl/Tk, CMake, Visual C++, and Inno Setup 6.3 or later. Use
-the version you intend to build. The build writes
+Run `.\scripts\build-windows-installer.ps1` with full x64 Python with Tcl/Tk,
+CMake, Visual C++, and Inno Setup 6.3 or later. The build reads `VERSION` by
+default. `-AppVersion` sets the version for both the installer and its bundled
+app. The build writes
 `installer\Output\SPIKE2-VPX-Setup.exe`. The installer bundles the tools and
 Python. The first setup downloads the upstream runtime image and verifies
 its pinned SHA-256.
@@ -62,6 +65,20 @@ the supported VPX build. [VPX plugin headers](https://github.com/vpinball/vpinba
 python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
+
+## Monitor coil and switch activity
+
+Run Coilspy inside `SPIKE2-VPX` while a game is running. From PowerShell, use
+the WSL path to your checkout.
+
+```powershell
+wsl -d SPIKE2-VPX -e python3 /mnt/c/path/to/spike2-vpx/tools/spike2_emu/coilspy.py
+```
+
+Use `--shaker` or `--coil TEXT` to filter coil events, `--csv events.csv` to
+record output, and `--dump DIR` to choose a run's `dump` folder explicitly.
+Coilspy reports switch changes it observes and marks events from the same
+poll, where their order is unknown.
 
 ## Bundled artwork
 

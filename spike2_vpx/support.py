@@ -94,7 +94,14 @@ def read_backup(path):
 
 
 def app_version():
-    bundled = Path(__file__).resolve().parents[1] / "python"
+    app = Path(__file__).resolve().parents[1]
+    try:
+        version = (app / "VERSION").read_text(encoding="ascii").strip()
+        if version:
+            return version
+    except (OSError, UnicodeError):
+        pass
+    bundled = app / "python"
     if platform.system() == "Windows" and Path(sys.executable).resolve().parent == bundled:
         import winreg
         try:

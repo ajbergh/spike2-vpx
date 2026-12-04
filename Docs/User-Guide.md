@@ -29,6 +29,13 @@ after making a change.
 
 ![Completed Setup checklist with VPX 10.9 BGFX selected](../assets/screenshots/setup.png)
 
+### Upgrade an existing installation
+
+Close SPIKE 2 VPX and Visual Pinball X before running the new installer over
+your existing installation. Setup keeps the registered `SPIKE2-VPX` runtime
+in place. After installing the beta, the Setup wizard and app title show
+**SPIKE 2 VPX 0.7.0-beta**. [Beta release notes](Release-Notes-0.7.0-beta.md)
+
 ### Choose your VPX version
 
 The checklist also covers WSLg display and audio, Visual Pinball X 10.8+ x64,
@@ -44,7 +51,7 @@ For [VR](#play-in-vr), 10.8 can use the matching OpenGL executable and 10.9 uses
 the selected BGFX executable with Native Stern LCD and OpenXR. Settings and
 setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
 
-The beta has its own VPX preferences under `%APPDATA%\VPinballX\10.9`.
+VPX 10.9 has its own preferences under `%APPDATA%\VPinballX\10.9`.
 Configure your input bindings in VPX 10.9 after upgrading. For a latency
 baseline, try **Frame Pacing** with **Max. Prerendered Frames** set to **1**.
 HDR is available with BGFX's DirectX 11 backend on a compatible display.
@@ -143,6 +150,11 @@ your existing distribution, card images, and cache.
    existing prepared table. Keep the prepared table and `PADSPIKE2.vbs` together.
 4. Select the pairing in **Game library** and click **Play**. Closing VPX stops
    the run and returns you to the library.
+
+To pick up a new table map, use **Choose table…** with the original `.vpx` to
+prepare a fresh copy. Do this for the beta's Deadpool Hell House or Foo Fighters
+Pro shaker changes. Re-export any front-end launch script that points to the
+previous copy.
 
 ### Prepare The Mandalorian LE
 
@@ -358,8 +370,9 @@ Windows user. The VPX row shows when it is ready.
 The launcher configures the LCD flasher on a temporary table copy and copies
 the table's companions, including `PADSPIKE2.vbs` when the table uses it. It
 preserves an existing native LCD flasher and leaves the original table alone.
-For tables with large media folders, creating the copy can take a moment.
-The plugin publishes the live display as a 640 × 360 color source.
+The launcher can reuse a cached preparation on later launches. The plugin
+publishes the live display as a 640 × 360 color source, using local TCP when
+available and shared files as a fallback.
 
 To launch directly from PowerShell, pass `-NativeLcd` with `-Card`,
 `-Table`, and the BGFX executable. Add `-Vr` for OpenXR play.

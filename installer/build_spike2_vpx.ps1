@@ -2,12 +2,15 @@
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = "0.6.1",
+    [string]$AppVersion = "",
     [string]$VpxPluginSdk = ""
 )
 
 $ErrorActionPreference = "Stop"
 $project = Split-Path -Parent $PSScriptRoot
+if (-not $AppVersion) {
+    $AppVersion = (Get-Content -LiteralPath (Join-Path $project "VERSION") -Raw).Trim()
+}
 if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
     throw "Use a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
 }
@@ -71,5 +74,8 @@ $pth = Join-Path $pythonDir ("python" + $version.Replace(".", "") + "._pth")
 if ($LASTEXITCODE -ne 0) { throw "The standalone Python bundle failed its import check." }
 
 $output = Join-Path $PSScriptRoot "Output"
-& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" "/DAppVersion=$AppVersion" "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
+$appVersionFile = Join-Path $stage "VERSION"
+Set-Content -LiteralPath $appVersionFile -Value $AppVersion -Encoding ASCII
+& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" `
+    "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
 if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }

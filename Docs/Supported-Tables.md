@@ -34,6 +34,9 @@ entry. The DOF integration uses blade or speaker data for the two side strips.
 | Teenage Mutant Ninja Turtles | Pro | [Teenage Mutant Ninja Turtles (Stern–Data East mash-up) v2.86d](https://vpuniverse.com/files/file/22296-teenage-mutant-ninja-turtles-stern-data-east-remix-v286-table/) | Unverified |
 
 Use a Deadpool Pro SD-card image for the Color Rush mod.
+JP Salas's 7.0.1 download may appear as 7.0.0 after import because its script
+declares that version. The updated Hell House eject applies to both downloads
+and 6.1.0 when you prepare a fresh copy from the original table.
 
 The Mandalorian LE map is bundled starting in `0.5.1`. The map author used
 Stern's LE card image version `1.45.0` and `The Mandalorian.vpx` with script

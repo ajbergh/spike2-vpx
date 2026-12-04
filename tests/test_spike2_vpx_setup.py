@@ -177,10 +177,25 @@ class StandaloneSetupTest(unittest.TestCase):
             run.assert_not_called()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
-    def test_installed_desktop_title_preserves_the_patch_version(self):
+    def test_desktop_title_uses_the_version_beside_the_app(self):
         desktop = runpy.run_path(str(setup.APP / "Spike2Vpx.pyw"))
-        bundled_python = setup.APP / "python" / "python.exe"
-        with patch.object(sys, "executable", str(bundled_python)), patch("winreg.OpenKey"), \
+        release = (setup.APP / "VERSION").read_text(encoding="ascii").strip()
+        self.assertEqual(desktop["window_title"](), f"SPIKE 2 VPX {release}")
+
+        installed = self.app.data
+        (installed / "VERSION").write_text("0.7.1-beta\n", encoding="ascii")
+        with patch.object(desktop["support"], "__file__", str(installed / "spike2_vpx" / "support.py")), \
+                patch.object(sys, "executable", str(installed / "python" / "python.exe")), \
+                patch("winreg.OpenKey") as registry:
+            self.assertEqual(desktop["window_title"](), "SPIKE 2 VPX 0.7.1-beta")
+            registry.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
+    def test_installed_desktop_without_version_file_uses_registry(self):
+        desktop = runpy.run_path(str(setup.APP / "Spike2Vpx.pyw"))
+        installed = self.app.data
+        with patch.object(desktop["support"], "__file__", str(installed / "spike2_vpx" / "support.py")), \
+                patch.object(sys, "executable", str(installed / "python" / "python.exe")), patch("winreg.OpenKey"), \
                 patch("winreg.QueryValueEx", return_value=("0.6.0", 1)) as version:
             self.assertEqual(desktop["window_title"](), "SPIKE 2 VPX 0.6.0")
         self.assertEqual(version.call_args.args[1], "DisplayVersion")
