@@ -1,40 +1,33 @@
 #!/usr/bin/env python3
-"""padlink.py - a run's lights, coils and switches for a Windows host, pushed
-from INSIDE WSL (PAD-1306).
+"""Push a run's lights, coils, switches and pause status from WSL to Windows.
 
-PAD.Controller (vpx/padcontroller.py) used to re-open and read padled and
-padsw over \\\\wsl.localhost every 8 ms: two 9p round trips a tick, ~14 KB
-each, a fresh open each time (a held handle reads a frozen cache over 9p) and
-no mmap from Windows. This runs beside the game instead, maps both blocks,
-compares them here every couple of milliseconds and writes only what changed
-down its stdout, which the controller reads through the wsl.exe that started
-it. Its stdin takes the switch lines swkeys.py takes, through the same holder,
-so one helper replaces the swkeys pipe as well.
+This helper runs beside the game, maps padled and padsw, and checks for
+changes every 2 ms by default. Spike2Vpx.Controller reads the changes from
+stdout through wsl.exe and sends switch commands on stdin. The command
+parser and switch holder are shared with swkeys.py.
 
 THE LINES IT WRITES (one line = one coherent look at the blocks):
 
     HELLO padlink 1 led=<bytes> sw=<bytes>   the link is up; nothing before it counts
-    F <hex>                     the whole padled read (first, and after a remap)
+    F <hex>                     the whole padled read
     G <hex>                     the whole merged switch array mrg[]
     L <off>:<hex> ...           padled bytes that changed since the last look
     M <off>:<hex> ...           mrg[] bytes that changed
+    S <paused> <requests> [handled]  pause flag and toggle counters
     P <looks> <frames> <again> <lost>   alive, every PING_S, with its counts
     LOST <id> <level>           a switch the game never took (padsw.Confirmer)
-    ERR <words>                 and exit: no block to map
+    ERR <words>                 and exit: a block is unavailable or replaced
 
 The fire counters in padled are what make a short coil pulse visible, so a
 look the host skips loses nothing; a look this side skips cannot either.
 
-A PIPE, NOT A SOCKET. The reporter's sketch put the pushes on a TCP line on
-127.0.0.1; the wsl.exe pipe the controller already started swkeys through
-does the same job with nothing to listen on: no port to pick per rig, no
-dependence on WSL's localhost relay (which accepts a connection with nothing
-behind it, and is off in some networking modes), and the helper's death is an
-EOF on the Windows side. HELLO and the ping are kept: the controller trusts
-the link only after HELLO and drops back to its 9p reads if the pings stop
-for 6 s (a wsl.exe wedged on forkpty says nothing at all).
+The wsl.exe process pipes carry the protocol. The controller waits for
+HELLO and both initial snapshots. It treats EOF or six seconds of silence
+as a failed link.
 
-EOF ON STDIN RELEASES EVERYTHING STILL HELD, as swkeys.py does.
+EOF on stdin releases held inputs unless the controller sent "keep" for a
+handoff. The controller can keep using the shared-file fallback while a
+replacement helper starts.
 
     PAD_LED_FILE / PAD_SW_FILE   other blocks than the run's (tests)
     PAD_LINK_LOOK_MS             how often the blocks are compared (2)
@@ -53,6 +46,7 @@ if HERE not in sys.path:
 import padpath  # noqa: E402
 import padsw    # noqa: E402
 import swkeys   # noqa: E402
+import coilmap  # noqa: E402
 
 padsw.set_source("v")   # Visual Pinball's tag; PAD_SW_SRC overrides
 
@@ -75,19 +69,27 @@ def diff(old, new, chunk=CHUNK):
     out = []
     if old == new:
         return out
+    old, new = bytes(old), bytes(new)
     n = len(new)
-    mo, mn = memoryview(old), memoryview(new)
+    window = 8 * chunk
     start = None
-    for off in range(0, n, chunk):
-        end = min(n, off + chunk)
-        if mo[off:end] != mn[off:end]:
-            if start is None:
-                start = off
-        elif start is not None:
-            out.append((start, bytes(mn[start:off])))
-            start = None
+    for base in range(0, n, window):
+        limit = min(n, base + window)
+        if old[base:limit] == new[base:limit]:
+            if start is not None:
+                out.append((start, new[start:base]))
+                start = None
+            continue
+        for off in range(base, limit, chunk):
+            end = min(n, off + chunk)
+            if old[off:end] != new[off:end]:
+                if start is None:
+                    start = off
+            elif start is not None:
+                out.append((start, new[start:off]))
+                start = None
     if start is not None:
-        out.append((start, bytes(mn[start:n])))
+        out.append((start, new[start:]))
     return out
 
 
@@ -95,8 +97,21 @@ def line(tag, runs):
     return "%s %s\n" % (tag, " ".join("%d:%s" % (o, b.hex()) for o, b in runs))
 
 
+def vpx_led_diff(old, new):
+    """Only the padled planes read by the VPX controller, at their wire offsets."""
+    if old == new:
+        return []
+    ranges = ((0, 8), (20, coilmap.LVL_OFF), (coilmap.COIL_DECODED_OFF, coilmap.PADLED_READ),
+              (coilmap.DRIVE_T0_OFF, coilmap.DRIVE_FIRES_OFF),
+              (coilmap.HI_OFF, coilmap.HI_READ),
+              (coilmap.RULE_PWR_OFF, coilmap.RULE_SETS_OFF),
+              (coilmap.STEP_CFG_OFF, coilmap.MAG_MODE_READ))
+    return [(start + offset, data) for start, end in ranges
+            for offset, data in diff(old[start:end], new[start:end])]
+
+
 class Block:
-    """One file mapped read-only, remapped when the run puts a new one there."""
+    """One file mapped read-only, with its identity checked during the run."""
 
     def __init__(self, path, want):
         self.path, self.want = path, want
@@ -107,8 +122,8 @@ class Block:
     def open(self):
         self.close()
         try:
-            st = os.stat(self.path)
             with open(self.path, "rb") as f:
+                st = os.fstat(f.fileno())
                 self.m = mmap.mmap(f.fileno(), st.st_size, access=mmap.ACCESS_READ)
         except (OSError, ValueError):
             self.m = None
@@ -118,10 +133,7 @@ class Block:
         return True
 
     def moved(self):
-        try:
-            st = os.stat(self.path)
-        except OSError:
-            return False
+        st = os.stat(self.path)
         return (st.st_dev, st.st_ino) != self.ino
 
     def read(self, lo=0, hi=None):
@@ -141,6 +153,7 @@ class Link:
         self.out, self.led, self.sw, self.hold = out, led, sw, hold
         self.clock = clock
         self.last_led = self.last_mrg = None
+        self.last_pause = None
         self.looks = self.frames = 0
         self.next_ping = self.next_remap = 0.0
 
@@ -151,7 +164,17 @@ class Link:
     def full(self):
         self.last_led = self.led.read()
         self.last_mrg = self.sw.read(*MRG)
-        self.send("F %s\nG %s\n" % (self.last_led.hex(), self.last_mrg.hex()))
+        self.last_pause = None
+        self.send("F %s\nG %s\n" % (self.last_led.hex(), self.last_mrg.hex()) + self.pause_update())
+
+    def pause_update(self):
+        state = padsw.pause_status(self.sw.read(0, padsw.PAUSE_STATUS_SIZE))
+        if state is None or state == self.last_pause:
+            return ""
+        self.last_pause = state
+        paused, requests, handled = state
+        counts = "%d %d" % (paused, requests)
+        return "S %s\n" % (counts if handled is None else "%s %d" % (counts, handled))
 
     def hello(self):
         self.send("HELLO padlink %d led=%d sw=%d\n" % (VERSION, self.led.n, MRG[1] - MRG[0]))
@@ -162,17 +185,20 @@ class Link:
         self.looks += 1
         if now >= self.next_remap:
             self.next_remap = now + REMAP_S
-            if self.led.moved() and self.led.open():
-                self.full()
-                return
+            if self.led.moved():
+                # Restart the helper so the LED and switch mappings come from the same run.
+                raise OSError("padled was replaced")
         new = self.led.read()
+        if new[:4] != LED_MAGIC:
+            raise OSError("padled lost its header")
         if len(new) != len(self.last_led):
             self.full()
             return
         mrg = self.sw.read(*MRG)
-        lr = diff(self.last_led, new)
+        lr = vpx_led_diff(self.last_led, new)
         mr = diff(self.last_mrg, mrg, chunk=16)
         text = (line("L", lr) if lr else "") + (line("M", mr) if mr else "")
+        text += self.pause_update()
         self.last_led, self.last_mrg = new, mrg
         if now >= self.next_ping:
             self.next_ping = now + PING_S
@@ -227,8 +253,13 @@ def main(stdin=None, out=None):
                         hold.handle(edge)
             hold.tick()
             link.look()
-    except (BrokenPipeError, OSError):
+    except BrokenPipeError:
         pass                       # the controller went away: release below
+    except OSError as exc:
+        try:
+            link.send("ERR %s\n" % exc)
+        except BrokenPipeError:
+            pass
     finally:
         hold.release()
         m.close()

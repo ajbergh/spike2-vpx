@@ -37,6 +37,21 @@ class StandaloneSetupTest(unittest.TestCase):
             self.assertEqual(reopened.check_wsl().state, "Ready")
         self.assertNotIn("restart_boot", reopened.settings_path.read_text())
 
+    @unittest.skipUnless(sys.platform == "win32", "The window's lock is a Windows byte-range lock")
+    def test_settings_save_while_the_window_holds_its_lock(self):
+        import msvcrt
+
+        # As Spike2Vpx.pyw's main() holds it for as long as the window is open.
+        with self.app.window_lock_path.open("a+b") as lock:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            self.app.settings["native_lcd"] = True
+            self.app.save()
+            self.app.update_settings(lambda settings: settings.update(vr=True) or True)
+        saved = setup.Setup(self.app.data, log_to_file=False).settings
+        self.assertTrue(saved["native_lcd"])
+        self.assertTrue(saved["vr"])
+
     def test_wsl_failure_has_a_retry_and_does_not_set_a_restart(self):
         def checks():
             return {"wsl": self.app.probe("wsl", self.app.check_wsl)}
@@ -160,6 +175,15 @@ class StandaloneSetupTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "needs an empty folder"):
                     self.app.reinstall_runtime(disk, None)
             run.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
+    def test_installed_desktop_title_preserves_the_patch_version(self):
+        desktop = runpy.run_path(str(setup.APP / "Spike2Vpx.pyw"))
+        bundled_python = setup.APP / "python" / "python.exe"
+        with patch.object(sys, "executable", str(bundled_python)), patch("winreg.OpenKey"), \
+                patch("winreg.QueryValueEx", return_value=("0.6.0", 1)) as version:
+            self.assertEqual(desktop["window_title"](), "SPIKE 2 VPX 0.6.0")
+        self.assertEqual(version.call_args.args[1], "DisplayVersion")
 
     @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
     def test_desktop_setup_runs_automatic_steps_and_requires_runtime_confirmation(self):
@@ -402,7 +426,10 @@ class StandaloneSetupTest(unittest.TestCase):
             self.assertTrue(self.app.native_lcd_wanted())
             for name in vx.NATIVE_LCD_FILES:
                 self.assertEqual((vx.native_lcd_user_folder() / name).read_text(encoding="ascii"), name)
+            dll = "plugin-spike2lcd64.dll"
+            (bundle / dll).write_bytes(b"updated plugin with TCP support")
             self.assertIn("Native LCD ready", self.app.check_vpx().detail)
+            self.assertEqual((vx.native_lcd_user_folder() / dll).read_bytes(), b"updated plugin with TCP support")
             self.app.set_vr(False)
             self.app.set_native_lcd(False)
             self.assertFalse(setup.Setup(root).native_lcd_wanted())

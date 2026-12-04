@@ -1,5 +1,6 @@
 """Setup checks and actions for the standalone Windows player."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import base64
@@ -141,6 +142,15 @@ def distro_registration():
     return Path(path), version
 
 
+def _game_pairing(row):
+    if not isinstance(row, dict):
+        return None
+    pairing = row.get("title"), row.get("image"), row.get("table", "")
+    if all(isinstance(value, str) for value in pairing):
+        return pairing
+    return None
+
+
 class Setup:
     def __init__(self, data=None, *, log_to_file=True):
         self.data = Path(data or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Spike2Vpx")
@@ -148,17 +158,17 @@ class Setup:
         self.platform_log = self.log_path.with_name("wsl-platform.log")
         self.controller_log = self.log_path.with_name("controller-registration.log")
         self.settings_path = self.data / "setup.json"
+        # The window holds its lock while open, so saving settings locks
+        # another file: the window's lock would block the window's own saves.
+        self.window_lock_path = self.data / "setup.lock"
+        self.settings_lock_path = self.data / "settings.lock"
         self.log = logging.Logger("spike2-vpx-setup")
         if log_to_file:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             handler = logging.FileHandler(self.log_path, encoding="utf-8")
             handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
             self.log.addHandler(handler)
-        try:
-            settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
-            self.settings = settings if isinstance(settings, dict) else {}
-        except (OSError, ValueError):
-            self.settings = {}
+        self.settings = self._read_settings()
         self.vr = "", "Setup has not checked Visual Pinball X yet."
 
     @property
@@ -173,11 +183,65 @@ class Setup:
         # Older installers used this location and did not record it in setup.json.
         return base in (self.runtime_dir.resolve(), (self.data / "runtime").resolve())
 
-    def save(self):
+    def _read_settings(self):
+        try:
+            settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            return settings if isinstance(settings, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    @contextmanager
+    def _settings_lock(self):
+        """Serialize settings read-modify-write operations across app instances."""
+        # Lock a stable file because writing setup.json replaces its directory entry.
+        with self.settings_lock_path.open("a+b") as file:
+            file.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+            yield
+
+    def save(self, *, preserve_play_history=True):
+        with self._settings_lock():
+            settings = self.settings
+            games = settings.get("games")
+            if preserve_play_history and isinstance(games, list):
+                recent_games = self._read_settings().get("games")
+                if isinstance(recent_games, list):
+                    history = {}
+                    for row in recent_games:
+                        if isinstance(row, dict) and isinstance(row.get("last_played"), str):
+                            key = _game_pairing(row)
+                            if key is not None:
+                                history[key] = max(history.get(key, ""), row["last_played"])
+                    merged = []
+                    for row in games:
+                        key = _game_pairing(row)
+                        if key in history:
+                            played = row.get("last_played")
+                            if not isinstance(played, str) or played < history[key]:
+                                row = {**row, "last_played": history[key]}
+                        merged.append(row)
+                    settings = {**settings, "games": merged}
+            self._write_settings(settings)
+            self.settings = settings
+
+    def update_settings(self, change):
+        """Apply a change to the latest settings under the same lock as save."""
+        with self._settings_lock():
+            settings = self._read_settings()
+            if change(settings):
+                self._write_settings(settings)
+            self.settings = settings
+
+    def _write_settings(self, settings):
         with NamedTemporaryFile(mode="w", dir=self.data, encoding="utf-8",
                                 suffix=".tmp", delete=False) as file:
             temporary = Path(file.name)
-            json.dump(self.settings, file, indent=2)
+            json.dump(settings, file, indent=2)
         try:
             temporary.replace(self.settings_path)
         finally:

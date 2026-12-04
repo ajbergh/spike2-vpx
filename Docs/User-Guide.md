@@ -86,8 +86,22 @@ remembers previous Windows cache folders for uninstall.
 
 Leave the storage fields blank to use `%LOCALAPPDATA%\Spike2Vpx\runtime`
 for a new runtime and WSL storage for card imports and first-load copies.
+Keeping card imports and first-load copies in WSL storage (the default) uses
+native Linux filesystem I/O for the fastest game boot times. Choosing a custom
+Windows cache folder keeps large card copies off the WSL virtual disk, but
+trades native Linux I/O for cross-OS Windows drive reads. If you want to move
+the WSL virtual disk itself off `C:`, choose a custom **Emulator runtime
+folder** on another drive and leave the cache location blank.
 Windows settings, app logs, and the runtime download archive are stored
 under `%LOCALAPPDATA%\Spike2Vpx`.
+
+WSL may stay running in the background after VPX closes so subsequent games
+start faster. When you are done playing and want to return its memory to
+Windows, run `wsl --terminate SPIKE2-VPX` in PowerShell. Users who want WSL 2
+to gradually reclaim Linux page cache automatically across all distributions
+can also opt into `[experimental] autoMemoryReclaim=gradual` in
+`%UserProfile%\.wslconfig` (global to all WSL 2 distros; takes effect after
+`wsl --shutdown`).
 
 ### Troubleshoot setup
 
@@ -244,11 +258,15 @@ inspect another `Cabinet.xml`.
 
 1. Open **DOF** and enter the first unused E event in a consecutive block.
    E200 is a suggested starting point. Each side uses eight events per part.
-2. Set **Parts per side** to 1–8. Parts run from bottom to top so each section
-   can follow a chase independently. Select **Save DOF settings**.
+2. Set **Parts per side** to 1–24. Parts run from bottom to top so each section
+   can follow a chase independently. At 24 parts, each pair of Expression
+   Lighting blade pixels drives its own segment. Select **Save DOF settings**.
 3. Select **DOF lines…** and paste each line into the game's corresponding
    left or right addressable strip column in the DOF Config Tool.
    Apply the updated DOF configuration before starting the game.
+
+With 24 parts, the two strips use 384 consecutive events. If you change the
+number of parts later, generate and apply new lines for both strips.
 
 The old fixture assignments do not map to DOF event numbers. Configure the
 two strip columns once for each DOF game entry you use. Scripted tables use

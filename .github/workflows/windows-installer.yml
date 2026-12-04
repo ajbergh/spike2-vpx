@@ -5,7 +5,7 @@ on:
     inputs:
       version:
         description: Installer version (MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta)
-        default: '0.5.0-beta'
+        default: '0.6.1'
         required: true
         type: string
   push:
@@ -87,13 +87,16 @@ jobs:
               if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 60 }
               throw "Setup exited with code $($setup.ExitCode)."
           }
+          if (!(Select-String -LiteralPath $log -SimpleMatch "Setup window title: SPIKE 2 VPX $env:APP_VERSION Setup" -Quiet)) {
+              throw "The installer wizard did not show version $env:APP_VERSION."
+          }
           Push-Location -LiteralPath $target
           try {
               if (!(Test-Path -LiteralPath 'plugins/spike2lcd/plugin.cfg' -PathType Leaf) -or
                   !(Test-Path -LiteralPath 'plugins/spike2lcd/plugin-spike2lcd64.dll' -PathType Leaf)) {
                   throw 'The installer did not include the native Stern LCD plugin.'
               }
-              & '.\python\python.exe' -c 'import runpy, sys, tkinter, win32file; app = runpy.run_path(sys.argv[1]); from spike2_vpx.support import app_version; tkinter.Tcl(); assert app_version() == sys.argv[2], app_version(); title = app["window_title"](); assert title == "SPIKE 2 VPX " + sys.argv[2].removesuffix(".0"), title' 'Spike2Vpx.pyw' $env:APP_VERSION
+              & '.\python\python.exe' -c 'import runpy, sys, tkinter, win32file; app = runpy.run_path(sys.argv[1]); from spike2_vpx.support import app_version; tkinter.Tcl(); assert app_version() == sys.argv[2], app_version(); title = app["window_title"](); assert title == "SPIKE 2 VPX " + sys.argv[2], title' 'Spike2Vpx.pyw' $env:APP_VERSION
               if ($LASTEXITCODE -ne 0) { throw 'The installed application failed its smoke test.' }
           } finally {
               Pop-Location

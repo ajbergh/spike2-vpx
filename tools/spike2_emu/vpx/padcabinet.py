@@ -6,20 +6,21 @@ BACKBOX GI, the START and LOCKDOWN (or ACTION) buttons - have nothing to
 follow under Visual Pinball. This module is everything about that which is
 not the controller's live poll:
 
-* the kit's `cabinet` settings (~/.pad-vpx.json), with their defaults;
+* the kit's `cabinet` settings in the app's vpx.json, with their defaults;
 * `cabinet_leds`: where each of those lights is on the title's boards, read
   from the rig's device_xy.txt (the game's own device table, with the group
   -> node map coilmap derives), led_io.txt when that has none;
 * `write_res`: `<table>.res` beside a patched table - B2S.Server's own
   table-specific ScreenRes.txt - with the backglass put on the screen chosen,
   and the B2S DMD hidden through B2STableSettings.xml when asked;
-* `bulb_names`: the named bulbs of a .directb2s, which the Visual Pinball
-  tab offers for BACKBOX GI to light (B2SSetIllumination sets a bulb by name).
+* `bulb_names`: the named bulbs of a .directb2s for BACKBOX GI mappings
+  (B2SSetIllumination sets a bulb by name).
 
 The controller (padcontroller.py) reads the settings and the lights, sends
 the buttons, the shaker and the light strips (`strip_events`, PAD-1571) to
 DOF as E events and BACKBOX GI to the bulbs named.
 """
+import colorsys
 import os
 import re
 import sys
@@ -56,8 +57,10 @@ SUGGESTED_DOF = {"start": 190, "lockdown": 191, "shaker": 192, "strips": 200}
 STRIP_COLOURS = (("red", "#FF0000"), ("orange", "#FF8000"), ("yellow", "#FFFF00"),
                  ("green", "#00FF00"), ("cyan", "#00FFFF"), ("blue", "#0000FF"),
                  ("purple", "#FF00FF"), ("white", "#FFFFFF"))
-#: how many parts a side may be cut into, bottom to top
-STRIP_PARTS_MAX = 8
+#: how many parts a side may be cut into, bottom to top: 24 (PAD-1730), as the
+#: Expression Lighting blades' 48 pixels a side light in pairs (Mike St P:
+#: "Spike 2 Expression sends 24 individually controlled lights")
+STRIP_PARTS_MAX = 24
 
 RES_KEYS = ("pf_w", "pf_h", "bg_w", "bg_h", "bg_screen", "bg_x", "bg_y",
             "dmd_w", "dmd_h", "dmd_x", "dmd_y", "dmd_flip")
@@ -77,7 +80,7 @@ def settings(kit):
                 while the game drives it (PAD-1460), 0 = not sent
     dof_strips  the first DOF E event of the cabinet's light strips
                 (PAD-1571), 0 = not sent; strip_numbers numbers the rest
-    strip_parts how many parts each side's strip is cut into, 1..8
+    strip_parts how many parts each side's strip is cut into, 1..24
     gi_bulbs   {title: [bulb name, ...]} that follow BACKBOX GI
     """
     c = kit.get("cabinet") if isinstance(kit.get("cabinet"), dict) else {}
@@ -98,7 +101,7 @@ def settings(kit):
 
 
 def update(kit, **changes):
-    """The kit with its cabinet settings changed (unknown keys refused)."""
+    """Copy the kit with updated cabinet settings. Use set_bulbs for GI bulbs."""
     c = settings(kit)
     for k, v in changes.items():
         if k not in c or k == "gi_bulbs":
@@ -145,11 +148,12 @@ SPIKE2_PLACES = {"backbox_gi": [(0, 0)], "start": [(1, 2)], "lockdown": [(1, 4),
 
 
 def cabinet_leds(tables_dir):
-    """{key: [(node, index), ...]} of the LIGHTS a title's boards have, from
-    its tables folder (the rig's dump/tables/<title>). The device table is
-    the game's own and names every LED, the cabinet board's too; led_io.txt
-    (which leaves the cabinet's rows out on many titles) only where the
-    device table gives none. A light the title does not have is left out."""
+    """Map cabinet light keys to (node, index) pairs.
+
+    Prefer device_xy.txt and use led_io.txt for any keys still missing.
+    Use the standard SPIKE 2 positions when the device table has no rows
+    and led_io.txt yields no cabinet lights.
+    """
     out = {}
     dev = os.path.join(tables_dir, "device_xy.txt")
     rows = [r for r in coilmap.parse_rows(_lines(dev)) if r.get("kind") == "led"]
@@ -218,7 +222,6 @@ def cabinet_strips(tables_dir):
 def strip_colour(rgb):
     """(STRIP_COLOURS index, brightness 0..255) of a lit colour, or (None, 0)
     for black: white when its channels are near alike, else the hue's."""
-    import colorsys
     r, g, b = (max(0, min(255, int(round(v)))) for v in rgb)
     top = max(r, g, b)
     if top <= 0:
@@ -233,9 +236,15 @@ def strip_colour(rgb):
 
 
 def _parts(n, parts):
-    """[(start, end)] of a side of *n* pixels cut into *parts*, bottom first."""
-    parts = max(1, min(parts, n or 1))
-    return [(n * k // parts, n * (k + 1) // parts) for k in range(parts)]
+    """Return bottom-first (start, end) slices for one side's pixels.
+
+    When there are more parts than pixels, adjacent slices can share a
+    pixel so every part has a source. An empty side gives empty slices.
+    """
+    parts = max(1, parts)
+    if n <= 0:
+        return [(0, 0)] * parts
+    return [(min(n * k // parts, n - 1), max(n * k // parts + 1, n * (k + 1) // parts)) for k in range(parts)]
 
 
 def strip_numbers(base, parts):
@@ -258,21 +267,26 @@ def strip_events(base, parts, strips, level, lamp_on=1):
     so a fading strip is not a stream of events DOF cannot show anyway."""
     if not base or not strips:
         return []
-    nums = strip_numbers(base, parts)
+    colours = len(STRIP_COLOURS)
     out = []
     for side, pixels in enumerate(strips["sides"][:2]):
         for part, (a, b) in enumerate(_parts(len(pixels), parts)):
-            tot, top = [0, 0, 0], 0
-            for P in pixels[a:b]:
-                lv = [level(*P[c]) if c in P else 0 for c in ("R", "G", "B")]
-                lv = [v if v >= lamp_on else 0 for v in lv]
-                tot = [t + v for t, v in zip(tot, lv)]
-                top = max([top] + lv)
-            mx = max(tot)
-            ci = strip_colour([t * 255.0 / mx for t in tot])[0] if mx else None
+            red = green = blue = top = 0
+            for pixel in pixels[a:b]:
+                r_addr, g_addr, b_addr = pixel.get("R"), pixel.get("G"), pixel.get("B")
+                r = level(*r_addr) if r_addr is not None else 0
+                g = level(*g_addr) if g_addr is not None else 0
+                b_level = level(*b_addr) if b_addr is not None else 0
+                red += r if r >= lamp_on else 0
+                green += g if g >= lamp_on else 0
+                blue += b_level if b_level >= lamp_on else 0
+                top = max(top, r, g, b_level)
+            mx = max(red, green, blue)
+            ci = strip_colour([t * 255.0 / mx for t in (red, green, blue)])[0] if mx else None
             val = 0 if ci is None else max(17, int(round(top / 17.0)) * 17)
-            for c in range(len(STRIP_COLOURS)):
-                out.append((nums[(side, part, c)], val if c == ci else 0))
+            first = base + (side * parts + part) * colours
+            for c in range(colours):
+                out.append((first + c, val if c == ci else 0))
     return out
 
 
@@ -282,11 +296,13 @@ def strip_lit(base, parts, events):
     sent the strips anything); "left p2 red" with parts, part 1 the bottom."""
     if not base:
         return []
-    names = {n: k for k, n in strip_numbers(base, parts).items()}
+    colours = len(STRIP_COLOURS)
+    width = parts * colours
     out = []
     for n, v in events:
-        if v and n in names:
-            side, part, c = names[n]
+        if v and 0 <= n - base < 2 * width:
+            side, offset = divmod(n - base, width)
+            part, c = divmod(offset, colours)
             out.append((n, "%s%s %s" % (("left", "right")[side], "" if parts == 1 else " p%d" % (part + 1),
                                         STRIP_COLOURS[c][0]), v))
     return out

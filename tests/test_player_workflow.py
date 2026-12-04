@@ -147,6 +147,40 @@ def test_deadpool_table_release_selects_the_matching_map(release, expected):
         assert any(row.table == "JP's Deadpool 7.0.0" for row in supported_tables())
 
 
+def test_deadpool_color_rush_uses_its_own_map_and_preserves_nfozzy_setup():
+    import padlaunch
+    import padvpx
+    import vpxshadow
+
+    original = """' JP's Deadpool; jpsdeadpool
+Const myVersion = "6.10"
+Sub PuPFlasher3_Hit(): End Sub
+Sub WireRampOff(): End Sub
+Sub SolLFlipper(e): End Sub
+Sub SolRFlipper(e): End Sub"""
+    matches = padvpx.fitting("table.vpx", original)
+    assert [title for title, _ in matches] == ["deadpool_pro_mod"]
+    assert not padvpx.fitting("table.vpx", original.replace('"6.10"', '"9.9.9"'))
+    title, info = padvpx.choose(matches, title="deadpool_pro")
+    assert title == "deadpool_pro_mod"
+    assert padlaunch.game_for(title) == "deadpool_pro"
+    assert info["output"] == "Deadpool v610 nfozzy Color Rush (PAD).vpx"
+    assert any(row.url == "https://vpuniverse.com/files/file/28212-deadpool-v610-nfozzy-color-rush/"
+               for row in supported_tables())
+
+    mapping = padlaunch.read_table_map(info["map"])
+    script, _ = vpxshadow.patch(original, mapping)
+    assert "WireRampOff : bslock.AddBall Me" in script
+    assert "WireRampOff : bsHellHouse.AddBall Me" in script
+    assert 'SolCallback(sLLFlipper) = "PadLFlip"' in script
+    left_flipper = script.split("Sub PadLFlip(e)", 1)[1].split("End Sub", 1)[0]
+    assert left_flipper.index("FlipperActivate LeftFlipper, LFPress") < left_flipper.index("SolLFlipper e")
+
+    script, _ = vpxshadow.patch(original.replace("Sub WireRampOff(): End Sub\n", ""), mapping)
+    assert "bslock.AddBall Me" in script
+    assert "WireRampOff" not in script
+
+
 def test_prepared_deadpool_v7_requires_its_own_patch(player, tmp_path, monkeypatch):
     from spike2_vpx import player as module
 
@@ -716,6 +750,40 @@ def test_recovery_refuses_records_owned_by_another_distribution(player, monkeypa
     with pytest.raises(RuntimeError, match="recovery scope"):
         sessions.recover(player.setup, "godzilla_le")
     assert record.is_file()
+
+
+def test_desktop_settings_save_preserves_a_frontend_play_timestamp(player, tmp_path, monkeypatch):
+    from spike2_vpx import player as module
+
+    game = Game("godzilla_le", str(tmp_path / "card.raw"), str(tmp_path / "table.vpx"))
+    player.save(game)
+    frontend = Player(Setup(tmp_path, log_to_file=False))
+    player.update_game(game, favorite=True)
+
+    frontend.record_played(game)
+    played = frontend.library()[0].last_played
+    assert played
+    assert frontend.library()[0].favorite
+    assert not player.library()[0].last_played
+
+    monkeypatch.setattr(module.padlaunch, "set_cache_on", Mock())
+    player.save_preferences(55, True)
+    saved = Setup(tmp_path, log_to_file=False)
+    assert saved.settings["volume"] == 55
+    assert Player(saved).library()[0].last_played == played
+    assert player.library()[0].last_played == played
+
+
+def test_frontend_play_does_not_restore_a_removed_pairing(player, tmp_path):
+    game = Game("godzilla_le", str(tmp_path / "card.raw"), str(tmp_path / "table.vpx"))
+    player.save(game)
+    frontend = Player(Setup(tmp_path, log_to_file=False))
+    player.remove(game)
+
+    frontend.record_played(game)
+
+    assert not frontend.library()
+    assert not Player(Setup(tmp_path, log_to_file=False)).library()
 
 
 def test_game_metadata_and_backup_round_trip_without_machine_registration(player, tmp_path, monkeypatch):

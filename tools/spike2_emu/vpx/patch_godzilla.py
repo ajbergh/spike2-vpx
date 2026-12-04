@@ -10,7 +10,7 @@ re-signed (vpxfile.write_patched) so Visual Pinball loads it.
 
 WHAT CHANGES, all of it driven by godzilla_le.vpxmap.json:
 
-  script   controller.vbs + SEGA.VBS -> PADSPIKE2.vbs (PAD.Controller);
+  script   controller.vbs + SEGA.VBS -> PADSPIKE2.vbs (Spike2Vpx.Controller);
            every switch number -> its Spike 2 id + 1000 (or dropped);
            solenoid callbacks -> the Spike 2 coils; the trough grows to the
            machine's six balls on TROUGH 1..6 + JAM; the right scoop becomes

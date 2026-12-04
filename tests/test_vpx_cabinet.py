@@ -6,6 +6,9 @@ import os
 import shutil
 import struct
 import sys
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -197,6 +200,81 @@ class FakeDOF:
 
     def Finish(self):
         pass
+
+
+def test_dof_host_releases_devices_if_init_succeeds_after_the_timeout(monkeypatch):
+    pc = pytest.importorskip("padcontroller")
+    resume_init, finished = Event(), Event()
+
+    class SlowDOF(FakeDOF):
+        def Init(self, host, table, rom):
+            assert resume_init.wait(5)
+
+        def Finish(self):
+            finished.set()
+
+    monkeypatch.setattr(pc.DofHost, "INIT_WAIT_S", 0)
+    device = SlowDOF()
+    host = pc.DofHost("test_rom", "x.vpx", factory=lambda: device)
+    try:
+        assert not host.up
+        assert "did not finish starting" in host.why
+        resume_init.set()
+        assert finished.wait(2)
+        host._thread.join(2)
+        assert not host._thread.is_alive()
+        assert not host.up
+        assert not device.got
+    finally:
+        resume_init.set()
+        host.finish()
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_dof_init_falls_back_only_after_releasing_the_failed_com_object(monkeypatch, cleanup_fails):
+    pc = pytest.importorskip("padcontroller")
+    attempts = []
+
+    class BrokenDOF(FakeDOF):
+        def Init(self, host, table, rom):
+            attempts.append("Init")
+            raise OSError("registered DOF failed to initialize")
+
+        def Finish(self):
+            attempts.append("Finish")
+            if cleanup_fails:
+                raise OSError("could not release devices")
+
+    def dispatch(name):
+        attempts.append(name)
+        if name == pc.DofHost.PROGID:
+            return BrokenDOF()
+        raise OSError("no class registration")
+
+    client = SimpleNamespace(Dispatch=dispatch)
+    monkeypatch.setitem(sys.modules, "win32com", SimpleNamespace(client=client))
+    monkeypatch.setitem(sys.modules, "win32com.client", client)
+    fallback = FakeDOF()
+    helper = Mock(return_value=fallback)
+    monkeypatch.setattr(pc, "_DofProcess", helper)
+    host = pc.DofHost("test_rom", "x.vpx", dlls=[("dof.dll", ["powershell"])])
+    try:
+        assert attempts[:3] == [pc.DofHost.PROGID, "Init", "Finish"]
+        if cleanup_fails:
+            assert not host.up
+            assert "Init through" in host.why and "cleanup of" in host.why
+            assert len(attempts) == 3
+            helper.assert_not_called()
+        else:
+            assert host.up
+            assert "Init through" in host.how and "activation of" in host.how
+            assert attempts[3:] == [pc.DofHost.CLSID]
+            helper.assert_called_once_with("dof.dll", "powershell")
+            host.send("E", 190, 1)
+    finally:
+        host.finish()
+    if not cleanup_fails:
+        assert fallback.got == [("E", 190, 1)]
 
 
 class FakeB2S:
@@ -541,6 +619,68 @@ def test_bridge_sends_the_shaker_through_b2s_without_a_dof_of_its_own(tmp_path):
 
 
 def test_poll_routes_cabinet_events_to_one_dof_only():
-    src = open(os.path.join(VPX, "padcontroller.py"), encoding="utf-8").read()
-    i = src.index("            if self.b2s and self.b2s.up:\n                self._poll_b2s(data)")
-    assert "if not (self.dof and self.dof.up):\n                    self._poll_b2s_dof(data)" in src[i:i + 200]
+    import padcontroller as pc
+    from unittest.mock import Mock
+
+    bridge = pc.Bridge()
+    bridge.dof = Mock(up=True)
+    bridge.b2s = Mock(up=True)
+    bridge._poll_dof = Mock()
+    bridge._poll_b2s = Mock()
+    bridge._poll_b2s_dof = Mock()
+    bridge._poll_cabinet(b"")
+    bridge._poll_dof.assert_called_once_with(b"")
+    bridge._poll_b2s.assert_called_once_with(b"")
+    bridge._poll_b2s_dof.assert_not_called()
+    bridge.dof.up = False
+    bridge._poll_cabinet(b"")
+    bridge._poll_b2s_dof.assert_called_once_with(b"")
+
+
+@pytest.mark.parametrize("native_dof", [False, True])
+def test_cabinet_dof_retires_remapped_events_and_recovers_after_output_loss(tmp_path, monkeypatch, native_dof):
+    pc, bridge = _bridge(tmp_path, padcabinet.update({}, dof_start=190))
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    bridge.rig = SimpleNamespace(led_path=lambda: "padled", sw_path=lambda: "padsw")
+    bridge.sw_ids = {(1, 0): 1}
+    frame = bytearray(_data(pc, {(1, 2): 255}))
+    struct.pack_into("<II", frame, 0, pc.coilmap.PADLED_MAGIC, 9)
+    led = Mock(return_value=bytes(frame))
+    monkeypatch.setattr(pc, "read_block", lambda path, _n: led() if path == "padled" else None)
+
+    if native_dof:
+        sink = FakeDOF()
+        bridge.map.dof_lamps = {1: [(1, 2)]}
+        assert bridge.dof_init("mtl_180h", "x.vpx", factory=lambda: sink)
+        bridge.dof_send("E", 910, 1)  # An event driven by the script, outside cabinet mappings.
+    else:
+        sink = FakeB2SData()
+        assert bridge.b2s_attach(sink, direct=True)
+    try:
+        bridge._poll_once()
+        bridge.cab["dof_start"] = 400
+        bridge._poll_once()
+
+        # A short read failure keeps the live level. A longer loss clears it once.
+        led.return_value = None
+        bridge._poll_once()
+        clock.return_value += bridge.OUTPUT_LOSS_GRACE_S / 2
+        led.return_value = bytes(frame)
+        bridge._poll_once()
+        led.return_value = None
+        bridge._poll_once()
+        clock.return_value += bridge.OUTPUT_LOSS_GRACE_S * 2
+        bridge._poll_once()
+        bridge._poll_once()
+        led.return_value = bytes(frame)
+        bridge._poll_once()
+        bridge._poll_once()
+    finally:
+        bridge.dof_finish()
+        bridge.b2s_finish()
+    expected = [("E", 190, 255), ("E", 190, 0), ("E", 400, 255), ("E", 400, 0), ("E", 400, 255)]
+    if native_dof:
+        expected.insert(0, ("E", 910, 1))
+        assert [event for event in sink.got if event[0] == "L"] == [("L", 1, 1), ("L", 1, 0), ("L", 1, 1)]
+    assert [event for event in sink.got if event[0] == "E"] == expected

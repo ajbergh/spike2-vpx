@@ -18,8 +18,10 @@ worth failing on:
     the value is a brightness, AT/AH bottom part last.
   * BOTH ROUTES: PAD's own DOF and, for an original table, B2S.Server's.
 """
+from concurrent.futures import ThreadPoolExecutor
 import os
 import sys
+from threading import Event
 
 import pytest
 
@@ -216,7 +218,7 @@ def test_settings_keep_the_strips():
     kit = padcabinet.update({}, dof_strips=200, strip_parts=4)
     assert padcabinet.settings(kit)["dof_strips"] == 200
     assert padcabinet.settings(kit)["strip_parts"] == 4
-    assert padcabinet.settings(padcabinet.update(kit, strip_parts=20))["strip_parts"] == 8
+    assert padcabinet.settings(padcabinet.update(kit, strip_parts=30))["strip_parts"] == padcabinet.STRIP_PARTS_MAX
     assert padcabinet.settings(padcabinet.update(kit, strip_parts=0))["strip_parts"] == 1
     assert padcabinet.settings(padcabinet.update(kit, dof_strips=-5))["dof_strips"] == 0
     assert padcabinet.SUGGESTED_DOF["strips"] == 200
@@ -289,6 +291,77 @@ def test_bridge_sends_no_strips_unless_asked(tmp_path):
     assert b._strips_words().startswith("off (blades, node 2")
 
 
+def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    kit = padcabinet.update({}, dof_strips=200, strip_parts=24)
+    pc, b = _bridge(tmp_path, kit)
+    evaluate = Mock(wraps=padcabinet.strip_events)
+    monkeypatch.setattr(padcabinet, "strip_events", evaluate)
+    lit = _data(pc, {(2, 241): 255})
+    unrelated = _data(pc, {(2, 241): 255, (9, 5): 255})
+    first = FakeB2SData()
+    replacement = FakeB2SData()
+    assert b.b2s_attach(first, direct=True)
+    try:
+        b._poll_b2s_dof(lit)
+        b._poll_b2s_dof(unrelated)
+        assert evaluate.call_count == 1
+        assert b.b2s_attach(replacement, direct=True)
+        b._retiring_b2s._thread.join(2)
+        assert b._retiring_b2s.closed
+        b._poll_b2s_dof(lit)
+        assert evaluate.call_count == 1
+        b._poll_b2s_dof(unrelated[:coilmap.DRIVE_READ])
+        assert evaluate.call_count == 2
+    finally:
+        b.b2s_finish()
+    initial = replacement.got[:24 * 2 * 8]
+    release = [("E", n, 0) for _, n, value in initial if value]
+    assert len(release) == 1
+    assert replacement.got[len(initial):] == release
+    assert sorted(first.got) == sorted(initial + release)
+    assert [value for _, n, value in first.got if n == release[0][1]] == [255, 0]
+
+
+def test_poll_during_dof_replacement_preserves_the_new_hosts_initial_state(tmp_path, monkeypatch):
+    pc, bridge = _bridge(tmp_path, padcabinet.update({}, dof_strips=200))
+    monkeypatch.setattr(pc, "dof_rom_for", lambda rom, _table: rom)
+    assert bridge.dof_init("first", "x.vpx", factory=FakeDOF)
+    snapshot = bridge._cab_snapshot
+    in_poll, finish_poll, starting, finish_init = (Event() for _ in range(4))
+    lit = _data(pc, {(2, 241): 255})
+
+    def delayed_snapshot(data):
+        in_poll.set()
+        assert finish_poll.wait(3)
+        return snapshot(data)
+
+    def make_replacement():
+        starting.set()
+        assert finish_init.wait(3)
+        return replacement
+
+    replacement = FakeDOF()
+    monkeypatch.setattr(bridge, "_cab_snapshot", delayed_snapshot)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        try:
+            poll = executor.submit(bridge._poll_dof, lit)
+            assert in_poll.wait(2)
+            attach = executor.submit(bridge.dof_init, "replacement", "x.vpx", make_replacement)
+            assert starting.wait(2)
+            finish_poll.set()
+            poll.result(timeout=2)
+            finish_init.set()
+            assert attach.result(timeout=2)
+            bridge._poll_dof(lit)
+        finally:
+            finish_poll.set()
+            finish_init.set()
+    bridge.dof_finish()
+    assert any(kind == "E" and value == 255 for kind, _, value in replacement.got)
+
+
 # ---------------------------------------------- PAD-1603: the strips logged --
 
 def test_strip_lit_names_side_part_and_colour():
@@ -296,6 +369,28 @@ def test_strip_lit_names_side_part_and_colour():
         (208, "right red", 255), (205, "left blue", 17)]
     assert padcabinet.strip_lit(200, 2, [(208, 51)]) == [(208, "left p2 red", 51)]
     assert padcabinet.strip_lit(0, 1, [(208, 51)]) == []
+
+
+def test_strip_log_reuses_decoded_output_at_the_same_dof_brightness(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    pc, b = _bridge(tmp_path, padcabinet.update({}, dof_strips=200, strip_parts=24))
+    decode = Mock(wraps=padcabinet.strip_lit)
+    monkeypatch.setattr(padcabinet, "strip_lit", decode)
+    host = FakeB2SData()
+    assert b.b2s_attach(host, direct=True)
+    try:
+        b._poll_b2s_dof(_data(pc, {(2, 1): 255}))
+        assert decode.call_count == 1
+
+        b._poll_b2s_dof(_data(pc, {(2, 1): 251}))
+        assert decode.call_count == 1
+
+        b._poll_b2s_dof(_data(pc, {(2, 1): 238}))
+        assert decode.call_count == 2
+    finally:
+        b.b2s_finish()
+    assert host.got == [("E", 200, 255)] + [("E", n, 0) for n in range(201, 584)] + [("E", 200, 238)]
 
 
 def test_the_log_says_what_the_strips_sent_and_when_they_stayed_dark(tmp_path, monkeypatch):

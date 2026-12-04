@@ -33,7 +33,7 @@ RUNTIME_CONFIRMATIONS = (REINSTALL_RUNTIME, "convert_runtime")
 
 def window_title():
     version = support.app_version()
-    return "SPIKE 2 VPX" if version == "Source checkout" else f"SPIKE 2 VPX {version.removesuffix('.0')}"
+    return "SPIKE 2 VPX" if version == "Source checkout" else f"SPIKE 2 VPX {version}"
 
 
 def configure_style(root):
@@ -1630,7 +1630,7 @@ def main():
         # A second setup window must not share an active download or import.
         import msvcrt
 
-        with (Path(setup.data) / "setup.lock").open("a+b") as lock:
+        with setup.window_lock_path.open("a+b") as lock:
             lock.seek(0)
             try:
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)

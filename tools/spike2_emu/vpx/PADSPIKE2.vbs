@@ -1,5 +1,5 @@
 ' PADSPIKE2.vbs - the Visual Pinball system script for a table driven by the
-' PAD Spike 2 emulator instead of Visual PinMAME.
+' SPIKE 2 VPX runtime.
 '
 ' Loaded by a table script in place of controller.vbs + SEGA.VBS:
 '
@@ -8,9 +8,8 @@
 '
 ' It loads VPX's own core.vbs and VPMKeys.vbs (so cvpmBallStack, cvpmMagnet,
 ' vpmTimer, vpmNudge, vpmFlips and the key handlers all work unchanged), then
-' creates the PAD.Controller COM object, which core.vbs drives exactly as it
-' would drive VPinMAME.Controller: Switch(n) in, ChangedLamps and
-' ChangedSolenoids out.
+' creates Spike2Vpx.Controller for core.vbs. VPX sends Switch(n) updates
+' and reads ChangedLamps and ChangedSolenoids.
 '
 ' NUMBERING. A Spike 2 machine has no Whitestar switch matrix, so every number
 ' a table script hands the controller is in ONE convention:
@@ -80,9 +79,9 @@ Dim B2SOn : B2SOn = False
 Dim B2SOnALT : B2SOnALT = False
 ' the backglass (PAD-852). controller.vbs's LoadVPM makes `Controller` a
 ' B2S.Server, which runs VPinMAME inside itself and shows the .directb2s;
-' here `Controller` is PAD.Controller, so B2S.Server runs beside it as
+' here `Controller` is Spike2Vpx.Controller, so B2S.Server runs beside it as
 ' B2SController - controller.vbs's own two-controller (LoadVPMALT) way.
-' B2SOn stays False: `Controller.B2S...` calls would reach PAD.Controller.
+' B2SOn stays False because `Controller.B2S...` would target the SPIKE 2 controller.
 ' PadB2SName is the table's own ROM name, which the patch keeps: the name
 ' B2S and DOF know the table by. B2SOff = True before LoadVPM: none.
 Dim B2SController
@@ -90,8 +89,8 @@ Dim B2SOff : B2SOff = False
 Dim PadB2SName : PadB2SName = ""
 
 ' ---- DOF (PAD-879). Under VPinMAME B2S.Server runs the ROM and its DOF
-' plugin hears every solenoid, lamp and switch; beside PAD.Controller it hears
-' only what the script hands it. So PAD.Controller hosts DOF itself, fed the
+' plugin hears every solenoid, lamp and switch. In SPIKE 2 VPX the controller
+' hosts DOF directly, feeding it the
 ' machine's coils, lights and switches in the ROM's own numbers (the
 ' .vpxmap.json read backwards), and the script's DOF calls go there too. It
 ' is started before B2S.Server, so it opens the cabinet's devices first.
@@ -311,7 +310,7 @@ Private Function PadB2SGameName
 	Err.Clear
 End Function
 
-' DOF: controller.vbs's sound-or-toy settings, then PAD.Controller's DOF
+' DOF: controller.vbs's sound-or-toy settings, then the SPIKE 2 controller's DOF
 ' host for the table's ROM name. No DOF installed: no toys, and nothing else
 ' changes (the sounds all play).
 Private Sub PadStartDOF
@@ -356,7 +355,7 @@ Private Sub PadStartB2S
 	If Err = 0 Then B2SOnALT = True
 	Err.Clear
 	PadLog "B2S.Server: started as " & name & " err=" & e
-	' PAD-1304: PAD.Controller lights the backglass's bulbs the kit names for
+	' PAD-1304: The SPIKE 2 controller lights the backglass's bulbs the kit names for
 	' BACKBOX GI (an older controller has no PadB2S: nothing changes)
 	If B2SOnALT Then Controller.PadB2S B2SController
 	Err.Clear

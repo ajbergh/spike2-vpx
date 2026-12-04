@@ -19,7 +19,7 @@ The body is Stern's TMNT LE (the Party Wagon van with its lock, one right
 spinner); the brain was Data East's. WHAT CHANGES, all of it driven by
 turtles_le.vpxmap.json:
 
-  script   controller.vbs + DE.VBS -> PADSPIKE2.vbs (PAD.Controller), the
+  script   controller.vbs + DE.VBS -> PADSPIKE2.vbs (Spike2Vpx.Controller), the
            cabinet switches set to turtles_le's ids;
            every switch edge -> its Spike 2 id + 1000, by the object whose
            event sub sends it (Data East shared numbers between objects);

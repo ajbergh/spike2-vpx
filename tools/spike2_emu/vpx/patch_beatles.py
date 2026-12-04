@@ -14,7 +14,7 @@ four pop targets, two spinners, the record and the top magnet); the brain was
 Seawitch's, with the tribute's own rules on top of it. WHAT CHANGES, all of it
 driven by beatles.vpxmap.json:
 
-  script   controller.vbs + stern.vbs -> PADSPIKE2.vbs (PAD.Controller), the
+  script   controller.vbs + stern.vbs -> PADSPIKE2.vbs (Spike2Vpx.Controller), the
            cabinet switches set to beatles' ids (the upper flippers' buttons
            close with the lower ones, as on the machine);
            every switch edge -> its Spike 2 id + 1000; the tribute's own

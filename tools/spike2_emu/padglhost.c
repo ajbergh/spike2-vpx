@@ -34,6 +34,7 @@
 #include "padgl.h"
 #include "padvid.h"
 #include "padlcdframe.h"
+#include "padlcdstream.h"
 
 typedef void *EGLDisplay, *EGLConfig, *EGLContext, *EGLSurface;
 typedef int EGLint;
@@ -2121,6 +2122,8 @@ static void pause_poll(void)
         pause_toggle();
     }
     pause_req_seen = req;
+    __sync_synchronize();
+    swshm->pause_ack = req;
 }
 
 /* One key edge. Called for EVERY key event, before the binds[] lookup. */
@@ -2244,8 +2247,10 @@ static void sw_shm_open(void)
     }
     swshm->magic = PADSW_MAGIC;
     pause_req_seen = swshm->pause_req;  /* PAD-204: old presses are not ours */
+    swshm->pause_ack = pause_req_seen;
     swshm->stop_want = 0;               /* ...and no stale freeze request      */
     __sync_synchronize();
+    swshm->pause_ack_ready = 1;
     swshm->gen = 1;
     fprintf(stderr, "[padglhost] keyboard -> switches via %s\n", path);
 }
@@ -5256,37 +5261,104 @@ static void present2(void)
     dump2();
 }
 
-static pthread_mutex_t lcd_frame_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t lcd_frame_ready = PTHREAD_COND_INITIALIZER;
-static struct padlcd_frame lcd_frame_buffer;
-static int lcd_frame_pending;
+static struct padlcd_stream lcd_stream;
 
-static void *lcd_frame_writer(void *argument)
+static void lcd_stop(void)
 {
-    const char *path = argument;
-    char *staging;
-    struct padlcd_frame *frame = malloc(sizeof *frame);
-    if (!frame || asprintf(&staging, "%s.tmp", path) < 0) {
-        free(frame);
-        return NULL;
-    }
-    for (;;) {
-        pthread_mutex_lock(&lcd_frame_lock);
-        while (!lcd_frame_pending)
-            pthread_cond_wait(&lcd_frame_ready, &lcd_frame_lock);
-        memcpy(frame, &lcd_frame_buffer, sizeof *frame);
-        lcd_frame_pending = 0;
-        pthread_mutex_unlock(&lcd_frame_lock);
+    padlcd_stream_stop(&lcd_stream);
+}
 
-        /* Publish only a complete packet. File I/O belongs to this thread. */
-        FILE *file = fopen(staging, "wb");
-        if (file) {
-            const size_t bytes = offsetof(struct padlcd_frame, rgb) + PADLCD_FRAME_BYTES;
-            int complete = fwrite(frame, 1, bytes, file) == bytes;
-            if (fclose(file) == 0 && complete)
-                rename(staging, path);
+static void lcd_publish_pixels(const unsigned char *rgba, int width, int height, double now)
+{
+    padlcd_stream_publish_rgba(&lcd_stream, rgba, width, height, (uint64_t)(now * 1000000));
+}
+
+enum {
+    LCD_READ_FB = 0x8CA8, LCD_DRAW_FB = 0x8CA9,
+    LCD_READ_FB_BINDING = 0x8CAA, LCD_DRAW_FB_BINDING = 0x8CA6,
+    LCD_PACK_BUFFER = 0x88EB, LCD_PACK_BUFFER_BINDING = 0x88ED,
+    LCD_RGBA_BYTES = PADLCD_FRAME_WIDTH * PADLCD_FRAME_HEIGHT * 4
+};
+
+static void (*p_glBlitFramebuffer)(int,int,int,int,int,int,int,int,unsigned,unsigned);
+static void *(*p_glMapBufferRange)(unsigned,long,long,unsigned);
+static unsigned char (*p_glUnmapBuffer)(unsigned);
+static void *(*p_glFenceSync)(unsigned,unsigned);
+static unsigned (*p_glClientWaitSync)(void *,unsigned,uint64_t);
+static void (*p_glDeleteSync)(void *);
+static void (*p_glFlush)(void);
+static unsigned lcd_fbo, lcd_pbo;
+static void *lcd_fence;
+static double lcd_captured_at;
+static int lcd_async;
+
+static int lcd_init_readback(void)
+{
+#define LCD_LOAD(n) do { *(void **)&p_##n = (void *)eglGetProcAddress(#n); \
+        if (!p_##n) return 0; } while (0)
+    LCD_LOAD(glBlitFramebuffer);
+    LCD_LOAD(glMapBufferRange);
+    LCD_LOAD(glUnmapBuffer);
+    LCD_LOAD(glFenceSync);
+    LCD_LOAD(glClientWaitSync);
+    LCD_LOAD(glDeleteSync);
+    LCD_LOAD(glFlush);
+#undef LCD_LOAD
+
+    int draw, texture, pack;
+    unsigned target;
+    p_glGetIntegerv(LCD_DRAW_FB_BINDING, &draw);
+    p_glGetIntegerv(0x8069, &texture);      /* TEXTURE_BINDING_2D */
+    p_glGetIntegerv(LCD_PACK_BUFFER_BINDING, &pack);
+    p_glGenTextures(1, &target);
+    p_glBindTexture(0x0DE1, target);
+    p_glTexImage2D(0x0DE1, 0, 0x8058, PADLCD_FRAME_WIDTH, PADLCD_FRAME_HEIGHT,
+                   0, 0x1908, 0x1401, NULL); /* RGBA8 */
+    p_glGenFramebuffers(1, &lcd_fbo);
+    p_glBindFramebuffer(LCD_DRAW_FB, lcd_fbo);
+    p_glFramebufferTexture2D(LCD_DRAW_FB, 0x8CE0, 0x0DE1, target, 0);
+    int ready = lcd_fbo && p_glCheckFramebufferStatus(LCD_DRAW_FB) == 0x8CD5;
+    p_glBindFramebuffer(LCD_DRAW_FB, draw);
+    p_glBindTexture(0x0DE1, texture);
+    if (ready) {
+        p_glGenBuffers(1, &lcd_pbo);
+        if (lcd_pbo) {
+            p_glBindBuffer(LCD_PACK_BUFFER, lcd_pbo);
+            p_glBufferData(LCD_PACK_BUFFER, LCD_RGBA_BYTES, NULL, 0x88E1); /* STREAM_READ */
+            p_glBindBuffer(LCD_PACK_BUFFER, pack);
+            return 1;
         }
     }
+    p_glDeleteFramebuffers(1, &lcd_fbo);
+    p_glDeleteTextures(1, &target);
+    return 0;
+}
+
+static int lcd_finish_readback(void)
+{
+    unsigned status = p_glClientWaitSync(lcd_fence, 0, 0);
+    if (status == 0x911B)                  /* TIMEOUT_EXPIRED */
+        return 1;
+    p_glDeleteSync(lcd_fence);
+    lcd_fence = NULL;
+    if (status == 0x911D)                  /* WAIT_FAILED */
+        return 0;
+    int pack;
+    p_glGetIntegerv(LCD_PACK_BUFFER_BINDING, &pack);
+    p_glBindBuffer(LCD_PACK_BUFFER, lcd_pbo);
+    const unsigned char *pixels = p_glMapBufferRange(LCD_PACK_BUFFER, 0, LCD_RGBA_BYTES, 1);
+    if (pixels) {
+        lcd_publish_pixels(pixels, PADLCD_FRAME_WIDTH, PADLCD_FRAME_HEIGHT, lcd_captured_at);
+        p_glUnmapBuffer(LCD_PACK_BUFFER);
+    }
+    p_glBindBuffer(LCD_PACK_BUFFER, pack);
+    return pixels != NULL;
+}
+
+static void lcd_poll_readback(void)
+{
+    if (lcd_fence && !lcd_finish_readback())
+        lcd_async = 0;
 }
 
 static void publish_lcd_frame(void)
@@ -5298,23 +5370,28 @@ static void publish_lcd_frame(void)
 
     if (enabled == -1) {
         const char *path = getenv("PAD_NATIVE_LCD");
-        pthread_t writer;
-        enabled = path && *path
-            && pthread_create(&writer, NULL, lcd_frame_writer, (void *)path) == 0;
+        const char *transport = getenv("PAD_NATIVE_LCD_TRANSPORT");
+        enabled = padlcd_stream_start(&lcd_stream, path, transport);
         if (enabled) {
-            pthread_detach(writer);
-            fprintf(stderr, "[padglhost] publishing native VPX LCD frames\n");
+            lcd_async = lcd_init_readback();
+            if (lcd_stream.port)
+                fprintf(stderr, "[padglhost] publishing native VPX LCD frames (%s readback, tcp 127.0.0.1:%u with file fallback)\n",
+                        lcd_async ? "asynchronous" : "compatibility", (unsigned)lcd_stream.port);
+            else
+                fprintf(stderr, "[padglhost] publishing native VPX LCD frames (%s readback, file transport)\n",
+                        lcd_async ? "asynchronous" : "compatibility");
         }
     }
     if (!enabled || fb_w <= 0 || fb_h <= 0)
         return;
 
     const double now = now_s();
-    if (now < next)
+    lcd_poll_readback();
+    if (lcd_fence || now < next)
         return;
-    next = now + 0.047;  /* Limit readback to at most about 20 fps. */
-    const size_t bytes = (size_t)fb_w * fb_h * 4;
-    if (bytes > capacity) {
+    next = now + 0.047; /* About 20 fps, skipping capture while the GPU is busy. */
+    if (!lcd_async && (size_t)fb_w * fb_h * 4 > capacity) {
+        size_t bytes = (size_t)fb_w * fb_h * 4;
         unsigned char *larger = realloc(rgba, bytes);
         if (!larger)
             return;
@@ -5322,36 +5399,44 @@ static void publish_lcd_frame(void)
         capacity = bytes;
     }
 
-    int read_fbo, pack_buffer, pack_alignment;
-    p_glGetIntegerv(0x8CAA, &read_fbo);        /* READ_FRAMEBUFFER_BINDING */
-    p_glGetIntegerv(0x88ED, &pack_buffer);     /* PIXEL_PACK_BUFFER_BINDING */
-    p_glGetIntegerv(0x0D05, &pack_alignment); /* PACK_ALIGNMENT */
-    p_glBindFramebuffer(0x8CA8, fbo_screen);   /* READ_FRAMEBUFFER */
-    p_glBindBuffer(0x88EB, 0);                /* PIXEL_PACK_BUFFER */
-    p_glPixelStorei(0x0D05, 4);              /* RGBA rows are width * 4 */
-    p_glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, rgba);
-    p_glPixelStorei(0x0D05, pack_alignment);
-    p_glBindBuffer(0x88EB, pack_buffer);
-    p_glBindFramebuffer(0x8CA8, read_fbo);
-
-    if (pthread_mutex_trylock(&lcd_frame_lock) != 0)
-        return;
-    lcd_frame_buffer.magic = PADLCD_FRAME_MAGIC;
-    lcd_frame_buffer.sequence = (uint64_t)(now * 1000000);
-    unsigned char *out = lcd_frame_buffer.rgb;
-    for (int y = 0; y < PADLCD_FRAME_HEIGHT; ++y) {
-        const int sy = fb_h - 1 - (y * fb_h / PADLCD_FRAME_HEIGHT);
-        const unsigned char *row = rgba + (size_t)sy * fb_w * 4;
-        for (int x = 0; x < PADLCD_FRAME_WIDTH; ++x) {
-            const unsigned char *pixel = row + (x * fb_w / PADLCD_FRAME_WIDTH) * 4;
-            *out++ = pixel[0];
-            *out++ = pixel[1];
-            *out++ = pixel[2];
-        }
+    static const unsigned pack_parameters[] = {0x0D05, 0x0D02, 0x0D03, 0x0D04};
+    int read, pack, pack_values[4];
+    p_glGetIntegerv(LCD_READ_FB_BINDING, &read);
+    p_glGetIntegerv(LCD_PACK_BUFFER_BINDING, &pack);
+    for (int i = 0; i < 4; ++i) { /* alignment, row length, skipped rows/pixels */
+        p_glGetIntegerv(pack_parameters[i], &pack_values[i]);
+        p_glPixelStorei(pack_parameters[i], i == 0 ? 4 : 0);
     }
-    lcd_frame_pending = 1;
-    pthread_cond_signal(&lcd_frame_ready);
-    pthread_mutex_unlock(&lcd_frame_lock);
+    p_glBindFramebuffer(LCD_READ_FB, fbo_screen);
+    if (lcd_async) {
+        int draw, scissor;
+        p_glGetIntegerv(LCD_DRAW_FB_BINDING, &draw);
+        p_glGetIntegerv(0x0C11, &scissor);  /* SCISSOR_TEST */
+        p_glDisable(0x0C11);
+        p_glBindFramebuffer(LCD_DRAW_FB, lcd_fbo);
+        p_glBlitFramebuffer(0, 0, fb_w, fb_h, 0, 0, PADLCD_FRAME_WIDTH, PADLCD_FRAME_HEIGHT,
+                            0x4000, 0x2600); /* COLOR_BUFFER_BIT, NEAREST */
+        p_glBindFramebuffer(LCD_DRAW_FB, draw);
+        if (scissor)
+            p_glEnable(0x0C11);
+        p_glBindFramebuffer(LCD_READ_FB, lcd_fbo);
+        p_glBindBuffer(LCD_PACK_BUFFER, lcd_pbo);
+        p_glReadPixels(0, 0, PADLCD_FRAME_WIDTH, PADLCD_FRAME_HEIGHT, 0x1908, 0x1401, NULL);
+        lcd_fence = p_glFenceSync(0x9117, 0); /* SYNC_GPU_COMMANDS_COMPLETE */
+        lcd_captured_at = now;
+        if (lcd_fence)
+            p_glFlush();
+        else
+            lcd_async = 0;
+    } else {
+        p_glBindBuffer(LCD_PACK_BUFFER, 0);
+        p_glReadPixels(0, 0, fb_w, fb_h, 0x1908, 0x1401, rgba);
+        lcd_publish_pixels(rgba, fb_w, fb_h, now);
+    }
+    for (int i = 0; i < 4; ++i)
+        p_glPixelStorei(pack_parameters[i], pack_values[i]);
+    p_glBindBuffer(LCD_PACK_BUFFER, pack);
+    p_glBindFramebuffer(LCD_READ_FB, read);
 }
 
 static void present(void)
@@ -6949,6 +7034,7 @@ int main(int argc, char **argv)
              * while there is work, so throughput is untouched. */
             if (head - tail < sizeof c) {
                 win_pump();
+                lcd_poll_readback();  /* Deliver the last capture if the game paused. */
                 /* the drained-ring poll is the only one that honours a
                  * REPLAY request - see jgl_poll for why.  ~1 s of silence
                  * counts as `quiet` (a dead or parked guest). */
@@ -7095,6 +7181,7 @@ int main(int argc, char **argv)
      * ignored by msrdc, the same UIPI class as the SendInput and PrtScn blocks
      * this rig has already run into. So this makes the shutdown more correct;
      * it does not let anyone claim the ghost is gone. */
+    lcd_stop();
     if (xdpy) {
         if (legend_win) XDestroyWindow(xdpy, legend_win);
         if (xwin2)      XDestroyWindow(xdpy, xwin2);   /* item 44 */

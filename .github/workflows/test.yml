@@ -14,6 +14,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install -r requirements-dev.txt
+      - name: Fetch the pinned VPX plugin SDK
+        run: |
+          $sdk = .\installer\vpx_plugin_sdk.ps1 -Path (Join-Path $env:RUNNER_TEMP 'vpx-plugin-sdk') -Download
+          Add-Content -Path $env:GITHUB_ENV -Value "VPX_PLUGIN_SDK=$sdk" -Encoding utf8
       - run: python -m pytest -q
 
   linux-runtime:

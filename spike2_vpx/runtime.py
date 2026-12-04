@@ -106,7 +106,10 @@ def _room_note(path) -> str:
 
 
 def import_image(distro, target, tarball, runner=None):
-    """Import a verified image as WSL2 without replacing an existing distro."""
+    """Check free space and pass the supplied tarball to wsl.exe --import as WSL 2.
+
+    The caller is responsible for verifying the tarball.
+    """
     os.makedirs(target, exist_ok=True)
     _need_room(target, IMPORT_ROOM, "install the emulator's Linux")
     run = runner or _run

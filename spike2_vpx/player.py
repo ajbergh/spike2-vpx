@@ -1,4 +1,4 @@
-"""Image, table and saved-game operations used by the desktop window."""
+"""Manage the desktop player's images, prepared tables, library, and launch sessions."""
 
 from dataclasses import asdict, dataclass, replace
 from base64 import b64encode
@@ -140,17 +140,19 @@ class Player:
         return updated
 
     def record_played(self, game):
-        # A front-end launch may stay open while the desktop edits the library.
-        try:
-            latest = json.loads(self.setup.settings_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            latest = None
-        if isinstance(latest, dict):
-            self.setup.settings = latest
-        stored = next((row for row in self.library()
-                       if (row.title, row.image, row.table) == (game.title, game.image, game.table)), None)
-        if stored:
-            self.update_game(stored, last_played=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        """Update the play timestamp on the current copy of this pairing."""
+        def mark_played(settings):
+            rows = settings.get("games")
+            if not isinstance(rows, list):
+                return False
+            for row in rows:
+                stored = game_from_row(row)
+                if stored and (stored.title, stored.image, stored.table) == (game.title, game.image, game.table):
+                    row["last_played"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    return True
+            return False
+
+        self.setup.update_settings(mark_played)
 
     def table_release(self, game):
         if game.table_release:
@@ -456,6 +458,7 @@ class Player:
         return destination
 
     def export(self, game, path):
+        """Write a Windows batch launcher with a snapshot of the current VPX arguments."""
         warnings = self.preflight(game)
         table = file_of_type(game.table, ".vpx")
         image = file_of_type(game.image, ".raw")
@@ -509,6 +512,7 @@ class Player:
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
 
     def prepare_table(self, game, path, progress):
+        """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         script = play_spike2.embedded_script(table)
         if play_spike2.patched_script(script):
@@ -597,7 +601,8 @@ class Player:
         title = play_spike2.read_title(table, script)
         if native_lcd:
             progress("Preparing the native LCD table", False)
-        table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, native_lcd)
+        table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, native_lcd,
+                                                       cache_dir=play_spike2.native_table_cache(self.setup.data))
         for line in lines:
             self.setup.log.info("%s", line)
         monitors = padisplay.monitors()
@@ -651,10 +656,11 @@ class Player:
         self.setup.save()
 
     def vpx_arguments(self):
+        """Read the saved custom argument line, defaulting to empty for non-string settings."""
         arguments = self.setup.settings.get("vpx_arguments", "")
         return arguments if isinstance(arguments, str) else ""
 
-    def save_preferences(self, volume, cache, vpx_arguments=None):
+    def save_preferences(self, volume, cache, vpx_arguments=None, *, preserve_play_history=True):
         if vpx_arguments is not None:
             play_spike2.split_vpx_arguments(vpx_arguments)
         support.atomic_write(self.audio_path, json.dumps({"gain": volume / 100, "muted": volume == 0}).encode("utf-8"))
@@ -662,7 +668,7 @@ class Player:
         self.setup.settings["volume"] = volume
         if vpx_arguments is not None:
             self.setup.settings["vpx_arguments"] = vpx_arguments
-        self.setup.save()
+        self.setup.save(preserve_play_history=preserve_play_history)
 
     def restore(self, data):
         previous = self.setup.settings.copy()
@@ -673,7 +679,7 @@ class Player:
         self.setup.settings = {**{key: value for key, value in previous.items() if key not in portable},
                                **preferences}
         try:
-            self.save_preferences(preferences.get("volume", 100), data["card_cache"])
+            self.save_preferences(preferences.get("volume", 100), data["card_cache"], preserve_play_history=False)
         except OSError:
             self.setup.settings = previous
             try:

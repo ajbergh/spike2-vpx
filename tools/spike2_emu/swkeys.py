@@ -1,38 +1,18 @@
 #!/usr/bin/env python3
-"""swkeys.py - a stdin-driven switch holder: the playfield keyboard's writer.
+"""Hold switches from a persistent stdin pipe inside WSL.
 
-REMAINING item 39. David: "the keyboard inputs are not working unless the
-emulator window is focused. it should work with the virtual playfield
-focused." The playfield is a Windows Tk process, and its existing write path
-spawns wsl.exe PER ACTION (~80-200 ms, measured in item 24) - fine for a
-mouse hold, hopeless for a flipper key. This is the fix's other half: the
-playfield spawns ONE of these for the whole session and writes "<id> <level>"
-lines down its stdin, so a key edge costs a pipe write instead of a process.
+The VPX controller uses this helper on the shared-file fallback path.
+padlink.py uses the same parser and holder on the pushed link.
 
-It is deliberately nothing but swhold.py in a loop - same padsw module, same
-take-then-set discipline, same script region. The rig's one-writer-per-region
-rule holds: everything host-side still funnels through padsw's script array,
-and the guest merges by last edge wins exactly as before.
+    <id> <level>         set a numbered game switch in padsw's script region
+    cab <name> <level>   set a boot-menu button by name, before IDs are known
+    pause               request a pause toggle from padglhost
+    keep                preserve held levels when retiring this helper
 
-A SECOND KIND OF LINE, "cab <name> <level>", holds one of the boot menu's
-buttons BY NAME (padsw.h's cab[], written to the scripts' half). A title's
-first run has no switch list yet, so the ids above do not exist for the menu's
-flippers or Action; the name always does. Same release-on-EOF discipline.
-
-A THIRD, "pause", is the Pause / F9 key (PAD-204): one press of it, a step
-of padsw's pause_req, which padglhost polls and toggles the freeze on. There
-is nothing to hold, so nothing to release.
-
-EVERY SWITCH EDGE IS READ BACK (PAD-1306). The guest merges by last edge wins
-with no lock, so an edge can be lost (a take collapsing, a write the shim took
-as its baseline before the game's first read); the holder reads the merge back
-and writes the edge again until the game has it, without holding up the next
-line. padsw.Confirmer says how.
-
-EOF RELEASES EVERYTHING STILL HELD. The stuck-switch failure is the same one
-item 24 guards against: if the playfield dies mid-flipper, its exit closes
-this stdin, and the finally below opens whatever was left closed - the game
-must never inherit a phantom held switch from a window that no longer exists.
+padsw.Confirmer reads back game switches and retries unconfirmed edges
+without blocking the next line. EOF normally releases held switches and
+cabinet buttons. During a link handoff, the controller sends "keep" so
+closing the old helper does not release switches held by the replacement.
 """
 import os
 import sys
@@ -43,13 +23,15 @@ padsw.set_source('p')   # the playfield's keyboard; PAD_SW_SRC overrides
 
 
 def parse(line):
-    """One stdin line as ('sw', id, level), ('cab', name, level) or
-    ('pause', None, None); None for anything that is not a well-formed edge (a
-    helper must never die of a malformed line: the playfield keeps writing
-    after it)."""
+    """Return a (kind, switch ID or button name, level) command tuple.
+
+    Pause and keep have two None operands. Ignore unrecognized lines.
+    """
     p = line.split()
     if p == ["pause"]:
         return ("pause", None, None)
+    if p == ["keep"]:
+        return ("keep", None, None)
     try:
         if len(p) == 3 and p[0] == "cab":
             if p[1] not in padsw.CAB_NAMES:
@@ -74,10 +56,13 @@ class Holder:
         self.m = m
         self.sw = padsw.Confirmer(m, on_lost=on_lost)
         self.cab_held = {}
+        self.keep = False
 
     def handle(self, edge):
         kind, what, val = edge
-        if kind == "pause":
+        if kind == "keep":
+            self.keep = True        # handed over: EOF must not release (PAD-1617)
+        elif kind == "pause":
             padsw.request_pause(self.m)
         elif kind == "cab":
             padsw.set_cab(self.m, what, val)
@@ -89,6 +74,9 @@ class Holder:
         self.sw.tick()
 
     def release(self):
+        """Release held switches and buttons unless this helper handed them off."""
+        if self.keep:
+            return
         self.sw.release()
         for name, val in self.cab_held.items():
             if val:
