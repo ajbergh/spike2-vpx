@@ -14,13 +14,14 @@ import coilspy  # noqa: E402
 import padsw  # noqa: E402
 
 
-def led(counter=0, short_fires=0, deadline=0, power=0, rule_input=None):
+def led(counter=0, short_fires=0, deadline=0, power=0, rule_input=None, drive_node=8):
     data = bytearray(coilmap.RULE_READ)
     struct.pack_into("<II", data, 0, coilmap.PADLED_MAGIC, 7)
     coil = 8 * coilmap.COIL_N
     data[coilmap.COIL_OFF + coil] = counter
-    data[coilmap.DRIVE_PULSE_PWR_OFF + coil] = power
-    struct.pack_into("<I", data, coilmap.DRIVE_UNTIL_OFF + 4 * coil, deadline)
+    drive_coil = drive_node * coilmap.COIL_N
+    data[coilmap.DRIVE_PULSE_PWR_OFF + drive_coil] = power
+    struct.pack_into("<I", data, coilmap.DRIVE_UNTIL_OFF + 4 * drive_coil, deadline)
     struct.pack_into("<I", data, coilmap.DRIVE_FIRES_OFF + 8, short_fires)
     if rule_input is not None:
         data[coilmap.RULE_PWR_OFF + coil] = 123
@@ -129,6 +130,24 @@ class CoilspyTests(unittest.TestCase):
         )
         self.assertEqual([row["kind"] for row in rows], ["COIL off"])
         self.assertEqual(rows[0]["detail"], "drive cleared (off or zero-power command)")
+
+    def test_counter_and_later_drive_update_report_one_fire(self):
+        _, rows = self.run_monitor(
+            [(1, led()), (1, led(counter=1)), (1, led(counter=1, deadline=30, power=50)),
+             (1, led(counter=2, deadline=45, power=70))],
+            [(1, switches())] * 4,
+        )
+        self.assertEqual([row["kind"] for row in rows], ["COIL", "COIL"])
+        self.assertEqual(rows[0]["detail"], "fire counter advanced")
+        self.assertIn("pulse 70/255", rows[1]["detail"])
+
+    def test_drive_update_reports_fire_on_nodes_without_counters(self):
+        _, rows = self.run_monitor(
+            [(1, led()), (1, led(deadline=30, power=50, drive_node=1))], [(1, switches())] * 2,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id_or_node"], "1")
+        self.assertIn("pulse 50/255", rows[0]["detail"])
 
     def test_new_rule_uses_its_own_switch_when_multiple_switches_close(self):
         _, rows = self.run_monitor(

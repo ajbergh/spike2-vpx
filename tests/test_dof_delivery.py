@@ -183,6 +183,58 @@ def test_b2s_replacement_keeps_retrying_off_before_activating_new_host():
     assert order == [("old", 255), ("old", 0), ("new", 255)]
 
 
+@pytest.mark.parametrize("disconnect_before_replacement", [False, True])
+def test_disconnected_b2s_replacement_clears_output_before_replaying(disconnect_before_replacement):
+    clearing, cleared, replayed = Event(), Event(), Event()
+
+    class Disconnected(OSError):
+        hresult = -2147417848  # RPC_E_DISCONNECTED
+
+    class Outgoing(Sink):
+        def B2SSetData(self, number, value):
+            if not value:
+                raise Disconnected("B2S object has disconnected")
+            super().B2SSetData(number, value)
+
+    class Incoming(Sink):
+        def B2SSetData(self, number, value):
+            if not value:
+                clearing.set()
+                assert cleared.wait(3)
+            super().B2SSetData(number, value)
+            if value:
+                replayed.set()
+
+    bridge, old, new = cabinet_bridge(), Outgoing(), Incoming()
+    assert bridge.b2s_attach(old, direct=True)
+    old_host = bridge.b2s
+    try:
+        bridge._poll_cabinet(frame(255))
+        if disconnect_before_replacement:
+            bridge._poll_cabinet(frame())
+            old_host._thread.join(2)
+            assert old_host.closed
+            bridge._poll_cabinet(frame(255))  # Remember the lost output with no destination yet.
+        assert bridge.b2s_attach(new, direct=True)
+        old_host._thread.join(2)
+        assert old_host.closed and old_host.disconnected
+        bridge._poll_cabinet(frame(255))
+        assert clearing.wait(2)
+        bridge._poll_cabinet(frame(255))
+        assert not new.events
+        cleared.set()
+        deadline = time.monotonic() + 2
+        while not replayed.is_set() and time.monotonic() < deadline:
+            bridge._poll_cabinet(frame(255))
+            replayed.wait(.002)
+        assert replayed.is_set()
+    finally:
+        cleared.set()
+        bridge.b2s_finish()
+    assert old.values("E", 190) == [255]
+    assert new.values("E", 190) == [0, 255]
+
+
 def test_blocked_native_worker_prevents_new_host_until_cleanup(monkeypatch):
     entered, resume, released = Event(), Event(), Event()
 
@@ -234,27 +286,76 @@ def test_between_poll_coil_pulse_reaches_dof():
     assert sink.values("S", number) == [0, 1, 0]
 
 
-def test_guest_switch_pulse_and_script_echoes_reach_dof_once(monkeypatch):
+@pytest.mark.parametrize(("ticks", "elapsed"), [(4, .05), (100, .30)])
+def test_foo_fighters_shaker_turns_off_without_fresh_frames(monkeypatch, ticks, elapsed):
+    bridge, sink = pc.Bridge(), Sink()
+    bridge.set_game("foo_fighters_pro")
+    bridge.rig = Mock()
+    bridge.sw_ids = {(0, 0): 1}
+    led = bytearray(frame())
+    coil_index = pc.coilmap.COIL_N  # Foo Fighters' shaker on node 1, output 0.
+    struct.pack_into("<I", led, pc.coilmap.DRIVE_TPS_OFF, 100)
+    struct.pack_into("<I", led, pc.coilmap.DRIVE_UNTIL_OFF + 4 * coil_index, 100)
+    struct.pack_into("<H", led, pc.coilmap.DRIVE_PULSE_T_OFF + 2 * coil_index, ticks)
+    snapshots = [frame(), None, bytes(led), None, None, None]
+    monkeypatch.setattr(pc, "read_block", Mock(side_effect=snapshots))
+    clock = Mock(return_value=100.0)
+    assert bridge.dof_init("foo", "test.vpx", lambda: sink)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    try:
+        bridge._poll_once()
+        bridge.changed_solenoids()
+        bridge._poll_once()
+        assert [35, 1] in bridge.changed_solenoids()
+        bridge.dof_send("E", 126, 1)  # The generated PadShaker callback.
+        bridge._poll_once()
+        clock.return_value += elapsed
+        bridge._poll_once()
+        changes = bridge.changed_solenoids()
+        assert [35, 0] in changes and [35, 1] not in changes
+        bridge.dof_send("E", 126, 0)
+        assert not bridge.solenoid(35)
+        assert bridge._outputs_cleared == (elapsed >= bridge.OUTPUT_LOSS_GRACE_S)
+    finally:
+        bridge.dof_finish()
+    assert sink.values("E", 126) == [1, 0]
+
+
+@pytest.mark.parametrize("scripted", [(1, 0), (1, 0, 1)])
+@pytest.mark.parametrize(("delayed", "echoed"), [(False, True), (True, True), (True, False)])
+def test_guest_switch_pulse_and_script_echoes_reach_dof_once(monkeypatch, scripted, delayed, echoed):
     sink, bridge = Sink(), pc.Bridge()
     bridge.set_game("metallica_spike")
     sid, number = 63, 1
     assert number in bridge.map.dof_switches[sid]
     bridge.sw_ids = {(0, 0): sid}
-    link = bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    link = bridge.pipe = pc.RigLink(None, spawn=lambda: None, clock=clock)
     monkeypatch.setattr(link, "set", lambda n, level: link.held.update({n: level}))
     for line in ("HELLO padlink", "F " + frame().hex(), "G " + bytes(pc.padsw.MAX_ID).hex()):
         assert link.feed(line)
     assert bridge.dof_init("mtl_180h", "test.vpx", lambda: sink)
     try:
         bridge._poll_once()
-        bridge.set_switch(1000 + sid, 1)
-        bridge.set_switch(1000 + sid, 0)
-        for level in (1, 0, 1, 0):  # The script's echo, then a separate guest press and release.
+        for level in scripted:
+            bridge.set_switch(1000 + sid, level)
+            if echoed:
+                assert link.feed("M %d:%02x" % (sid, level))
+        if delayed:
+            clock.return_value += pc.padsw.CONFIRM_S + 0.1
+        if not echoed:
+            # A full snapshot can report the final level without the intervening echoes.
+            merged = bytearray(pc.padsw.MAX_ID)
+            merged[sid] = scripted[-1]
+            assert link.feed("G " + merged.hex())
+        guest = 1 - scripted[-1], scripted[-1]
+        for level in guest:
             assert link.feed("M %d:%02x" % (sid, level))
         bridge._poll_once()
     finally:
         bridge.dof_finish()
-    assert sink.values("W", number) == [0, 1, 0, 1, 0]
+    assert sink.values("W", number) == [0, *scripted, *guest]
 
 
 def test_coil_only_poll_skips_led_scan_and_new_host_replays_lamps(monkeypatch):
