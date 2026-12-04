@@ -72,6 +72,35 @@ class WslLaunchBatchingTest(unittest.TestCase):
             result = padpath.to_wsl_many(paths, "SPIKE2-VPX")
         self.assertEqual(result, ["/mnt/c/Rig/card.raw", "/mnt/d/Cache/imports"])
 
+    def test_batch_preserves_unicode_whitespace_in_card_folders(self):
+        folder = "C:\\Game\u2028Images\u00a0"
+        paths = [folder + r"\jaws.raw", r"D:\Cache\imports"]
+        reply = "=/mnt/c/Game\u2028Images\u00a0\n=/mnt/d/Cache\n".encode()
+        with patch.object(padpath.subprocess, "run", return_value=Mock(returncode=0, stdout=reply)) as run:
+            self.assertEqual(padpath.to_wsl_many(paths, "SPIKE2-VPX"), [
+                "/mnt/c/Game\u2028Images\u00a0/jaws.raw", "/mnt/d/Cache/imports",
+            ])
+        run.assert_called_once()
+
+    def test_launch_warms_full_paths_for_direct_mounts(self):
+        with patch.object(padlaunch.sys, "platform", "win32"), \
+                patch.object(padlaunch, "BOARD", r"C:\Games\rig-board"), \
+                patch.object(padlaunch, "win_python", return_value=None), \
+                patch.object(padlaunch, "cache_on", return_value=False), \
+                patch.object(padpath, "_wsl", return_value="=/run/board\n=/mnt/d/Images/jaws.raw") as wsl:
+            launch = Mock(game_dir=None, card=r"D:\Images\jaws.raw", distro="SPIKE2-VPX")
+            padlaunch.Launch._warm_paths(launch)
+            self.assertEqual(padpath.to_wsl(padlaunch.BOARD, launch.distro), "/run/board")
+        wsl.assert_called_once()
+        self.assertEqual(wsl.call_args.args[0][-2:], [r"C:\Games\rig-board", r"D:\Images\jaws.raw"])
+
+    def test_folder_shortcut_leaves_exact_conversion_available(self):
+        path = r"C:\Games\external"
+        with patch.object(padpath, "_wsl", side_effect=["/mnt/c/Games", "/mnt/external"]) as wsl:
+            self.assertEqual(padpath.to_wsl_many([path]), ["/mnt/c/Games/external"])
+            self.assertEqual(padpath.to_wsl(path), "/mnt/external")
+        self.assertEqual(wsl.call_count, 2)
+
     def test_distro_uses_registry_before_running_wsl_list(self):
         with patch.dict(os.environ, {}, clear=False), \
                 patch.object(padlaunch, "kit_load", return_value={}), \
@@ -116,14 +145,16 @@ class WslLaunchBatchingTest(unittest.TestCase):
         self.assertEqual(env["PAD_NATIVE_LCD_TRANSPORT"], "file")
 
 
-def _cached_vpx_sdk():
+def _vpx_sdk():
+    if configured := os.environ.get("VPX_PLUGIN_SDK"):
+        return Path(configured)
     build_root = ROOT / "installer" / "build"
     if not build_root.is_dir():
         return None
     candidates = sorted(build_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
     for folder in candidates:
         sdk = folder / "vpx-plugin-sdk"
-        if (sdk / "ControllerPlugin.h").is_file() and (sdk / "MsgPlugin.h").is_file():
+        if all((sdk / header).is_file() for header in ("ControllerPlugin.h", "LoggingPlugin.h", "MsgPlugin.h")):
             return sdk
     return None
 
@@ -195,15 +226,16 @@ class _MsgPluginAPI(ctypes.Structure):
     ]
 
 
-@unittest.skipUnless(sys.platform == "win32" and shutil.which("cmake") and _cached_vpx_sdk(),
-                     "Requires Windows CMake toolchain and cached VPX Plugin SDK headers")
+@unittest.skipUnless(sys.platform == "win32" and
+                     (os.environ.get("VPX_PLUGIN_SDK") or shutil.which("cmake") and _vpx_sdk()),
+                     "Requires Windows CMake toolchain and VPX Plugin SDK headers")
 class Spike2LcdPluginTransportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         scratch = TemporaryDirectory(prefix="spike2lcd-test-")
         cls.addClassCleanup(scratch.cleanup)
         build_dir = Path(scratch.name) / "build"
-        sdk = _cached_vpx_sdk()
+        sdk = _vpx_sdk()
         subprocess.run(
             ["cmake", "-S", str(ROOT / "plugins" / "spike2lcd"), "-B", str(build_dir),
              "-A", "x64", f"-DVPX_PLUGIN_SDK={sdk}"],
@@ -399,6 +431,28 @@ class Spike2LcdPluginTransportTest(unittest.TestCase):
                     self.assertEqual(query_render().frameId, frame_id)
                     lcd_path.write_bytes(_pack_frame(300, 0x56))
                     self._wait_pixel(query_render, 0x56)
+
+            self._run_plugin({"PAD_NATIVE_LCD": str(lcd_path), "PAD_NATIVE_LCD_TRANSPORT": "auto"}, exercise)
+
+    def test_file_frames_keep_up_during_an_incomplete_tcp_frame(self):
+        with TemporaryDirectory() as folder, socket.socket() as server:
+            lcd_path = Path(folder) / "lcd.rgb"
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            server.settimeout(2.0)
+            lcd_path.with_suffix(".rgb.port").write_text(f"{server.getsockname()[1]}\n", encoding="ascii")
+
+            def exercise(query_render):
+                conn, _ = server.accept()
+                with conn:
+                    packet = _pack_frame(300, 0x34)
+                    conn.sendall(packet[:128])
+                    lcd_path.write_bytes(_pack_frame(100, 0x12))
+                    self._wait_pixel(query_render, 0x12, timeout=0.5)
+                    lcd_path.write_bytes(_pack_frame(200, 0x56))
+                    self._wait_pixel(query_render, 0x56, timeout=0.5)
+                    conn.sendall(packet[128:])
+                    self._wait_pixel(query_render, 0x34)
 
             self._run_plugin({"PAD_NATIVE_LCD": str(lcd_path), "PAD_NATIVE_LCD_TRANSPORT": "auto"}, exercise)
 

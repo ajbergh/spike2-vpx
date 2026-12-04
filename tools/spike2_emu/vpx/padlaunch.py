@@ -658,7 +658,7 @@ class Launch:
                 paths.extend([str(folder), folder.anchor])
             elif drive := _host_drive_path(self.distro):
                 paths.append(drive)
-        padpath.to_wsl_many(paths, self.distro)
+        padpath.to_wsl_many(paths, self.distro, by_folder=False)
 
     def start(self):
         why = no_linux(self.distro)

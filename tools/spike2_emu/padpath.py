@@ -121,7 +121,7 @@ def _wsl(args, distro=None):
         return None
     if r.returncode != 0:
         return None
-    return r.stdout.decode("utf-8", "replace").strip() or None
+    return r.stdout.decode("utf-8", "replace").rstrip("\r\n") or None
 
 
 def to_win(path, distro=None):
@@ -176,29 +176,25 @@ def to_wsl(path, distro=None):
 _TO_WSL = to_wsl
 
 
-def to_wsl_many(paths, distro=None):
-    """to_wsl for a list of paths, resolving distinct uncached folders in a
-    single wsl.exe invocation when more than one folder needs translation
-    (PAD-964: one wslpath per folder, batched across folders). A file's WSL
-    path is its folder's with the name joined on - the mount is the folder's.
-    Paths already known are not asked again."""
-    pending = []
-    targets = []
-    seen_targets = set()
+def to_wsl_many(paths, distro=None, *, by_folder=True):
+    """Translate uncached paths in one WSL call. For lists of card images,
+    translate each containing folder once and append the filenames (PAD-964).
+    Pass by_folder=False for launch paths that may be mount points themselves.
+    """
+    folders = {}
+    targets = {}
     prefix = "u:%s:" % (distro or "")
     for p in dict.fromkeys(paths):
         if not p or not is_windows_path(p) or (prefix + p) in _WIN_CACHE:
             continue
         folder, name = ntpath.split(p)          # a Windows path, on whichever side asks
-        if name and folder and folder != p:
-            pending.append((p, folder, name))
+        if by_folder and name and folder and folder != p:
+            folders[p] = (folder, name)
             target = folder
         else:
-            pending.append((p, None, None))
             target = p
-        if (prefix + target) not in _WIN_CACHE and target not in seen_targets:
-            seen_targets.add(target)
-            targets.append(target)
+        if (prefix + target) not in _WIN_CACHE:
+            targets[target] = None
     if (to_wsl is _TO_WSL and len(targets) > 1
             and all("\n" not in t and "\r" not in t for t in targets)):
         raw = _wsl(
@@ -206,23 +202,25 @@ def to_wsl_many(paths, distro=None):
                 "sh", "-c",
                 'for p in "$@"; do out=$(wslpath -u "$p" 2>/dev/null) || out=; printf "=%s\\n" "$out"; done',
                 "_",
-            ] + targets,
+            ] + list(targets),
             distro,
         )
         if raw is not None:
-            lines = raw.splitlines()
+            lines = raw.rstrip("\r\n").split("\n")
             if len(lines) == len(targets) and all(line.startswith("=") for line in lines):
                 for target, line in zip(targets, lines):
-                    got = line[1:].strip() or _fallback_to_wsl(target)
-                    _WIN_CACHE[prefix + target] = got or target
-    for p, folder, name in pending:
-        if folder is None:
-            to_wsl(p, distro)
-        else:
+                    got = line[1:].removesuffix("\r")
+                    if got:
+                        _WIN_CACHE[prefix + target] = got
+    # A folder shortcut is local to this lookup. Exact translations for a later
+    # launch may differ, for example when the path itself is a mount point.
+    joined = {}
+    for p, (folder, name) in folders.items():
+        if (prefix + p) not in _WIN_CACHE:
             got = to_wsl(folder, distro)
             if got and not is_windows_path(got):
-                _WIN_CACHE[prefix + p] = got.rstrip("/") + "/" + name
-    return [to_wsl(p, distro) for p in paths]
+                joined[p] = got.rstrip("/") + "/" + name
+    return [joined[p] if p in joined else to_wsl(p, distro) for p in paths]
 
 
 def wsl_home():

@@ -22,6 +22,8 @@ static_assert(PADLCD_FRAME_HEADER_BYTES == 16, "Unexpected padlcd_frame header l
 namespace {
 constexpr char vpxNamespace[] = "VPX";
 using Pixels = std::array<unsigned char, PADLCD_FRAME_BYTES>;
+constexpr auto filePollInterval = std::chrono::milliseconds(15);
+constexpr long filePollMicros = std::chrono::duration_cast<std::chrono::microseconds>(filePollInterval).count();
 
 const MsgPluginAPI* messages;
 const LoggingPluginAPI* logging;
@@ -111,7 +113,16 @@ struct WinsockGuard {
     }
 };
 
-SOCKET connectLoopback(uint16_t port, std::stop_token stop)
+struct FileFrames {
+    const std::wstring& path;
+    uint64_t& last;
+    std::unique_ptr<padlcd_frame> frame;
+    std::chrono::steady_clock::time_point nextPoll = std::chrono::steady_clock::time_point::min();
+
+    void poll();
+};
+
+SOCKET connectLoopback(uint16_t port, FileFrames& file, std::stop_token stop)
 {
     SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCKET)
@@ -137,12 +148,13 @@ SOCKET connectLoopback(uint16_t port, std::stop_token stop)
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
         bool connected = false;
         while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
+            file.poll();
             fd_set wfds, efds;
             FD_ZERO(&wfds);
             FD_ZERO(&efds);
             FD_SET(sock, &wfds);
             FD_SET(sock, &efds);
-            timeval tv{0, 50000};
+            timeval tv{0, filePollMicros};
             rc = select(0, nullptr, &wfds, &efds, &tv);
             if (rc < 0 || FD_ISSET(sock, &efds))
                 break;
@@ -166,13 +178,23 @@ SOCKET connectLoopback(uint16_t port, std::stop_token stop)
     return sock;
 }
 
-bool recvFrame(SOCKET sock, padlcd_frame& frame, std::stop_token stop)
+bool recvFrame(SOCKET sock, padlcd_frame& frame, FileFrames& file, bool receivedFrame, std::stop_token stop)
 {
     auto* out = reinterpret_cast<char*>(&frame);
     constexpr size_t bytes = PADLCD_FRAME_PACKET_BYTES;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const auto start = std::chrono::steady_clock::now();
+    const auto deadline = start + std::chrono::seconds(1);
+    const auto grace = std::chrono::milliseconds(100);
+    // Give an established stream time to deliver its next frame before checking the share.
+    const auto fallbackAfter = receivedFrame ? start + grace : start;
     size_t received = 0;
-    while (received < bytes && !stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
+    while (received < bytes && !stop.stop_requested()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            break;
+        const bool useFile = now >= fallbackAfter;
+        if (useFile)
+            file.poll();
         const int n = recv(sock, out + received, static_cast<int>(bytes - received), 0);
         if (n > 0) {
             received += static_cast<size_t>(n);
@@ -185,7 +207,8 @@ bool recvFrame(SOCKET sock, padlcd_frame& frame, std::stop_token stop)
         fd_set rfds;
         FD_ZERO(&rfds);
         FD_SET(sock, &rfds);
-        timeval tv{0, 100000};
+        timeval tv{0, useFile ? filePollMicros : static_cast<long>(
+            std::chrono::duration_cast<std::chrono::microseconds>(fallbackAfter - now).count())};
         if (select(0, &rfds, nullptr, nullptr, &tv) < 0)
             return false;
     }
@@ -204,40 +227,49 @@ void publishFrame(const padlcd_frame& frame, uint64_t& last)
     frameArrived = true;
 }
 
-void streamTcpFrames(SOCKET sock, padlcd_frame& frame, uint64_t& last,
+void streamTcpFrames(SOCKET sock, padlcd_frame& frame, FileFrames& file,
                      bool& tcpAnnounced, std::stop_token stop)
 {
-    while (recvFrame(sock, frame, stop)) {
+    bool receivedFrame = false;
+    while (recvFrame(sock, frame, file, receivedFrame, stop)) {
+        receivedFrame = true;
         if (!tcpAnnounced) {
             logInfo("Streaming live Stern LCD frames over loopback TCP");
             tcpAnnounced = true;
         }
-        publishFrame(frame, last);
+        publishFrame(frame, file.last);
     }
 }
 
-void readFrameFile(const std::wstring& path, padlcd_frame& frame, uint64_t& last)
+void FileFrames::poll()
 {
+    const auto now = std::chrono::steady_clock::now();
+    if (now < nextPoll)
+        return;
+    nextPoll = now + filePollInterval;
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return;
+    if (!frame)
+        frame = std::make_unique<padlcd_frame>();
     constexpr DWORD header = static_cast<DWORD>(PADLCD_FRAME_HEADER_BYTES);
     DWORD count = 0;
-    if (ReadFile(file, &frame, header, &count, nullptr)
-        && count == header && frame.magic == PADLCD_FRAME_MAGIC && frame.sequence > last
-        && ReadFile(file, frame.rgb, PADLCD_FRAME_BYTES, &count, nullptr)
+    if (ReadFile(file, frame.get(), header, &count, nullptr)
+        && count == header && frame->magic == PADLCD_FRAME_MAGIC && frame->sequence > last
+        && ReadFile(file, frame->rgb, PADLCD_FRAME_BYTES, &count, nullptr)
         && count == PADLCD_FRAME_BYTES) {
-        publishFrame(frame, last);
+        publishFrame(*frame, last);
     }
     CloseHandle(file);
 }
 
 void readFrames(std::stop_token stop, const std::wstring& path)
 {
-    auto frame = std::make_unique<padlcd_frame>();
     uint64_t last = 0;
+    FileFrames file{path, last};
+    std::unique_ptr<padlcd_frame> tcpFrame;
     const std::wstring portPath = path + L".port";
     WinsockGuard winsock(tcpTransportAllowed());
     bool tcpAnnounced = false;
@@ -251,9 +283,11 @@ void readFrames(std::stop_token stop, const std::wstring& path)
             nextPortCheck = now + std::chrono::milliseconds(250);
             const uint16_t port = readPortFile(portPath);
             if (port != 0 && (port != lastPort || now >= nextTcpAttempt)) {
-                SOCKET sock = connectLoopback(port, stop);
+                SOCKET sock = connectLoopback(port, file, stop);
                 if (sock != INVALID_SOCKET) {
-                    streamTcpFrames(sock, *frame, last, tcpAnnounced, stop);
+                    if (!tcpFrame)
+                        tcpFrame = std::make_unique<padlcd_frame>();
+                    streamTcpFrames(sock, *tcpFrame, file, tcpAnnounced, stop);
                     closesocket(sock);
                 }
                 // Forwarding can become available after the port file appears.
@@ -263,8 +297,8 @@ void readFrames(std::stop_token stop, const std::wstring& path)
         }
         if (stop.stop_requested())
             break;
-        readFrameFile(path, *frame, last);
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        file.poll();
+        std::this_thread::sleep_for(filePollInterval);
     }
 }
 
