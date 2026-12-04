@@ -16,9 +16,10 @@ It only READS the run's shared blocks (dump/padled and dump/padsw), so it is
 safe beside a running table and changes nothing the game, VPX or DOF see.
 
 WHAT IT CAN SEE
-  * coil fire counters and the latest pulse and hold settings. Counters cover
-    nodes 8 and 9; other nodes expose their latest drive state. Multiple
-    changes between polls can be combined or missed.
+  * coil fire counters on nodes 8 and 9, and changes in the drive state on
+    other nodes. Pulse and hold settings are shown when the drive update is
+    observed with the fire. Multiple changes between polls can be combined or
+    missed.
   * coils the BOARD fires by itself from a rule (flippers, slingshots, pop
     bumpers: the game sends nothing per hit, only the rule once). These are
     inferred from the observed switch closure and the configured rule.
@@ -309,10 +310,14 @@ def main():
                         counted = counted or n > 0
                         drive_changed = (until is not None and last_until is not None
                                          and until[i] != last_until[i])
-                        if not (n or drive_changed) or not coil_wanted(key):
+                        cleared = drive_changed and not until[i]
+                        # The shim publishes the counter before the drive state.
+                        # On these nodes the counter also excludes startup config.
+                        drive_only = drive_changed and key[0] not in (8, 9)
+                        if not (n or drive_only or cleared) or not coil_wanted(key):
                             continue
                         mark = "COIL*" if key == shaker else "COIL"
-                        if drive_changed and not until[i]:
+                        if cleared:
                             mark += " off"
                             detail = "drive cleared (off or zero-power command)"
                         elif drive_changed:

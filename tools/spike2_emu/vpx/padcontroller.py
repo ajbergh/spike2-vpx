@@ -2026,6 +2026,15 @@ class _DofOutput:
         with self._ready:
             return tuple(event.args for event in self._desired.values())
 
+    def unreleased(self, kind):
+        with self._ready:
+            active = set()
+            for event in self._desired.values():
+                call, number, level = event.args
+                if call == kind and (level or not event.delivered):
+                    active.add(number)
+            return active
+
     def take(self):
         with self._ready:
             while True:
@@ -2256,9 +2265,17 @@ class B2SHost:
     own (the poll never waits on Visual Pinball's) with the object marshalled
     to it; *direct* hands a plain object over as it is (the tests')."""
 
+    DISCONNECTED = {
+        0x80010108,  # RPC_E_DISCONNECTED
+        0x800401FD,  # CO_E_OBJNOTCONNECTED
+        0x80010007,  # RPC_E_SERVER_DIED
+        0x80010012,  # RPC_E_SERVER_DIED_DNE
+    }
+
     def __init__(self, obj, direct=False):
         self._output = _DofOutput()
         self.up = True
+        self.disconnected = False
         self.sent = 0
         self.why = ""
         self.cabinet_snapshot = None
@@ -2309,6 +2326,14 @@ class B2SHost:
                 self.sent += 1
                 failed.discard(call)
             except Exception as exc:                        # noqa: BLE001
+                info = getattr(exc, "excepinfo", None)
+                codes = (getattr(exc, "hresult", None), info[-1] if info else None)
+                if any(isinstance(code, int) and (code & 0xFFFFFFFF) in self.DISCONNECTED for code in codes):
+                    self.disconnected = True
+                    self.up = False
+                    self._output.close()
+                    log("B2S.Server disconnected during %s: %s" % (call, exc))
+                    break
                 if call not in failed:
                     log("%s%r failed: %s" % (call, args, exc))
                 failed.add(call)
@@ -2351,6 +2376,8 @@ class Bridge:
         self._cabinet_lock = threading.Lock()
         self._retiring_dof = self._retiring_b2s = None
         self._cabinet_host = self._cabinet_release = None
+        self._cabinet_reset = set()
+        self._cabinet_reset_events = None
         self._switch_echoes = {}
         self._input_lock = threading.Lock()
         self._input_queue = None
@@ -3583,7 +3610,7 @@ class Bridge:
             return
         level = int(bool(level))
         if self._held_level(sid) != level:
-            self._switch_echoes[sid] = level, time.monotonic() + padsw.CONFIRM_S
+            self._switch_echoes.setdefault(sid, deque()).append((level, time.monotonic() + padsw.CONFIRM_S))
             for number in numbers:
                 host.send_state("W", number, level)
 
@@ -3596,6 +3623,11 @@ class Bridge:
         if source == host.switch_source and not self._switch_echoes and not edges:
             return
         with self.lock:
+            for sid, pending in tuple(self._switch_echoes.items()):
+                while pending and now >= pending[0][1]:
+                    pending.popleft()
+                if not pending:
+                    del self._switch_echoes[sid]
             old_source = host.switch_source
             old_merged = old_source[1] if old_source and old_source[0] is mapping else b""
             if old_source and old_source[0] is not mapping:
@@ -3603,13 +3635,15 @@ class Bridge:
                 new_numbers = {n for numbers in mapping.dof_switches.values() for n in numbers}
                 for number in old_numbers - new_numbers:
                     host.send_state("W", number, 0)
+            edge_ids = {sid for sid, _ in edges}
             for sid, level in edges:
                 pending = self._switch_echoes.get(sid)
-                if pending is not None and now < pending[1]:
-                    if level == pending[0]:
-                        del self._switch_echoes[sid]
-                    else:
-                        continue  # An intermediate echo of an edge already sent by the script.
+                if pending is not None:
+                    if level == pending[0][0]:
+                        pending.popleft()
+                        if not pending:
+                            del self._switch_echoes[sid]
+                    continue  # Preserve the script's transitions while their echoes are pending.
                 for number in mapping.dof_switches.get(sid, ()):
                     host.send_state("W", number, level)
             for sid, numbers in mapping.dof_switches.items():
@@ -3618,9 +3652,9 @@ class Bridge:
                 level = int(bool(merged[sid]))
                 pending = self._switch_echoes.get(sid)
                 if pending is not None:
-                    wanted, until = pending
-                    acknowledged = level == wanted and (sid >= len(old_merged) or merged[sid] != old_merged[sid])
-                    if acknowledged or now >= until:
+                    wanted = pending[-1][0]
+                    changed = sid >= len(old_merged) or merged[sid] != old_merged[sid]
+                    if sid not in edge_ids and changed and level == wanted:
                         del self._switch_echoes[sid]
                     else:
                         # The script edge went to DOF immediately. Wait out older echoes from WSL.
@@ -4232,10 +4266,26 @@ class Bridge:
         now = time.monotonic()
         if self._output_missing_since is None:
             self._output_missing_since = now
-        if self._outputs_cleared or now - self._output_missing_since < self.OUTPUT_LOSS_GRACE_S:
+        if self._outputs_cleared:
             return
-        self._outputs_cleared = True
         with self.lock:
+            expired = [key for key, until in self._coil_off_at.items() if now >= until]
+            for key in expired:
+                del self._coil_off_at[key]
+                self._coil_set(key, 0)
+            if expired:
+                self._coil_block = None
+            if now - self._output_missing_since < self.OUTPUT_LOSS_GRACE_S:
+                return
+            self._outputs_cleared = True
+            # Keep VPX callbacks in sync with cabinet output loss. A script-driven
+            # toy such as Foo Fighters' shaker also needs its solenoid OFF edge.
+            for number, level in self.sol_state.items():
+                if level:
+                    self._sol_set(number, 0)
+            self.sol_unread_on.clear()
+            self._coil_off_at.clear()
+            self._rule_coils.clear()
             self._switch_echoes.clear()
         dof, b2s = self.dof, self.b2s
         if dof and dof.up:
@@ -4274,13 +4324,23 @@ class Bridge:
         if dof is not None and not dof.up and not dof.closed:
             return False
         previous = self._cabinet_host
-        if previous is route and self._cabinet_release is None:
-            return True
-        if previous is not None and self._cabinet_release is None:
-            self._cabinet_release = self._apply_cabinet_events(previous, ((), ()), release=True) if previous.up else ()
-        if previous is not None and previous.up and any(not event.delivered for event in self._cabinet_release):
-            return False
-        self._cabinet_host, self._cabinet_release = route, None
+        if previous is not route or self._cabinet_release is not None:
+            if previous is not None and previous.up:
+                if self._cabinet_release is None:
+                    self._cabinet_release = self._apply_cabinet_events(previous, ((), ()), release=True)
+                if previous.up and any(not event.delivered for event in self._cabinet_release):
+                    return False
+            if isinstance(previous, B2SHost) and previous.disconnected:
+                self._cabinet_reset.update(previous._output.unreleased("B2SSetData"))
+            self._cabinet_host, self._cabinet_release = route, None
+            self._cabinet_reset_events = None
+        if route is not None and self._cabinet_reset:
+            if self._cabinet_reset_events is None:
+                self._cabinet_reset_events = tuple(route.data(n, 0) for n in sorted(self._cabinet_reset))
+            if any(event is None or not event.delivered for event in self._cabinet_reset_events):
+                return False
+            self._cabinet_reset.clear()
+            self._cabinet_reset_events = None
         return True
 
     def _coil_due(self, now):
