@@ -22,6 +22,7 @@ build** until a native run has been recorded. [Native test catalog](../tools/spi
 | The Beatles | The Beatles (`beatles`) | [The Beatles 1.0.0 on VPUniverse](https://vpuniverse.com/files/file/27903-the-beatles/) (patch targets v007) | Unverified | Pending |
 | Black Knight: Sword of Rage | LE | [Black Knight Sword Of Rage LE](https://vpuniverse.com/files/file/32118-black-knight-sword-of-rage-stern-2019/) | Unverified | Pending |
 | Deadpool | Pro | [JP’s Deadpool 7.0.1, 7.0.0, or 6.1.0](https://www.vpforums.org/index.php?app=downloads&showfile=15967) or [Deadpool v610 nfozzy Color Rush 1.0.0](https://vpuniverse.com/files/file/28212-deadpool-v610-nfozzy-color-rush/) | Topper | Pending |
+| Dungeons & Dragons: The Tyrant’s Eye | LE (`dungeons_and_dragons_le`) | Private fan work in progress (no public release yet; see the note below) | Unverified | Pending |
 | Foo Fighters | Pro, LE | [JP’s Foo Fighters 0.5.0](https://www.vpforums.org/index.php?app=downloads&showfile=19519) | Speakers | Pending |
 | Godzilla | LE | [Godzilla Limited Edition v2.6](https://vpuniverse.com/files/file/8449-godzilla-limited-edition/) or [Godzilla 70th Anniversary Premium (v3.1 nFozzy 70th B&W)](https://vpuniverse.com/files/file/26391-godzilla-70th-anniversary-premium/) | Topper | LE 1.16.0 on Godzilla Limited Edition v2.6 (VPX 10.9.0.7122) |
 | Guardians of the Galaxy | Pro, LE | [Guardians of the Galaxy 2.1.1](https://vpuniverse.com/files/file/6127-guardians-of-the-galaxy/) | Unverified | Pending |
@@ -46,6 +47,12 @@ The Mandalorian LE map is bundled starting in `0.5.1`. The map author used
 Stern's LE card image version `1.45.0` and `The Mandalorian.vpx` with script
 v4.0. [Prepare The Mandalorian LE](User-Guide.md#prepare-the-mandalorian-le)
 
+The Dungeons & Dragons LE map is a work in progress. It targets a fan table that
+loads the kit's controller itself, so the table needs no script patch and the map
+has no patcher; it is not listed in the app's Tables tab. The map covers the
+coils, lamps and the dragon stepper positions (`GetMech`). It is bundled so such
+a table can run, not as a supported public release.
+
 ## SPIKE 2 games with no known public VPX table
 
 As of November 24, 2026, these titles had no public VPX table located for
@@ -53,7 +60,6 @@ their Stern playfield. The Home Edition games have their own layouts.
 [SPIKE 2 game list](https://www.pinwiki.com/wiki/index.php/Stern_SPIKE%E2%84%A2_System_Repair#SPIKE_2)
 
 - Avengers: Infinity Quest
-- Dungeons & Dragons: The Tyrant’s Eye
 - Heavy Metal
 - Jurassic Park Home Edition
 - King Kong: Myth of Terror Island
