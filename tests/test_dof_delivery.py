@@ -322,13 +322,16 @@ def test_foo_fighters_shaker_turns_off_without_fresh_frames(monkeypatch, ticks, 
 
 
 @pytest.mark.parametrize("scripted", [(1, 0), (1, 0, 1)])
-def test_guest_switch_pulse_and_script_echoes_reach_dof_once(monkeypatch, scripted):
+@pytest.mark.parametrize(("delayed", "echoed"), [(False, True), (True, True), (True, False)])
+def test_guest_switch_pulse_and_script_echoes_reach_dof_once(monkeypatch, scripted, delayed, echoed):
     sink, bridge = Sink(), pc.Bridge()
     bridge.set_game("metallica_spike")
     sid, number = 63, 1
     assert number in bridge.map.dof_switches[sid]
     bridge.sw_ids = {(0, 0): sid}
-    link = bridge.pipe = pc.RigLink(None, spawn=lambda: None)
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    link = bridge.pipe = pc.RigLink(None, spawn=lambda: None, clock=clock)
     monkeypatch.setattr(link, "set", lambda n, level: link.held.update({n: level}))
     for line in ("HELLO padlink", "F " + frame().hex(), "G " + bytes(pc.padsw.MAX_ID).hex()):
         assert link.feed(line)
@@ -337,8 +340,17 @@ def test_guest_switch_pulse_and_script_echoes_reach_dof_once(monkeypatch, script
         bridge._poll_once()
         for level in scripted:
             bridge.set_switch(1000 + sid, level)
+            if echoed:
+                assert link.feed("M %d:%02x" % (sid, level))
+        if delayed:
+            clock.return_value += pc.padsw.CONFIRM_S + 0.1
+        if not echoed:
+            # A full snapshot can report the final level without the intervening echoes.
+            merged = bytearray(pc.padsw.MAX_ID)
+            merged[sid] = scripted[-1]
+            assert link.feed("G " + merged.hex())
         guest = 1 - scripted[-1], scripted[-1]
-        for level in (*scripted, *guest):  # The script's echo, then separate guest transitions.
+        for level in guest:
             assert link.feed("M %d:%02x" % (sid, level))
         bridge._poll_once()
     finally:

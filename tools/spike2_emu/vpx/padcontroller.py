@@ -1235,7 +1235,7 @@ class RigLink:
                         b = bytes.fromhex(hx)
                         o = int(off)
                         if tag == "M":
-                            self._mrg_edges.extend((i, int(bool(level)))
+                            self._mrg_edges.extend((i, int(bool(level)), self._last)
                                                    for i, (old, level) in enumerate(zip(into[o:o + len(b)], b), o)
                                                    if bool(old) != bool(level))
                         into[o:o + len(b)] = b
@@ -3614,6 +3614,16 @@ class Bridge:
             for number in numbers:
                 host.send_state("W", number, level)
 
+    def _pending_switch_echoes(self, sid, observed_at):
+        pending = self._switch_echoes.get(sid)
+        if pending is not None:
+            while pending and observed_at >= pending[0][1]:
+                pending.popleft()
+            if not pending:
+                del self._switch_echoes[sid]
+                return None
+        return pending
+
     def _poll_dof_switches(self, merged, now, edges):
         host = self.dof
         if host is None or not host.up or merged is None:
@@ -3623,11 +3633,6 @@ class Bridge:
         if source == host.switch_source and not self._switch_echoes and not edges:
             return
         with self.lock:
-            for sid, pending in tuple(self._switch_echoes.items()):
-                while pending and now >= pending[0][1]:
-                    pending.popleft()
-                if not pending:
-                    del self._switch_echoes[sid]
             old_source = host.switch_source
             old_merged = old_source[1] if old_source and old_source[0] is mapping else b""
             if old_source and old_source[0] is not mapping:
@@ -3635,9 +3640,11 @@ class Bridge:
                 new_numbers = {n for numbers in mapping.dof_switches.values() for n in numbers}
                 for number in old_numbers - new_numbers:
                     host.send_state("W", number, 0)
-            edge_ids = {sid for sid, _ in edges}
-            for sid, level in edges:
-                pending = self._switch_echoes.get(sid)
+            edge_ids = set()
+            for sid, level, observed_at in edges:
+                edge_ids.add(sid)
+                # The reader may have received echoes well before this poll drained them.
+                pending = self._pending_switch_echoes(sid, observed_at)
                 if pending is not None:
                     if level == pending[0][0]:
                         pending.popleft()
@@ -3650,7 +3657,7 @@ class Bridge:
                 if not 0 < sid < len(merged):
                     continue
                 level = int(bool(merged[sid]))
-                pending = self._switch_echoes.get(sid)
+                pending = self._pending_switch_echoes(sid, now)
                 if pending is not None:
                     wanted = pending[-1][0]
                     changed = sid >= len(old_merged) or merged[sid] != old_merged[sid]
