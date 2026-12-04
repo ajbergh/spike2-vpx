@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""coilspy.py - watch what the running SPIKE 2 game does, live: every switch
-edge, every coil it fires, and which switch came just before.
+"""coilspy.py - watch a running SPIKE 2 game's switch and coil activity.
 
     python3 coilspy.py                    # everything, while a game runs
     python3 coilspy.py --shaker           # only the shaker (+ the switches before it)
@@ -17,17 +16,19 @@ It only READS the run's shared blocks (dump/padled and dump/padsw), so it is
 safe beside a running table and changes nothing the game, VPX or DOF see.
 
 WHAT IT CAN SEE
-  * coils the GAME fires (cmd 40 fire / cmd 4d off): counted in padled's fire
-    counters, so even a 20 ms pulse between two polls is not missed. Pulse and
-    hold power/time come from padled v5's drive planes.
+  * coil fire counters and the latest pulse and hold settings. Counters cover
+    nodes 8 and 9; other nodes expose their latest drive state. Multiple
+    changes between polls can be combined or missed.
   * coils the BOARD fires by itself from a rule (flippers, slingshots, pop
     bumpers: the game sends nothing per hit, only the rule once). These are
-    shown as "rule" when the switch the rule names closes.
-  * switch edges as the GAME sees them (padsw mrg[]), with their names from
-    the title's switch_list.txt.
+    inferred from the observed switch closure and the configured rule.
+  * changes in the game's merged switch states (padsw mrg[]), named from the
+    title's switch_list.txt. A switch that closes and opens between polls can
+    be missed.
 
-Each coil line names the last switch that closed before it and how long
-before, which is usually the shot that caused it.
+Coil lines can show switch closures in the same poll or the last earlier poll
+that saw a closure. The times describe observations, and events seen in the
+same poll have unknown order.
 
 Options
   --dump DIR      the run's dump/ directory (default: the freshest padled found)
@@ -41,9 +42,10 @@ Options
 import argparse
 import csv
 import glob
+import math
 import mmap
-import signal
 import os
+import signal
 import struct
 import sys
 import time
@@ -125,7 +127,8 @@ class Block:
     def __init__(self, path, size):
         self.path, self.size = path, size
         self.m = None
-        self.ino = None
+        self.file_id = None
+        self.generation = 0
 
     def read(self):
         try:
@@ -133,24 +136,30 @@ class Block:
         except OSError:
             self.close()
             return None
-        if self.m is None or st.st_ino != self.ino or len(self.m) < min(self.size, st.st_size):
+        size = min(self.size, st.st_size)
+        if not size:
+            self.close()
+            return None
+        if self.m is None or (st.st_dev, st.st_ino) != self.file_id or len(self.m) != size:
             self.close()
             try:
                 with open(self.path, "rb") as f:
-                    self.m = mmap.mmap(f.fileno(), min(self.size, st.st_size), access=mmap.ACCESS_READ)
-                self.ino = st.st_ino
+                    opened = os.fstat(f.fileno())
+                    size = min(self.size, opened.st_size)
+                    if not size:
+                        return None
+                    self.m = mmap.mmap(f.fileno(), size, access=mmap.ACCESS_READ)
+                self.file_id = opened.st_dev, opened.st_ino
+                self.generation += 1
             except (OSError, ValueError):
-                self.m = None
+                self.close()
                 return None
         return self.m[:]
 
     def close(self):
         if self.m is not None:
-            try:
-                self.m.close()
-            except Exception:                           # noqa: BLE001
-                pass
-        self.m = None
+            self.m.close()
+            self.m = None
 
 
 def drive(data, node, idx):
@@ -189,6 +198,8 @@ def main():
     ap.add_argument("--no-switches", action="store_true")
     ap.add_argument("--csv")
     a = ap.parse_args()
+    if not math.isfinite(a.poll) or a.poll <= 0:
+        ap.error("--poll must be a finite positive number of milliseconds")
 
     dump = find_dump(a.dump)
     if not dump or not os.path.exists(os.path.join(dump, "padled")):
@@ -233,80 +244,91 @@ def main():
 
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     t0 = time.monotonic()
+    last_session = None
     last_cnt = last_mrg = last_until = last_rplane = last_glob3 = None
-    last_sw = None                      # (t, id, name) of the last switch that CLOSED
+    last_closure = None                 # (time observed, switches closed in that poll)
     rule_by_input = {}                  # (node, input) -> [coil key] fired by board rule
-    next_rules = 0.0
+    coil_count = coilmap.NODES * coilmap.COIL_N
 
-    def emit(kind, what, a1, a2, detail):
-        now = time.monotonic() - t0
+    def emit(kind, what, a1, a2, detail, *, correlate=False):
         after, after_ms = "", ""
-        if kind.startswith("COIL") and last_sw:
-            after, after_ms = "%d %s" % (last_sw[1], last_sw[2]), int((time.monotonic() - last_sw[0]) * 1000)
-        line = "%9.3f  %-11s %-34s %s" % (now, kind, what, detail)
+        if correlate and closures:
+            detail += "; same poll as %s (order unknown)" % closures
+        elif correlate and last_closure:
+            prior_time, after = last_closure
+            after_ms = int((observed - prior_time) * 1000)
+        line = "%9.3f  %-11s %-34s %s" % (observed - t0, kind, what, detail)
         if after:
-            line += "   <- %s, %d ms before" % (after, after_ms)
+            line += "   <- %s, observed %d ms earlier" % (after, after_ms)
         print(line, flush=True)
         if out:
-            out.writerow(["%.3f" % now, kind, what, a1, a2, detail, after, after_ms])
+            out.writerow(["%.3f" % (observed - t0), kind, what, a1, a2, detail, after, after_ms])
             fh.flush()
 
     try:
         while True:
             data = led.read()
             sw = swb.read()
-            if data and coilmap.has_magic(data) and len(data) >= coilmap.PADLED_READ:
-                cnt = data[coilmap.COIL_OFF:coilmap.COIL_OFF + coilmap.NODES * coilmap.COIL_N]
-                full = len(data) >= coilmap.DRIVE_READ
-                until = (struct.unpack_from("<%dI" % (coilmap.NODES * coilmap.COIL_N), data,
+            observed = time.monotonic()
+            led_ready = coilmap.has_magic(data) and len(data) >= coilmap.PADLED_READ
+            session = led.generation, swb.generation
+            if session != last_session or not led_ready:
+                last_cnt = last_mrg = last_until = last_rplane = last_glob3 = None
+                last_closure = None
+                rule_by_input = {}
+                last_session = session
+
+            edges = []
+            if (sw and len(sw) >= padsw.OFF_MRG + padsw.MAX_ID
+                    and struct.unpack_from("<I", sw, padsw.OFF_MAGIC)[0] == padsw.MAGIC):
+                mrg = sw[padsw.OFF_MRG:padsw.OFF_MRG + padsw.MAX_ID]
+                if last_mrg is not None and mrg != last_mrg:
+                    edges = [(sid, bool(new)) for sid, (old, new) in enumerate(zip(last_mrg, mrg))
+                             if bool(old) != bool(new)]
+                last_mrg = mrg
+            else:
+                last_mrg = last_closure = None
+            closures = ", ".join("%d %s" % (sid, sw_name(sid)) for sid, on in edges if on)
+
+            if led_ready:
+                cnt = data[coilmap.COIL_OFF:coilmap.COIL_OFF + coil_count]
+                version = struct.unpack_from("<I", data, 4)[0]
+                full = version >= 5 and len(data) >= coilmap.DRIVE_READ
+                until = (struct.unpack_from("<%dI" % coil_count, data,
                                             coilmap.DRIVE_UNTIL_OFF) if full else None)
                 glob3 = struct.unpack_from("<3I", data, coilmap.DRIVE_FIRES_OFF) if full else None
-                rplane = (data[coilmap.RULE_PWR_OFF:coilmap.RULE_IN_OFF + coilmap.NODES * coilmap.COIL_N]
-                          if len(data) >= coilmap.RULE_READ else None)
-                # the board's own rules (v7): which switch input fires which
-                # coil. They change rarely, so they are re-read twice a second.
-                if time.monotonic() >= next_rules:
-                    next_rules = time.monotonic() + 0.5
-                    rule_by_input = rules(data)
+                rplane = (data[coilmap.RULE_PWR_OFF:coilmap.RULE_IN_OFF + coil_count]
+                          if version >= 7 and len(data) >= coilmap.RULE_READ else None)
+                if rplane != last_rplane:
+                    rule_by_input = rules(data) if rplane is not None else {}
                 if last_cnt is not None:
                     counted = False
-                    for i in range(coilmap.NODES * coilmap.COIL_N):
+                    for i in range(coil_count):
                         key = divmod(i, coilmap.COIL_N)
-                        # THE FIRE COUNTER ONLY COUNTS NODES 8 AND 9 (hwshim.c
-                        # coil_publish). Every other board - the cabinet's
-                        # shaker on node 1 included - shows up ONLY in the drive
-                        # plane: a new non-zero `until` is a fire, 0 is an OFF.
-                        fired = cnt[i] != last_cnt[i]
-                        if fired:
-                            counted = True
-                        off = False
-                        if until is not None and last_until is not None and until[i] != last_until[i]:
-                            if until[i]:
-                                fired = True
-                            else:
-                                off = True
-                        if not (fired or off) or not coil_wanted(key):
+                        n = (cnt[i] - last_cnt[i]) & 0xFF
+                        counted = counted or n > 0
+                        drive_changed = (until is not None and last_until is not None
+                                         and until[i] != last_until[i])
+                        if not (n or drive_changed) or not coil_wanted(key):
                             continue
                         mark = "COIL*" if key == shaker else "COIL"
-                        if off and not fired:
-                            emit(mark + " off", coil_name(key), key[0], key[1], "OFF command (cmd 4d)")
-                            continue
-                        n = (cnt[i] - last_cnt[i]) & 0xFF
-                        d = drive(data, *key)
-                        if d:
-                            pp, pms, hp, hms = d
-                            detail = "pulse %d/255 %d ms" % (pp, pms)
+                        if drive_changed and not until[i]:
+                            mark += " off"
+                            detail = "drive cleared (off or zero-power command)"
+                        elif drive_changed:
+                            pp, pms, hp, hms = drive(data, *key)
+                            detail = "latest drive pulse %d/255 %d ms" % (pp, pms)
                             if hp:
                                 detail += ", hold %d/255 %d ms" % (hp, hms)
                         else:
-                            detail = "drive byte %d" % data[coilmap.LVL_OFF + i]
+                            detail = "fire counter advanced"
                         if n > 1:
                             detail += " (x%d)" % n
-                        emit(mark, coil_name(key), key[0], key[1], detail)
+                        emit(mark, coil_name(key), key[0], key[1], detail, correlate=True)
                     # a coil's RULE changing (cmd 41): how motors, held coils
                     # and the short "fire by rule" are set up
                     if rplane is not None and last_rplane is not None and rplane != last_rplane:
-                        nn = coilmap.NODES * coilmap.COIL_N
+                        nn = coil_count
                         for i in range(nn):
                             if rplane[i] == last_rplane[i] and rplane[nn + i] == last_rplane[nn + i]:
                                 continue
@@ -319,31 +341,32 @@ def main():
                                  "rule set: power %d, %s" % (rplane[i], inp))
                     # the SHORT cmd 40 (fire a coil by its rule) is counted per
                     # coil only on nodes 8/9; elsewhere only this global total moves
-                    if glob3 is not None and last_glob3 is not None and glob3[2] != last_glob3[2] and not counted:
-                        emit("COIL ?", "short fire-by-rule, node unknown", "", "",
-                             "%d x (a coil off nodes 8/9 fired by its rule)" % (glob3[2] - last_glob3[2]))
+                    if not wanted and not counted and glob3 is not None and last_glob3 is not None:
+                        short_fires = (glob3[2] - last_glob3[2]) & 0xFFFFFFFF
+                        if short_fires:
+                            emit("COIL ?", "short fire-by-rule, address unknown", "", "",
+                                 "%d observed" % short_fires, correlate=True)
                 last_cnt, last_until, last_rplane, last_glob3 = cnt, until, rplane, glob3
-            if sw and len(sw) >= padsw.OFF_MRG + padsw.MAX_ID:
-                mrg = sw[padsw.OFF_MRG:padsw.OFF_MRG + padsw.MAX_ID]
-                if last_mrg is not None and mrg != last_mrg:
-                    for sid, (old, new) in enumerate(zip(last_mrg, mrg)):
-                        if bool(old) == bool(new):
-                            continue
-                        on = bool(new)
-                        if on:
-                            last_sw = (time.monotonic(), sid, sw_name(sid))
-                        if not a.no_switches:
-                            emit("SW on" if on else "SW off", sw_name(sid), sid, "", "")
-                        r = switches.get(sid)
-                        if on and r:
-                            for key in rule_by_input.get((r["node"], r["bit"]), ()):
-                                if coil_wanted(key):
-                                    emit("COIL rule", coil_name(key), key[0], key[1],
-                                         "fired by the board's own rule")
-                last_mrg = mrg
+            for sid, on in edges:
+                name = sw_name(sid)
+                if not a.no_switches:
+                    emit("SW on" if on else "SW off", name, sid, "", "")
+                row = switches.get(sid)
+                if on and row:
+                    for key in rule_by_input.get((row["node"], row["bit"]), ()):
+                        if coil_wanted(key):
+                            emit("COIL rule", coil_name(key), key[0], key[1],
+                                 "inferred from switch %d %s" % (sid, name))
+            if closures:
+                last_closure = observed, closures
             time.sleep(a.poll / 1000.0)
     except KeyboardInterrupt:
         print("\ncoilspy: stopped")
+    finally:
+        led.close()
+        swb.close()
+        if fh is not None:
+            fh.close()
 
 
 if __name__ == "__main__":
