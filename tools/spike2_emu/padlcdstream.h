@@ -24,6 +24,7 @@
 struct padlcd_stream {
     pthread_mutex_t lock;
     struct padlcd_frame pending_frame;
+    struct padlcd_frame *latest_frame;
     int pending;
     int stop;
     int started;
@@ -54,6 +55,14 @@ static long long padlcd_mono_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+static void padlcd_stream_wake(const struct padlcd_stream *s)
+{
+    const unsigned char wake = 1;
+    while (write(s->wake_pipe[1], &wake, 1) < 0 && errno == EINTR) {
+    }
+    /* A full pipe already has a wakeup queued. */
 }
 
 static void padlcd_stream_write_file(const struct padlcd_stream *s, const struct padlcd_frame *frame)
@@ -89,7 +98,7 @@ static int padlcd_stream_send_all(int fd, const void *buf, size_t len, int timeo
     const unsigned char *ptr = buf;
     size_t sent = 0;
     const long long deadline = padlcd_mono_ms() + timeout_ms;
-    while (sent < len) {
+    while (sent < len && padlcd_mono_ms() < deadline) {
         ssize_t n = send(fd, ptr + sent, len - sent, MSG_NOSIGNAL);
         if (n > 0) {
             sent += (size_t)n;
@@ -115,7 +124,7 @@ static int padlcd_stream_send_all(int fd, const void *buf, size_t len, int timeo
         }
         return -1;
     }
-    return 0;
+    return sent == len ? 0 : -1;
 }
 
 static int padlcd_stream_accept_latest(struct padlcd_stream *s)
@@ -145,10 +154,8 @@ static int padlcd_stream_accept_latest(struct padlcd_stream *s)
 static void *padlcd_stream_worker(void *argument)
 {
     struct padlcd_stream *s = argument;
-    struct padlcd_frame *frame = malloc(sizeof *frame);
+    struct padlcd_frame *frame = s->latest_frame;
     int has_frame = 0;
-    if (!frame)
-        return NULL;
 
     for (;;) {
         struct pollfd pfds[3];
@@ -204,6 +211,7 @@ static void *padlcd_stream_worker(void *argument)
         if (stopping)
             break;
 
+        int disconnected = 0;
         if (client_idx >= 0 && pfds[client_idx].revents) {
             char probe;
             ssize_t pr = recv(s->client_fd, &probe, 1, MSG_DONTWAIT);
@@ -211,6 +219,7 @@ static void *padlcd_stream_worker(void *argument)
                 || (pfds[client_idx].revents & (POLLHUP | POLLERR | POLLNVAL))) {
                 close(s->client_fd);
                 s->client_fd = -1;
+                disconnected = 1;
             }
         }
 
@@ -218,20 +227,17 @@ static void *padlcd_stream_worker(void *argument)
         if (listen_idx >= 0 && (pfds[listen_idx].revents & POLLIN))
             new_client = padlcd_stream_accept_latest(s);
 
-        if (got_new_frame || (new_client && has_frame)) {
-            if (s->client_fd >= 0) {
-                if (padlcd_stream_send_all(s->client_fd, frame, PADLCD_FRAME_PACKET_BYTES, 250) != 0) {
-                    close(s->client_fd);
-                    s->client_fd = -1;
-                    padlcd_stream_write_file(s, frame);
-                }
-            } else if (got_new_frame) {
-                padlcd_stream_write_file(s, frame);
-            }
+        if (s->client_fd >= 0 && (got_new_frame || (new_client && has_frame))) {
+            if (padlcd_stream_send_all(s->client_fd, frame, PADLCD_FRAME_PACKET_BYTES, 250) == 0)
+                continue;
+            close(s->client_fd);
+            s->client_fd = -1;
+            disconnected = 1;
         }
+        if (s->client_fd < 0 && has_frame && (got_new_frame || disconnected))
+            padlcd_stream_write_file(s, frame);
     }
 
-    free(frame);
     return NULL;
 }
 
@@ -297,6 +303,7 @@ static void padlcd_stream_cleanup_resources(struct padlcd_stream *s)
     free(s->staging_path);
     free(s->port_path);
     free(s->port_staging_path);
+    free(s->latest_frame);
     s->path = s->staging_path = s->port_path = s->port_staging_path = NULL;
     s->port = 0;
 }
@@ -328,17 +335,17 @@ static int padlcd_stream_start(struct padlcd_stream *s, const char *path, const 
         s->port_path = NULL;
     if (asprintf(&s->port_staging_path, "%s.port.tmp", path) < 0)
         s->port_staging_path = NULL;
-    if (!s->staging_path || !s->port_path || !s->port_staging_path) {
+    s->latest_frame = malloc(sizeof *s->latest_frame);
+    if (!s->staging_path || !s->port_path || !s->port_staging_path || !s->latest_frame) {
         padlcd_stream_cleanup_resources(s);
         pthread_mutex_destroy(&s->lock);
         return 0;
     }
 
+    (void)unlink(s->port_path);
     int use_tcp = !transport || !*transport || strcasecmp(transport, "file") != 0;
     if (use_tcp)
         (void)padlcd_stream_open_listener(s);
-    else
-        (void)unlink(s->port_path);
 
     if (pthread_create(&s->thread, NULL, padlcd_stream_worker, s) != 0) {
         padlcd_stream_cleanup_resources(s);
@@ -370,9 +377,7 @@ static void padlcd_stream_publish_rgba(struct padlcd_stream *s, const unsigned c
     s->pending = 1;
     pthread_mutex_unlock(&s->lock);
 
-    unsigned char wake = 1;
-    if (write(s->wake_pipe[1], &wake, 1) < 0) {
-    }
+    padlcd_stream_wake(s);
 }
 
 static void padlcd_stream_stop(struct padlcd_stream *s)
@@ -382,9 +387,7 @@ static void padlcd_stream_stop(struct padlcd_stream *s)
     pthread_mutex_lock(&s->lock);
     s->stop = 1;
     pthread_mutex_unlock(&s->lock);
-    unsigned char wake = 1;
-    if (write(s->wake_pipe[1], &wake, 1) < 0) {
-    }
+    padlcd_stream_wake(s);
     pthread_join(s->thread, NULL);
     s->started = 0;
     padlcd_stream_cleanup_resources(s);

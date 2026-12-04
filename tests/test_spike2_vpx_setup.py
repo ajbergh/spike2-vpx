@@ -426,7 +426,10 @@ class StandaloneSetupTest(unittest.TestCase):
             self.assertTrue(self.app.native_lcd_wanted())
             for name in vx.NATIVE_LCD_FILES:
                 self.assertEqual((vx.native_lcd_user_folder() / name).read_text(encoding="ascii"), name)
+            dll = "plugin-spike2lcd64.dll"
+            (bundle / dll).write_bytes(b"updated plugin with TCP support")
             self.assertIn("Native LCD ready", self.app.check_vpx().detail)
+            self.assertEqual((vx.native_lcd_user_folder() / dll).read_bytes(), b"updated plugin with TCP support")
             self.app.set_vr(False)
             self.app.set_native_lcd(False)
             self.assertFalse(setup.Setup(root).native_lcd_wanted())

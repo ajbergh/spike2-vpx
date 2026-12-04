@@ -99,10 +99,10 @@ uint16_t readPortFile(const std::wstring& path)
 
 struct WinsockGuard {
     bool ready = false;
-    WinsockGuard()
+    explicit WinsockGuard(bool enabled)
     {
         WSADATA data{};
-        ready = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+        ready = enabled && WSAStartup(MAKEWORD(2, 2), &data) == 0;
     }
     ~WinsockGuard()
     {
@@ -166,11 +166,13 @@ SOCKET connectLoopback(uint16_t port, std::stop_token stop)
     return sock;
 }
 
-bool recvExact(SOCKET sock, void* destination, size_t bytes, std::stop_token stop)
+bool recvFrame(SOCKET sock, padlcd_frame& frame, std::stop_token stop)
 {
-    auto* out = static_cast<char*>(destination);
+    auto* out = reinterpret_cast<char*>(&frame);
+    constexpr size_t bytes = PADLCD_FRAME_PACKET_BYTES;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     size_t received = 0;
-    while (received < bytes && !stop.stop_requested()) {
+    while (received < bytes && !stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
         const int n = recv(sock, out + received, static_cast<int>(bytes - received), 0);
         if (n > 0) {
             received += static_cast<size_t>(n);
@@ -187,12 +189,13 @@ bool recvExact(SOCKET sock, void* destination, size_t bytes, std::stop_token sto
         if (select(0, &rfds, nullptr, nullptr, &tv) < 0)
             return false;
     }
-    return received == bytes;
+    return received == bytes && frame.magic == PADLCD_FRAME_MAGIC;
 }
 
 void publishFrame(const padlcd_frame& frame, uint64_t& last)
 {
-    if (frame.magic != PADLCD_FRAME_MAGIC || frame.sequence == last)
+    // Both transports use the renderer's monotonic capture timestamp.
+    if (frame.sequence <= last)
         return;
     std::lock_guard lock(frameMutex);
     std::copy_n(frame.rgb, pixels.size(), pixels.begin());
@@ -201,13 +204,14 @@ void publishFrame(const padlcd_frame& frame, uint64_t& last)
     frameArrived = true;
 }
 
-void streamTcpFrames(SOCKET sock, padlcd_frame& frame, uint64_t& last, std::stop_token stop)
+void streamTcpFrames(SOCKET sock, padlcd_frame& frame, uint64_t& last,
+                     bool& tcpAnnounced, std::stop_token stop)
 {
-    while (!stop.stop_requested()) {
-        if (!recvExact(sock, &frame, PADLCD_FRAME_PACKET_BYTES, stop))
-            break;
-        if (frame.magic != PADLCD_FRAME_MAGIC)
-            break;
+    while (recvFrame(sock, frame, stop)) {
+        if (!tcpAnnounced) {
+            logInfo("Streaming live Stern LCD frames over loopback TCP");
+            tcpAnnounced = true;
+        }
         publishFrame(frame, last);
     }
 }
@@ -222,7 +226,7 @@ void readFrameFile(const std::wstring& path, padlcd_frame& frame, uint64_t& last
     constexpr DWORD header = static_cast<DWORD>(PADLCD_FRAME_HEADER_BYTES);
     DWORD count = 0;
     if (ReadFile(file, &frame, header, &count, nullptr)
-        && count == header && frame.magic == PADLCD_FRAME_MAGIC && frame.sequence != last
+        && count == header && frame.magic == PADLCD_FRAME_MAGIC && frame.sequence > last
         && ReadFile(file, frame.rgb, PADLCD_FRAME_BYTES, &count, nullptr)
         && count == PADLCD_FRAME_BYTES) {
         publishFrame(frame, last);
@@ -235,42 +239,30 @@ void readFrames(std::stop_token stop, const std::wstring& path)
     auto frame = std::make_unique<padlcd_frame>();
     uint64_t last = 0;
     const std::wstring portPath = path + L".port";
-    const bool allowTcp = tcpTransportAllowed();
-    WinsockGuard winsock;
-    uint16_t failedPort = 0;
-    int portFailures = 0;
+    WinsockGuard winsock(tcpTransportAllowed());
+    bool tcpAnnounced = false;
+    uint16_t lastPort = 0;
+    auto nextPortCheck = std::chrono::steady_clock::time_point::min();
     auto nextTcpAttempt = std::chrono::steady_clock::time_point::min();
 
     while (!stop.stop_requested()) {
-        if (allowTcp && winsock.ready) {
+        const auto now = std::chrono::steady_clock::now();
+        if (winsock.ready && now >= nextPortCheck) {
+            nextPortCheck = now + std::chrono::milliseconds(250);
             const uint16_t port = readPortFile(portPath);
-            if (port != 0) {
-                if (port != failedPort) {
-                    failedPort = 0;
-                    portFailures = 0;
-                    nextTcpAttempt = std::chrono::steady_clock::time_point::min();
+            if (port != 0 && (port != lastPort || now >= nextTcpAttempt)) {
+                SOCKET sock = connectLoopback(port, stop);
+                if (sock != INVALID_SOCKET) {
+                    streamTcpFrames(sock, *frame, last, tcpAnnounced, stop);
+                    closesocket(sock);
                 }
-                const auto now = std::chrono::steady_clock::now();
-                if (portFailures < 2 && now >= nextTcpAttempt) {
-                    SOCKET sock = connectLoopback(port, stop);
-                    if (sock != INVALID_SOCKET) {
-                        failedPort = 0;
-                        portFailures = 0;
-                        logInfo("Streaming live Stern LCD frames over loopback TCP");
-                        streamTcpFrames(sock, *frame, last, stop);
-                        closesocket(sock);
-                        if (!stop.stop_requested()) {
-                            nextTcpAttempt = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
-                            std::this_thread::sleep_for(std::chrono::milliseconds(15));
-                        }
-                        continue;
-                    }
-                    failedPort = port;
-                    ++portFailures;
-                    nextTcpAttempt = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-                }
+                // Forwarding can become available after the port file appears.
+                nextTcpAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
             }
+            lastPort = port;
         }
+        if (stop.stop_requested())
+            break;
         readFrameFile(path, *frame, last);
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
     }

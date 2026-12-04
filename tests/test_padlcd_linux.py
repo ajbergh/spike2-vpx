@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
         unsigned long long seq = 0;
         unsigned int r = 0, g = 0, b = 0;
         if (sscanf(line, "FRAME %llu %u %u %u", &seq, &r, &g, &b) == 4) {
-            /* Fill bottom row (y = 0 in GL, flipped to top row in RGB) with (r,g,b). */
+            /* Fill the GL bottom row, which becomes the last row in the RGB packet. */
             for (int x = 0; x < PADLCD_FRAME_WIDTH; ++x) {
                 rgba[x * 4 + 0] = (unsigned char)r;
                 rgba[x * 4 + 1] = (unsigned char)g;
@@ -152,8 +152,8 @@ class PadLcdStreamLinuxTest(unittest.TestCase):
                         # File should still contain seq 10 (no /dev/shm rewrite while TCP active).
                         self.assertEqual(struct.unpack_from("<QQ", lcd_path.read_bytes(), 0)[1], 10)
 
-                    # After client disconnects, next frame falls back to file.
-                    time.sleep(0.05)
+                    # Disconnect publishes the latest frame even when capture is idle.
+                    self._wait_file_seq(lcd_path, 20)
                     proc.stdin.write("FRAME 30 77 88 99\n")
                     proc.stdin.flush()
                     self.assertEqual(proc.stdout.readline().strip(), "OK 30")

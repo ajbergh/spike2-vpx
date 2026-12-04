@@ -92,13 +92,15 @@ class WslLaunchBatchingTest(unittest.TestCase):
         distros.assert_called_once_with()
 
     def test_account_uses_single_wsl_call_and_does_not_cache_empty_failure(self):
-        fail = Mock(stdout=b"")
-        ok = Mock(stdout=b"pad:x:1000:1000::/home/pad:/bin/bash\n")
-        with patch.object(padlaunch, "_run", side_effect=[fail, ok]) as run:
+        fail = Mock(returncode=1, stdout=b"")
+        partial = Mock(returncode=0, stdout=b"pad:x:1000:1000:::/bin/bash\n")
+        ok = Mock(returncode=0, stdout=b"pad:x:1000:1000::/home/pad:/bin/bash\n")
+        with patch.object(padlaunch, "_run", side_effect=[fail, partial, ok]) as run:
             self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("", ""))
+            self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("pad", ""))
             self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("pad", "/home/pad"))
             self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("pad", "/home/pad"))
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
 
     def test_native_lcd_transport_env_forwarded_to_wsl(self):
         with patch.object(padpath, "to_wsl", side_effect=lambda path, _: path), \
@@ -106,7 +108,7 @@ class WslLaunchBatchingTest(unittest.TestCase):
                 patch.dict(os.environ, {"PAD_NATIVE_LCD_TRANSPORT": "file"}):
             launch = padlaunch.Launch("godzilla_le", "/cards/godzilla.raw", dist="SPIKE2-VPX")
             launch.slot = 1
-            launch.native_lcd = Path(r"\\wsl.localhost\SPIKE2-VPX\dev\shm\spike2-vpx-lcd-1\lcd.rgb")
+            launch.native_lcd = Path("spike2-vpx-lcd-1") / "lcd.rgb"
             launch.board_env = Mock(return_value=[])
             launch.cache_env = Mock(return_value=[])
             env = dict(entry.split("=", 1) for entry in launch.env())
@@ -198,17 +200,18 @@ class _MsgPluginAPI(ctypes.Structure):
 class Spike2LcdPluginTransportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._tmpdir = TemporaryDirectory(prefix="spike2lcd-test-")
-        build_dir = Path(cls._tmpdir.name) / "build"
+        scratch = TemporaryDirectory(prefix="spike2lcd-test-")
+        cls.addClassCleanup(scratch.cleanup)
+        build_dir = Path(scratch.name) / "build"
         sdk = _cached_vpx_sdk()
         subprocess.run(
             ["cmake", "-S", str(ROOT / "plugins" / "spike2lcd"), "-B", str(build_dir),
              "-A", "x64", f"-DVPX_PLUGIN_SDK={sdk}"],
-            check=True, capture_output=True, text=True,
+            check=True, timeout=120,
         )
         subprocess.run(
             ["cmake", "--build", str(build_dir), "--config", "Release"],
-            check=True, capture_output=True, text=True,
+            check=True, timeout=120,
         )
         cls.dll_path = build_dir / "Release" / "plugin-spike2lcd64.dll"
         cls.dll = ctypes.CDLL(str(cls.dll_path))
@@ -224,7 +227,6 @@ class Spike2LcdPluginTransportTest(unittest.TestCase):
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             kernel32.FreeLibrary.argtypes = [ctypes.c_void_p]
             kernel32.FreeLibrary(ctypes.c_void_p(cls.dll._handle))
-        cls._tmpdir.cleanup()
 
     def _run_plugin(self, env_updates, body):
         msg_ids = {}
@@ -354,6 +356,49 @@ class Spike2LcdPluginTransportTest(unittest.TestCase):
 
             def exercise(query_render):
                 self._wait_pixel(query_render, 0x5A, timeout=3.0)
+
+            self._run_plugin({"PAD_NATIVE_LCD": str(lcd_path), "PAD_NATIVE_LCD_TRANSPORT": "auto"}, exercise)
+
+    def test_recovers_on_the_same_port_after_forwarding_becomes_available(self):
+        with TemporaryDirectory() as folder, socket.socket() as server:
+            lcd_path = Path(folder) / "lcd.rgb"
+            server.bind(("127.0.0.1", 0))
+            server.settimeout(5.0)
+            lcd_path.with_suffix(".rgb.port").write_text(f"{server.getsockname()[1]}\n", encoding="ascii")
+            lcd_path.write_bytes(_pack_frame(100, 0x12))
+
+            def exercise(query_render):
+                self._wait_pixel(query_render, 0x12)
+                time.sleep(1.5)  # The port is published before Windows can connect.
+                server.listen(1)
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(2.0)
+                    conn.sendall(_pack_frame(200, 0x34))
+                    self._wait_pixel(query_render, 0x34)
+
+            self._run_plugin({"PAD_NATIVE_LCD": str(lcd_path), "PAD_NATIVE_LCD_TRANSPORT": "auto"}, exercise)
+
+    def test_stalled_tcp_connection_falls_back_to_a_newer_file_frame(self):
+        with TemporaryDirectory() as folder, socket.socket() as server:
+            lcd_path = Path(folder) / "lcd.rgb"
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            server.settimeout(2.0)
+            lcd_path.with_suffix(".rgb.port").write_text(f"{server.getsockname()[1]}\n", encoding="ascii")
+            lcd_path.write_bytes(_pack_frame(100, 0x12))
+
+            def exercise(query_render):
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(2.0)
+                    conn.sendall(_pack_frame(200, 0x34))
+                    frame_id = self._wait_pixel(query_render, 0x34)
+                    self.assertEqual(conn.recv(1), b"")  # Reader timed out with no more frames.
+                    time.sleep(0.05)  # Give the file poll a chance to see the old frame.
+                    self.assertEqual(query_render().frameId, frame_id)
+                    lcd_path.write_bytes(_pack_frame(300, 0x56))
+                    self._wait_pixel(query_render, 0x56)
 
             self._run_plugin({"PAD_NATIVE_LCD": str(lcd_path), "PAD_NATIVE_LCD_TRANSPORT": "auto"}, exercise)
 

@@ -1,7 +1,9 @@
 # WSL-Native Performance & Ease-of-Use Research
 
-**Project:** SPIKE 2 VPX (`spike2-vpx`)  
-**Date:** December 3, 2026  
+**Project:** SPIKE 2 VPX (`spike2-vpx`)
+
+**Date:** December 3, 2026
+
 **Context:** Follow-up to the [Docker VMM applicability review](Docker-VMM-Research.md).
 
 ---
@@ -14,7 +16,7 @@ The Windows launcher ([play_spike2.py](../tools/spike2_emu/vpx/play_spike2.py)) 
 
 - **Why switch transport:** A WSL-side TCP listener and Windows plugin client remove both the ~67/s cross-OS 9P file opens/reads (plus 0–15 ms polling jitter) and the per-frame `/dev/shm` temp-file write/rename while connected. The existing audio relay is a proven precedent: Windows connects to a Linux loopback listener via `127.0.0.1` in WSL's default NAT mode (`localhostForwarding=true` by default in `.wslconfig`). See [Microsoft's WSL networking guide](https://learn.microsoft.com/windows/wsl/networking) and [WSL configuration reference](https://learn.microsoft.com/windows/wsl/wsl-config).
 - **Expected payload:** At 640 × 360 RGB and ~20–21.3 frames/s (`0.047` s cadence), the stream is about 13.2–14.0 MiB/s (13.8–14.7 MB/s) before TCP overhead, well within loopback throughput.
-- **Implemented design & constraints:** `padlcdstream.h` binds an ephemeral loopback port (`127.0.0.1:0`), publishes `<PAD_NATIVE_LCD>.port` atomically, and pushes only the latest `padlcd_frame` packet over TCP (`TCP_NODELAY`, `MSG_NOSIGNAL`, bounded 250 ms send timeout) without queueing stale frames or rewriting `lcd.rgb` while a client is attached. `spike2lcd.cpp` discovers `<PAD_NATIVE_LCD>.port`, connects with non-blocking timeout and stop-token-aware `select()`, and automatically falls back to the existing `CreateFileW`/`ReadFile` poll when `.port` is absent, localhost forwarding is disabled, or `PAD_NATIVE_LCD_TRANSPORT=file` is set (for A/B benchmarking). A `wsl.exe` stdin/stdout pipe remains less direct because the plugin runs inside VPX and does not inherit a dedicated WSL helper's pipes.
+- `padlcdstream.h` binds an ephemeral loopback port (`127.0.0.1:0`), publishes `<PAD_NATIVE_LCD>.port` atomically, and sends the latest `padlcd_frame` over TCP with a 250 ms send deadline. The renderer resumes writing `lcd.rgb` when the client disconnects. The plugin falls back to polling the file when the port is absent, the connection fails or stops delivering frames, or `PAD_NATIVE_LCD_TRANSPORT=file` is set. It retries the advertised port periodically while using file fallback, so it can recover when WSL forwarding becomes available.
 
 ## XFS/reflink cache — promising for disk capacity, not an automatic I/O upgrade
 

@@ -388,8 +388,8 @@ def wsl_head(dist=None, root=False):
     return head
 
 
-def host_drive(dist):
-    """Find the Windows drive backing this distro for the card-cache disk check."""
+def _host_drive_path(dist):
+    """Find the Windows drive backing this distro."""
     if sys.platform != "win32" or not dist:
         return ""
     app = os.path.dirname(os.path.dirname(RIG))
@@ -400,10 +400,27 @@ def host_drive(dist):
     try:
         record = distribution_record(dist)
         letter = os.path.splitdrive(record[0])[0] if record else ""
-        return padpath.to_wsl(letter + "\\", dist).rstrip("/") if letter else ""
+        return letter + "\\" if letter else ""
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         log("Could not find the distro's host drive: %s" % exc)
         return ""
+
+
+def host_drive(dist):
+    """Find the mounted drive backing this distro for the card-cache disk check."""
+    path = _host_drive_path(dist)
+    return padpath.to_wsl(path, dist).rstrip("/") if path else ""
+
+
+def _windows_cache_folder(dist):
+    if sys.platform != "win32" or (dist or "").casefold() != RUNTIME_DISTRO.casefold():
+        return None
+    app = Path(RIG).parents[1]
+    if str(app) not in sys.path:
+        sys.path.append(str(app))
+    from spike2_vpx.storage import cache_folder
+
+    return cache_folder(app)
 
 
 _ACCOUNT = {}
@@ -417,19 +434,20 @@ def account(dist=None):
         return _ACCOUNT[dist]
     user = home = ""
     try:
-        row = _text(_run(
+        result = _run(
             wsl_head(dist) + [
                 "-e", "sh", "-c",
                 'u=$(id -un) && { getent passwd "$u" 2>/dev/null || printf "%s:::::%s:\\n" "$u" "$HOME"; }',
             ],
             timeout=30,
-        ).stdout).strip()
-        parts = row.split(":")
-        if len(parts) >= 6 and parts[0]:
-            user, home = parts[0], parts[5]
+        )
+        if result.returncode == 0:
+            parts = _text(result.stdout).rstrip("\r\n").split(":")
+            if len(parts) == 7:
+                user, home = parts[0], parts[5]
     except Exception:                                       # noqa: BLE001
         pass
-    if user:
+    if user and home:
         _ACCOUNT[dist] = (user, home)
     return (user, home)
 
@@ -500,17 +518,11 @@ class Launch:
         """Use the same cache and disk-space rules for preflight and launch."""
         if not cache_on():
             return ["PAD_CARD_CACHE=0"]
-        if sys.platform == "win32" and (self.distro or "").casefold() == RUNTIME_DISTRO.casefold():
-            app = Path(RIG).parents[1]
-            if str(app) not in sys.path:
-                sys.path.append(str(app))
-            from spike2_vpx.storage import cache_folder
-
-            folder = cache_folder(app)
-            if folder is not None:
-                cache = padpath.to_wsl(str(folder), self.distro)
-                drive = padpath.to_wsl(folder.anchor, self.distro).rstrip("/")
-                return ["PAD_CARD_CACHE_DIR=" + cache, "PAD_CARD_CACHE_DRIVE=" + drive]
+        folder = _windows_cache_folder(self.distro)
+        if folder is not None:
+            cache = padpath.to_wsl(str(folder), self.distro)
+            drive = padpath.to_wsl(folder.anchor, self.distro).rstrip("/")
+            return ["PAD_CARD_CACHE_DIR=" + cache, "PAD_CARD_CACHE_DRIVE=" + drive]
         drive = host_drive(self.distro)
         return ["PAD_HOST_DRIVE=" + drive] if drive else []
 
@@ -585,10 +597,9 @@ class Launch:
         env = self.board_env() + ["PAD_SLOT=%d" % self.slot, "PAD_LABEL=%s" % self.label,
                                   "PAD_HIDDEN=0", "PAD_AUDIO=1", "PAD_PLAYFIELD=0"]
         if self.native_lcd:
-            # Windows reads this packet through the distro share while the
-            # renderer only touches the corresponding Linux tmpfs directory.
+            # The distro share exposes the TCP port and fallback frame file.
             env.append(f"PAD_NATIVE_LCD=/dev/shm/{self.native_lcd.parent.name}/{self.native_lcd.name}")
-            transport = (os.environ.get("PAD_NATIVE_LCD_TRANSPORT") or "").strip()
+            transport = os.environ.get("PAD_NATIVE_LCD_TRANSPORT")
             if transport:
                 env.append("PAD_NATIVE_LCD_TRANSPORT=" + transport)
         if self.audio_control:
@@ -642,24 +653,11 @@ class Launch:
         if py:
             paths.append(py)
         if cache_on():
-            if (self.distro or "").casefold() == RUNTIME_DISTRO.casefold():
-                app = Path(RIG).parents[1]
-                if str(app) not in sys.path:
-                    sys.path.append(str(app))
-                from spike2_vpx.storage import cache_folder
-
-                folder = cache_folder(app)
-                if folder is not None:
-                    paths.extend([str(folder), folder.anchor])
-                else:
-                    from spike2_vpx.wsl_up import distribution_record
-                    try:
-                        record = distribution_record(self.distro)
-                        letter = os.path.splitdrive(record[0])[0] if record else ""
-                        if letter:
-                            paths.append(letter + "\\")
-                    except (OSError, RuntimeError):
-                        pass
+            folder = _windows_cache_folder(self.distro)
+            if folder is not None:
+                paths.extend([str(folder), folder.anchor])
+            elif drive := _host_drive_path(self.distro):
+                paths.append(drive)
         padpath.to_wsl_many(paths, self.distro)
 
     def start(self):
