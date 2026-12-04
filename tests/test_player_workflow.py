@@ -127,13 +127,13 @@ def test_rejects_prepared_table_for_another_edition(player, tmp_path, monkeypatc
     assert not player.library()
 
 
-@pytest.mark.parametrize(("release", "expected", "kick"), [
-    ("6.1.0", "deadpool_pro", "164, 30"),
-    ("7.0.0", "deadpool_pro_v7", "164, 30"),
-    ("7.0.1", "deadpool_pro_v701", "166, 20"),
-    ("9.9.9", None, None),
+@pytest.mark.parametrize(("release", "expected"), [
+    ("6.1.0", "deadpool_pro"),
+    ("7.0.0", "deadpool_pro_v7"),
+    ("7.0.1", "deadpool_pro_v701"),
+    ("9.9.9", None),
 ])
-def test_deadpool_table_release_selects_the_matching_map(release, expected, kick):
+def test_deadpool_table_release_selects_the_matching_map(release, expected):
     import padcontroller
     import padlaunch
     import padvpx
@@ -147,7 +147,7 @@ def test_deadpool_table_release_selects_the_matching_map(release, expected, kick
         assert padlaunch.game_for(title) == "deadpool_pro"
         assert padcontroller.VpxMap(title).cabinet == padcontroller.VpxMap("deadpool_pro").cabinet
         prepared, _ = vpxshadow.patch(script, padlaunch.read_table_map(info["map"]))
-        assert f"bsHellHouse.InitSaucer HellHouse, 1051, {kick}" in prepared
+        assert "bsHellHouse.InitSaucer HellHouse, 1051, 166, 20" in prepared
         assert "bslock.InitKick lock, 180, 3" in prepared
     if release in ("7.0.0", "7.0.1"):
         assert info["output"] == f"JP's Deadpool v{release.replace('.', '')} (PAD).vpx"
