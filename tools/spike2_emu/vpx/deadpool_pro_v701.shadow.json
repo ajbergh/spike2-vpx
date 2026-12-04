@@ -1,0 +1,13 @@
+{
+  "_": ["The Hell House kickout settings are specific to JP's Deadpool 7.0.1."],
+  "base_map": "deadpool_pro.shadow.json",
+  "title": "deadpool_pro_v701",
+  "game": "deadpool_pro",
+  "output": "JP's Deadpool v701 (PAD).vpx",
+  "table": {"name": "JP's Deadpool 7.0.1", "by": "jpsalas", "where": "VPForums", "url": "https://www.vpforums.org/index.php?app=downloads&showfile=15967",
+            "script_version": {"constant": "myVersion", "values": ["7.0.1"]}},
+  "saucers": {
+    "HellHouse": {"switch": 51, "dir": 166, "power": 20, "kickz": 1, "name": "HELLHOUSE EJECT"},
+    "lock": {"switch": 88, "stack": [89, 90, 91], "held_ms": 600, "dir": 180, "power": 3, "name": "LOCK 1 (the lock lane's lowest ball; LOCK 2-4 behind it, the stack's)"}
+  }
+}

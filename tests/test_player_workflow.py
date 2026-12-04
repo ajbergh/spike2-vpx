@@ -127,13 +127,17 @@ def test_rejects_prepared_table_for_another_edition(player, tmp_path, monkeypatc
     assert not player.library()
 
 
-@pytest.mark.parametrize(("release", "expected"), [
-    ("6.1.0", "deadpool_pro"), ("7.0.0", "deadpool_pro_v7"), ("9.9.9", None),
+@pytest.mark.parametrize(("release", "expected", "kick"), [
+    ("6.1.0", "deadpool_pro", "164, 30"),
+    ("7.0.0", "deadpool_pro_v7", "164, 30"),
+    ("7.0.1", "deadpool_pro_v701", "166, 20"),
+    ("9.9.9", None, None),
 ])
-def test_deadpool_table_release_selects_the_matching_map(release, expected):
+def test_deadpool_table_release_selects_the_matching_map(release, expected, kick):
     import padcontroller
     import padlaunch
     import padvpx
+    import vpxshadow
 
     script = f'\' JP\'s Deadpool; jpsdeadpool\r\nConst myVersion = "{release}"\r\n'
     matches = padvpx.fitting("table.vpx", script)
@@ -142,9 +146,12 @@ def test_deadpool_table_release_selects_the_matching_map(release, expected):
     if info:
         assert padlaunch.game_for(title) == "deadpool_pro"
         assert padcontroller.VpxMap(title).cabinet == padcontroller.VpxMap("deadpool_pro").cabinet
-    if release == "7.0.0":
-        assert info["output"] == "JP's Deadpool v700 (PAD).vpx"
-        assert any(row.table == "JP's Deadpool 7.0.0" for row in supported_tables())
+        prepared, _ = vpxshadow.patch(script, padlaunch.read_table_map(info["map"]))
+        assert f"bsHellHouse.InitSaucer HellHouse, 1051, {kick}" in prepared
+        assert "bslock.InitKick lock, 180, 3" in prepared
+    if release in ("7.0.0", "7.0.1"):
+        assert info["output"] == f"JP's Deadpool v{release.replace('.', '')} (PAD).vpx"
+        assert any(row.table == f"JP's Deadpool {release}" for row in supported_tables())
 
 
 def test_deadpool_color_rush_uses_its_own_map_and_preserves_nfozzy_setup():
@@ -170,6 +177,7 @@ Sub SolRFlipper(e): End Sub"""
 
     mapping = padlaunch.read_table_map(info["map"])
     script, _ = vpxshadow.patch(original, mapping)
+    assert "bsHellHouse.InitSaucer HellHouse, 1051, 164, 40" in script
     assert "WireRampOff : bslock.AddBall Me" in script
     assert "WireRampOff : bsHellHouse.AddBall Me" in script
     assert 'SolCallback(sLLFlipper) = "PadLFlip"' in script
@@ -181,17 +189,21 @@ Sub SolRFlipper(e): End Sub"""
     assert "WireRampOff" not in script
 
 
-def test_prepared_deadpool_v7_requires_its_own_patch(player, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("release", "title"), [
+    ("7.0.0", "deadpool_pro_v7"), ("7.0.1", "deadpool_pro_v701"),
+])
+def test_prepared_deadpool_v7_requires_its_own_patch(player, tmp_path, monkeypatch, release, title):
     from spike2_vpx import player as module
 
     table = tmp_path / "Deadpool (PAD).vpx"
     table.touch()
-    script = 'Const myVersion = "7.0.0"\nController.GameName = "deadpool_pro"\nCreateObject("PAD.Controller")'
+    script = (f'Const myVersion = "{release}"\n'
+              'Controller.GameName = "deadpool_pro"\nCreateObject("PAD.Controller")')
     monkeypatch.setattr(module.play_spike2, "embedded_script", lambda _: script)
     game = Game("deadpool_pro", "card.raw")
     with pytest.raises(ValueError, match="different release"):
         player.prepare_table(game, table, Mock())
-    script = script.replace('"deadpool_pro"', '"deadpool_pro_v7"')
+    script = script.replace('"deadpool_pro"', f'"{title}"')
     assert player.prepare_table(game, table, Mock()).table == str(table)
 
 
