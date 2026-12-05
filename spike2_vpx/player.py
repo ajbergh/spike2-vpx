@@ -580,6 +580,7 @@ class Player:
             vpx_arguments = self.vpx_arguments()
         begun = monotonic()
         shown = None
+        played = False
 
         def step(message):
             nonlocal shown
@@ -588,8 +589,14 @@ class Player:
                 self.setup.log.info("%s step at %.1f s: %s", LAUNCH, monotonic() - begun, message)
 
         def logged_progress(message, playing):
+            nonlocal played
+            played = played or playing
             step(message)
             progress(message, playing)
+
+        def ended(how):
+            before = "" if played else ", before play began"
+            self.setup.log.info("%s ended at %.1f s%s: %s", LAUNCH, monotonic() - begun, before, how)
 
         def logged_activity(message, *more):
             step(message)
@@ -602,9 +609,9 @@ class Player:
                 result = self._play(cleanup, game, logged_progress, timeout, cache_update,
                                     activity and logged_activity, vpx_arguments)
         except BaseException as exc:
-            self.setup.log.info("%s ended at %.1f s: %s", LAUNCH, monotonic() - begun, exc or type(exc).__name__)
+            ended(exc or type(exc).__name__)
             raise
-        self.setup.log.info("%s ended at %.1f s: VPX exit code %s", LAUNCH, monotonic() - begun, result)
+        ended(f"VPX exit code {result}")
         return result
 
     def _play(self, cleanup, game, progress, timeout, cache_update, activity, vpx_arguments):

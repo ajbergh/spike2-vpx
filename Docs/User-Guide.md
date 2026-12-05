@@ -437,7 +437,8 @@ sessions must be closed before retrying.
 Use **Open logs** in **Games**, **Setup**, or **Settings** to see the logs.
 
 To report a problem, play the game until it happens, close VPX, then use
-**Save support report…** beside **Open logs**. The report holds your settings,
+**Save support report…** under **Library and support** on the **Settings** tab.
+The report holds your settings,
 your library, what happened in your last three launches and how long each
 step took, and the logs of your last game. It shows you the whole report
 first, with your Windows user name and email addresses taken out. **Save and

@@ -142,9 +142,10 @@ def _tail(path, size):
 
 # Switch and coil changes: controller.log has one a line ("sw 1074 -> id 74 = 1",
 # "sol 46 -> 0"); a run's own log has all of one moment's switches on a line
-# ("[event] [sw] 175806 ms -70v -71v", the letter saying what set it).
+# ("[event] [sw] 175806 ms -70v -71v", the letter saying what set it). A run's
+# log releases every switch as the game stops, so its last states say nothing.
 CONTROLLER_CHANGE = re.compile(r"^(?P<when>\d\d:\d\d:\d\d) (?P<kind>sw|sol) (?P<number>\d+) -> "
-                               r"(?:id \d+ = )?(?P<state>\S+)$")
+                               r"(?:id (?P<id>\d+) = )?(?P<state>\S+)$")
 RUN_SWITCHES = re.compile(r"^\[event\] \[sw\] (?P<when>\d+ ms)(?P<changes>(?: [+-]\d+[a-z])+)$")
 RUN_SWITCH = re.compile(r"(?P<sign>[+-])(?P<number>\d+)(?P<by>[a-z])")
 # Build inputs and a binary in the runtime's settings dump.
@@ -159,7 +160,7 @@ def changes(line):
         return found["when"], [("switch" if found["kind"] == "sw" else "coil", int(found["number"]),
                                 found["state"])]
     if found := RUN_SWITCHES.match(line):
-        return found["when"], [("switch", int(change["number"]), change["sign"] + change["by"])
+        return found["when"], [("switch", int(change["number"]), None)
                                for change in RUN_SWITCH.finditer(found["changes"])]
     return None
 
@@ -177,7 +178,8 @@ def condense(text):
                 tally.update(changes=tally["changes"] + 1, last=when, state=state)
             kinds.append(None)
         else:
-            kinds.append(re.sub(r"\d+", "#", line))
+            # Numbers aside, hex ones too: addresses and the LCD clips' hashes.
+            kinds.append(re.sub(r"[0-9a-fA-F]*\d[0-9a-fA-F]*", "#", line))
     seen, last = Counter(), {kind: n for n, kind in enumerate(kinds)}
     for n, (line, kind) in enumerate(zip(lines, kinds)):
         if kind is not None:
@@ -190,27 +192,68 @@ def condense(text):
         kept += ["", f"Repeated lines left out (each kind keeps its first {REPEATS} and its last):"]
         kept += [f"{count} x {kind}" for count, kind in left_out]
     if tallies:
-        kept += ["", "Switch and coil changes: number, changes, first and last, last state"]
-        kept += [f"{kind} {number}: {t['changes']}, {t['first']} to {t['last']}, {t['state']}"
+        kept += ["", "Switch and coil changes: number, changes, first and last, and last state where the log "
+                     "keeps it"]
+        kept += [f"{kind} {number}: {t['changes']}, {t['first']} to {t['last']}"
+                 + (f", {t['state']}" if t["state"] is not None else "")
                  for (kind, number), t in sorted(tallies.items())]
     return "\n".join(kept) + "\n"
 
 
 def last_session(path, marker):
-    """The lines of *path* from the last one holding *marker*, condensed, and
-    at most SESSION_BYTES of them: its start and its end. The log's end when
-    no line holds it."""
+    """The lines of *path* from the last one holding *marker*; the log's end
+    when no line holds it."""
     data = _tail(path, 32 * 2**20)
     start = data.rfind(marker.encode())
     if start < 0:
         data = data[-SESSION_BYTES:]
     else:
         data = data[data.rfind(b"\n", 0, start) + 1:]
-    text = condense(data.decode("utf-8", errors="replace"))
+    return data.decode("utf-8", errors="replace")
+
+
+def excerpt(session):
+    """A session condensed, at most SESSION_BYTES of it: its start and its end."""
+    text = condense(session)
     if len(text) > SESSION_BYTES:
         half = SESSION_BYTES // 2
         text = f"{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}"
     return text
+
+
+# The switches the table had set when the game came up, by id ("36=0 69=1 …").
+BOOT_SWITCHES = re.compile(r" handed the game \d+ switch\(es\) the table set while it booted: (?P<states>.*)$")
+
+
+def trough_line(session, mapping):
+    """How many balls a controller.log session's trough held when the game came
+    up, at most and at the end, against the balls the table's map gives it.
+    "" when the map names no trough."""
+    trough = (mapping or {}).get("trough") or {}
+    ids, balls = trough.get("switches"), trough.get("balls", 6)
+    if not ids:
+        return ""
+    closed, start, most = {}, None, 0
+    for line in session.splitlines():
+        if found := BOOT_SWITCHES.search(line):
+            closed.update((int(n), state != "0") for n, state in re.findall(r"(\d+)=(\d+)", found["states"]))
+            start = sum(closed.get(n, False) for n in ids)
+        elif (found := CONTROLLER_CHANGE.match(line)) and found["id"]:
+            closed[int(found["id"])] = found["state"] != "0"
+        else:
+            continue
+        if start is not None:
+            most = max(most, sum(closed.get(n, False) for n in ids))
+    words = f"Trough: {balls} balls on switches {', '.join(map(str, ids))}: "
+    if start is None:
+        return words + "the game never came up"
+    end = sum(closed.get(n, False) for n in ids)
+    words += f"{start} when the game came up, at most {most}, {end} at the end"
+    if start < balls:
+        words += f"; {balls - start} missing when the game came up"
+    if most > balls:
+        words += "; more balls than the table has"
+    return words
 
 
 def launches(log_path):
@@ -308,10 +351,14 @@ def report(setup, checks):
     sessions += [(file, f"[launch] {padlaunch.SESSION}") for file in runs[-1:]]
     for path, marker in sessions:
         try:
-            text = last_session(path, marker)
+            session = last_session(path, marker)
         except OSError:
             continue
-        lines.extend(("", f"== Last session of {path.name}", text))
+        lines.extend(("", f"== Last session of {path.name}"))
+        if path.name == "controller.log" and (title := re.search(rf"{re.escape(marker)}: (\S+)", session)):
+            if trough := trough_line(session, padlaunch.table_map(title[1])):
+                lines.extend((trough, ""))
+        lines.append(excerpt(session))
     return private("\n".join(lines) + "\n")
 
 

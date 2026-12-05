@@ -364,7 +364,11 @@ def play_through(player, tmp_path, monkeypatch, vr, vr_status):
     prepare = Mock(return_value=[])
     monkeypatch.setattr(module.play_spike2, "prepare_in_place", prepare)
     monkeypatch.setattr(module.padlaunch, "Launch", Mock())
-    launched = Mock(return_value=0)
+    def play(*args, progress, **kwargs):
+        progress("Playing in Visual Pinball X", True)
+        return 0
+
+    launched = Mock(side_effect=play)
     monkeypatch.setattr(module.play_spike2, "play", launched)
     assert player.play(game, Mock()) == 0
     return launched, prepare
@@ -922,9 +926,25 @@ def test_support_report_keeps_the_start_and_end_of_a_long_session(tmp_path):
 
     log = tmp_path / "run.log"
     log.write_bytes(b"older run\nnew session\nthe start\n" + b"x" * (support.SESSION_BYTES * 3) + b"\nthe end\n")
-    session = support.last_session(log, "new session")
+    session = support.excerpt(support.last_session(log, "new session"))
     assert session.startswith("new session\nthe start") and session.endswith("the end\n")
     assert len(session) < support.SESSION_BYTES + 100
+
+
+def test_support_report_counts_the_balls_in_the_trough_against_the_tables_map():
+    from spike2_vpx import support
+
+    mapping = {"trough": {"switches": [72, 71, 70], "balls": 2}}
+    boot = "10:00:00 handed the game 4 switch(es) the table set while it booted: 36=0 70=1 71=1 72=0"
+    session = [boot, "10:00:05 sw 1070 -> id 70 = 0", "10:01:00 sw 1072 -> id 72 = 1",
+               "10:01:30 sw 1070 -> id 70 = 1"]
+    line = support.trough_line("\n".join(session), mapping)
+    assert "2 when the game came up, at most 3, 3 at the end" in line
+    assert "more balls than the table has" in line and "missing" not in line
+    short = support.trough_line(boot.replace("71=1", "71=0"), mapping)
+    assert "1 missing" in short and "more balls" not in short
+    assert "never came up" in support.trough_line("10:00:05 sw 1070 -> id 70 = 0", mapping)
+    assert support.trough_line(boot, {}) == ""
 
 
 def test_support_report_shows_what_vpx_puts_on_each_screen_and_which_plugins_it_loads(tmp_path, monkeypatch):
@@ -948,20 +968,23 @@ def test_support_report_tallies_switches_and_coils_and_thins_repeated_lines():
                "10:00:01 sw 1074 -> id 74 = 1", "10:00:02 sol 46 -> 1", "10:00:09 sw 1074 -> id 74 = 0",
                "[event] [sw] 33805 ms -74v", "[event] [sw] 175806 ms -70v -71v +77m",
                *(f"[vid] ch0 handed the game {60 + n} frames" for n in range(support.REPEATS + 5)),
-               "[vid] ch0 RING EMPTY for a whole frame period"]
+               "[vid] ch0 RING EMPTY for a whole frame period",
+               *(f"[vid] ch{n} owns source 0xa8e2{n:04x}b8" for n in range(support.REPEATS + 2))]
     text = support.condense("\n".join(session))
     assert "PAD_GAME=batman" in text and "SRCS" not in text
     assert "switch 1074: 2, 10:00:01 to 10:00:09, 0" in text
     assert "coil 46: 1, 10:00:02 to 10:00:02, 1" in text
-    assert "switch 74: 1, 33805 ms to 33805 ms, -v" in text
-    for number, state in ((70, "-v"), (71, "-v"), (77, "+m")):     # one moment's switches share a line
-        assert f"switch {number}: 1, 175806 ms to 175806 ms, {state}" in text
+    # A run's log releases every switch as the game stops, so it shows no last state.
+    assert "switch 74: 1, 33805 ms to 33805 ms\n" in text
+    for number in (70, 71, 77):                                     # one moment's switches share a line
+        assert f"switch {number}: 1, 175806 ms to 175806 ms\n" in text
     assert " -> " not in text and "[event] [sw]" not in text
     handed = [line for line in text.splitlines() if line.startswith("[vid] ch0 handed")]
     assert handed == [f"[vid] ch0 handed the game {60 + n} frames" for n in (*range(support.REPEATS),
                                                                                support.REPEATS + 4)]
     assert "4 x [vid] ch# handed the game # frames" in text
     assert "RING EMPTY" in text
+    assert "1 x [vid] ch# owns source #" in text                    # hex addresses count as numbers
 
 
 def test_each_launch_logs_what_ran_its_steps_and_how_it_ended(player, tmp_path, monkeypatch):
@@ -979,7 +1002,8 @@ def test_each_launch_logs_what_ran_its_steps_and_how_it_ended(player, tmp_path, 
     assert "godzilla_le, table Godzilla (PAD).vpx" in played
     assert "VPinballX64.exe" in played and "1 screen(s)" in played
     assert "Checking files" in played and "VPX exit code 0" in played
-    assert "the card is gone" in failed
+    assert "before play began" not in played
+    assert "the card is gone" in failed and "before play began" in failed
 
 
 def test_audio_test_sends_a_bounded_tone_to_the_windows_default_output(monkeypatch):
