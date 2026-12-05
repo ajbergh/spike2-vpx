@@ -36,7 +36,7 @@ questions.
 
 Thanks to:
 
-- Tony Zito ([@tonyrobots](https://github.com/tonyrobots)) for
+- [@tonyrobots](https://github.com/tonyrobots) for
   [PR #39](https://github.com/ajbergh/spike2-vpx/pull/39), adding the support
   report and per-launch logging.
 
