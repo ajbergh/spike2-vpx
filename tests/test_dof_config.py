@@ -1,4 +1,14 @@
+import sys
+from pathlib import Path
+
 from spike2_vpx import dof_config
+
+VPX = Path(__file__).resolve().parents[1] / "tools" / "spike2_emu" / "vpx"
+if str(VPX) not in sys.path:
+    sys.path.insert(0, str(VPX))
+
+import padcabinet  # noqa: E402
+import padcontroller  # noqa: E402
 
 
 def test_uses_configured_cabinet_and_lists_strips_and_other_toys(tmp_path):
@@ -29,3 +39,244 @@ def test_finds_cabinet_beside_table_without_a_dof_install_path(tmp_path):
     cabinet = tmp_path / "Cabinet.xml"
     cabinet.touch()
     assert dof_config.find_cabinet([], tmp_path / "table.vpx") == cabinet
+
+
+def test_strip_mode_and_cell_parsing():
+    assert padcabinet.strip_mode({}) == "auto"
+    assert padcabinet.strip_mode(padcabinet.update({}, dof_strips=200)) == "manual"
+    off_kit = padcabinet.set_strip_mode({}, "off")
+    assert padcabinet.strip_mode(off_kit) == "off"
+    assert padcabinet.settings(off_kit)["dof_strips"] == 0
+    lines = padcabinet.strip_dof_lines(300, 24)
+    assert padcabinet.parse_strip_dof_cell(lines["left"]) == (300, 24)
+    assert padcabinet.parse_strip_dof_cell(lines["right"]) == (300 + 24 * 8, 24)
+    assert padcabinet.parse_strip_dof_cell("S48 Red AW100 AH100") is None
+
+
+def _write_dof_setup(tmp_path, *, ini_text, outputs_xml):
+    config = tmp_path / "Config"
+    ini_dir = config / "Inis"
+    config.mkdir()
+    ini_dir.mkdir()
+    (config / "GlobalConfig_B2SServer.xml").write_text(
+        "<GlobalConfig>"
+        f"<CabinetConfigFilePattern>{config / 'Cabinet.xml'}</CabinetConfigFilePattern>"
+        f"<IniFilesPath>{ini_dir}</IniFilesPath>"
+        "</GlobalConfig>",
+        encoding="utf-8",
+    )
+    (config / "Cabinet.xml").write_text(
+        "<Cabinet>"
+        "<OutputControllers><TeensyStripController><Name>Teensy</Name></TeensyStripController></OutputControllers>"
+        "<Toys>"
+        "<LedStrip><Name>PF Back</Name><OutputControllerName>Teensy</OutputControllerName><Width>1</Width><Height>30</Height></LedStrip>"
+        "<LedStrip><Name>PF Left</Name><OutputControllerName>Teensy</OutputControllerName><Width>1</Width><Height>48</Height></LedStrip>"
+        "<LedStrip><Name>PF Right</Name><OutputControllerName>Teensy</OutputControllerName><Width>1</Width><Height>48</Height></LedStrip>"
+        "<LedWizEquivalent><Name>LWE 30</Name><LedWizNumber>30</LedWizNumber>"
+        f"<Outputs>{outputs_xml}</Outputs></LedWizEquivalent>"
+        "</Toys></Cabinet>",
+        encoding="utf-8",
+    )
+    ini_path = ini_dir / "directoutputconfig30.ini"
+    ini_path.write_bytes(ini_text.encode("utf-8"))
+    return ini_path
+
+
+def test_auto_configure_picks_free_block_syncs_ini_and_respects_custom_rules(tmp_path):
+    outputs_xml = (
+        "<LedWizEquivalentOutput><OutputName>PF Back</OutputName><LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>PF Left</OutputName><LedWizEquivalentOutputNumber>4</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>PF Right</OutputName><LedWizEquivalentOutputNumber>7</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+    )
+    ini_text = (
+        "[Colors DOF]\r\nRed=#FF0000\r\n\r\n"
+        "[Config DOF]\r\n"
+        "afm,S1 Red AW100 AH100,E250 Blue AW100 AH100,S3 Green AW100 AH100\r\n"
+        "rush_le,S5 Red AW100 AH100,,\r\n"
+        "godzilla,S7 Red AW100 AH100,S8 Blue AW100 AH100,S9 Green AW100 AH100\r\n"
+    )
+    ini_path = _write_dof_setup(tmp_path, ini_text=ini_text, outputs_xml=outputs_xml)
+
+    plan = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["rush_le", "jaws_le", "godzilla"])
+    assert plan.active and plan.parts == 24
+    # E250 is used in afm, so auto skips E200..E299 and starts cleanly at E300.
+    assert plan.base == 300
+    assert plan.summary_base == 300 + 2 * 24 * 8
+    assert plan.sync is not None
+    assert plan.sync.updated_roms == ("rush_le", "jaws_le")
+    assert plan.sync.skipped_custom_roms == ("rush_le", "godzilla")
+    assert plan.needs_replace is True
+    assert ini_path.with_name("directoutputconfig30.ini.spike2vpx.bak").is_file()
+
+    raw = ini_path.read_bytes()
+    assert b"\r\n" in raw
+    doc = dof_config.parse_ini(ini_path)
+    rows = {rom: cells for _idx, rom, cells in doc.rows}
+    lines = padcabinet.strip_dof_lines(300, 24)
+    back_line = padcabinet.single_strip_dof_line(plan.summary_base, addressable=True)
+    assert rows["afm"] == ["S1 Red AW100 AH100", "E250 Blue AW100 AH100", "S3 Green AW100 AH100"]
+    assert rows["rush_le"] == ["S5 Red AW100 AH100", lines["left"], lines["right"]]
+    assert rows["jaws_le"] == [back_line, lines["left"], lines["right"]]
+    assert rows["godzilla"] == ["S7 Red AW100 AH100", "S8 Blue AW100 AH100", "S9 Green AW100 AH100"]
+
+    # Second pass reuses E300 without changing rush_le or jaws_le.
+    again = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["jaws_le"])
+    assert again.base == 300
+    assert again.sync.already_ok_roms == ("jaws_le",)
+    assert not again.sync.updated_roms
+
+    # Explicit replace overwrites godzilla's strip columns when requested.
+    replaced = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["godzilla"], replace_existing=True)
+    assert replaced.sync.updated_roms == ("godzilla",)
+    assert not replaced.needs_replace
+
+
+def test_auto_configure_handles_rgb_gap_slots_and_controller_runtime(tmp_path):
+    # Outputs 1 (col 1) and 7 (col 3), with col 2 unmapped in Cabinet.xml.
+    outputs_xml = (
+        "<LedWizEquivalentOutput><OutputName>PF Left</OutputName><LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>PF Right</OutputName><LedWizEquivalentOutputNumber>7</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+    )
+    ini_text = "[Config DOF]\nafm,S1 Red,,S2 Blue\n"
+    ini_path = _write_dof_setup(tmp_path, ini_text=ini_text, outputs_xml=outputs_xml)
+
+    from test_pad1571_cabinet_strips_dof import _tables
+
+    bridge = padcontroller.Bridge()
+    bridge.set_game("rush_le")
+    bridge._read_cabinet(_tables(tmp_path), kit={}, dof_dirs=[tmp_path / "x64"])
+    assert bridge.cab["dof_strips"] == 200
+    assert bridge.cab["strip_parts"] == 24
+    rows = {rom: cells for _idx, rom, cells in dof_config.parse_ini(ini_path).rows}
+    lines = padcabinet.strip_dof_lines(200, 24)
+    assert rows["rush_le"] == [lines["left"], "", lines["right"]]
+
+
+def test_auto_configure_detects_existing_strip_lines_without_ledwiz_equivalent(tmp_path):
+    ini_dir = tmp_path / "Config"
+    ini_dir.mkdir()
+    lines = padcabinet.strip_dof_lines(400, 12)
+    (ini_dir / "directoutputconfig30.ini").write_text(
+        f"[Config DOF]\nrush_le,{lines['left']},{lines['right']}\n", encoding="utf-8"
+    )
+    plan = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["rush_le"])
+    assert plan.active is True
+    assert (plan.base, plan.parts) == (400, 12)
+
+
+def test_dof_page_defaults_to_auto_and_hides_manual_fields(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    from spike2_vpx import dof
+
+    outputs_xml = (
+        "<LedWizEquivalentOutput><OutputName>PF Left</OutputName><LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>PF Right</OutputName><LedWizEquivalentOutputNumber>4</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+    )
+    _write_dof_setup(tmp_path, ini_text="[Config DOF]\nrush_le,,\n", outputs_xml=outputs_xml)
+
+    kit_state = {}
+    monkeypatch.setattr(dof.padlaunch, "kit_load", lambda: dict(kit_state))
+    monkeypatch.setattr(dof.padlaunch, "kit_save", lambda data: kit_state.clear() or kit_state.update(data))
+    monkeypatch.setattr(dof.padcontroller, "_dof_dirs", lambda: [tmp_path / "x64"])
+    monkeypatch.setattr(dof.padcontroller, "dof_dll_candidates", lambda _dirs: [])
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        import pytest
+        pytest.skip("Tcl/Tk unavailable")
+    try:
+        root.withdraw()
+        frame = ttk.Frame(root)
+        page = dof.DofPage(root, frame)
+        assert page._current_mode() == "auto"
+        assert not page.manual_frame.winfo_ismapped()
+        page.refresh(scan=True)
+        assert "E200–E583" in page.status.get()
+        page.mode_label.set("Manual")
+        page.mode_changed()
+        assert padcabinet.strip_mode(kit_state) == "manual"
+        assert page.event.get() == "200"
+        assert page.parts.get() == "24"
+    finally:
+        root.destroy()
+
+
+def test_auto_configure_supports_undercab_and_mixed_pinscape_prefix(tmp_path):
+    config = tmp_path / "Config"
+    config.mkdir()
+    (config / "Cabinet.xml").write_text(
+        "<Cabinet>"
+        "<OutputControllers><Pinscape><Name>Pinscape</Name></Pinscape></OutputControllers>"
+        "<Toys>"
+        "<DigitalOutput><Name>Left Flipper</Name><OutputControllerName>Pinscape</OutputControllerName></DigitalOutput>"
+        "<RGBAToy><Name>Start Button</Name><OutputControllerName>Pinscape</OutputControllerName></RGBAToy>"
+        "<RGBAToy><Name>Undercab</Name><OutputControllerName>Pinscape</OutputControllerName></RGBAToy>"
+        "<RGBAToy><Name>Speaker Rings</Name><OutputControllerName>Pinscape</OutputControllerName></RGBAToy>"
+        "<LedWizEquivalent><Name>LWE 1</Name><LedWizNumber>1</LedWizNumber><Outputs>"
+        "<LedWizEquivalentOutput><OutputName>Left Flipper</OutputName><LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>Start Button</OutputName><LedWizEquivalentOutputNumber>2</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>Undercab</OutputName><LedWizEquivalentOutputNumber>5</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>Speaker Rings</OutputName><LedWizEquivalentOutputNumber>8</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "</Outputs></LedWizEquivalent>"
+        "</Toys></Cabinet>",
+        encoding="utf-8",
+    )
+    # 4 active columns + 2 spare trailing ports = 6 columns
+    ini_path = config / "directoutputconfig.ini"
+    ini_path.write_text("[Config DOF]\nafm,S48,W1,,,,\n", encoding="utf-8")
+
+    plan = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["rush_le"])
+    assert plan.active is True
+    assert plan.base == 0 and plan.parts == 1 and plan.summary_base == 200
+    assert [(col.role, col.col) for col in plan.columns] == [("undercab", 3), ("speaker", 4)]
+    static_line = padcabinet.single_strip_dof_line(200, addressable=False)
+    assert "AW100" not in static_line
+    assert padcabinet.parse_strip_dof_cell(static_line) == (200, 1)
+    rows = {rom: cells for _idx, rom, cells in dof_config.parse_ini(ini_path).rows}
+    assert rows["rush_le"] == ["", "", static_line, static_line, "", ""]
+
+    from test_pad1571_cabinet_strips_dof import _data, _tables
+
+    bridge = padcontroller.Bridge()
+    bridge.set_game("rush_le")
+    pc_tables = _tables(tmp_path)
+    bridge._read_cabinet(pc_tables, kit={}, dof_dirs=[tmp_path / "x64"])
+    assert bridge.cab["dof_strips"] == 0
+    assert bridge._cab_summary_base == 200
+    events = dict(bridge._cab_strip_events(_data(padcontroller, {(2, 1): 255})))
+    assert len(events) == 8
+    assert {n: v for n, v in events.items() if v} == {200: 255}
+
+
+def test_auto_mode_ignores_stale_manual_event_and_handles_write_errors(tmp_path, monkeypatch):
+    from test_pad1571_cabinet_strips_dof import _tables
+
+    # Stale manual dof_strips=200 in kit while mode is explicitly "auto", with no DOF files present.
+    stale_kit = padcabinet.set_strip_mode(padcabinet.update({}, dof_strips=200, strip_parts=4), "auto")
+    bridge = padcontroller.Bridge()
+    bridge.set_game("rush_le")
+    bridge._read_cabinet(_tables(tmp_path), kit=stale_kit, dof_dirs=[tmp_path / "empty_dof"])
+    assert bridge.cab["dof_strips"] == 0
+    assert bridge._cab_summary_base == 0
+
+    # Read-only / permission failure when syncing INI preserves cabinet_info and reports cleanly.
+    outputs_xml = (
+        "<LedWizEquivalentOutput><OutputName>PF Left</OutputName><LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>PF Right</OutputName><LedWizEquivalentOutputNumber>4</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+    )
+    _write_dof_setup(tmp_path, ini_text="[Config DOF]\nafm,S1,S2\n", outputs_xml=outputs_xml)
+
+    def deny(*_args, **_kwargs):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(dof_config, "sync_ini_columns", deny)
+    plan = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["rush_le"])
+    assert plan.cabinet_info is not None
+    assert plan.active is False
+    assert "could not write DOF INI" in plan.status
+
+
+
+

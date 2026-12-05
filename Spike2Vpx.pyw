@@ -198,7 +198,12 @@ class PlayerWindow:
         self.build_supported_tables()
         self.build_setup()
         self.build_cabinet()
-        self.dof = dof.DofPage(self.root, self.dof_page, lambda: getattr(self.game, "table", ""))
+        self.dof = dof.DofPage(
+            self.root,
+            self.dof_page,
+            lambda: getattr(self.game, "table", ""),
+            lambda: [game.table for game in getattr(self, "saved", ()) if game.table],
+        )
         self.build_settings()
         self.build_cabinet_mode()
 

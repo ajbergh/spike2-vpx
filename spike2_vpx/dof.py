@@ -10,41 +10,148 @@ import padlaunch
 
 from spike2_vpx import dof_config
 
+_MODE_LABELS = {
+    "auto": "Automatic (recommended)",
+    "manual": "Manual",
+    "off": "Off",
+}
+_LABEL_TO_MODE = {label: mode for mode, label in _MODE_LABELS.items()}
+
 
 class DofPage:
-    def __init__(self, root, page, table_file=lambda: ""):
+    def __init__(self, root, page, table_file=lambda: "", library_tables=lambda: ()):
         self.root = root
         self.table_file = table_file
+        self.library_tables = library_tables
+        self._rom_cache = {}
+        self.mode_label = tk.StringVar()
         self.event = tk.StringVar()
         self.parts = tk.StringVar()
         self.status = tk.StringVar()
-        ttk.Label(page, text="Cabinet light strips", style="Section.TLabel").grid(
+
+        ttk.Label(page, text="Expression lighting", style="Section.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(page, text="DOF follows the game's Expression Lighting blades. "
-                  "For games with speaker lighting only, it uses the speaker colors on both strips.",
+        ttk.Label(page, text="Sends Stern's Expression Lighting (or speaker colors for games without blades) "
+                  "to your cabinet's DOF light strips.",
                   wraplength=650, justify="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 12))
-        ttk.Label(page, text="First strip E event (blank to turn off)").grid(row=2, column=0, sticky="w")
-        ttk.Entry(page, textvariable=self.event, width=12).grid(row=2, column=1, sticky="w", padx=12)
-        ttk.Label(page, text="Parts per side").grid(row=3, column=0, sticky="w", pady=(8, 0))
-        ttk.Combobox(page, textvariable=self.parts, values=tuple(range(1, padcabinet.STRIP_PARTS_MAX + 1)),
-                     width=9, state="readonly").grid(row=3, column=1, sticky="w", padx=12, pady=(8, 0))
-        actions = ttk.Frame(page)
-        actions.grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 8))
+
+        mode_row = ttk.Frame(page)
+        mode_row.grid(row=2, column=0, columnspan=2, sticky="w")
+        ttk.Label(mode_row, text="DOF light strips").pack(side="left")
+        mode_box = ttk.Combobox(mode_row, textvariable=self.mode_label, values=tuple(_MODE_LABELS.values()),
+                                width=25, state="readonly")
+        mode_box.pack(side="left", padx=(12, 8))
+        mode_box.bind("<<ComboboxSelected>>", self.mode_changed)
+        self.replace_button = ttk.Button(mode_row, text="Replace existing strip rules", command=self.replace_existing)
+
+        self.manual_frame = ttk.Frame(page, padding=(0, 10, 0, 0))
+        self.manual_frame.grid(row=3, column=0, columnspan=2, sticky="w")
+        ttk.Label(self.manual_frame, text="First strip E event (blank to turn off)").grid(row=0, column=0, sticky="w")
+        ttk.Entry(self.manual_frame, textvariable=self.event, width=12).grid(row=0, column=1, sticky="w", padx=12)
+        ttk.Label(self.manual_frame, text="Parts per side").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        ttk.Combobox(self.manual_frame, textvariable=self.parts, values=tuple(range(1, padcabinet.STRIP_PARTS_MAX + 1)),
+                     width=9, state="readonly").grid(row=1, column=1, sticky="w", padx=12, pady=(8, 0))
+        actions = ttk.Frame(self.manual_frame)
+        actions.grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 4))
         ttk.Button(actions, text="Save DOF settings", command=self.save).pack(side="left")
         ttk.Button(actions, text="DOF lines…", command=self.show_lines).pack(side="left", padx=8)
+        ttk.Label(self.manual_frame, text="Use an unused block of E events and paste the generated lines into "
+                  "your DOF Config Tool strip columns.", style="Hint.TLabel", wraplength=650,
+                  justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=(2, 0))
+
         ttk.Label(page, textvariable=self.status, style="Hint.TLabel", wraplength=650,
-                  justify="left").grid(row=5, column=0, columnspan=2, sticky="w")
+                  justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.build_preview(page)
         self.refresh(scan=False)
 
+    def _current_mode(self):
+        return _LABEL_TO_MODE.get(self.mode_label.get(), "auto")
+
+    def _update_mode_layout(self, mode, *, needs_replace=False):
+        if mode == "manual":
+            self.manual_frame.grid()
+        else:
+            self.manual_frame.grid_remove()
+        if needs_replace and mode != "off":
+            self.replace_button.pack(side="left")
+        else:
+            self.replace_button.pack_forget()
+
+    def _collect_roms(self):
+        from pathlib import Path
+        tables = []
+        active = self.table_file()
+        if active:
+            tables.append(active)
+        for path in self.library_tables() or ():
+            if path and path not in tables:
+                tables.append(path)
+        roms = []
+        seen = set()
+
+        def add(name):
+            clean = (name or "").strip()
+            if clean and clean.casefold() not in seen:
+                seen.add(clean.casefold())
+                roms.append(clean)
+
+        for path in tables:
+            p = Path(path)
+            try:
+                stat = p.stat()
+            except OSError:
+                continue
+            key = (str(p), stat.st_mtime_ns, stat.st_size)
+            rom = self._rom_cache.get(key)
+            if rom is None and key not in self._rom_cache:
+                rom = padcabinet.rom_name(str(p)) or ""
+                self._rom_cache[key] = rom
+            add(rom)
+            if rom:
+                add(padcontroller.dof_rom_for(rom, str(p)))
+        return roms
+
     def refresh(self, scan=True):
-        settings = padcabinet.settings(padlaunch.kit_load())
+        kit = padlaunch.kit_load()
+        settings = padcabinet.settings(kit)
+        mode = padcabinet.strip_mode(kit)
+        self.mode_label.set(_MODE_LABELS[mode])
         self.event.set(settings["dof_strips"] or "")
         self.parts.set(settings["strip_parts"])
-        self.status.set("Use an unused block of events in your DOF configuration. "
-                        f"E{padcabinet.SUGGESTED_DOF['strips']} is a suggested starting point.")
+        self._update_mode_layout(mode, needs_replace=False)
         if scan:
             self.scan(self.browsed_path)
+        elif mode == "auto":
+            self.status.set("Automatic mode is active. Select the DOF tab or launch a game to sync your DOF config.")
+        elif mode == "off":
+            self.status.set("Expression lighting strip events are turned off.")
+        else:
+            self.status.set(f"Manual mode: E{settings['dof_strips'] or padcabinet.SUGGESTED_DOF['strips']} "
+                            f"({settings['strip_parts']} parts/side).")
+
+    def mode_changed(self, _event=None):
+        mode = self._current_mode()
+        kit = padlaunch.kit_load()
+        if mode == "manual":
+            settings = padcabinet.settings(kit)
+            if not settings["dof_strips"]:
+                self.event.set(str(getattr(self, "_suggested_base", padcabinet.SUGGESTED_DOF["strips"])))
+                self.parts.set(str(getattr(self, "_recommended_parts", padcabinet.STRIP_PARTS_MAX)))
+            padlaunch.kit_save(padcabinet.set_strip_mode(kit, "manual"))
+            self._update_mode_layout("manual", needs_replace=False)
+            self.scan(self.browsed_path)
+            return
+        if mode == "off":
+            padlaunch.kit_save(padcabinet.set_strip_mode(kit, "off"))
+            self._update_mode_layout("off", needs_replace=False)
+            self.status.set("Expression lighting strip events are turned off.")
+            return
+        padlaunch.kit_save(padcabinet.set_strip_mode(kit, "auto"))
+        self._update_mode_layout("auto", needs_replace=False)
+        self.scan(self.browsed_path)
+
+    def replace_existing(self):
+        self.scan(self.browsed_path, replace_existing=True)
 
     def build_preview(self, page):
         self.toys = []
@@ -54,7 +161,7 @@ class DofPage:
         self.cabinet_path = tk.StringVar()
         self.cabinet_status = tk.StringVar(value=self.cabinet_summary)
         panel = ttk.LabelFrame(page, text="Detected DOF cabinet", padding=8)
-        panel.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        panel.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         panel.columnconfigure(0, weight=1)
         actions = ttk.Frame(panel)
         actions.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
@@ -88,28 +195,44 @@ class DofPage:
         if path:
             self.scan(path)
 
-    def scan(self, path=""):
+    def scan(self, path="", *, replace_existing=False):
         self.browsed_path = path
         self.toys = []
         self.controllers = set()
         self.inventory.delete(*self.inventory.get_children())
         self.cabinet_path.set("")
+        mode = self._current_mode()
         try:
             directories = padcontroller._dof_dirs()
             dll_found = bool(padcontroller.dof_dll_candidates(directories))
             dll_status = "DirectOutput COM DLL found" if dll_found else "DirectOutput COM DLL unavailable"
-            cabinet = path or dof_config.find_cabinet(directories, self.table_file())
-            if cabinet:
-                self.cabinet_path.set(str(cabinet))
-                self.controllers, self.toys = dof_config.read_cabinet(cabinet)
+            plan = dof_config.auto_configure(
+                directories,
+                padlaunch.kit_load(),
+                table_file=self.table_file(),
+                roms=self._collect_roms(),
+                cabinet_path=path,
+                replace_existing=replace_existing,
+                sync=not path,
+            )
+            self._suggested_base = plan.suggested_base
+            self._recommended_parts = plan.parts
+            self._update_mode_layout(plan.mode, needs_replace=plan.needs_replace)
+            self.status.set(plan.status)
+            if plan.cabinet_info is not None:
+                self.cabinet_path.set(str(plan.cabinet_info.path))
+                self.controllers = set(plan.cabinet_info.controllers)
+                self.toys = list(plan.cabinet_info.toys)
                 for index, toy in enumerate(self.toys):
                     self.inventory.insert("", "end", iid=str(index), text=toy.name,
                                           values=(toy.kind, toy.pixels or "—"))
+                ini_note = f" · {len(plan.ini_files)} INI file(s)" if plan.ini_files else ""
                 self.cabinet_summary = (f"{dll_status} · {len(self.controllers)} configured controllers · "
-                                        f"{len(self.toys)} configured toys. Configuration preview.")
+                                        f"{len(self.toys)} configured toys{ini_note}.")
             else:
                 self.cabinet_summary = f"{dll_status} · No Cabinet.xml detected. Use Browse… to inspect one."
         except (OSError, ValueError, ParseError) as exc:
+            self._update_mode_layout(mode, needs_replace=False)
             self.cabinet_summary = f"Could not read the DOF cabinet configuration. {exc}"
         self.select_toy()
 
@@ -154,6 +277,8 @@ class DofPage:
             x, y = center + side * half * 0.56, (top + back) / 2
             canvas.create_oval(x - 7, y - 7, x + 7, y + 7, outline=color("speaker"), width=3)
         canvas.create_line(center - 20, top - 7, center + 20, top - 7, fill=color("topper"), width=4)
+        canvas.create_line(center - half + 12, back + 11, center + half - 12, back + 11, fill=color("back"), width=3)
+        canvas.create_line(center - half - 4, bottom + 5, center + half + 4, bottom + 5, fill=color("undercab"), width=4)
 
     def values(self, kit):
         try:
@@ -173,11 +298,17 @@ class DofPage:
         try:
             kit = padlaunch.kit_load()
             event, parts = self.values(kit)
-            padlaunch.kit_save(padcabinet.update(kit, dof_strips=event, strip_parts=parts))
+            mode = "manual" if event else "off"
+            padlaunch.kit_save(padcabinet.set_strip_mode(kit, mode, dof_strips=event, strip_parts=parts))
+            self.mode_label.set(_MODE_LABELS[mode])
+            self._update_mode_layout(mode, needs_replace=False)
         except (OSError, ValueError) as exc:
             messagebox.showerror("DOF settings", str(exc), parent=self.root)
         else:
-            self.status.set("Saved for the next game." if event else "DOF strip events are off.")
+            if event:
+                self.scan(self.browsed_path)
+            else:
+                self.status.set("Expression lighting strip events are turned off.")
 
     def show_lines(self):
         try:

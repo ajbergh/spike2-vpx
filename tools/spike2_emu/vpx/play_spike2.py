@@ -162,6 +162,7 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
     sibling_types = {".ini", ".directb2s", ".res", ".pov", ".vbs", ".nix", ".info"}
     media_folders = {"altsound", "altcolor", "medias", "music", "pupvideos", "serum", "vni"}
     private_folders = {"assets", "pinmame", "scripts", "user", stem + ".ultradmd", stem + ".flexdmd"}
+    table_settings = {staged_table.with_suffix(".ini"): table.with_suffix(".ini")}
     for item in table.parent.iterdir():
         name = item.name.casefold()
         if item.is_dir():
@@ -170,16 +171,25 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
             elif name in private_folders:
                 copytree(item, stage / item.name)
         elif item.is_file() and item.suffix.casefold() in sibling_types:
-            if item.suffix.casefold() == ".vbs" or item.stem.casefold() == stem or (
-                    item.suffix.casefold() == ".ini" and name.startswith(stem)):
-                copyfile(item, stage / item.name)
-            if item.stem.casefold() == folder_name:
-                # VPX also looks for files named after the original table folder.
-                copyfile(item, stage / (stage.name + item.suffix))
-                if item.suffix.casefold() == ".directb2s" and not table.with_suffix(".directb2s").is_file():
+            suffix = item.suffix.casefold()
+            item_stem = item.stem.casefold()
+            if suffix == ".vbs" or name == "autopov.pov" or item_stem == stem or (
+                    suffix == ".ini" and item_stem.startswith(stem)):
+                target = stage / item.name
+                copyfile(item, target)
+                if suffix == ".ini":
+                    table_settings[target] = item
+            if item_stem == folder_name or (suffix == ".ini" and item_stem.startswith(folder_name)):
+                # VPX checks folder-named INIs with or without a display profile suffix.
+                target = stage / (stage.name + item.name[len(table.parent.name):])
+                copyfile(item, target)
+                if suffix == ".ini":
+                    table_settings[target] = item
+                if suffix == ".directb2s" and not table.with_suffix(".directb2s").is_file():
                     copyfile(item, staged_table.with_suffix(".directb2s"))
     # Before the staging folder goes (callbacks run last first).
-    cleanup.callback(keep_table_settings(staged_table.with_suffix(".ini"), table.with_suffix(".ini")))
+    for staged_ini, original_ini in table_settings.items():
+        cleanup.callback(keep_table_settings(staged_ini, original_ini))
     if cached is not None:
         return staged_table, padmigrate.companion_in_place(staged_table, script)
     lines = prepare_in_place(staged_table, script, title, False)
@@ -553,6 +563,22 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         require_native_lcd_flasher(table)
     overlap = check_controller(native=True)
     vpx_args = split_vpx_arguments(vpx_arguments)
+    if not disable_b2s:
+        try:
+            app_root = str(Path(__file__).resolve().parents[3])
+            if app_root not in sys.path:
+                sys.path.insert(0, app_root)
+            import padcabinet
+            from spike2_vpx import dof_config
+
+            kit = padlaunch.kit_load()
+            if padcabinet.strip_mode(kit) == "auto":
+                roms = dof_config.table_roms([table], resolve_parent=padcontroller.dof_rom_for)
+                if not roms and getattr(launch, "title", None):
+                    roms = [launch.title]
+                dof_config.auto_configure(padcontroller._dof_dirs(), kit, table_file=str(table), roms=roms)
+        except Exception:  # noqa: BLE001
+            pass
     with ExitStack() as cleanup:
         ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=True, vr=vr)
         if not in_table:

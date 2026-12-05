@@ -227,19 +227,28 @@ Framework (DOF). If the game has speaker lights in place of blades, both strips
 follow the speaker colors. DOF owns the strip controllers and controls their
 output from your cabinet configuration.
 
+**Automatic (recommended)** is enabled by default. When you open the **DOF**
+tab or launch a game, SPIKE 2 VPX inspects your `Cabinet.xml` and
+`directoutputconfig*.ini` files, chooses up to 24 segments per side for
+addressable side strips (or a single-segment color channel for static RGB
+strips, undercab, backboard, speaker, or topper toys) and a conflict-free block
+of `E` events, and fills the matching columns for your prepared games (creating
+a `.spike2vpx.bak` backup first). Existing non-strip rules in your DOF config
+are preserved unless you click **Replace existing strip rules**.
+
 The **DOF** tab's cabinet preview shows the DirectOutput DLL, configuration
 path, and configured toys it found. Select a toy to highlight its position
 on the cabinet diagram when its name identifies one. **Browse…** lets you
 inspect another `Cabinet.xml`.
 
-1. Open **DOF** and enter the first unused E event in a consecutive block.
-   E200 is a suggested starting point. Each side uses eight events per part.
-2. Set **Parts per side** to 1–24. Parts run from bottom to top so each section
-   can follow a chase independently. At 24 parts, each pair of Expression
-   Lighting blade pixels drives its own segment. Select **Save DOF settings**.
+To configure strip events yourself or generate lines for the DOF Config Tool:
+
+1. Open **DOF** and switch **DOF light strips** to **Manual** (or **Off** to
+   disable cabinet strip events).
+2. Enter the first unused E event in a consecutive block (for example `200`)
+   and set **Parts per side** (1–24), then select **Save DOF settings**.
 3. Select **DOF lines…** and paste each line into the game's corresponding
    left or right addressable strip column in the DOF Config Tool.
-   Apply the updated DOF configuration before starting the game.
 
 With 24 parts, the two strips use 384 consecutive events. If you change the
 number of parts later, generate and apply new lines for both strips.

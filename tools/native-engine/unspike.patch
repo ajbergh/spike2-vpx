@@ -224,7 +224,16 @@ index 4eda6b7..8e22a8a 100644
              hdr->frame_ack++;
              break;
          case OP_TARGET:  // a second display (not on this title): rendered offscreen, not shown
-@@ -1577,7 +1636,7 @@ struct Renderer {
+@@ -1532,7 +1591,7 @@ struct Renderer {
+         }
+         if (m == WM_KEYDOWN && w == VK_F2 && !(l & (1 << 30))) {  // F2: the guide on/off, remembered
+             g_guide_on = !g_guide_on;
+-            state_set(L"guide", g_guide_on ? 1 : 0);
++            if (!g_display_noactivate) state_set(L"guide", g_guide_on ? 1 : 0);
+             return 0;
+         }
+         // the window's place, saved when a move or a resize ends, and on maximize / restore
+@@ -1577,11 +1636,11 @@ struct Renderer {
          if (cw > maxw) { ch = ch * maxw / cw; cw = maxw; }
          if (ch > maxh) { cw = cw * maxh / ch; ch = maxh; }
          // always on top: the game's screen stays over the Visual Pinball table (or any other window)
@@ -233,6 +242,11 @@ index 4eda6b7..8e22a8a 100644
                                kWndStyle, CW_USEDEFAULT, CW_USEDEFAULT, cw, ch, nullptr, nullptr, wc.hInstance, nullptr);
          if (!wnd) { why = "CreateWindow failed"; return false; }
          // where it was last time, for this machine (screen.ini)
+-        g_guide_on = state_get(L"guide", 1) != 0;
++        g_guide_on = !g_display_noactivate && state_get(L"guide", 1) != 0;
+         if (!g_display_shot.empty() || !g_display_ctl.empty()) {  // screenshots: stats panel on from the start, so its numbers are settled
+             g_guide_on = false;
+             g_hud_on = true;
 @@ -1592,10 +1651,11 @@ struct Renderer {
          // the launcher starts unspike hidden (it has no console to show).
          // --no-activate (a run Visual Pinball started): shown without taking the

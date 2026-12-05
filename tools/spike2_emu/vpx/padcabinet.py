@@ -61,6 +61,7 @@ STRIP_COLOURS = (("red", "#FF0000"), ("orange", "#FF8000"), ("yellow", "#FFFF00"
 #: Expression Lighting blades' 48 pixels a side light in pairs (Mike St P:
 #: "Spike 2 Expression sends 24 individually controlled lights")
 STRIP_PARTS_MAX = 24
+STRIP_MODES = ("auto", "manual", "off")
 
 RES_KEYS = ("pf_w", "pf_h", "bg_w", "bg_h", "bg_screen", "bg_x", "bg_y",
             "dmd_w", "dmd_h", "dmd_x", "dmd_y", "dmd_flip")
@@ -103,6 +104,9 @@ def settings(kit):
 def update(kit, **changes):
     """Copy the kit with updated cabinet settings. Use set_bulbs for GI bulbs."""
     c = settings(kit)
+    old_c = kit.get("cabinet") if isinstance(kit.get("cabinet"), dict) else {}
+    if old_c.get("dof_strips_mode") in STRIP_MODES:
+        c["dof_strips_mode"] = old_c["dof_strips_mode"]
     for k, v in changes.items():
         if k not in c or k == "gi_bulbs":
             raise KeyError(k)
@@ -112,6 +116,31 @@ def update(kit, **changes):
     kit = dict(kit)
     kit["cabinet"] = c
     return kit
+
+
+def strip_mode(kit):
+    """Return 'auto', 'manual', or 'off' for cabinet light strip DOF events."""
+    c = kit.get("cabinet") if isinstance(kit.get("cabinet"), dict) else {}
+    mode = c.get("dof_strips_mode")
+    if mode in STRIP_MODES:
+        return mode
+    return "manual" if settings(kit)["dof_strips"] > 0 else "auto"
+
+
+def set_strip_mode(kit, mode, *, dof_strips=None, strip_parts=None):
+    """Copy *kit* with an explicit DOF strip mode ('auto', 'manual', 'off')."""
+    if mode not in STRIP_MODES:
+        raise ValueError("Unsupported DOF strip mode: %r" % (mode,))
+    changes = {}
+    if mode == "off":
+        changes["dof_strips"] = 0
+    elif dof_strips is not None:
+        changes["dof_strips"] = dof_strips
+    if strip_parts is not None:
+        changes["strip_parts"] = strip_parts
+    updated = update(kit, **changes) if changes else update(kit)
+    updated["cabinet"]["dof_strips_mode"] = mode
+    return updated
 
 
 def set_bulbs(kit, title, names):
@@ -259,6 +288,23 @@ def strip_numbers(base, parts):
     return out
 
 
+def _segment_event(pixels, level, lamp_on):
+    red = green = blue = top = 0
+    for pixel in pixels:
+        r_addr, g_addr, b_addr = pixel.get("R"), pixel.get("G"), pixel.get("B")
+        r = level(*r_addr) if r_addr is not None else 0
+        g = level(*g_addr) if g_addr is not None else 0
+        b_level = level(*b_addr) if b_addr is not None else 0
+        red += r if r >= lamp_on else 0
+        green += g if g >= lamp_on else 0
+        blue += b_level if b_level >= lamp_on else 0
+        top = max(top, r, g, b_level)
+    mx = max(red, green, blue)
+    ci = strip_colour([t * 255.0 / mx for t in (red, green, blue)])[0] if mx else None
+    val = 0 if ci is None else max(17, int(round(top / 17.0)) * 17)
+    return ci, val
+
+
 def strip_events(base, parts, strips, level, lamp_on=1):
     """[(E number, value)] for every E event of the strips: in each part
     the colour it shows (the sum of its lit pixels) at its brightest
@@ -271,23 +317,20 @@ def strip_events(base, parts, strips, level, lamp_on=1):
     out = []
     for side, pixels in enumerate(strips["sides"][:2]):
         for part, (a, b) in enumerate(_parts(len(pixels), parts)):
-            red = green = blue = top = 0
-            for pixel in pixels[a:b]:
-                r_addr, g_addr, b_addr = pixel.get("R"), pixel.get("G"), pixel.get("B")
-                r = level(*r_addr) if r_addr is not None else 0
-                g = level(*g_addr) if g_addr is not None else 0
-                b_level = level(*b_addr) if b_addr is not None else 0
-                red += r if r >= lamp_on else 0
-                green += g if g >= lamp_on else 0
-                blue += b_level if b_level >= lamp_on else 0
-                top = max(top, r, g, b_level)
-            mx = max(red, green, blue)
-            ci = strip_colour([t * 255.0 / mx for t in (red, green, blue)])[0] if mx else None
-            val = 0 if ci is None else max(17, int(round(top / 17.0)) * 17)
+            ci, val = _segment_event(pixels[a:b], level, lamp_on)
             first = base + (side * parts + part) * colours
             for c in range(colours):
                 out.append((first + c, val if c == ci else 0))
     return out
+
+
+def summary_strip_events(base, strips, level, lamp_on=1):
+    """[(E number, value)] for a single 8-colour combined zone (undercab, back, speaker, topper)."""
+    if not base or not strips:
+        return []
+    pixels = [pixel for side in strips["sides"][:2] for pixel in side]
+    ci, val = _segment_event(pixels, level, lamp_on)
+    return [(base + c, val if c == ci else 0) for c in range(len(STRIP_COLOURS))]
 
 
 def strip_lit(base, parts, events):
@@ -308,7 +351,15 @@ def strip_lit(base, parts, events):
     return out
 
 
-def strip_dof_lines(base, parts):
+def single_strip_dof_line(base, *, addressable=True):
+    """The DOF config text for one 8-colour single-segment zone (undercab, back, static RGB)."""
+    if not base:
+        return ""
+    area = " AW100 AH100" if addressable else ""
+    return "/".join("E%d %s%s NOBOOL" % (base + c, hexc, area) for c, (_name, hexc) in enumerate(STRIP_COLOURS))
+
+
+def strip_dof_lines(base, parts, *, addressable=True):
     """The DOF config text for each side's strip toy, {"left", "right"}: an
     effect per part and colour, the part's place given as AT/AH (percent from
     the TOP, so the bottom part is the last), NOBOOL so the value is its
@@ -323,11 +374,45 @@ def strip_dof_lines(base, parts):
     for side, key in ((0, "left"), (1, "right")):
         bits = []
         for part, (a, b) in enumerate(_parts(100, parts)):
-            area = " AW100 AH100" if parts == 1 else " AT%d AH%d" % (100 - b, b - a)
+            if not addressable and parts == 1:
+                area = ""
+            else:
+                area = " AW100 AH100" if parts == 1 else " AT%d AH%d" % (100 - b, b - a)
             for c, (_name, hexc) in enumerate(STRIP_COLOURS):
                 bits.append("E%d %s%s NOBOOL" % (nums[(side, part, c)], hexc, area))
         out[key] = "/".join(bits)
     return out
+
+
+_STRIP_TOKEN_RE = re.compile(r"^E(\d+)\s+#FF0000(?:\s+(?:AW100 AH100|AT\d+ AH\d+))?\s+NOBOOL$", re.I)
+
+
+def parse_strip_dof_cell(cell):
+    """Return (start_e, parts) if *cell* is a Spike 2 strip DOF effect string, else None."""
+    text = (cell or "").strip()
+    if not text:
+        return None
+    tokens = text.split("/")
+    colours = len(STRIP_COLOURS)
+    if len(tokens) % colours != 0:
+        return None
+    parts = len(tokens) // colours
+    if not 1 <= parts <= STRIP_PARTS_MAX:
+        return None
+    match = _STRIP_TOKEN_RE.match(tokens[0].strip())
+    if not match:
+        return None
+    start_e = int(match.group(1))
+    if start_e <= 0:
+        return None
+    normalized = "/".join(token.strip().upper() for token in tokens)
+    for addressable in (True, False):
+        expected = strip_dof_lines(start_e, parts, addressable=addressable)["left"]
+        if normalized == expected.upper():
+            return start_e, parts
+        if not addressable and parts > 1:
+            break
+    return None
 
 
 # --------------------------------------------------------------- backglass --
@@ -500,8 +585,11 @@ def rom_name(out_vpx):
         script = embedded_script(out_vpx)
     except Exception:                                   # noqa: BLE001
         return None
-    for rx in (r'^\s*PadB2SName\s*=\s*"([^"]+)"', r'^\s*Const\s+cGameName\s*=\s*"([^"]+)"',
-               r'^\s*cGameName\s*=\s*"([^"]+)"'):
+    for rx in (
+        r'(?:^|:)\s*PadB2SName\s*=\s*"([^"]+)"',
+        r'(?:^|:)\s*(?:Const\s+)?cGameName\s*=\s*"([^"]+)"',
+        r'(?:^|:)\s*(?:\w+\.)?B2SName\s*=\s*"([^"]+)"',
+    ):
         mo = re.search(rx, script or "", re.I | re.M)
         if mo:
             return mo.group(1)

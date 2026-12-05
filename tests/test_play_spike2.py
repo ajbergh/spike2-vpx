@@ -103,6 +103,33 @@ class PrepareInPlaceTest(unittest.TestCase):
             vpx_saves(staged.with_suffix(".ini"))
         return staged
 
+    def test_staged_table_keeps_cabinet_pov_and_folder_profiles(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder) / "Avengers"
+            root.mkdir()
+            table = root / "Avengers LE.vpx"
+            table.write_bytes(b"table")
+            table_pov = table.with_suffix(".pov")
+            table_pov.write_bytes(b"table POV")
+            (root / "autopov.pov").write_bytes(b"cabinet fallback POV")
+            (root / "Avengers.ini").write_bytes(b"shared settings")
+            profile = root / "AvengersPortrait.ini"
+            profile.write_bytes(b"shared portrait settings")
+            (root / "Avengers LEPortrait.ini").write_bytes(b"table portrait settings")
+            with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]):
+                staged, _ = play.prepare_launch_table(cleanup, table, "script", "avengers_infinity_le", False, True)
+                stage = staged.parent
+                self.assertEqual(staged.with_suffix(".pov").read_bytes(), b"table POV")
+                self.assertEqual((stage / "autopov.pov").read_bytes(), b"cabinet fallback POV")
+                self.assertEqual((stage / (stage.name + ".ini")).read_bytes(), b"shared settings")
+                self.assertEqual((stage / "Avengers LEPortrait.ini").read_bytes(), b"table portrait settings")
+                staged_profile = stage / (stage.name + "Portrait.ini")
+                self.assertEqual(staged_profile.read_bytes(), b"shared portrait settings")
+                staged_profile.write_bytes(b"updated portrait settings")
+            self.assertEqual(profile.read_bytes(), b"updated portrait settings")
+            self.assertFalse(table.with_suffix(".ini").exists())
+
     def test_table_settings_vpx_saves_in_staging_reach_the_players_table(self):
         with TemporaryDirectory() as folder:
             table = Path(folder) / "Table.vpx"

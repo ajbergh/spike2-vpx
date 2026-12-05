@@ -81,8 +81,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RIG = os.path.dirname(HERE)
-if RIG not in sys.path:
-    sys.path.insert(0, RIG)
+APP = os.path.dirname(os.path.dirname(RIG))
+for _p in (RIG, APP):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import coilmap    # noqa: E402  offsets into padled, the drive decoder
 import padpath    # noqa: E402  where the rig is
@@ -90,6 +92,10 @@ import padsw      # noqa: E402  offsets into padsw
 import bootprog   # noqa: E402  how far a Spike 2 boot is, off the run's own log (PAD-963)
 import padlaunch  # noqa: E402  starts a run for a table when none is up
 import padcabinet  # noqa: E402
+try:
+    from spike2_vpx import dof_config  # noqa: E402
+except ImportError:
+    dof_config = None
 
 try:
     import pythoncom
@@ -555,6 +561,7 @@ class VpxMap:
             if k != "_":
                 self.mechs[int(k)] = (int(v["stepper"][0]), int(v["stepper"][1]))
         self.magnet_mode_mech = m.get("magnet_mode_mech")
+        self.b2s_name = m.get("b2s_name")
         self._load_dof(m)
 
     def index_coil_aliases(self):
@@ -2473,6 +2480,10 @@ class Bridge:
         self._strip_output = ()
         self.cab_shaker = None             # PAD-1460: (node, idx) of the SHAKER MOTOR, None = none
         self.cab = padcabinet.settings({})
+        self._dof_rom = ""
+        self._dof_table_file = ""
+        self._auto_strips = None
+        self._cab_summary_base = 0
         self.b2s = None
         # switch id -> [((node, idx), release_now)]: the board-fired coils
         # each switch fires, from the last poll, so set_switch can turn the
@@ -2564,7 +2575,23 @@ class Bridge:
         starts B2S.Server). True when DOF is up; a second call for the same
         name keeps the one that is up (the table's Reset key). A clone ROM
         whose config DOF keys by its parent gets the parent's (PAD-948)."""
+        orig_rom = rom
         rom = dof_rom_for(rom, table_file)
+        self._dof_rom = rom
+        self._dof_table_file = table_file
+        if factory is None and dof_config is not None:
+            loaded_kit = padlaunch.kit_load()
+            if padcabinet.strip_mode(loaded_kit) == "auto":
+                try:
+                    roms = [rom] if not orig_rom or rom == orig_rom else [rom, orig_rom]
+                    plan = dof_config.auto_configure(_dof_dirs(), loaded_kit, table_file=table_file, roms=roms)
+                    self._auto_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
+                    self.cab["dof_strips"] = plan.base if plan.active else 0
+                    self.cab["strip_parts"] = plan.parts if plan.active else 1
+                    self._cab_summary_base = plan.summary_base if plan.active else 0
+                    log("DOF auto strips: %s" % plan.status)
+                except Exception as exc:                    # noqa: BLE001
+                    log("DOF auto strips skipped: %s" % exc)
         with self._dof_lock:
             if self.dof and self.dof.up and self.dof.rom == rom:
                 return True
@@ -2648,8 +2675,11 @@ class Bridge:
         of what was sent on them, so it could not say whether PAD or the DOF
         config left his side LEDs dark."""
         base, parts = self.cab.get("dof_strips"), self.cab.get("strip_parts", 1)
-        if not base or not getattr(self, "cab_strips", None):
+        summary_base = getattr(self, "_cab_summary_base", 0)
+        if (not base and not summary_base) or not getattr(self, "cab_strips", None):
             return
+        if not base and summary_base:
+            base, parts = summary_base, 1
         now = time.monotonic() if now is None else now
         top = base + 2 * parts * len(padcabinet.STRIP_COLOURS)
         sl = getattr(self, "_strip_log", None)
@@ -2708,10 +2738,12 @@ class Bridge:
 
     def _cab_strip_events(self, data):
         base, parts = self.cab.get("dof_strips"), self.cab.get("strip_parts", 1)
+        summary_base = getattr(self, "_cab_summary_base", 0)
         strips = self.cab_strips
-        if not base or not strips:
+        if (not base and not summary_base) or not strips:
             return ()
-        if self._strip_layout is None or self._strip_layout[0] is not strips or self._strip_layout[1:] != (base, parts):
+        layout_key = (base, parts, summary_base)
+        if self._strip_layout is None or self._strip_layout[0] is not strips or self._strip_layout[1:] != layout_key:
             # Compare complete LED banks for each node used by the strip.
             # Slices compare in bulk and unrelated nodes can animate freely.
             banks = {(node, idx >= 96) for side in strips["sides"][:2] for pixel in side
@@ -2719,12 +2751,17 @@ class Bridge:
             self._strip_planes = tuple(
                 (coilmap.HI_OFF + node * coilmap.HI_IDX, coilmap.HI_IDX) if high else (20 + node * 96, 96)
                 for node, high in sorted(banks))
-            self._strip_layout = strips, base, parts
+            self._strip_layout = (strips, *layout_key)
             self._strip_pixels = None
         pixels = (len(data) >= coilmap.HI_READ, *(data[start:start + size] for start, size in self._strip_planes))
         if pixels != self._strip_pixels:
-            self._strip_output = tuple(padcabinet.strip_events(
-                base, parts, strips, lambda node, index: self._led_level(data, node, index), LAMP_ON))
+            level = lambda node, index: self._led_level(data, node, index)
+            events = []
+            if base:
+                events.extend(padcabinet.strip_events(base, parts, strips, level, LAMP_ON))
+            if summary_base:
+                events.extend(padcabinet.summary_strip_events(summary_base, strips, level, LAMP_ON))
+            self._strip_output = tuple(events)
             self._strip_pixels = pixels
         return self._strip_output
 
@@ -3183,7 +3220,7 @@ class Bridge:
         except Exception as exc:                        # noqa: BLE001
             log("cabinet lights not read: %s" % exc)
 
-    def _read_cabinet(self, tables_dir=None, kit=None):
+    def _read_cabinet(self, tables_dir=None, kit=None, *, dof_dirs=None):
         """The cabinet's lights on this title's boards and the kit's cabinet
         settings (PAD-1304), read with the run's tables."""
         if tables_dir is None and hasattr(self.rig, "tables_dir"):
@@ -3191,7 +3228,8 @@ class Bridge:
         if tables_dir is None:
             tables_dir = os.path.join(self.rig.dump, "tables", self.native_title or "")
         self.cab_leds = padcabinet.cabinet_leds(tables_dir)
-        self.cab = padcabinet.settings(padlaunch.kit_load() if kit is None else kit)
+        loaded_kit = padlaunch.kit_load() if kit is None else kit
+        self.cab = padcabinet.settings(loaded_kit)
         try:                                # PAD-1460: the shaker, for DOF
             self.cab_shaker = coilmap.shaker_address(os.path.join(tables_dir, "device_xy.txt"))
         except Exception:                                   # noqa: BLE001
@@ -3200,6 +3238,23 @@ class Bridge:
             self.cab_strips = padcabinet.cabinet_strips(tables_dir)
         except Exception:                                   # noqa: BLE001
             self.cab_strips = None
+        self._cab_summary_base = 0
+        if (padcabinet.strip_mode(loaded_kit) == "auto" and self.cab_strips is not None
+                and (kit is None or dof_dirs is not None) and dof_config is not None):
+            if self._auto_strips is not None:
+                self.cab["dof_strips"], self.cab["strip_parts"], self._cab_summary_base = self._auto_strips
+            else:
+                try:
+                    dirs = _dof_dirs() if dof_dirs is None else dof_dirs
+                    roms = [r for r in (self._dof_rom, getattr(self.map, "b2s_name", None), self.title) if r]
+                    plan = dof_config.auto_configure(dirs, loaded_kit, table_file=self._dof_table_file, roms=roms)
+                    self._auto_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
+                    self.cab["dof_strips"] = plan.base if plan.active else 0
+                    self.cab["strip_parts"] = plan.parts if plan.active else 1
+                    self._cab_summary_base = plan.summary_base if plan.active else 0
+                    log("DOF auto strips: %s" % plan.status)
+                except Exception as exc:                    # noqa: BLE001
+                    log("DOF auto strips skipped: %s" % exc)
         self._strip_log = None              # PAD-1603: a fresh strip log a run
         bulbs = self.cab["gi_bulbs"].get(self.title, [])
         log("cabinet lights: %s; DOF start E%s, lockdown E%s, shaker E%s (%s), strips %s; BACKBOX GI bulbs: %s"
@@ -3211,15 +3266,23 @@ class Bridge:
     def _strips_words(self):
         """The light strips' DOF events in words, for the log (PAD-1571)."""
         base, st = self.cab.get("dof_strips"), getattr(self, "cab_strips", None)
+        summary_base = getattr(self, "_cab_summary_base", 0)
         if not st:
             return "- (no blades or speaker lights on this title)"
         what = "%s, node %d, %d+%d pixels" % (st["source"], st["node"], len(st["sides"][0]), len(st["sides"][1]))
-        if not base:
+        if not base and not summary_base:
             return "off (%s)" % what
         parts = self.cab.get("strip_parts", 1)
+        colours = len(padcabinet.STRIP_COLOURS)
+        if base and summary_base:
+            return "E%d-E%d (%s; %d part%s a side + single-zone, %d colours each)" % (
+                base, summary_base + colours - 1, what, parts, "" if parts == 1 else "s", colours)
+        if summary_base:
+            return "E%d-E%d (%s; single-zone, %d colours)" % (
+                summary_base, summary_base + colours - 1, what, colours)
         return "E%d-E%d (%s; %d part%s a side, %d colours each)" % (
-            base, base + 2 * parts * len(padcabinet.STRIP_COLOURS) - 1, what, parts,
-            "" if parts == 1 else "s", len(padcabinet.STRIP_COLOURS))
+            base, base + 2 * parts * colours - 1, what, parts,
+            "" if parts == 1 else "s", colours)
 
     #: how long a run started for a table may take to come up (a card copied
     #: into the cache first, then the boot)
