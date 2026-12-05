@@ -248,12 +248,13 @@ class Setup:
             temporary.unlink(missing_ok=True)
 
     def choose_vpx(self, path):
-        """Save the chosen VPX executable or the preferred player in a folder."""
+        """Save the chosen VPX executable, or the preferred player in a folder.
+        Any other file stands for the folder it is in."""
         chosen = Path(path).resolve()
         if chosen.is_file() and vpxsetup.vpx_player(chosen):
             folder, exe = chosen.parent, chosen
         else:
-            folder = chosen
+            folder = chosen.parent if chosen.is_file() else chosen
             saved = self._saved_vpx_executable(folder)
             preferred = vpxsetup.vpx_exe_for(str(folder))
             exe = saved if saved and saved.is_file() else preferred

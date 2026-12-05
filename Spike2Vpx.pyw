@@ -50,6 +50,7 @@ def configure_style(root):
     style.configure("CabinetText.TLabel", font=("Segoe UI", 17))
     style.configure("Section.TLabel", font=("Segoe UI", 12, "bold"))
     style.configure("Hint.TLabel", foreground=MUTED)
+    style.configure("Unsaved.TLabel", foreground=ACCENT, font=("Segoe UI", 10, "bold"))
     style.configure("Activity.TFrame", background=SURFACE)
     style.configure("Activity.TLabel", background=SURFACE, foreground=TEXT)
     style.configure("ActivityDetail.TLabel", background=SURFACE, foreground=MUTED)
@@ -120,6 +121,24 @@ def game_preview(root, game, width, height):
             if preview:
                 return preview
     return None
+
+
+class UnsavedNote:
+    """Beside a tab's Save button: says when what the tab shows isn't saved,
+    with a button that puts the saved values back."""
+
+    def __init__(self, parent, revert):
+        self.frame = ttk.Frame(parent)
+        self.label = ttk.Label(self.frame, text="You have unsaved changes.", style="Unsaved.TLabel")
+        self.button = ttk.Button(self.frame, text="Revert", command=revert)
+
+    def show(self, unsaved):
+        if unsaved:
+            self.label.pack(side="left")
+            self.button.pack(side="left", padx=(10, 0))
+        else:
+            self.label.pack_forget()
+            self.button.pack_forget()
 
 
 class PlayerWindow:
@@ -556,8 +575,12 @@ class PlayerWindow:
                               ("Import ScreenRes…", self.import_screenres),
                               ("Test layout", self.test_layout)):
             ttk.Button(buttons, text=label, command=action).pack(side="left", padx=(0, 8))
-        self.save_cabinet = ttk.Button(page, text="Save display layout", command=self.save_layout)
-        self.save_cabinet.grid(row=9, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        save = ttk.Frame(page)
+        save.grid(row=9, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        self.save_cabinet = ttk.Button(save, text="Save display layout", command=self.save_layout)
+        self.save_cabinet.pack(side="left")
+        self.cabinet_unsaved = UnsavedNote(save, self.revert_layout)
+        self.cabinet_unsaved.frame.pack(side="left", padx=12)
         self.cabinet_hint = ttk.Label(page, style="Hint.TLabel", wraplength=620, justify="left")
         self.cabinet_hint.grid(row=10, column=0, columnspan=2, sticky="w")
         ttk.Label(page, text="Use VPX windowed mode when assigning a playfield screen. "
@@ -619,7 +642,21 @@ class PlayerWindow:
             variable.set(selected)
         self.check_layout()
 
+    def layout_unsaved(self):
+        layout, saved = self.selected_layout(), self.player.layout(self.screens)
+        try:
+            for shown in (layout, saved):
+                if cabinet.LCD_RECT in shown:
+                    shown[cabinet.LCD_RECT] = cabinet.lcd_rectangle(shown[cabinet.LCD_RECT])
+        except ValueError:
+            return True
+        return layout != saved
+
+    def revert_layout(self):
+        self.set_screen_choices(self.player.layout(self.screens))
+
     def check_layout(self):
+        self.cabinet_unsaved.show(self.layout_unsaved())
         layout = self.selected_layout()
         windowed = layout.get("lcd") == cabinet.WINDOWED_LCD
         rect = layout.get(cabinet.LCD_RECT)
@@ -776,9 +813,7 @@ class PlayerWindow:
     def build_settings(self):
         page = self.settings_page
         page.columnconfigure(1, weight=1)
-        settings = self.setup.settings
-        volume = settings.get("volume", 100)
-        self.volume = tk.IntVar(value=volume if isinstance(volume, int) and 0 <= volume <= 100 else 100)
+        self.volume = tk.IntVar(value=self.saved_volume())
         self.cache = tk.BooleanVar(value=padlaunch.cache_on())
         self.vpx_arguments = tk.StringVar(value=self.player.vpx_arguments())
         ttk.Button(page, text="Cabinet display setup…",
@@ -794,6 +829,10 @@ class PlayerWindow:
         ttk.Entry(page, textvariable=self.vpx_arguments).grid(row=3, column=1, sticky="ew", padx=16)
         self.save_options = ttk.Button(page, text="Save settings", command=self.save_settings)
         self.save_options.grid(row=4, column=0, sticky="w", pady=(12, 20))
+        self.settings_unsaved = UnsavedNote(page, self.revert_settings)
+        self.settings_unsaved.frame.grid(row=4, column=1, sticky="w", padx=16, pady=(12, 20))
+        for variable in (self.volume, self.cache, self.vpx_arguments):
+            variable.trace_add("write", lambda *_: self.check_settings())
         ttk.Separator(page).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(0, 12))
         ttk.Button(page, text="VPX and runtime setup…",
                    command=lambda: self.tabs.select(self.setup_page)).grid(row=6, column=0, sticky="w")
@@ -1394,10 +1433,13 @@ class PlayerWindow:
 
     def choose_vpx(self):
         self.vpx_prompted = True
-        folder = filedialog.askdirectory(parent=self.root, title="Choose the Visual Pinball X folder")
-        if not folder:
+        # A file dialog, so the players show: picking any file picks its folder.
+        path = filedialog.askopenfilename(parent=self.root, title="Choose Visual Pinball X in its folder",
+                                          filetypes=[("Visual Pinball X", "VPinballX*.exe"),
+                                                     ("Programs", "*.exe"), ("All files", "*.*")])
+        if not path:
             return
-        self.save_vpx_selection(folder)
+        self.save_vpx_selection(path)
 
     def choose_vpx_version(self, _event):
         exe = self.vpx_choices.get(self.vpx_choice.get())
@@ -1607,6 +1649,7 @@ class PlayerWindow:
             messagebox.showerror("Save display layout", str(exc), parent=self.root)
         else:
             self.summary.configure(text=f"{self.profile.get()} display profile saved and active.")
+            self.check_layout()
         self.update_buttons()
 
     def save_settings(self):
@@ -1619,6 +1662,26 @@ class PlayerWindow:
             messagebox.showerror("Save settings", str(exc), parent=self.root)
         else:
             self.summary.configure(text="Settings saved.")
+            self.check_settings()
+
+    def saved_volume(self):
+        volume = self.setup.settings.get("volume", 100)
+        return volume if isinstance(volume, int) and 0 <= volume <= 100 else 100
+
+    def check_settings(self):
+        try:
+            shown = (self.volume.get(), self.cache.get(), self.vpx_arguments.get())
+        except tk.TclError:          # a volume that isn't a number yet
+            shown = None
+        self.settings_unsaved.show(shown != self.saved_settings())
+
+    def saved_settings(self):
+        """(volume, cache, VPX launch arguments) as saved, in the Settings tab's order."""
+        return self.saved_volume(), padlaunch.cache_on(), self.player.vpx_arguments()
+
+    def revert_settings(self):
+        for variable, value in zip((self.volume, self.cache, self.vpx_arguments), self.saved_settings()):
+            variable.set(value)
 
 def main():
     root = tk.Tk()
