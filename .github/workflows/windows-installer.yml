@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Installer version (MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta)
-        default: '0.6.1'
-        required: true
+        description: Installer version (defaults to the repository VERSION file)
+        required: false
         type: string
   push:
     tags:
@@ -27,6 +26,10 @@ jobs:
       installer: ${{ steps.version.outputs.installer }}
       artifact: ${{ steps.version.outputs.artifact }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - name: Set installer version
         id: version
         env:
@@ -39,6 +42,7 @@ jobs:
               $version = $env:GITHUB_REF_NAME.Substring(1)
           } else {
               $version = $env:MANUAL_VERSION
+              if (!$version) { $version = (Get-Content -LiteralPath VERSION -Raw).Trim() }
               if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
                   throw 'Enter a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.'
               }
@@ -47,9 +51,6 @@ jobs:
           Add-Content $env:GITHUB_OUTPUT "installer=SPIKE2-VPX-Setup-$version-x64.exe"
           Add-Content $env:GITHUB_OUTPUT "artifact=SPIKE2-VPX-$version-Windows-x64"
 
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -90,8 +91,16 @@ jobs:
           if (!(Select-String -LiteralPath $log -SimpleMatch "Setup window title: SPIKE 2 VPX $env:APP_VERSION Setup" -Quiet)) {
               throw "The installer wizard did not show version $env:APP_VERSION."
           }
+          $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SPIKE2-VPX_is1'
+          $registeredVersion = (Get-ItemProperty -LiteralPath $uninstallKey -Name DisplayVersion).DisplayVersion
+          if ($registeredVersion -cne $env:APP_VERSION) {
+              throw "Unexpected Windows installed version: $registeredVersion"
+          }
           Push-Location -LiteralPath $target
           try {
+              if ((Get-Content -LiteralPath VERSION -Raw).Trim() -cne $env:APP_VERSION) {
+                  throw "Setup did not install the expected application version."
+              }
               if (!(Test-Path -LiteralPath 'plugins/spike2lcd/plugin.cfg' -PathType Leaf) -or
                   !(Test-Path -LiteralPath 'plugins/spike2lcd/plugin-spike2lcd64.dll' -PathType Leaf)) {
                   throw 'The installer did not include the native Stern LCD plugin.'

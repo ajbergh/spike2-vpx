@@ -20,10 +20,10 @@ It only READS the run's shared blocks (dump/padled and dump/padsw), so it is
 safe beside a running table and changes nothing the game, VPX or DOF see.
 
 WHAT IT CAN SEE
-  * coils the GAME fires, on every node: a fire (cmd 40) with its pulse and
-    hold power/time, and an OFF (cmd 4d). padled's per-coil fire COUNTER only
-    counts nodes 8 and 9 (hwshim.c coil_publish), so other boards - the
-    cabinet's shaker on node 1 - are read from the v5 drive plane instead.
+  * coil fire counters on nodes 8 and 9, and changes in the drive state on
+    other nodes. Pulse and hold settings are shown when the drive update is
+    observed with the fire. Multiple changes between polls can be combined or
+    missed.
   * coils the BOARD fires by itself from a rule (flippers, slingshots, pop
     bumpers: the game sends nothing per hit, only the rule once). These are
     shown as "rule" when the switch the rule names closes; a rule being set or
@@ -513,30 +513,23 @@ def main():
                     counted = False
                     for i in range(coilmap.NODES * coilmap.COIL_N):
                         key = divmod(i, coilmap.COIL_N)
-                        # THE FIRE COUNTER ONLY COUNTS NODES 8 AND 9 (hwshim.c
-                        # coil_publish). Every other board - the cabinet's
-                        # shaker on node 1 included - shows up ONLY in the drive
-                        # plane: a new non-zero `until` is a fire, 0 is an OFF.
-                        fired = cnt[i] != last_cnt[i]
-                        if fired:
-                            counted = True
-                        off = False
-                        if until is not None and last_until is not None and until[i] != last_until[i]:
-                            if until[i]:
-                                fired = True
-                            else:
-                                off = True
-                        if not (fired or off) or not coil_wanted(key):
+                        n = (cnt[i] - last_cnt[i]) & 0xFF
+                        counted = counted or n > 0
+                        drive_changed = (until is not None and last_until is not None
+                                         and until[i] != last_until[i])
+                        cleared = drive_changed and not until[i]
+                        # The shim publishes the counter before the drive state.
+                        # On these nodes the counter also excludes startup config.
+                        drive_only = drive_changed and key[0] not in (8, 9)
+                        if not (n or drive_only or cleared) or not coil_wanted(key):
                             continue
                         mark = "COIL*" if key == shaker else "COIL"
-                        if off and not fired:
-                            emit(mark + " off", coil_name(key), key[0], key[1], "OFF command (cmd 4d)")
-                            continue
-                        n = (cnt[i] - last_cnt[i]) & 0xFF
-                        d = drive(data, *key)
-                        if d:
-                            pp, pms, hp, hms = d
-                            detail = "pulse %d/255 %d ms" % (pp, pms)
+                        if cleared:
+                            mark += " off"
+                            detail = "drive cleared (off or zero-power command)"
+                        elif drive_changed:
+                            pp, pms, hp, hms = drive(data, *key)
+                            detail = "latest drive pulse %d/255 %d ms" % (pp, pms)
                             if hp:
                                 detail += ", hold %d/255 %d ms" % (hp, hms)
                         else:

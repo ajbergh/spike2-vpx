@@ -29,12 +29,19 @@ after making a change.
 
 ![Completed Setup checklist with VPX 10.9 BGFX selected](../assets/screenshots/setup.png)
 
+### Upgrade an existing installation
+
+Close SPIKE 2 VPX and Visual Pinball X before running the new installer over
+your existing installation. Setup keeps the registered `SPIKE2-VPX` runtime
+in place. After installing 0.7.1, the Setup wizard and app title show
+**SPIKE 2 VPX 0.7.1**. [Release notes](Release-Notes-0.7.1.md)
+
 ### Choose your VPX version
 
 The checklist also covers WSLg display and audio, Visual Pinball X 10.8+ x64,
 and the controller. The app checks `C:\vPinball\VisualPinbal` by default. If
-VPX lives elsewhere, use **Choose VPX…** to select the folder containing the
-player. **Get VPX** opens the VPX 10.8 release page. For the 10.9 beta, follow
+VPX lives elsewhere, use **Choose VPX…** and select the player, such as
+`VPinballX64.exe`; the app uses its folder. **Get VPX** opens the VPX 10.8 release page. For the 10.9 beta, follow
 the [BGFX download steps](#download-vpx-109-bgfx-for-windows-x64). If the folder
 contains multiple players, use **VPX version** in **Setup** to pick the installed
 build. The selection follows the saved executable, including when you add BGFX
@@ -44,7 +51,7 @@ For [VR](#play-in-vr), 10.8 can use the matching OpenGL executable and 10.9 uses
 the selected BGFX executable with Native Stern LCD and OpenXR. Settings and
 setup logs are under `%LOCALAPPDATA%\Spike2Vpx`.
 
-The beta has its own VPX preferences under `%APPDATA%\VPinballX\10.9`.
+VPX 10.9 has its own preferences under `%APPDATA%\VPinballX\10.9`.
 Configure your input bindings in VPX 10.9 after upgrading. For a latency
 baseline, try **Frame Pacing** with **Max. Prerendered Frames** set to **1**.
 HDR is available with BGFX's DirectX 11 backend on a compatible display.
@@ -68,8 +75,8 @@ B2S, or the LCD plugin. Save persistent preferences from VPX itself.
    artifact has expired, open a newer successful run.
    [Example run with build 7118](https://github.com/vpinball/vpinball/actions/runs/46398037207#artifacts).
 4. Extract the entire ZIP to a folder such as `D:\VPX 10.9`. In SPIKE 2 VPX,
-   open **Setup**, select **Choose VPX…**, and choose the extracted folder
-   containing `VPinballX_BGFX64.exe`.
+   open **Setup**, select **Choose VPX…**, and choose `VPinballX_BGFX64.exe`
+   in the extracted folder.
 
 ### Choose storage locations
 
@@ -143,6 +150,11 @@ your existing distribution, card images, and cache.
    existing prepared table. Keep the prepared table and `PADSPIKE2.vbs` together.
 4. Select the pairing in **Game library** and click **Play**. Closing VPX stops
    the run and returns you to the library.
+
+To pick up a new table map, use **Choose table…** with the original `.vpx` to
+prepare a fresh copy. Do this for the beta's Deadpool Hell House or Foo Fighters
+Pro shaker changes. Re-export any front-end launch script that points to the
+previous copy.
 
 ### Prepare The Mandalorian LE
 
@@ -308,7 +320,7 @@ Open the **Setup** tab and check the **Visual Pinball X** row:
   missing from your VPX folder or whether no VR/OpenXR runtime was detected.
 - If you previously pointed Setup to `VPinballX64.exe` in an older release,
   the app automatically looks in that folder for `VPinballX_GL64.exe`; you can
-  also re-select the folder with **Choose VPX**.
+  also choose its player again with **Choose VPX…**.
 
 ### 3. Launch in VR
 
@@ -337,11 +349,12 @@ Start your VR runtime / headset connection, then:
   that VPX mirrors into the VR backbox. Do not cover or minimize that window
   while playing; your normal cabinet LCD layout is restored automatically when
   VPX exits.
-- **First-run VR backbox fit:** The first time you launch a table in VR, its
-  backbox DMD flasher is updated in place to 16:9 and made opaque and visible
-  (keeping its width and bottom edge, growing upwards—some backbox art may be
-  covered). Tables without a VR room or backbox DMD receive a `PadVrLcd`
-  backbox flasher shown only in VR.
+- **First-run VR backbox LCD:** The first time you launch a table in VR, it
+  gets its own 16:9 LCD, a `PadVrLcd` flasher shown only in VR, and the
+  table's own DMD flashers are hidden. The LCD stands where the table's
+  backbox DMD was, at its width on its bottom edge and growing upwards (some
+  backbox art may be covered), or where a backbox would stand on a table
+  without one. A table's map can place it more precisely.
 
 ### Native Stern LCD output for VPX 10.9
 
@@ -358,8 +371,9 @@ Windows user. The VPX row shows when it is ready.
 The launcher configures the LCD flasher on a temporary table copy and copies
 the table's companions, including `PADSPIKE2.vbs` when the table uses it. It
 preserves an existing native LCD flasher and leaves the original table alone.
-For tables with large media folders, creating the copy can take a moment.
-The plugin publishes the live display as a 640 × 360 color source.
+The launcher can reuse a cached preparation on later launches. The plugin
+publishes the live display as a 640 × 360 color source, using local TCP when
+available and shared files as a fallback.
 
 To launch directly from PowerShell, pass `-NativeLcd` with `-Card`,
 `-Table`, and the BGFX executable. Add `-Vr` for OpenXR play.
