@@ -24,13 +24,14 @@ Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
-### [Download SPIKE 2 VPX 0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2)
+### [Download SPIKE 2 VPX 0.7.3](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.3)
 
-**Windows x64 installer:** [SPIKE2-VPX-Setup-0.7.2-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.7.2/SPIKE2-VPX-Setup-0.7.2-x64.exe)
+**Windows x64 installer:** [SPIKE2-VPX-Setup-0.7.3-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.7.3/SPIKE2-VPX-Setup-0.7.3-x64.exe)
 
-**0.7.2** preserves VPX settings changed during play, adds enhanced Coilspy
-LED and lamp monitoring, and updates the Foo Fighters LE table mapping.
-[0.7.2 release notes](Docs/Release-Notes-0.7.2.md)
+**0.7.3** adds a support report players can save from Settings and attach to
+a bug report. It also retains 0.7.2's preserved VPX settings, Coilspy
+monitoring, and Foo Fighters LE mapping.
+[0.7.3 release notes](Docs/Release-Notes-0.7.3.md)
 
 ## Set up
 
