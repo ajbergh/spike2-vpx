@@ -1393,5 +1393,16 @@
       "92": "BUILDING UP (the shim's motor)",
       "93": "BUILDING DOWN (the shim's motor)"
     }
+  },
+  "vr_backbox": {
+    "_": [
+      "VR: the backbox DMD is narrower than the screen window around it (548 wide, x 482.5,",
+      "bottom 490.9), so on its spot the LCD looks small and high: 20% wider and a little lower."
+    ],
+    "DMD": {
+      "width": 670,
+      "x": 482.5,
+      "bottom": 477
+    }
   }
 }
