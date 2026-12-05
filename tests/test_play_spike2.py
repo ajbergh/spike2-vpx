@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "spike2_emu" / "vpx"))
+import padvpx  # noqa: E402
 import play_spike2 as play  # noqa: E402
 
 
@@ -94,6 +95,33 @@ class PrepareInPlaceTest(unittest.TestCase):
                 staged.write_bytes(b"changed")
             self.assertFalse(staged.exists())
             self.assertEqual(table.read_bytes(), b"original")
+
+    def stage_and_play(self, table, vpx_saves):
+        with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \
+                patch("vrfit.backbox_in_place", return_value=[]):
+            staged, _ = play.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True)
+            vpx_saves(staged.with_suffix(".ini"))
+        return staged
+
+    def test_table_settings_vpx_saves_in_staging_reach_the_players_table(self):
+        with TemporaryDirectory() as folder:
+            table = Path(folder) / "Table.vpx"
+            table.write_bytes(b"original")
+            self.stage_and_play(table, lambda ini: ini.write_bytes(b"music off"))
+            self.assertEqual(table.with_suffix(".ini").read_bytes(), b"music off")
+            staged = self.stage_and_play(table, lambda ini: ini.write_bytes(b"music on"))
+            self.assertEqual(table.with_suffix(".ini").read_bytes(), b"music on")
+            self.assertFalse(staged.parent.exists())
+
+    def test_a_run_that_saves_no_table_settings_leaves_the_players_alone(self):
+        with TemporaryDirectory() as folder:
+            table = Path(folder) / "Table.vpx"
+            table.write_bytes(b"original")
+            self.stage_and_play(table, lambda ini: None)
+            self.assertFalse(table.with_suffix(".ini").exists())
+            table.with_suffix(".ini").write_bytes(b"preferences")
+            self.stage_and_play(table, lambda ini: table.with_suffix(".ini").write_bytes(b"edited meanwhile"))
+            self.assertEqual(table.with_suffix(".ini").read_bytes(), b"edited meanwhile")
 
     def run_prepare(self, vr, fail=None):
         import scoredisplay
@@ -202,6 +230,27 @@ class VrLaunchTest(unittest.TestCase):
                           (10, 9, 0, 1) if Path(exe) == gl else (10, 8, 0, 2051)):
             with self.assertRaisesRegex(ValueError, "matching 10.8 OpenGL"):
                 play.resolve_vpx(dx9, vr=True)
+
+
+class KeepVpxChangesTest(unittest.TestCase):
+    def test_vpxs_own_changes_reach_the_users_ini_and_the_apps_keys_do_not(self):
+        with TemporaryDirectory() as folder:
+            users, copy = Path(folder) / "VPinballX.ini", Path(folder) / "copy.ini"
+            users.write_text("[Player]\nBallTrail = 1\nSound = 1\n[PlayerVR]\nAskToTurnOn = 1\n"
+                             "RoomOffsetZ = -8\n", encoding="utf-8")
+            copy.write_bytes(users.read_bytes())
+            padvpx.vpx_ini_set({"AskToTurnOn": 0}, section="PlayerVR", path=str(copy))   # the app's
+            padvpx.vpx_ini_set({"Enable": 0}, section="Plugin.B2S", path=str(copy))     # the app's
+            write_back = play.keep_vpx_changes(copy, users)
+            # VPX, as it closes: moves the room, adds an offset, resets a key, and saves its view of the app's.
+            padvpx.vpx_ini_set({"RoomOffsetZ": -50, "AskToTurnOn": 3}, section="PlayerVR", path=str(copy))
+            padvpx.vpx_ini_set({"TableOffsetZ": 12}, section="TableOverride", path=str(copy))
+            padvpx.vpx_ini_set({"BallTrail": None}, section="Player", path=str(copy))
+            padvpx.vpx_ini_set({"Sound": 0}, section="Player", path=str(users))   # set elsewhere meanwhile
+            write_back()
+            got = {key: value for key, (_, _, value) in padvpx.vpx_ini_values(users).items()}
+        self.assertEqual(got, {("player", "sound"): "0", ("playervr", "asktoturnon"): "1",
+                               ("playervr", "roomoffsetz"): "-50", ("tableoverride", "tableoffsetz"): "12"})
 
 
 class PreparedLaunchTest(unittest.TestCase):
@@ -477,6 +526,7 @@ class PreparedLaunchTest(unittest.TestCase):
                 self.assertIn("ForceDisableB2S = 1", ini.read_text())
                 self.assertIn("Display = 2", ini.read_text())
                 temp_files.append(ini)
+                padvpx.vpx_ini_set({"Display": 3}, section="Player", path=str(ini))    # VPX saves a change
                 proc = MagicMock()
                 proc.__enter__.return_value.wait.return_value = 0
                 return proc
@@ -490,7 +540,7 @@ class PreparedLaunchTest(unittest.TestCase):
                 self.assertEqual(play.play(launch, Path("VPinballX64.exe"), Path("table.vpx"), 30,
                                            disable_b2s=True), 0)
             self.assertFalse(temp_files[0].exists())
-            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(path.read_bytes(), original.replace(b"Display = 2", b"Display = 3"))
 
     def test_bgfx_uses_its_own_preferences_and_no_legacy_switches(self):
         launch = Mock(title="godzilla_le", slot=2)
@@ -517,6 +567,7 @@ class PreparedLaunchTest(unittest.TestCase):
                     self.assertIn("ForceDisableB2S = 1", settings)
                     self.assertIn("[Plugin.B2S]\nEnable = 0", settings)
                     session_files.append(source)
+                    padvpx.vpx_ini_set({"RoomOffsetZ": -50}, section="PlayerVR", path=str(source))
                 else:
                     self.assertEqual(command, [str(exe), "-play", str(table)])
                 proc = MagicMock()
@@ -532,7 +583,9 @@ class PreparedLaunchTest(unittest.TestCase):
                 self.assertEqual(play.play(launch, exe, table, 30), 0)
                 self.assertEqual(play.play(launch, exe, table, 30, disable_b2s=True), 0)
             self.assertFalse(session_files[0].exists())
-            self.assertEqual(prefs.read_text(encoding="utf-8"), original)
+            self.assertEqual({key: value for key, (_, _, value) in padvpx.vpx_ini_values(prefs).items()},
+                             {("player", "playfielddisplay"): "2", ("playervr", "asktoturnon"): "2",
+                              ("playervr", "roomoffsetz"): "-50"})
             self.assertEqual(legacy.read_text(encoding="utf-8"), "[Player]\nDisplay = 1\n")
 
     def test_native_lcd_passes_a_session_file_and_enables_openxr_in_the_copy(self):
