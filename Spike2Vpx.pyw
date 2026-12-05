@@ -283,6 +283,8 @@ class PlayerWindow:
         self.table_button.pack(side="left")
         self.backglass_button = ttk.Button(pairing, text="Attach backglass…", command=self.attach_backglass)
         self.backglass_button.pack(side="left", padx=(8, 0))
+        self.map_button = ttk.Button(pairing, text="Add or update map…", command=self.choose_table_map)
+        self.map_button.pack(side="left", padx=(8, 0))
 
         self.game_actions = actions = ttk.Frame(detail)
         actions.pack(fill="x", pady=(4, 8), before=image)
@@ -956,6 +958,7 @@ class PlayerWindow:
         states = (
             (self.image_button, image), (self.folder_button, image),
             (self.table_button, self.game is not None),
+            (self.map_button, self.game is not None),
             (self.remove_button, self.game is not None and self.game in self.saved),
             (self.play_button, True),
             (self.backglass_button, has_table and not Path(self.game.table).with_suffix(".directb2s").is_file()),
@@ -1551,6 +1554,27 @@ class PlayerWindow:
             self.summary.configure(text=f"Saved {prepared.name} to the game library.")
 
         self.start(work, done, "Checking table compatibility…")
+
+    def choose_table_map(self):
+        game = self.game
+        table = Path(game.table) if game.table else None
+        defaults = {"initialdir": str(table.parent), "initialfile": table.name} if table else {}
+        table_path = filedialog.askopenfilename(parent=self.root, title="Choose the prepared VPX table for this map",
+                                                filetypes=[("Visual Pinball X table", "*.vpx")], **defaults)
+        if not table_path:
+            return
+        path = filedialog.askopenfilename(parent=self.root, title=f"Choose a JSON map for {Path(table_path).stem}",
+                                          filetypes=[("Table map", "*.json")])
+        if not path:
+            return
+
+        def done(destination):
+            text = f"Saved {destination.name}."
+            if not table or Path(table_path) != table:
+                text += " Choose this table to pair it with the game."
+            self.summary.configure(text=text)
+
+        self.start(lambda: self.player.install_table_map(game, table_path, path), done, "Checking the table map…")
 
     def play(self):
         game = self.game

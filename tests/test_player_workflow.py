@@ -57,6 +57,58 @@ def test_mandalorian_le_map_is_discoverable_and_generates_a_prepared_script():
     assert 'Sub PadLeftRampEnter_Hit : vpmTimer.PulseSw 1080 : End Sub' in script
 
 
+def test_install_table_map_adds_and_updates_a_prepared_variant(player, tmp_path, monkeypatch):
+    import padcontroller
+    import padlaunch
+    import play_spike2
+
+    table = tmp_path / "Deadpool.vpx"
+    table.touch()
+    script = (
+        'Set Controller = CreateObject("Spike2Vpx.Controller")\n'
+        'Controller.GameName = "deadpool_pro_v7"\n'
+        'Const myVersion = "7.0.0"\n'
+    )
+    monkeypatch.setattr(play_spike2, "embedded_script", lambda _: script)
+    monkeypatch.setattr(padlaunch, "USER_MAPS", str(tmp_path / "maps"))
+    monkeypatch.setattr(padcontroller, "USER_MAPS", str(tmp_path / "maps"))
+    game = Game("deadpool_pro", "card.raw")
+    source = tmp_path / "custom.json"
+    mapping = {
+        "base_map": "deadpool_pro.shadow.json",
+        "title": "deadpool_pro_v7",
+        "game": "deadpool_pro",
+        "table": {"script_version": {"constant": "myVersion", "values": ["7.0.0"]}},
+        "switch_rewrite": {"55": 120},
+    }
+    source.write_text(json.dumps(mapping), encoding="utf-8-sig")
+    installed = player.install_table_map(game, table, source)
+    assert installed == tmp_path / "maps" / "deadpool_pro_v7.vpxmap.json"
+    runtime_map = padcontroller.VpxMap("deadpool_pro_v7")
+    assert Path(runtime_map.path) == installed
+    assert runtime_map.cabinet == padcontroller.VpxMap("deadpool_pro").cabinet
+    assert runtime_map.switch_id(55) == 120
+    assert padlaunch.game_for("deadpool_pro_v7") == game.title
+    assert "base_map" not in padlaunch.table_map("deadpool_pro_v7")
+
+    mapping["switch_rewrite"]["55"] = 121
+    source.write_text(json.dumps(mapping), encoding="utf-8")
+    assert player.install_table_map(game, table, source) == installed
+    assert padcontroller.VpxMap("deadpool_pro_v7").switch_id(55) == 121
+
+    for broken, error in (
+        ({"title": "deadpool_pro"}, "map title"),
+        ({"game": "godzilla_le"}, "Choose a map for Deadpool Pro"),
+        ({"solenoids": {"1": {"coil": [1]}}}, "map is incompatible"),
+        ({"table": {"name": "Other release",
+                    "script_version": {"constant": "myVersion", "values": ["7.0.1"]}}}, "different release"),
+    ):
+        source.write_text(json.dumps({**mapping, **broken}), encoding="utf-8")
+        with pytest.raises(ValueError, match=error):
+            player.install_table_map(game, table, source)
+        assert padcontroller.VpxMap("deadpool_pro_v7").switch_id(55) == 121
+
+
 def test_backglass_artwork_prefers_local_art_then_title_and_default(tmp_path):
     from spike2_vpx.player import artwork_paths
 

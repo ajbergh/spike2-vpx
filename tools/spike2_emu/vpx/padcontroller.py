@@ -505,7 +505,9 @@ class VpxMap:
                 break
 
     def load(self, path):
-        m = padlaunch.read_table_map(path)
+        self.load_mapping(padlaunch.read_table_map(path))
+
+    def load_mapping(self, m):
         game = m.get("game")
         self.game = game if isinstance(game, str) and game else self.title
         if (m.get("platform") or "spike2").lower() != "spike2":

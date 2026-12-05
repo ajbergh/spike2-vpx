@@ -449,6 +449,41 @@ class Player:
                 and not (table.parent / "PADSPIKE2.vbs").is_file()):
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
 
+    def install_table_map(self, game, table_path, map_path):
+        """Validate a map against the prepared table and save it as a user override."""
+        from padcontroller import VpxMap
+
+        table = file_of_type(table_path, ".vpx")
+        source = file_of_type(map_path, ".json")
+        script = play_spike2.embedded_script(table)
+        title = play_spike2.read_title(table, script)
+        try:
+            mapping = padlaunch.read_table_map(source, base_directory=padlaunch.HERE)
+        except (ValueError, FileNotFoundError) as exc:
+            raise ValueError(f"Could not read the table map. {exc}") from exc
+        if not mapping:
+            raise ValueError("Choose a JSON file containing a SPIKE 2 table map.")
+        platform = mapping.get("platform") or "spike2"
+        if not isinstance(platform, str) or platform.casefold() != "spike2":
+            raise ValueError("Choose a map for a SPIKE 2 table.")
+        map_title = mapping.get("title", title)
+        if not isinstance(map_title, str) or map_title.casefold() != title.casefold():
+            raise ValueError(f"This table uses the map title {title}. Choose a map for that title.")
+        map_game = mapping.get("game") or title
+        if not isinstance(map_game, str) or map_game.casefold() != game.title.casefold():
+            raise ValueError(f"Choose a map for {game.name} and the table title {title}.")
+        try:
+            VpxMap().load_mapping(mapping)
+            padvpx.require_script_release(script, mapping)
+            content = json.dumps(mapping, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError) as exc:
+            raise ValueError(f"The map is incompatible with this table. {exc}") from exc
+        # Save shared maps with their wiring so one atomic replacement publishes the complete map.
+        destination = self.setup.data / "maps" / f"{title}.vpxmap.json"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        support.atomic_write(destination, content.encode("utf-8"))
+        return destination
+
     def prepare_table(self, game, path, progress):
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")

@@ -174,13 +174,13 @@ def _version_key(path):
 RUNTIME_DISTRO = "SPIKE2-VPX"
 
 
-def read_table_map(path):
+def read_table_map(path, *, base_directory=None):
     """Overlay a map's top-level fields on an optional sibling shadow map.
 
     The base must provide its own wiring. A variant field replaces the
     corresponding base value in full, including dictionaries and lists.
     """
-    with open(path, encoding="utf-8") as file:
+    with open(path, encoding="utf-8-sig") as file:
         mapping = json.load(file)
     if not isinstance(mapping, dict):
         raise ValueError("Expected a VPX map object.")
@@ -189,7 +189,10 @@ def read_table_map(path):
         return mapping
     if not isinstance(base, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+\.shadow\.json", base):
         raise ValueError("A shared VPX map must name a sibling shadow map.")
-    with Path(path).with_name(base).open(encoding="utf-8") as file:
+    base_path = Path(path).with_name(base)
+    if base_directory is not None and not base_path.exists():
+        base_path = Path(base_directory) / base
+    with base_path.open(encoding="utf-8-sig") as file:
         wiring = json.load(file)
     if not isinstance(wiring, dict) or "base_map" in wiring:
         raise ValueError("A shared VPX base map must contain its own wiring.")
