@@ -5,10 +5,18 @@ AppVersion={#AppVersion}
 AppVerName=SPIKE 2 VPX {#AppVersion}
 VersionInfoVersion={#Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1)}
 VersionInfoProductTextVersion={#AppVersion}
+#ifdef NativeEngineDir
+DefaultDirName={localappdata}\Programs\SPIKE 2 VPX
+#else
 DefaultDirName={autopf}\SPIKE 2 VPX
+#endif
 DefaultGroupName=SPIKE 2 VPX
 DisableProgramGroupPage=yes
+#ifdef NativeEngineDir
+PrivilegesRequired=lowest
+#else
 PrivilegesRequired=admin
+#endif
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.19044
@@ -19,7 +27,11 @@ SetupIconFile={#ProjectDir}\assets\spike2_vpx.ico
 UninstallDisplayIcon={app}\assets\spike2_vpx.ico
 
 [Messages]
+#ifdef NativeEngineDir
+ConfirmUninstall=Remove %1 and its local settings and game library? Scores and settings in native saves will be deleted.
+#else
 ConfirmUninstall=Remove %1, its private emulator runtime, and its local settings and cache? Scores and settings stored inside the emulator will be deleted.
+#endif
 
 [Files]
 Source: "{#AppVersionFile}"; DestDir: "{app}"; Flags: ignoreversion
@@ -28,7 +40,12 @@ Source: "{#ProjectDir}\spike2_vpx_setup.py"; DestDir: "{app}"; Flags: ignorevers
 Source: "{#ProjectDir}\spike2_vpx_uninstall.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Play-Spike2Vpx.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef NativeEngineDir
+Source: "{#NativeEngineDir}\*"; DestDir: "{app}\native-engine"; Flags: recursesubdirs ignoreversion
+Source: "{#NativeInstallMarker}"; DestDir: "{app}"; Flags: ignoreversion
+#else
 Source: "{#ProjectDir}\installer\setup_spike2_wsl.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
+#endif
 Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc"
 Source: "{#ProjectDir}\spike2_vpx\*.py"; DestDir: "{app}\spike2_vpx"; Flags: ignoreversion
 Source: "{#PluginDir}\spike2lcd\*"; DestDir: "{app}\plugins\spike2lcd"; Flags: ignoreversion
@@ -47,8 +64,10 @@ Type: files; Name: "{app}\storage.ini"
 Type: files; Name: "{app}\cache-locations.txt"
 
 [Code]
+#ifndef NativeEngineDir
 var
   StoragePage: TInputQueryWizardPage;
+#endif
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
@@ -58,7 +77,11 @@ var
 begin
   if CurUninstallStep <> usUninstall then
     Exit;
+#ifdef NativeEngineDir
+  UninstallProgressForm.StatusLabel.Caption := 'Removing SPIKE 2 VPX data and saves...';
+#else
   UninstallProgressForm.StatusLabel.Caption := 'Stopping and removing the SPIKE 2 runtime...';
+#endif
   Report := ExpandConstant('{tmp}\spike2-vpx-cleanup.txt');
   if not Exec(ExpandConstant('{app}\python\python.exe'),
       ExpandConstant('-I -B "{app}\spike2_vpx_uninstall.py" "') + Report + '"',
@@ -72,6 +95,89 @@ begin
   end;
 end;
 
+#ifdef NativeEngineDir
+const
+  PreviousApp = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SPIKE2-VPX_is1';
+  WslRegistry = 'Software\Microsoft\Windows\CurrentVersion\Lxss';
+  ControllerKey = 'Software\Classes\Spike2Vpx.Controller\CLSID';
+  WslUninstallHelp = 'Finish uninstalling the previous SPIKE 2 VPX release, then retry. ' +
+    'If WSL is disabled, re-enable it long enough to uninstall or run wsl --unregister SPIKE2-VPX yourself.';
+
+function OldInstall(Root: Integer): Boolean;
+var
+  Folder: String;
+begin
+  Result := False;
+  if not RegKeyExists(Root, PreviousApp) then
+    Exit;
+  if not RegQueryStringValue(Root, PreviousApp, 'InstallLocation', Folder) then
+    RegQueryStringValue(Root, PreviousApp, 'Inno Setup: App Path', Folder);
+  Result := (Folder = '') or FileExists(AddBackslash(Folder) + 'installer\setup_spike2_wsl.ps1') or
+    not FileExists(AddBackslash(Folder) + 'native-install.txt');
+end;
+
+function LegacyDistroRegistered: Boolean;
+var
+  Names: TArrayOfString;
+  Index: Integer;
+  Name: String;
+begin
+  Result := False;
+  if RegGetSubkeyNames(HKCU, WslRegistry, Names) then
+    for Index := 0 to GetArrayLength(Names) - 1 do
+      if RegQueryStringValue(HKCU, WslRegistry + '\' + Names[Index], 'DistributionName', Name) and
+        (CompareText(Name, 'SPIKE2-VPX') = 0) then
+      begin
+        Result := True;
+        Exit;
+      end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Root, Code: Integer;
+  Command, Exe, Verb: String;
+begin
+  Result := '';
+  Root := 0;
+  if OldInstall(HKLM64) then
+    Root := HKLM64
+  else if OldInstall(HKLM32) then
+    Root := HKLM32
+  else if OldInstall(HKCU) then
+    Root := HKCU;
+  if Root <> 0 then
+  begin
+    Result := WslUninstallHelp;
+    if WizardSilent then
+      Exit;
+    if SuppressibleMsgBox('The previous SPIKE 2 VPX release must be uninstalled. ' +
+      'Its SPIKE2-VPX WSL distro, scores, settings, app caches and cards stored inside the distro ' +
+      'or app-managed storage will be deleted. Keep your own card copies before continuing. ' +
+      'Do you want to run the previous uninstaller now?', mbConfirmation, MB_YESNO, IDNO) <> IDYES then
+      Exit;
+    if not RegQueryStringValue(Root, PreviousApp, 'UninstallString', Command) then
+      Exit;
+    Exe := RemoveQuotes(Trim(Command));
+    if not FileExists(Exe) then
+      Exit;
+    Verb := 'open';
+    if Root <> HKCU then
+      Verb := 'runas';
+    if not ShellExec(Verb, Exe, '', ExtractFileDir(Exe), SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+      Exit;
+    if (Code <> 0) or RegKeyExists(Root, PreviousApp) then
+      Exit;
+  end;
+  if OldInstall(HKLM64) or OldInstall(HKLM32) or OldInstall(HKCU) or LegacyDistroRegistered then
+    Result := WslUninstallHelp
+  else if RegKeyExists(HKLM64, ControllerKey) or RegKeyExists(HKLM32, ControllerKey) or
+    ((Root <> 0) and RegKeyExists(HKCU, ControllerKey)) then
+    Result := 'Remove the previous Spike2Vpx.Controller registration and retry Setup.'
+  else
+    Result := '';
+end;
+#else
 procedure BrowseStorage(Sender: TObject);
 var
   Index: Integer;
@@ -198,3 +304,4 @@ begin
       RaiseException('Could not save SPIKE 2 storage locations.');
   end;
 end;
+#endif

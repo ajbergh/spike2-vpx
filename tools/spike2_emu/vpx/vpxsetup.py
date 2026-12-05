@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 from shutil import copy2
+import struct
 import sys
 from tempfile import TemporaryDirectory
 
@@ -185,6 +186,24 @@ def vpx_is_bgfx(exe):
 def native_lcd_build_supported(exe):
     version = vpx_file_version(exe)
     return version is not None and version >= NATIVE_LCD_MIN_BUILD
+
+def native_player_supported(exe):
+    if not vpx_is_bgfx(exe):
+        return False
+    version = vpx_file_version(exe)
+    if not version or version[:2] != (10, 9) or version < NATIVE_LCD_MIN_BUILD:
+        return False
+    try:
+        with open(exe, "rb") as player:
+            if player.read(2) != b"MZ":
+                return False
+            player.seek(0x3C)
+            offset, = struct.unpack("<I", player.read(4))
+            player.seek(offset)
+            return player.read(6) == b"PE\0\0\x64\x86"  # IMAGE_FILE_MACHINE_AMD64
+    except (OSError, struct.error):
+        return False
+
 
 def _native_lcd_at(folder):
     return all((folder / name).is_file() for name in NATIVE_LCD_FILES)

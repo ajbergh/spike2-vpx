@@ -14,7 +14,33 @@ installer from the [download page](../README.md#download-for-windows).
 - [Export a front-end launch script](#export-a-front-end-launch-script)
 - [Uninstall](#uninstall)
 
+## Windows-native development preview
+
+The native preview built from this branch requires Windows x64 and **VPX 10.9 BGFX
+x64** from build **7092** onward in the 10.9 family. Choose `VPinballX_BGFX64.exe`
+in Setup. To use VR, select your headset's OpenXR runtime and prepare the table
+with the Stern LCD flasher.
+
+Before installing a native package over a WSL-based release, keep your own card
+files outside the app's storage and uninstall the old release with WSL enabled.
+The old uninstaller removes its private `SPIKE2-VPX` distro, the saves and cards
+stored inside it, and the app's library and settings. Import the local cards,
+select VPX, and prepare the tables again after installing the native preview.
+When Setup detects an older release, it offers to run the old uninstaller.
+
+A native package is unsigned during the preview. Compare the installer hash
+against the accompanying SHA-256 file. If Windows SmartScreen displays a warning
+for that verified installer, choose **More info ? Run anyway**. Keep Defender
+enabled during installation and play.
+
+Import a local `.raw` card or a ZIP containing one `.raw` card. Code revisions
+of a listed title can be tried and get an **Untested card build** label until
+the project records a native run. The **Tested card builds** column tracks
+qualification results. [Supported tables](Supported-Tables.md)
+
 ## Set up
+
+The steps in this section apply to the WSL-based release.
 
 Open **SPIKE 2 VPX** from the Start menu.
 

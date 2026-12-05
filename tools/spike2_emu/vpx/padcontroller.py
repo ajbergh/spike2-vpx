@@ -2790,8 +2790,30 @@ class Bridge:
         thread attaches when the game is up, and the table plays from then
         on - switches before that are kept and handed over at attach (the
         table's trough, set once at its Init), Visual Pinball never waits."""
-        self.rig = Rig(self.native_title)
-        self.external_start = self.rig.label if self.rig.prepared_launch else ""
+        from native_rig import NativeRig
+        from native_session import NativeLaunch, configured_runtime, player_path, registered_card
+
+        if self._thread is not None and self._thread.is_alive():
+            raise RuntimeError("Wait for the previous Stern runtime to stop.")
+        self.rig = NativeRig.discover(self.native_title)
+        native = configured_runtime()
+        direct = native is not None and self.rig is None
+        if direct:
+            import vpxsetup
+
+            self._find_player()
+            if not self.player_hwnd:
+                raise RuntimeError("Could not identify Visual Pinball X. Open the table through SPIKE 2 VPX.")
+            player = player_path(self.player_hwnd)
+            if not vpxsetup.native_player_supported(player) or not vpxsetup.native_lcd_installed(player):
+                raise RuntimeError("Use VPX 10.9 BGFX x64 build 7092 or newer with the SPIKE 2 LCD plugin.")
+            card = registered_card(self.title)
+            if not card:
+                raise RuntimeError(f"Import a Windows-local SPIKE 2 card for {self.native_title} first.")
+            direct_launch = NativeLaunch(self.title, card, runtime=native, direct=True)
+        elif self.rig is None:
+            self.rig = Rig(self.native_title)
+        self.external_start = "native engine" if direct else self.rig.label if self.rig.prepared_launch else ""
         self.pipe = None
         self._link_retry_at = None
         self._link_retry_delay = self.RELINK_S
@@ -2822,9 +2844,19 @@ class Bridge:
         self.lcd_stable = 0
         self.player_placed = False
         self._player_client = self._player_unfill = self._player_filled = None
-        log("rig: %s -> %s" % (self.rig.how, self.rig.dump))
-        data = read_block(self.rig.led_path(), READ_N) if SHARE_ON else None
-        if self._rig_up(data):
+        if direct:
+            self.launch = direct_launch
+        else:
+            log("rig: %s -> %s" % (self.rig.how, self.rig.dump))
+        if direct:
+            log("starting the native engine for %s" % self.native_title)
+        elif isinstance(self.rig, NativeRig):
+            data, _ = self.rig.blocks(READ_N)
+            if not self._rig_up(data):
+                self.rig.close()
+                raise RuntimeError("The native engine's shared blocks are unavailable.")
+            self._attach(data, pipe=self.rig)
+        elif self._rig_up(data := read_block(self.rig.led_path(), READ_N) if SHARE_ON else None):
             self._attach(data)
         elif self.external_start:
             log(f"waiting for the launcher's {self.external_start} run")
@@ -2900,17 +2932,22 @@ class Bridge:
             self._fake[name] = {"open": 0}
             self.pipe.set(f["closed"], 1)
             self.pipe.set(f["open"], 0)
-        if hasattr(self.rig, "ballfeed_off"):
-            self.rig.ballfeed_off(True)
-        else:
-            try:
-                open(self.rig.ballfeed_off_path(), "w").write("PAD.Controller\n")
-            except OSError as exc:
-                log("ballfeed.off not written: %s" % exc)
+        from native_rig import NativeRig
+
+        if not isinstance(self.rig, NativeRig):
+            if hasattr(self.rig, "ballfeed_off"):
+                self.rig.ballfeed_off(True)
+            else:
+                try:
+                    open(self.rig.ballfeed_off_path(), "w").write("PAD.Controller\n")
+                except OSError as exc:
+                    log("ballfeed.off not written: %s" % exc)
         self.attached = True
         self.attached_t = time.monotonic()
         log("attached to %s after %.0f s" % (self.rig.how, time.monotonic() - self.start_t))
-        if self.launch is not None or self.external_start:
+        if isinstance(self.rig, NativeRig):
+            self.ready_t = time.monotonic()
+        elif self.launch is not None or self.external_start:
             self._boot_watch()
 
     #: PAD-1306: the longest a link poll goes without decoding the block
@@ -3286,8 +3323,41 @@ class Bridge:
             self._link_retry_at = now + self._link_retry_delay
             self._standby_link = RigLink(self.rig)
 
+    def _poll_native_starting(self, launch):
+        from native_rig import NativeRig
+
+        try:
+            if launch.process is None:
+                launch.start()
+                if self.running:
+                    self._loading_start()
+            if launch.cancelled.is_set() or not self.running:
+                launch.stop()
+                return
+            if launch.poll_ready():
+                self.rig = NativeRig(launch.record)
+                data, _ = self.rig.blocks(READ_N)
+                if not self._rig_up(data):
+                    self.rig.close()
+                    raise RuntimeError("The native engine's shared blocks disappeared during startup.")
+                self._attach(data, pipe=self.rig)
+                self._loading_end("up", time.monotonic() - self.start_t)
+            elif not launch.alive() or time.monotonic() - self.start_t > self.START_TIMEOUT_S:
+                raise RuntimeError(f"Native startup did not complete. See {launch.logfile}.")
+        except Exception as exc:
+            log(f"native startup: {exc}")
+            self._loading_end(f"failed {exc}")
+            launch.stop()
+            self.launch = None
+            self.running = False
+
     def _poll_starting(self):
         """Wait for a bridge-owned or launcher-owned run and attach when ready."""
+        from native_session import NativeLaunch
+
+        if isinstance(self.launch, NativeLaunch):
+            self._poll_native_starting(self.launch)
+            return
         if self.launch is None and not self.external_start:
             return
         if self.rig is None and self.launch is not None:
@@ -3380,15 +3450,24 @@ class Bridge:
             self.launch = None
 
     def stop(self):
+        from native_rig import NativeRig
+        from native_session import NativeLaunch
+
         self.running = False
+        direct = self.launch if isinstance(self.launch, NativeLaunch) else None
+        if direct:
+            direct.cancelled.set()
+        pending = False
         if self._thread:
             self._thread.join(timeout=2)
-            self._thread = None
+            pending = self._thread.is_alive()
+            if not pending or not direct:
+                self._thread = None
         if getattr(self, "_grips", None):
             self._grips.stop()
             self._grips = None
         self._stop_inputs()
-        if self.rig:
+        if self.rig and not isinstance(self.rig, NativeRig):
             if hasattr(self.rig, "ballfeed_off"):
                 self.rig.ballfeed_off(False)
             else:
@@ -3400,7 +3479,9 @@ class Bridge:
             % (self.polls, self.link_polls, self.link_idle, self.poll_fail))
         self._loading_end("up")                  # the table closed while the game started
         if self.launch is not None:
-            self.launch.stop()           # what this bridge started, it stops
+            if not direct or not pending:
+                self.launch.stop()
+            # A direct launch still resolving its card closes itself on cancellation.
             self.launch = None
 
     INPUT_DRAIN_S = 2.0
@@ -3456,6 +3537,10 @@ class Bridge:
             self._pause_retry_at = 0.0
 
     def _read_pause_status(self):
+        from native_rig import NativeRig
+
+        if isinstance(self.pipe, NativeRig):
+            return self.pipe.pause_status
         if getattr(self.pipe, "state", None) == "up":
             reading = self.pipe.pause_status
             if reading is not None:
@@ -3717,6 +3802,16 @@ class Bridge:
 
     # -- the poll
     def _poll_loop(self):
+        from native_session import NativeLaunch
+
+        direct = self.launch if isinstance(self.launch, NativeLaunch) else None
+        try:
+            self._poll_running()
+        finally:
+            if direct and direct.cancelled.is_set():
+                direct.stop()
+
+    def _poll_running(self):
         last_front = 0.0
         while self.running:
             now = time.monotonic()
@@ -3725,7 +3820,8 @@ class Bridge:
             if now - last_front >= 1.0 and now - self.start_t < FRONT_WATCH_S:
                 last_front = now
                 self._find_player()
-                if self.launch is not None and not self.lcd_placed:
+                if (self.launch is not None and not getattr(self.launch, "direct", False)
+                        and not self.lcd_placed):
                     self._place_lcd()
                 self._keep_player_front()
             if not self.player_placed and now - self.start_t < FRONT_WATCH_S:
@@ -4146,7 +4242,10 @@ class Bridge:
             self.front_done = True       # after the start, a click on the LCD window is the user's own
 
     def _poll_once(self):
-        link = self.pipe if hasattr(self.pipe, "blocks") else None
+        from native_rig import NativeRig
+
+        native = isinstance(self.rig, NativeRig)
+        link = self.pipe if not native and hasattr(self.pipe, "blocks") else None
         pushed = None
         switch_edges = ()
         if (link is not None and not getattr(self.rig, "share", True)
@@ -4174,7 +4273,9 @@ class Bridge:
                 return
             pushed = link.blocks(with_switch_edges=True)
             self._link_mark, self._link_t = mark, now0
-        if pushed:
+        if native:
+            data, mrg = self.rig.blocks(READ_N)
+        elif pushed:
             data, mrg, *extra = pushed
             if extra:
                 switch_edges = extra[0]
@@ -4184,7 +4285,7 @@ class Bridge:
             mrg = None
         if not data or len(data) < coilmap.DRIVE_READ or not coilmap.has_magic(data):
             self.poll_fail += 1
-            self._output_loss()
+            self._output_loss(immediate=native)
             return
         self.polls += 1
         now = time.monotonic()
@@ -4269,7 +4370,7 @@ class Bridge:
         # the lock shared with the table's synchronous state reads.
         self._poll_cabinet(data)
 
-    def _output_loss(self):
+    def _output_loss(self, *, immediate=False):
         now = time.monotonic()
         if self._output_missing_since is None:
             self._output_missing_since = now
@@ -4282,7 +4383,7 @@ class Bridge:
                 self._coil_set(key, 0)
             if expired:
                 self._coil_block = None
-            if now - self._output_missing_since < self.OUTPUT_LOSS_GRACE_S:
+            if not immediate and now - self._output_missing_since < self.OUTPUT_LOSS_GRACE_S:
                 return
             self._outputs_cleared = True
             # Keep VPX callbacks in sync with cabinet output loss. A script-driven
@@ -4818,6 +4919,8 @@ class PadController:
             return 0
         if key == "padstatus":
             return json.dumps(b.status())
+        if key == "padnativestartup":
+            return True
         if key == "padexternalstartup":
             return True
         # DOF (PAD-879): PADSPIKE2.vbs starts it before B2S.Server, sends the

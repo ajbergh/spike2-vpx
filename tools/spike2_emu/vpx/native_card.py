@@ -1,0 +1,348 @@
+"""Derive the UnSpike launch profile from a Windows-local SPIKE 2 card."""
+
+from dataclasses import asdict, dataclass
+from hashlib import file_digest, md5, sha256
+import json
+from pathlib import Path
+import posixpath
+import re
+import struct
+import subprocess
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from time import monotonic
+
+import padlaunch
+
+# padlaunch adds the rig's analysis tools to sys.path.
+import nbdir
+import nbobjs
+import nodecensus
+import parts
+import swelf
+import valsite
+
+
+TESTED_BUILDS = Path(__file__).with_name("native-tested-builds.json")
+
+
+COMMON_ENV = {
+    "LD_PRELOAD": "/opt/unspike/lib/hwshim.so",
+    "PAD_SEGV_REPORT": "1",
+    "PAD_THREAD_ENTRY": "1",
+    "PAD_AUDIO_UNGATE": "1",
+    "PAD_SW_SHM": "/dev/shm/padsw",
+    "PAD_LED_SHM": "/dev/shm/padled",
+    "PAD_GL_W": "1360",
+    "PAD_GL_H": "768",
+    "PAD_VID": "1",
+    "PAD_SWAP_VBLANKS": "2",
+    "HOME": "/root",
+    "LANG": "C.UTF-8",
+    "PAD_BALL_FEED": "0",
+    "PAD_AUTO_ATTRACT": "0",
+}
+
+
+@dataclass(frozen=True)
+class CardProfile:
+    game: str
+    root_part: int
+    boot_part: int
+    games_part: int
+    game_path: str
+    elf_sha256: str
+    env: dict
+    node_identities: str
+    test_card: bool
+    boot_switches: str = ""
+
+    @property
+    def build_label(self):
+        return _build_label(self.game, elf=self.elf_sha256)
+
+
+def _build_label(game, *, elf=None, size=None, image_md5=None):
+    try:
+        catalog = json.loads(TESTED_BUILDS.read_text(encoding="utf-8"))
+        if catalog["schema"] == 1:
+            for tested in catalog["builds"]:
+                if tested["game"] != game:
+                    continue
+                match = elf and tested.get("elf_sha256") == elf
+                if match or (image_md5 and (tested.get("size"), tested.get("md5")) == (size, image_md5)):
+                    return f"Tested card build {tested['code_version']}"
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return "Untested card build"
+
+
+def _write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as pending:
+        try:
+            json.dump(data, pending)
+            pending.close()
+            Path(pending.name).replace(path)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+
+
+def _label_path(data, identity):
+    digest = sha256(json.dumps(identity, ensure_ascii=True).encode()).hexdigest()
+    return data / "native" / "card-labels" / (digest + ".json")
+
+
+def card_label(card, game, data):
+    try:
+        identity = _card_identity(Path(card).resolve())
+        info = json.loads(_label_path(data, identity).read_text(encoding="utf-8"))
+        return _build_label(game, size=identity[1], image_md5=info["md5"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return _build_label(game)
+
+
+def hash_image(card, data, progress, cancelled):
+    card = Path(card).resolve()
+    identity = _card_identity(card)
+    output = _label_path(data, identity)
+    if output.is_file():
+        return
+    digest = md5(usedforsecurity=False)
+    done = 0
+    started = next_update = monotonic()
+    with card.open("rb") as stream:
+        while not cancelled() and (chunk := stream.read(4 * 1024 * 1024)):
+            digest.update(chunk)
+            done += len(chunk)
+            now = monotonic()
+            if now >= next_update:
+                progress(done, identity[1])
+                next_update = now + 0.25
+    if not cancelled() and done == identity[1] and _card_identity(card) == identity:
+        _write_json(output, {"md5": digest.hexdigest(), "seconds": round(monotonic() - started, 3)})
+
+
+def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
+    if mains_hz not in (50, 60):
+        raise ValueError("Mains frequency must be 50 or 60 Hz.")
+    guest_game = f"/games/{profile.game}"
+    env = COMMON_ENV | profile.env
+    return [
+        str(runtime / "unspike.exe"), "--card", str(card),
+        "--root-part", str(profile.root_part), "--boot-part", str(profile.boot_part),
+        "--part", f"{profile.games_part}:{profile.game_path}:{guest_game}",
+        "--overlay", f"{runtime / 'runtime' / 'guest'}:/opt/unspike",
+        "--upper", str(upper), "--volatile", str(scratch),
+        "--mains-hz", str(mains_hz),
+        *(("--switches", profile.boot_switches) if profile.boot_switches else ()),
+        "--clearenv",
+        *(arg for key, value in env.items() for arg in ("--env", f"{key}={value}")),
+        "--cwd", guest_game, "--display", "--no-activate", "--", "./game",
+    ]
+
+
+class CardReader:
+    def __init__(self, runtime, card):
+        self.engine = runtime / "unspike.exe"
+        self.card = card
+
+    def _inspect(self, partition, action, path, output=subprocess.PIPE):
+        try:
+            result = subprocess.run(
+                [str(self.engine), "--inspect-card", str(self.card), str(partition), action, path],
+                cwd=self.engine.parent, stdout=output, stderr=subprocess.PIPE, timeout=90,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValueError(f"Could not inspect card partition {partition}. {exc}") from exc
+        if result.returncode in (3, 4):
+            return None
+        if result.returncode:
+            detail = result.stderr.decode("utf-8", "replace").strip()
+            raise ValueError(f"Could not {action} {path} in card partition {partition}. {detail}")
+        return result.stdout if output == subprocess.PIPE else True
+
+    def entries(self, partition, path="/"):
+        data = self._inspect(partition, "list", path)
+        return {entry[1:].decode("utf-8", "surrogateescape"): chr(entry[0])
+                for entry in (data or b"").split(b"\0") if entry}
+
+    def resolve(self, partition, path, tree):
+        seen = set()
+        while path not in seen and len(seen) < 40:
+            seen.add(path)
+            link = self._inspect(partition, "link", path)
+            if not link:
+                return path
+            target = link.decode("utf-8", "surrogateescape")
+            path = posixpath.normpath(tree.rstrip("/") + target if target.startswith("/")
+                                      else posixpath.join(posixpath.dirname(path), target))
+        raise ValueError(f"Card partition {partition} contains a symlink loop at {path}.")
+
+    def extract(self, partition, path, tree, dest):
+        path = self.resolve(partition, path, tree)
+        with dest.open("wb") as output:
+            if self._inspect(partition, "read", path, output) is None:
+                raise ValueError(f"Could not read {path} in card partition {partition}.")
+
+
+def _layout(card, game, reader):
+    boot_part = root_part = None
+    candidates = []
+    primary = parts.table(card)
+    partitions = primary + [record[:4] for record in parts.logical(card)]
+    for index, kind, _, _ in partitions:
+        if kind in parts.FAT_TYPES and index <= 4 and boot_part is None:
+            boot_part = index
+        if kind not in parts.LINUX_TYPES:
+            continue
+        entries = reader.entries(index)
+        if index <= 4 and root_part is None and {"lib", "usr"} <= entries.keys() and "spk" not in entries:
+            root_part = index
+        trees = [""] + sorted(
+            (name for name, kind in entries.items() if kind == "5" and parts.MULTI_SUBDIR.fullmatch(name)),
+            key=lambda name: int(name[3:]),
+        )
+        for subdir in trees:
+            tree = "/" + subdir
+            contents = reader.entries(index, tree) if subdir else entries
+            if "spk" not in contents:
+                continue
+            names = [game] if game else sorted(contents)
+            for name in names:
+                if (contents.get(name) != "5" or name in ("spk", "lost+found")
+                        or parts.MULTI_SUBDIR.fullmatch(name) or not re.fullmatch(r"[A-Za-z0-9_-]+", name)):
+                    continue
+                path = tree.rstrip("/") + "/" + name
+                if "game" in reader.entries(index, path):
+                    candidates.append((index, tree, path))
+    if root_part is None:
+        raise ValueError("Could not derive root_part from the SPIKE 2 card.")
+    if boot_part is None:
+        raise ValueError("Could not derive boot_part from the SPIKE 2 card.")
+    if not candidates:
+        raise ValueError(f"Could not derive games_part and game directory for {game or 'a mapped title'}.")
+    return root_part, boot_part, candidates[0]
+
+
+def identify_game(runtime, card, game=None):
+    card = Path(card).resolve(strict=True)
+    if parts.spike3(card)[0]:
+        raise ValueError("This is a SPIKE 3 card. Choose a SPIKE 2 SD-card image.")
+    reader = CardReader(Path(runtime).resolve(), card)
+    try:
+        _, _, (_, _, path) = _layout(card, game, reader)
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from exc
+    return posixpath.basename(path)
+
+
+def _analysis(elf, game, hexdir):
+    env = {"PAD_GAME": game}
+    try:
+        base = nbobjs.find_base(elf)
+    except (ValueError, IndexError, AssertionError, struct.error) as exc:
+        raise ValueError(f"Could not derive PAD_NB_OBJS from the {game} ELF.") from exc
+    # Some guests have no node object array.
+    if base:
+        env["PAD_NB_OBJS"] = f"0x{base:08x}"
+    try:
+        validation = valsite.sites(valsite.read_code(elf))
+    except (ValueError, struct.error):
+        validation = None
+    if validation:
+        env.update(PAD_VAL_MOD=f"0x{validation[0]:06x}", PAD_VAL_AUD=f"0x{validation[1]:06x}")
+    identity = hexdir / "node_ident.txt"
+    try:
+        boards = {}
+        rows, skipped = nbdir.derive(elf, hexdir, boards)
+        nbdir.emit(rows, skipped, elf, identity, boards=boards)
+    except (ValueError, SystemExit, struct.error):
+        rows = []
+    try:
+        counts, _, _ = nodecensus.census(game, elf)
+    except (ValueError, SystemExit, struct.error):
+        counts = {}
+    switches = swelf.rows(elf, game)
+    switch_nodes = {}
+    for _, _, node, _, _ in switches:
+        switch_nodes[node] = switch_nodes.get(node, 0) + 1
+    identities = {row[0] for row in rows}
+    silent, _ = nodecensus.silent_nodes(counts, switch_nodes, identities)
+    directory = nodecensus.node_directory(elf)
+    optional = nodecensus.optional_node4_in(directory)
+    silent = set(silent) | (optional - identities) | set(nodecensus.topper_nodes(directory))
+    env.update(PAD_NB_SILENT=",".join(map(str, sorted(silent))),
+               PAD_NB_SILENT_FF=",".join(map(str, sorted(optional & silent))) or "0")
+    if rows:
+        env["PAD_NB_IDENT"] = "/unspike/node_ident.txt"
+    initial = {}
+    for sid, _, _, _, name in switches:
+        if not 0 < sid < 256:
+            continue
+        name = name.strip().upper()
+        if name == "COIN DOOR INTERLOCK":
+            initial.setdefault("interlock", []).append(str(sid))
+        elif re.fullmatch(r"TROUGH [1-9][0-9]*", name):
+            initial.setdefault("trough", []).append(str(sid))
+    boot_switches = ",".join(key + "=" + "+".join(ids) for key, ids in initial.items())
+    return env, identity.read_text(encoding="ascii") if rows else "", boot_switches
+
+
+def _card_identity(card):
+    info = card.stat()
+    return [str(card), info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino]
+
+
+def derive_profile(runtime, card, title, cache=None):
+    runtime = Path(runtime).resolve()
+    card = Path(card).resolve(strict=True)
+    game = padlaunch.game_for(title)
+    if not padlaunch.table_map(title) or not re.fullmatch(r"[A-Za-z0-9_-]+", game):
+        raise ValueError(f"No SPIKE 2 VPX table map was found for {title}.")
+    identity = _card_identity(card)
+    saved = None
+    if cache is not None:
+        cache = Path(cache)
+        key = sha256(json.dumps([2, identity, game], ensure_ascii=True).encode()).hexdigest()
+        saved = cache / (key + ".json")
+        try:
+            return CardProfile(**json.loads(saved.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            pass
+    spike3, reason = parts.spike3(card)
+    if spike3:
+        raise ValueError(f"SPIKE 3 cards are unsupported. {reason}.")
+    reader = CardReader(runtime, card)
+    try:
+        root, boot, (games, tree, path) = _layout(card, game, reader)
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from exc
+    config = reader._inspect(root, "read", parts.SELECTOR_CONF) or b""
+    with TemporaryDirectory(prefix="spike2-card-") as folder:
+        work = Path(folder)
+        elf = work / "game"
+        reader.extract(games, path + "/game", tree, elf)
+        with elf.open("rb") as stream:
+            header = stream.read(20)
+            if header[:6] != b"\x7fELF\x01\x01" or header[18:20] != b"\x28\x00":
+                raise ValueError(f"The game executable for {game} is not a 32-bit ARM ELF.")
+            stream.seek(0)
+            digest = file_digest(stream, "sha256").hexdigest()
+        hexdir = work / "firmware"
+        hexdir.mkdir()
+        for name in reader.entries(games, path):
+            if re.fullmatch(r"[A-Za-z0-9_-]+\.hex", name):
+                target = hexdir / name
+                if name.startswith("magsensornode-"):
+                    reader.extract(games, path + "/" + name, tree, target)
+                else:
+                    target.touch()  # The node analysis uses the firmware filename for these boards.
+        env, nodes, boot_switches = _analysis(elf, game, hexdir)
+    if _card_identity(card) != identity:
+        raise ValueError("The card image changed during profile derivation. Retry with a stable image.")
+    profile = CardProfile(game, root, boot, games, path, digest, env, nodes,
+                          parts.images_conf_testcard(config.decode("utf-8", "replace")), boot_switches)
+    if saved is not None:
+        _write_json(saved, asdict(profile))
+    return profile

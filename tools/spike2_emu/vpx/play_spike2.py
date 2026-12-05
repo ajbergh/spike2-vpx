@@ -210,7 +210,7 @@ def resolve_vpx(exe, vr=False):
     return exe.resolve()
 
 
-def check_controller():
+def check_controller(*, native=False):
     import winreg
 
     name = controller_id.PROGID
@@ -224,6 +224,8 @@ def check_controller():
     # A checkout can be launched against an older registered controller.
     # Only overlap startup when the actual COM server supports waiting for us.
     if not padcontroller.pythoncom:
+        if native:
+            raise RuntimeError("Install the Windows COM support bundled with SPIKE 2 VPX.")
         return False
     import win32com.client
 
@@ -232,8 +234,14 @@ def check_controller():
     controller = None
     try:
         controller = win32com.client.Dispatch(name, clsctx=com.CLSCTX_LOCAL_SERVER)
+        if native:
+            if controller.PadNativeStartup is not True:
+                raise RuntimeError("Register the native SPIKE 2 VPX controller in Setup.")
+            return True
         return controller.PadExternalStartup is True
-    except (AttributeError, com.com_error):
+    except (AttributeError, com.com_error) as exc:
+        if native:
+            raise RuntimeError("Register the native SPIKE 2 VPX controller in Setup.") from exc
         return False
     finally:
         del controller
@@ -528,6 +536,52 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
                     print("Close VPX to stop the Stern runtime and release its slot.", file=sys.stderr)
 
 
+def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False, vr=False,
+                vpx_arguments=""):
+    from vpxsetup import native_player_supported
+
+    if not native_player_supported(exe):
+        raise ValueError("Native SPIKE 2 play requires VPX 10.9 BGFX x64, build 7092 or newer.")
+    require_native_lcd(exe, vr)
+    require_native_lcd_flasher(table)
+    check_controller(native=True)
+    vpx_args = split_vpx_arguments(vpx_arguments)
+    with ExitStack() as cleanup:
+        ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=True, vr=vr)
+        cleanup.callback(launch.stop)
+        if progress:
+            progress("Starting native Stern runtime", False)
+        launch.start()
+        if progress:
+            progress(launch.profile.build_label, False)
+        launch.wait_ready(timeout)
+        env = dict(os.environ, PAD_NATIVE_LCD=str(launch.native_lcd), PAD_NATIVE_SESSION=str(launch.session))
+        for key in ("PAD_WSL_DISTRO", "PAD_ROOT_WSL", "PAD_SLOT"):
+            env.pop(key, None)
+        args = [str(exe), *vpx_args, "-Ini", str(ini), "-play", str(table)]
+        with subprocess.Popen(args, cwd=exe.parent, env=env,
+                              creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) as vpx:
+            try:
+                if progress:
+                    progress("Playing in Visual Pinball X", True)
+                while vpx.poll() is None:
+                    if not launch.alive():
+                        # Let the controller observe engine death and release its outputs.
+                        try:
+                            vpx.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            pass
+                        raise RuntimeError(f"The native Stern runtime exited. See {launch.logfile}.")
+                    try:
+                        return vpx.wait(timeout=0.1)
+                    except subprocess.TimeoutExpired:
+                        pass
+                return vpx.returncode
+            finally:
+                if vpx.poll() is None:
+                    vpx.terminate()
+
+
 def play_app_game(title, card, table, timeout, vpx_arguments=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     from spike2_vpx.player import Game, Player
@@ -548,7 +602,7 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group(required=False)
     source.add_argument("--game-dir", help="Executable title directory, or Windows folder containing a .raw image")
     source.add_argument("--card", type=Path, help="Prepared SPIKE 2 card image")
     parser.add_argument("--table", type=Path, required=True, help="PAD-patched .vpx file")
@@ -557,6 +611,7 @@ def main():
                         help="Play in VR with VPX 10.8 OpenGL or 10.9 BGFX and Native Stern LCD")
     parser.add_argument("--native-lcd", action="store_true",
                         help="Use the optional Stern LCD plugin in the VPX 10.9 BGFX beta")
+    parser.add_argument("--native-runtime", type=Path, help="Path to a patched UnSpike runtime for native play")
     parser.add_argument("--distro", help="Override the prepared WSL distribution")
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
     parser.add_argument("--vpx-arguments-base64", help=argparse.SUPPRESS)
@@ -565,12 +620,19 @@ def main():
     cleanup = ExitStack()
     try:
         if sys.platform != "win32":
-            raise RuntimeError("This launcher requires Windows and WSL.")
+            raise RuntimeError("This launcher requires Windows.")
         if args.startup_timeout < 1:
             raise ValueError("Startup timeout must be positive.")
         vpx_arguments = (b64decode(args.vpx_arguments_base64, validate=True).decode("utf-8")
                          if args.vpx_arguments_base64 is not None else None)
+        from native_session import NativeLaunch, configured_runtime, registered_card
+
+        native = args.native_runtime or configured_runtime()
+        if native and (args.distro or args.game_dir):
+            raise ValueError("Native play uses a local --card or a registered card. Re-export older launch commands.")
         if args.app_game:
+            if args.native_runtime:
+                raise ValueError("Exported games use the runtime configured in the app.")
             if not args.card:
                 raise ValueError("An exported game requires a card image.")
             if args.native_lcd:
@@ -587,22 +649,34 @@ def main():
         if not mapping or mapping.get("platform", "spike2") != "spike2":
             raise ValueError(f"No SPIKE 2 map was found for {title}.")
         from padvpx import require_script_release
-        from vpxsetup import vpx_is_bgfx
+        from vpxsetup import native_player_supported, vpx_is_bgfx
 
         require_script_release(script, mapping)
         native_title = padlaunch.game_for(title)
         if not re.fullmatch(r"[A-Za-z0-9_-]+", native_title):
             raise ValueError(f"Invalid native SPIKE 2 game name in the map for {title}.")
-        exe = resolve_vpx(args.vpx_exe, args.vr and not args.native_lcd)
-        native_lcd = args.native_lcd or (args.vr and vpx_is_bgfx(exe))
-        if native_lcd:
+        exe = resolve_vpx(args.vpx_exe, args.vr and not args.native_lcd and not native)
+        if native and not native_player_supported(exe):
+            raise ValueError("Native SPIKE 2 play requires VPX 10.9 BGFX x64, build 7092 or newer.")
+        native_lcd = bool(native) or args.native_lcd or (args.vr and vpx_is_bgfx(exe))
+        if native_lcd and not native:
             require_native_lcd(exe, args.vr)
-        overlap = check_controller()
+        overlap = check_controller() if not native else False
         table, lines = prepare_launch_table(cleanup, table, script, title, args.vr, native_lcd,
                                             cache_dir=native_table_cache())
         for line in lines:
             print(line, flush=True)
 
+        if native:
+            card = args.card or registered_card(title)
+            if not card:
+                raise ValueError(f"Select or register a Windows-local SPIKE 2 card for {title}.")
+            launch = NativeLaunch(title, card, runtime=native)
+            return play_native(launch, exe, table, args.startup_timeout, vr=args.vr,
+                               progress=lambda message, _: print(message, flush=True),
+                               vpx_arguments=vpx_arguments or "")
+        if not args.card and not args.game_dir:
+            raise ValueError("Pass --card or --game-dir.")
         distro = args.distro or padlaunch.distro()
         card = args.card
         game_dir = args.game_dir

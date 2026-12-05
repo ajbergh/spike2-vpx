@@ -77,6 +77,33 @@ def change(action):
     drop_legacy(winreg)
 
 
+def change_user(action):
+    import ctypes
+    import winreg
+
+    prefix = "Software\\Classes\\"
+    current = registration(winreg.HKEY_CURRENT_USER, prefix)
+    machine = registration(winreg.HKEY_LOCAL_MACHINE, prefix)
+    if action == "unregister" and current != "ours":
+        return
+    if action == "register" and (current == "foreign" or machine != "absent"):
+        raise RuntimeError("Remove the previous Spike2Vpx.Controller registration before continuing.")
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, prefix.rstrip("\\"), 0, winreg.KEY_ALL_ACCESS) as classes:
+        # pywin32's registrar writes HKCR. Redirect those writes only in this helper process.
+        hkey = ctypes.c_void_p(ctypes.c_long(winreg.HKEY_CLASSES_ROOT).value)
+        override = ctypes.WinDLL("advapi32").RegOverridePredefKey
+        override.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+        result = override(hkey, int(classes))
+        if result:
+            raise ctypes.WinError(result)
+        try:
+            padcontroller.main(["--" + action])
+        finally:
+            result = override(hkey, None)
+            if result:
+                raise ctypes.WinError(result)
+
+
 def drop_legacy(winreg):
     """Unregister the PAD.Controller an earlier version of this installation
     registered, so an upgrade leaves no registration behind pointing here. One
@@ -95,17 +122,18 @@ def drop_legacy(winreg):
 
 def main():
     action = sys.argv[1]
+    operation = change_user if "--per-user" in sys.argv[2:] else change
     if action == "check":
         print(json.dumps(check()))
     elif action == "unregister":
-        change(action)
+        operation(action)
     elif action == "register":
         import traceback
 
         with open(sys.argv[2], "w", encoding="utf-8") as log:
             with redirect_stdout(log), redirect_stderr(log):
                 try:
-                    change(action)
+                    operation(action)
                 except Exception:
                     traceback.print_exc()
                     return 1

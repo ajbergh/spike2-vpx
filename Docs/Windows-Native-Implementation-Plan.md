@@ -2,6 +2,15 @@
 
 **Branch** `research/windows-without-wsl` · **Date** December 4, 2026 · **Revised** December 4, 2026 after a source review against SPIKE 2 VPX `ba2499bec` and UnSpike `5593939`
 
+## Implementation status
+
+| Milestone | Status |
+| --- | --- |
+| Pinned engine source and card inspection | UnSpike v1.0.0 resolves to `5593939cc09480655f437fb255fef1cc3a5e1734`. The branch adds an engine patch for read-only ext4 inspection, logical partition numbering, and Unicode arguments. The upstream runtime archive passed its published SHA-256 check. The patched engine built for Windows x64 with MSVC 19.44, Vita3K Dynarmic and Boost 1.86.0. [Build instructions](../tools/native-engine/README.md) |
+| Card derivation and native boot | The branch derives and caches card profiles, stages per-profile saves, and starts the engine in a kill-on-close Job Object. Three Windows-native tests passed with synthetic fixtures for logical partition selection, Unicode launch arguments, Job Object shutdown, lock contention, and shared-file replacement. The app and exported commands can select the staged engine through the kit's `native_runtime` setting. The card catalog starts empty, with background import checksums and an Untested label. The Godzilla boot, compatibility comparisons, startup timing, and hard-kill save checks remain open. |
+| VPX, cabinet, and OpenXR | The branch adds a native controller transport and a BGFX launch path. The renderer patch publishes offscreen LCD frames over localhost with an atomic file mode. The audio patch reads the app's gain and mute settings on the WASAPI worker. Pause requests now use the shared-switch acknowledgement fields and park the guest at JIT block boundaries. Audio, pause, and the hidden LCD window still need a hardware run. A prepared table opened directly in VPX can resolve a registered card and start the same native engine. Direct VPX play and the mechguard port still need work before release. Real cabinet I/O, LCD frame pacing, and OpenXR still need qualification. |
+| Native installer and release | The native packaging path stages the engine and its file manifest, targets a per-user install, and includes a gate for uninstalling WSL-based releases. The native installer compiled with Inno Setup. The install, repair, upgrade, and uninstall runs remain open. |
+
 ## Target
 
 Deliver SPIKE 2 VPX as a Windows x64 application that plays supported SPIKE 2 card images in **Visual Pinball X 10.9 BGFX x64**, including desktop play, DirectOutput Framework (DOF), B2S, and OpenXR VR with the live Stern LCD in the table's backbox. A fresh Windows installation must be able to install, import a card, prepare and launch a table, export a front-end command, and uninstall with WSL and Virtual Machine Platform disabled. Windows on ARM is out of scope because the engine is an x64 build.

@@ -9,7 +9,8 @@ Builds installer\Output\SPIKE2-VPX-Setup.exe from the local checkout.
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = ""
+    [string]$AppVersion = "",
+    [string]$NativeEngineDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,6 +22,10 @@ if ($AppVersion) {
 }
 if ($InnoSetupPath) {
     $options.InnoSetupPath = $InnoSetupPath
+}
+
+if ($NativeEngineDir) {
+    $options.NativeEngineDir = $NativeEngineDir
 }
 
 & (Join-Path $installer "build_spike2_vpx.ps1") @options

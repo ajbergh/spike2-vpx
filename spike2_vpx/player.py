@@ -26,6 +26,8 @@ import cardcopy
 from inspect_vpx_card import imported_image_name
 import padvpx
 import play_spike2
+import native_card
+import native_session
 from spike2_vpx import cabinet, runtime, sessions, storage, support
 
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
@@ -243,8 +245,14 @@ class Player:
         self.setup.log.info("Removed superseded %s %s import at %s", game.title, game.image_version, old)
         return True
 
-    def inspect_image(self, path):
+    def inspect_image(self, path, expected=None):
         image = file_of_type(path, ".raw")
+        native = native_session.configured_runtime()
+        if native:
+            title = native_card.identify_game(native, image, expected.title if expected else None)
+            if not any(mapping["game"] == title for mapping in padvpx.maps().values()):
+                raise ValueError(f"No SPIKE 2 VPX table map was found for {title}.")
+            return Game(title, str(image), image_version=image_version(image.name))
         paths = padlaunch.padpath.to_wsl_many([str(RIG), str(image)], DISTRO)
         script = paths[0] + "/inspect_vpx_card.py"
         out = self.setup.wsl("python3", "-B", script, paths[1], timeout=150)
@@ -280,7 +288,7 @@ class Player:
                         self.check_image_title(game, expected)
                         return game
                 with archive.open(member) as data:
-                    if padlaunch.cache_on():
+                    if not native_session.configured_runtime() and padlaunch.cache_on():
                         game = self.import_local_card(data, member.file_size, expected, progress=progress)
                     else:
                         game = self.extract_card(data, member.file_size, expected, progress=progress)
@@ -330,7 +338,8 @@ class Player:
                 self.copy_card(data, out, size, "Extracting the SD-card image…", progress)
             if progress:
                 progress("Verifying the SD-card image…")
-            game = self.inspect_image(extracted)
+            game = (self.inspect_image(extracted, expected) if native_session.configured_runtime()
+                    else self.inspect_image(extracted))
             self.check_image_title(game, expected)
             destination = directory / (uuid4().hex + ".raw")
             extracted.replace(destination)
@@ -406,9 +415,10 @@ class Player:
     def prepare_image(self, path, expected=None, *, progress=None):
         if Path(path).suffix.casefold() == ".zip":
             return self.import_archive(path, expected, progress=progress), "The verified local image is ready."
-        game = self.inspect_image(path)
+        native = native_session.configured_runtime()
+        game = self.inspect_image(path, expected) if native else self.inspect_image(path)
         self.check_image_title(game, expected)
-        if not padlaunch.cache_on():
+        if native or not padlaunch.cache_on():
             return game, "Read directly from the source image."
         if progress:
             progress("Checking space for the SD-card cache…")
@@ -462,7 +472,9 @@ class Player:
         warnings = self.preflight(game)
         table = file_of_type(game.table, ".vpx")
         image = file_of_type(game.image, ".raw")
-        if self.inspect_image(image).title != game.title:
+        native = native_session.configured_runtime()
+        inspected = self.inspect_image(image, game) if native else self.inspect_image(image)
+        if inspected.title != game.title:
             raise ValueError("The image now contains a different title. Select the image again.")
         self.compatible(game, table, play_spike2.embedded_script(table))
         target = Path(path)
@@ -481,9 +493,11 @@ class Player:
             "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
         )
         encoded = b64encode(command.encode("utf-16-le")).decode("ascii")
+        legacy_note = ("" if native else
+                       "rem WSL may stay running after VPX closes. Leave it running between games.\n"
+                       f"rem When done playing, run wsl --terminate {DISTRO} in PowerShell to free WSL memory.\n")
         script = ("@echo off\n"
-                  "rem WSL may stay running after VPX closes. Leave it running between games.\n"
-                  f"rem When done playing, run wsl --terminate {DISTRO} in PowerShell to free WSL memory.\n"
+                  f"{legacy_note}"
                   "setlocal DisableDelayedExpansion\n"
                   '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
                   f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}\n"
@@ -579,21 +593,23 @@ class Player:
             return self._play(cleanup, game, progress, timeout, cache_update, activity, vpx_arguments)
 
     def _play(self, cleanup, game, progress, timeout, cache_update, activity, vpx_arguments):
+        native = native_session.configured_runtime()
         vr = self.setup.vr_wanted()
         if self.setup.check_vpx().state != "Ready":
             raise ValueError("Choose a compatible Visual Pinball X folder in Setup.")
-        native_lcd = self.setup.native_lcd_wanted()
-        if vr:
+        native_lcd = bool(native) or self.setup.native_lcd_wanted()
+        if vr and not native:
             runtime, why = self.setup.vr_status()
             if not runtime:
                 raise ValueError(f"Enable VR is on, but VR is unavailable. {why} "
                                  "Turn off Enable VR to play on the desktop.")
-        exe = self.setup.vpx_executable(vr=vr)
+        exe = self.setup.vpx_executable(vr=vr and not native)
         if native_lcd:
             play_spike2.require_native_lcd(exe, vr)
         progress("Checking files", False)
-        overlap = play_spike2.check_controller()
-        if self.inspect_image(game.image).title != game.title:
+        overlap = play_spike2.check_controller() if not native else False
+        inspected = self.inspect_image(game.image, game) if native else self.inspect_image(game.image)
+        if inspected.title != game.title:
             raise ValueError("The image now contains a different title. Select the image again.")
         table = file_of_type(game.table, ".vpx")
         script = play_spike2.embedded_script(table)
@@ -609,7 +625,8 @@ class Player:
         layout = self.layout(monitors)
         roles = cabinet.resolve(layout, monitors)
         disable_b2s = layout.get("backglass") == cabinet.DISABLED_B2S
-        sessions.check_available(self.setup, game.title)
+        if not native:
+            sessions.check_available(self.setup, game.title)
         board = self.setup.data / "rig-board"
         if self.setup.settings.get("cabinet_layout") is not None:
             cabinet.apply(board, roles, monitors, None if disable_b2s else table,
@@ -617,8 +634,6 @@ class Player:
         else:
             cabinet.apply_lcd(board, roles.get("lcd"), monitors)
         progress("Starting Stern", False)
-        launch = padlaunch.Launch(title, game.image, dist=DISTRO, minutes=0, prepared=True,
-                                  audio_control=str(self.audio_path), cache_update=cache_update, activity=activity)
         started = False
 
         def report(message, playing):
@@ -626,9 +641,16 @@ class Player:
             started = started or playing
             progress(message, playing)
 
-        result = play_spike2.play(launch, exe.resolve(), table, timeout, progress=report, overlap=overlap,
-                                  disable_b2s=disable_b2s, vr=vr, native_lcd=native_lcd,
-                                  vpx_arguments=vpx_arguments)
+        if native:
+            launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data)
+            result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
+                                             disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments)
+        else:
+            launch = padlaunch.Launch(title, game.image, dist=DISTRO, minutes=0, prepared=True,
+                                      audio_control=str(self.audio_path), cache_update=cache_update, activity=activity)
+            result = play_spike2.play(launch, exe.resolve(), table, timeout, progress=report, overlap=overlap,
+                                      disable_b2s=disable_b2s, vr=vr, native_lcd=native_lcd,
+                                      vpx_arguments=vpx_arguments)
         if started:
             try:
                 self.record_played(game)

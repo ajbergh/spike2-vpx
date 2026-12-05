@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'GameDir')][string]$GameDir,
     [Parameter(Mandatory = $true, ParameterSetName = 'Card')][string]$Card,
     [Parameter(Mandatory = $true)][string]$Table,
+    [Parameter(ParameterSetName = 'Card')][string]$NativeRuntime,
     [string]$VpxExe,
     [string]$Distro,
     [string]$Python,
@@ -22,9 +23,6 @@ if (-not $Python) {
     $Python = if ($hasLocalPython) { $localPython }
               else { 'python.exe' }
 }
-if ($hasLocalPython) {
-    if (-not $Distro -and -not $env:PAD_WSL_DISTRO) { $Distro = 'SPIKE2-VPX' }
-}
 if (-not $VpxExe -and $env:LOCALAPPDATA) {
     $settings = Join-Path $env:LOCALAPPDATA 'Spike2Vpx/setup.json'
     if (Test-Path -LiteralPath $settings -PathType Leaf) {
@@ -37,6 +35,7 @@ $launchArgs = @('--table', $Table, '--startup-timeout', $StartupTimeout)
 if ($Card) { $launchArgs += @('--card', $Card) }
 else { $launchArgs += @('--game-dir', $GameDir) }
 if ($VpxExe) { $launchArgs += @('--vpx-exe', $VpxExe) }
+if ($NativeRuntime) { $launchArgs += @('--native-runtime', $NativeRuntime) }
 if ($Distro) { $launchArgs += @('--distro', $Distro) }
 if ($AppGame) { $launchArgs += @('--app-game', $AppGame) }
 if ($Vr) { $launchArgs += @('--vr') }

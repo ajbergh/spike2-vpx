@@ -3,7 +3,8 @@ param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
     [string]$AppVersion = "",
-    [string]$VpxPluginSdk = ""
+    [string]$VpxPluginSdk = "",
+    [string]$NativeEngineDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,6 +77,21 @@ if ($LASTEXITCODE -ne 0) { throw "The standalone Python bundle failed its import
 $output = Join-Path $PSScriptRoot "Output"
 $appVersionFile = Join-Path $stage "VERSION"
 Set-Content -LiteralPath $appVersionFile -Value $AppVersion -Encoding ASCII
+$nativeOptions = @()
+if ($NativeEngineDir) {
+    $NativeEngineDir = (Resolve-Path -LiteralPath $NativeEngineDir).Path
+    if (-not (Test-Path -LiteralPath (Join-Path $NativeEngineDir 'manifest.json') -PathType Leaf)) {
+        throw "Build and stage the native engine before packaging the Windows-native installer."
+    }
+    $nativeMarker = Join-Path $stage 'native-install.txt'
+    Set-Content -LiteralPath $nativeMarker -Value 'Windows-native SPIKE 2 VPX' -Encoding ASCII
+    $nativeOptions += "/DNativeEngineDir=$NativeEngineDir", "/DNativeInstallMarker=$nativeMarker"
+}
 & $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" `
-    "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
+    "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" @nativeOptions "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
 if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }
+if ($NativeEngineDir) {
+    $exe = Join-Path $output 'SPIKE2-VPX-Setup.exe'
+    $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$digest  SPIKE2-VPX-Setup.exe" | Set-Content -LiteralPath "$exe.sha256" -Encoding ASCII
+}

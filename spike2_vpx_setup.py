@@ -19,11 +19,13 @@ APP = Path(__file__).resolve().parent
 RIG = APP / "tools" / "spike2_emu"
 KIT = RIG / "vpx"
 sys.path.insert(0, str(KIT))
+import native_session  # noqa: E402
 import vpxsetup  # noqa: E402
 
 DISTRO = "SPIKE2-VPX"
 REINSTALL_RUNTIME = "reinstall_runtime"
 VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinbal")
+VPX_NATIVE_RELEASES = "https://github.com/vpinball/vpinball/releases"
 VPX_RELEASE = "https://github.com/vpinball/vpinball/releases/tag/v10.8.0-2051-28dd6c3"
 VIRTUALIZATION_HELP = "https://support.microsoft.com/en-us/windows/experience/enable-virtualization-on-windows"
 VIRTUALIZATION_GUIDANCE = (
@@ -258,6 +260,8 @@ class Setup:
             saved = self._saved_vpx_executable(folder)
             preferred = vpxsetup.vpx_exe_for(str(folder))
             exe = saved if saved and saved.is_file() else preferred
+        if native_session.configured_runtime() and not vpxsetup.native_player_supported(exe):
+            raise ValueError("Choose VPX 10.9 BGFX x64 build 7092 or later in the 10.9 family.")
         if not exe:
             raise ValueError(f"That folder has no {vpxsetup.vpx_exe_names()}. "
                              "Choose the folder Visual Pinball X is installed in.")
@@ -416,6 +420,9 @@ class Setup:
         folder = self.vpx_folder()
         if folder is None:
             return []
+        if native_session.configured_runtime():
+            bgfx = folder / vpxsetup.VPX_BGFX
+            return [bgfx] if bgfx.is_file() else []
         return [folder / player["name"] for player in vpxsetup.VPX_EXES
                 if (folder / player["name"]).is_file()]
 
@@ -436,9 +443,39 @@ class Setup:
         legacy = vpxsetup.legacy_vr_exe(exe)
         return Path(legacy) if legacy else None
 
+    def check_native_runtime(self):
+        folder = native_session.configured_runtime()
+        required = (
+            "unspike.exe", "libEGL.dll", "libGLESv2.dll", "runtime/guest/lib/hwshim.so",
+            "runtime/guest/gl/libEGL.so.1", "runtime/guest/gl/libGLESv2.so.2",
+        )
+        missing = next((filename for filename in required if not (folder / filename).is_file()), None)
+        if missing:
+            return Check("Missing", f"The native engine folder is missing {missing}. Repair the native runtime.")
+        manifest_path = folder / "manifest.json"
+        if not manifest_path.is_file():
+            return Check("Repair needed", "The native engine manifest is missing.")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+            return Check("Repair needed", "The native engine manifest is invalid.")
+        if manifest.get("unspike") != "5593939cc09480655f437fb255fef1cc3a5e1734":
+            return Check("Needs attention", "The native engine manifest does not match this release.")
+        for name, digest in manifest["files"].items():
+            file = (folder / name).resolve()
+            if (not file.is_relative_to(folder) or not file.is_file()
+                    or payloads.file_sha256(file) != digest):
+                return Check("Repair needed", f"The native engine failed verification for {name}.")
+        if not set(required) <= manifest["files"].keys():
+            return Check("Repair needed", "The native engine manifest is incomplete.")
+        return Check("Ready", f"Verified the Windows x64 runtime at {folder}.")
+
     def check_vpx(self):
         # Kept for the UI, which shows it without the file and registry reads behind it.
         exe = self.vpx_executable()
+        native = native_session.configured_runtime()
+        if native and not vpxsetup.native_player_supported(exe):
+            state = "Needs attention" if exe else "Missing"
+            return Check(state, "Choose VPX 10.9 BGFX x64 build 7092 or later in the 10.9 family.")
         native_status = ""
         if vpxsetup.vpx_is_bgfx(exe):
             try:
@@ -449,6 +486,8 @@ class Setup:
             except OSError as exc:
                 self.log.warning("Could not install the SPIKE 2 LCD plugin: %s", exc)
                 native_status = "Native LCD setup unavailable. See the setup log."
+        if native and not vpxsetup.native_lcd_installed(exe):
+            return Check("Repair needed", "The SPIKE 2 LCD plugin is missing. Repair this installation.")
         self.vr = self.vr_status()
         if exe is None or not exe.is_file():
             if exe is not None:
@@ -500,7 +539,8 @@ class Setup:
                 and vpxsetup.native_lcd_build_supported(exe))
 
     def native_lcd_selected(self):
-        return self.settings.get("native_lcd") is not False and self.native_lcd_available()
+        return (bool(native_session.configured_runtime()) or self.settings.get("native_lcd") is not False
+                ) and self.native_lcd_available()
 
     def native_lcd_wanted(self):
         if self.vr_wanted():
@@ -520,7 +560,10 @@ class Setup:
             exe = Path(sys.executable)
         args = [str(KIT / "standalone_controller.py"), action]
         if action == "register":
-            out = elevated(exe, [*args, str(self.controller_log)], timeout=300)
+            if native_session.configured_runtime():
+                out = run([str(exe), *args, str(self.controller_log), "--per-user"], timeout=30)
+            else:
+                out = elevated(exe, [*args, str(self.controller_log)], timeout=300)
             if out.returncode:
                 raise RuntimeError(f"Controller registration failed or elevation was declined. "
                                    f"Details in {self.controller_log}.")
@@ -556,6 +599,14 @@ class Setup:
         if sys.platform != "win32" or sys.getwindowsversion().build < 19044:
             return {key: Check("Unavailable", "Requires Windows 11 or Windows 10 build 19044 or newer.")
                     for key in ROWS}
+        if native_session.configured_runtime():
+            return {
+                "wsl": Check("Ready", "Windows-native runtime selected."),
+                "wslg": Check("Ready", "Windows provides display and audio."),
+                "runtime": self.probe("runtime", self.check_native_runtime),
+                "vpx": self.probe("vpx", self.check_vpx),
+                "controller": self.probe("controller", self.check_controller),
+            }
         wsl = self.probe("wsl", self.check_wsl)
         if wsl.state == "Ready":
             linux = self.probe("runtime", self.check_runtime)
@@ -657,7 +708,7 @@ class Setup:
         try:
             if progress:
                 message = f"Setting up {ROWS[key]}…"
-                if action in ("install_wsl", "update_wsl", "register_controller"):
+                if action in ("install_wsl", "update_wsl", "register_controller") and not native_session.configured_runtime():
                     message += " Check for a Windows administrator prompt."
                 progress(message)
             steps[action]()

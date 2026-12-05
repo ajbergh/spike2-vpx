@@ -78,7 +78,7 @@ def remove_owned_tree(path):
 def remove_player_files(data, caches):
     for cache in caches:
         remove_owned_tree(cache)
-    for name in ("downloads", "images", "lighting-scans", "logs", "rig-board"):
+    for name in ("downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
         remove_owned_tree(data / name)
     remove_owned_tree(native_table_cache(data))
     # Attempt only the named app files. Keep any backups or other files saved here by the user.
@@ -111,9 +111,13 @@ def uninstall():
     stop_bundled_processes()
     local = shell.SHGetFolderPath(0, shellcon.CSIDL_LOCAL_APPDATA, 0, 0)
     setup = Setup(Path(local) / "Spike2Vpx", log_to_file=False)
-    remove_runtime(setup)
-    standalone_controller.change("unregister")
-    remove_player_files(setup.data, storage.cache_folders(APP))
+    if (APP / "native-install.txt").is_file():
+        standalone_controller.change_user("unregister")
+        remove_player_files(setup.data, ())
+    else:
+        remove_runtime(setup)
+        standalone_controller.change("unregister")
+        remove_player_files(setup.data, storage.cache_folders(APP))
     remove_bytecode()
 
 

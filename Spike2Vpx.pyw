@@ -15,7 +15,9 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version, supported_tables
-from spike2_vpx_setup import REINSTALL_RUNTIME, ROWS, VIRTUALIZATION_HELP, VPX_RELEASE, Setup
+from spike2_vpx_setup import REINSTALL_RUNTIME, ROWS, VIRTUALIZATION_HELP, VPX_NATIVE_RELEASES, VPX_RELEASE, Setup
+from native_card import card_label, hash_image
+from native_session import configured_runtime
 from spike2_vpx import backglass, cabinet, dof, sessions, support
 import padisplay
 import padlaunch
@@ -471,16 +473,22 @@ class PlayerWindow:
     def build_setup(self):
         requirements = ttk.Frame(self.setup_page)
         requirements.pack(fill="x", pady=(0, 8))
-        ttk.Label(requirements, text="WSL 2 and hardware virtualization are required. "
-                  "Set up installs the Windows components it needs.",
-                  style="Hint.TLabel", wraplength=560, justify="left").pack(side="left")
-        ttk.Button(requirements, text="Virtualization help",
-                   command=lambda: webbrowser.open(VIRTUALIZATION_HELP)).pack(side="right")
+        native = bool(configured_runtime())
+        if native:
+            ttk.Label(requirements, text="Windows x64 and Visual Pinball X 10.9 BGFX x64 are required.",
+                      style="Hint.TLabel", wraplength=560, justify="left").pack(side="left")
+        else:
+            ttk.Label(requirements, text="WSL 2 and hardware virtualization are required. "
+                      "Set up installs the Windows components it needs.",
+                      style="Hint.TLabel", wraplength=560, justify="left").pack(side="left")
+            ttk.Button(requirements, text="Virtualization help",
+                       command=lambda: webbrowser.open(VIRTUALIZATION_HELP)).pack(side="right")
         checklist = ttk.LabelFrame(self.setup_page, text="Setup checklist", padding=(12, 4, 12, 10))
         checklist.pack(fill="both", expand=True)
         checklist.columnconfigure(0, weight=1)
         self.labels = {}
-        for index, (key, name) in enumerate(ROWS.items()):
+        visible = [(key, name) for key, name in ROWS.items() if not native or key not in ("wsl", "wslg")]
+        for index, (key, name) in enumerate(visible):
             row = index * 3
             ttk.Label(checklist, text=name, style="Section.TLabel").grid(
                 row=row, column=0, sticky="w", pady=(6, 0))
@@ -493,7 +501,7 @@ class PlayerWindow:
             fix.grid(row=row + 1, column=1, sticky="ne", padx=(12, 0), pady=(2, 4))
             fix.grid_remove()
             self.labels[key] = status, detail, fix
-            if index < len(ROWS) - 1:
+            if index < len(visible) - 1:
                 ttk.Separator(checklist).grid(row=row + 2, column=0, columnspan=2, sticky="ew")
         checklist.bind("<Configure>", self.wrap_details)
         actions = ttk.Frame(self.setup_page)
@@ -504,8 +512,8 @@ class PlayerWindow:
         self.refresh.pack(side="left", padx=8)
         self.browse = ttk.Button(actions, text="Choose VPX…", command=self.choose_vpx)
         self.browse.pack(side="left")
-        ttk.Button(actions, text="Get VPX", command=lambda: webbrowser.open(VPX_RELEASE)).pack(
-            side="left", padx=8)
+        vpx_release = VPX_NATIVE_RELEASES if native else VPX_RELEASE
+        ttk.Button(actions, text="Get VPX", command=lambda: webbrowser.open(vpx_release)).pack(side="left", padx=8)
         ttk.Button(actions, text="Open logs", command=self.open_logs).pack(side="right")
         version_row = ttk.Frame(self.setup_page)
         version_row.pack(fill="x", pady=(8, 0))
@@ -1128,6 +1136,8 @@ class PlayerWindow:
         if game:
             version = game.image_version or image_version(Path(game.image).name)
             facts = [self.library_status(game), f"Image v{version} (filename)" if version else "Image version unavailable"]
+            if configured_runtime():
+                facts.append(card_label(game.image, game.title, self.setup.data))
             if release := self.player.table_release(game):
                 facts.append(release)
             if game.last_played:
@@ -1337,6 +1347,8 @@ class PlayerWindow:
         self.checks = checks
         self.refresh_vpx_choices()
         for key, check in checks.items():
+            if key not in self.labels:
+                continue
             status, detail, fix = self.labels[key]
             status.configure(text=check.state)
             detail.configure(text=check.detail)
@@ -1531,10 +1543,56 @@ class PlayerWindow:
             if removed_version:
                 summary += f" Removed the older {removed_version} import."
             self.summary.configure(text=summary)
+            if configured_runtime():
+                self.identify_card_build(image)
 
         message = "Opening the ZIP archive…" if Path(path).suffix.casefold() == ".zip" else (
             "Inspecting the SD-card image…")
         self.start(work, done, message)
+
+    def identify_card_build(self, game):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Identify card build")
+        dialog.transient(self.root)
+        pane = ttk.Frame(dialog, padding=12)
+        pane.pack(fill="both", expand=True)
+        ttk.Label(pane, text=f"Reading the card checksum for {game.name}.").pack(anchor="w")
+        bar = ttk.Progressbar(pane, mode="determinate", length=320)
+        bar.pack(fill="x", pady=8)
+        cancelled = threading.Event()
+        updates = queue.SimpleQueue()
+
+        def cancel():
+            cancelled.set()
+            dialog.destroy()
+
+        ttk.Button(pane, text="Cancel", command=cancel).pack(anchor="e")
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+
+        def worker():
+            try:
+                hash_image(game.image, self.setup.data, lambda done, total: updates.put((done, total)),
+                           cancelled.is_set)
+            except OSError as exc:
+                self.setup.log.warning("Could not identify the card build: %s", exc)
+
+        thread = threading.Thread(target=worker, name="card-checksum", daemon=True)
+        thread.start()
+
+        def refresh():
+            if cancelled.is_set():
+                return
+            while not updates.empty():
+                done, total = updates.get()
+                bar.configure(maximum=max(1, total), value=done)
+            if thread.is_alive():
+                dialog.after(100, refresh)
+            else:
+                dialog.destroy()
+                if self.same_game(self.game, game):
+                    self.show_game(self.game)
+
+        dialog.after(100, refresh)
 
     def choose_table(self):
         game = self.game

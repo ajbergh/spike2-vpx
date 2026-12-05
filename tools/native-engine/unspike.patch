@@ -1,0 +1,641 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0b36d58..49cfec4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -42,13 +42,13 @@ add_executable(unspike
+     src/cpu.cpp
+     src/syscall.cpp
+     src/util.cpp
+-    src/display.cpp src/input.cpp
++    src/display.cpp src/input.cpp src/spike2_lcd.cpp
+     src/video.cpp
+     src/audio.cpp
+     src/unspike.rc
+ )
+ target_include_directories(unspike PRIVATE src)
+-target_link_libraries(unspike PRIVATE dynarmic Synchronization dbghelp onecore mfplat mfreadwrite mfuuid shlwapi shell32 propsys ole32 windowscodecs)
++target_link_libraries(unspike PRIVATE dynarmic Synchronization dbghelp onecore mfplat mfreadwrite mfuuid shlwapi shell32 propsys ole32 windowscodecs ws2_32)
+ set_target_properties(unspike PROPERTIES OUTPUT_NAME ${S2_EXE_NAME})
+ target_compile_definitions(unspike PRIVATE S2_JIT_NAME="${S2_JIT_NAME}")
+ if(MSVC)
+diff --git a/src/audio.cpp b/src/audio.cpp
+index 92f7f99..3257c8c 100644
+--- a/src/audio.cpp
++++ b/src/audio.cpp
+@@ -22,7 +22,10 @@
+ #include <audioclient.h>
+ #include <mmdeviceapi.h>
+ 
++#include <algorithm>
+ #include <cmath>
++#include <cstdio>
++#include <regex>
+ #include <string_view>
+ #include <thread>
+ 
+@@ -48,6 +51,26 @@ std::wstring g_fmt_path;
+ // "[alsa] game volume" line on stderr (audio_note_stderr).
+ std::atomic<float> g_makeup{1.0f};
+ 
++// Read the app's audio preference periodically on the WASAPI worker.
++float app_gain(float previous) {
++    const auto path = _wgetenv(L"PAD_AUDIO_CTL");
++    if (!path || !*path) return 1.0f;
++    FILE* stream = _wfopen(path, L"rb");
++    if (!stream) return previous;
++    char buffer[256];
++    const auto size = fread(buffer, 1, sizeof buffer, stream);
++    const bool complete = feof(stream) && !ferror(stream);
++    fclose(stream);
++    if (!complete) return previous;
++    const std::string settings(buffer, size);
++    static const std::regex gain(R"rx("gain"\s*:\s*([0-9]+(?:\.[0-9]+)?))rx");
++    static const std::regex muted(R"rx("muted"\s*:\s*true\b)rx");
++    if (std::regex_search(settings, muted)) return 0.0f;
++    std::smatch match;
++    if (!std::regex_search(settings, match, gain)) return previous;
++    return float(std::clamp(strtod(match[1].str().c_str(), nullptr), 0.0, 1.0));
++}
++
+ void set_codec_volume(long val) {
+     if (val <= 0) { g_makeup = 1.0f; return; }  // muted by the game already
+     const double codec = pow(10.0, (val - 192) * 0.5 / 20.0);
+@@ -129,10 +152,12 @@ void play_session(u32 rate, u32 ch) {
+     const size_t trim_to = size_t(rate) * frame * 60 / 1000;  // what is left after a trim
+     const UINT32 target = std::min<UINT32>(cap, rate * 50 / 1000);  // ~50 ms in the device
+     u64 next_fmt_check = mono_ns() + 500000000ULL;
++    float host_gain = app_gain(1.0f);
+     for (;;) {
+         sleep_ns(5000000);
+         if (mono_ns() > next_fmt_check) {  // the game reconfigured its card
+             next_fmt_check = mono_ns() + 500000000ULL;
++            host_gain = app_gain(host_gain);
+             u32 r2, c2;
+             if (read_fmt(r2, c2) && (r2 != rate || c2 != ch)) break;
+         }
+@@ -158,7 +183,7 @@ void play_session(u32 rate, u32 ch) {
+             static u64 t_rep = mono_ns() + 8000000000ULL;
+             static int peak;
+             const short* s = reinterpret_cast<const short*>(out);
+-            const float m = g_makeup;
++            const float m = g_makeup * host_gain;
+             for (size_t i = 0; i < got / 2; i++) peak = std::max(peak, int(std::min(32767.f, std::abs(s[i] * m))));
+             if (reports < 2 && mono_ns() > t_rep) {
+                 reports++;
+@@ -168,7 +193,7 @@ void play_session(u32 rate, u32 ch) {
+                 peak = 0;
+             }
+         }
+-        if (const float m = g_makeup; m != 1.0f) {
++        if (const float m = g_makeup * host_gain; m != 1.0f) {
+             short* s = reinterpret_cast<short*>(out);
+             for (size_t i = 0; i < got / 2; i++) {
+                 const float v = s[i] * m;
+diff --git a/src/cpu.cpp b/src/cpu.cpp
+index 3dbaffc..e9b012f 100644
+--- a/src/cpu.cpp
++++ b/src/cpu.cpp
+@@ -190,6 +190,10 @@ void Thread::halt() { impl->jit->HaltExecution(); }
+ void Thread::run() {
+     t_current = this;
+     while (!exited && !proc.exiting) {
++        if (proc.paused) {
++            Sleep(5);
++            continue;
++        }
+         impl->jit->Run();
+         impl->jit->ClearHalt();
+     }
+diff --git a/src/display.cpp b/src/display.cpp
+index 4eda6b7..be0926e 100644
+--- a/src/display.cpp
++++ b/src/display.cpp
+@@ -29,6 +29,7 @@
+ #include <vector>
+ 
+ #include "keys.h"
++#include "padlcdframe.h"
+ #include "unspike.h"
+ #include "version.h"
+ 
+@@ -41,6 +42,8 @@ std::wstring g_display_shot;        // --shot <file.bmp>: one frame at the game'
+ double g_display_shot_at = 60;      // --shot-at <s>: that long after the screen opened
+ std::wstring g_display_ctl;         // --shot-ctl <dir>: driven by <dir>\cmd.txt (press / shot), for tools
+ std::string g_display_press;        // --shot-press <action>@<s>,...: cabinet keys pressed, timed like --shot-at
++void start_lcd_publisher(const std::wstring& path, bool file_only);
++void publish_lcd(const u8* rgba);
+ bool input_key(unsigned vk, bool down);
+ void input_release_all();
+ unsigned input_vk(const char* action);
+@@ -127,6 +130,12 @@ struct Egl {
+     X(void, BlitFramebuffer, (int, int, int, int, int, int, int, int, unsigned, unsigned))          \
+     X(const unsigned char*, GetString, (unsigned)) X(void, PixelStorei, (unsigned, int))             \
+     X(void, ReadPixels, (int, int, int, int, unsigned, unsigned, void*))                             \
++    X(void*, MapBufferRange, (unsigned, intptr_t, intptr_t, unsigned)) \
++    X(unsigned char, UnmapBuffer, (unsigned)) \
++    X(void*, FenceSync, (unsigned, unsigned)) \
++    X(unsigned, ClientWaitSync, (void*, unsigned, u64)) \
++    X(void, DeleteSync, (void*)) \
++    X(void, Flush, ()) \
+     X(void, DeleteFramebuffers, (int, const unsigned*))
+ 
+ struct Gl {
+@@ -1090,6 +1099,53 @@ struct Renderer {
+ 
+     // guest FBO 0 is an offscreen texture of the game's size; the window gets
+     // it scaled to fit, letterboxed, at every swap
++    unsigned lcd_fbo = 0, lcd_texture = 0, lcd_buffers[2]{};
++    void* lcd_fences[2]{};
++    int lcd_write = 0;
++    void capture_lcd() {
++        if (!lcd_fbo) return;
++        constexpr int w = PADLCD_FRAME_WIDTH, h = PADLCD_FRAME_HEIGHT, bytes = w * h * 4;
++        int pack = 0, draw = 0, read = 0;
++        gl.GetIntegerv(0x88ED, &pack);  // PIXEL_PACK_BUFFER_BINDING
++        gl.GetIntegerv(0x8CA6, &draw);  // DRAW_FRAMEBUFFER_BINDING
++        gl.GetIntegerv(0x8CAA, &read);  // READ_FRAMEBUFFER_BINDING
++        const int previous = 1 - lcd_write;
++        if (lcd_fences[previous]) {
++            const auto status = gl.ClientWaitSync(lcd_fences[previous], 0, 0);
++            if (status == 0x911A || status == 0x911C) {
++                gl.BindBuffer(0x88EB, lcd_buffers[previous]);
++                if (auto* rgba = gl.MapBufferRange(0x88EB, 0, bytes, 1)) {
++                    publish_lcd(static_cast<u8*>(rgba));
++                    gl.UnmapBuffer(0x88EB);
++                }
++            }
++            if (status != 0x911B) {  // GL_TIMEOUT_EXPIRED
++                gl.DeleteSync(lcd_fences[previous]);
++                lcd_fences[previous] = nullptr;
++            }
++        }
++        if (!lcd_fences[lcd_write]) {
++            const bool scissor = gl.IsEnabled(0x0C11);
++            if (scissor) gl.Disable(0x0C11);
++            gl.BindFramebuffer(0x8CA8, fbo_screen);
++            gl.BindFramebuffer(0x8CA9, lcd_fbo);
++            // Reverse rows on the GPU so glReadPixels emits a top-down image.
++            gl.BlitFramebuffer(0, 0, fb_w, fb_h, 0, h, w, 0, 0x4000, 0x2601);
++            gl.BindFramebuffer(0x8CA8, lcd_fbo);
++            gl.BindBuffer(0x88EB, lcd_buffers[lcd_write]);
++            gl.ReadPixels(0, 0, w, h, 0x1908, 0x1401, nullptr);
++            lcd_fences[lcd_write] = gl.FenceSync(0x9117, 0);
++            gl.Flush();  // submit even while the Win32 window is minimized
++            lcd_write = previous;
++            if (scissor) gl.Enable(0x0C11);
++        } else if (!lcd_fences[previous]) {
++            lcd_write = previous;
++        }
++        gl.BindFramebuffer(0x8CA9, unsigned(draw));
++        gl.BindFramebuffer(0x8CA8, unsigned(read));
++        gl.BindBuffer(0x88EB, unsigned(pack));
++    }
++
+     void present() {
+         frames++;
+         if (const float a = splash_alpha(); a > 0.f) {
+@@ -1167,7 +1223,10 @@ struct Renderer {
+         switch (op) {
+         case OP_SWAP:
+             if (++swaps == trace_at) trace_left = 1;
+-            if (cur_tgt == 0) present();
++            if (cur_tgt == 0) {
++                capture_lcd();
++                if (IsWindowVisible(wnd) && !IsIconic(wnd)) present();
++            }
+             hdr->frame_ack++;
+             break;
+         case OP_TARGET:  // a second display (not on this title): rendered offscreen, not shown
+@@ -1592,10 +1651,11 @@ struct Renderer {
+         // the launcher starts unspike hidden (it has no console to show).
+         // --no-activate (a run Visual Pinball started): shown without taking the
+         // keyboard from the table
+-        const int how = g_display_noactivate ? SW_SHOWNOACTIVATE : maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
++        const bool hide_lcd_window = _wgetenv(L"PAD_NATIVE_LCD_HIDE") != nullptr;
++        const int how = hide_lcd_window ? SW_HIDE : g_display_noactivate ? SW_SHOWNOACTIVATE : maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+         ShowWindow(wnd, how);
+         ShowWindow(wnd, how);
+-        if (maximized && g_display_noactivate) {
++        if (maximized && g_display_noactivate && !hide_lcd_window) {
+             // no way to show a window maximized without activating it: mark it
+             // maximized and give it its monitor's work area, without activation
+             // (a double-click restores it to its saved rectangle as usual)
+@@ -1634,6 +1694,29 @@ struct Renderer {
+         logf("[display] %s / %s\n", reinterpret_cast<const char*>(gl.GetString(0x1F01)),
+              reinterpret_cast<const char*>(gl.GetString(0x1F02)));
+         fbo_screen = make_target(tex_screen);
++        if (const auto path = _wgetenv(L"PAD_NATIVE_LCD"); path && *path) {
++            constexpr int w = PADLCD_FRAME_WIDTH, h = PADLCD_FRAME_HEIGHT;
++            gl.GenTextures(1, &lcd_texture);
++            gl.BindTexture(0x0DE1, lcd_texture);
++            gl.TexImage2D(0x0DE1, 0, 0x8058, w, h, 0, 0x1908, 0x1401, nullptr);
++            gl.GenFramebuffers(1, &lcd_fbo);
++            gl.BindFramebuffer(0x8D40, lcd_fbo);
++            gl.FramebufferTexture2D(0x8D40, 0x8CE0, 0x0DE1, lcd_texture, 0);
++            if (gl.CheckFramebufferStatus(0x8D40) == 0x8CD5) {
++                gl.GenBuffers(2, lcd_buffers);
++                for (const auto buffer : lcd_buffers) {
++                    gl.BindBuffer(0x88EB, buffer);
++                    gl.BufferData(0x88EB, w * h * 4, nullptr, 0x88E1);
++                }
++                gl.BindBuffer(0x88EB, 0);
++                const auto transport = _wgetenv(L"PAD_NATIVE_LCD_TRANSPORT");
++                start_lcd_publisher(path, transport && !wcscmp(transport, L"file"));
++            } else {
++                logf("[lcd] could not allocate the capture framebuffer\n");
++                lcd_fbo = 0;
++            }
++            gl.BindTexture(0x0DE1, 0);
++        }
+         map_fbo[0] = fbo_screen;
+         gl.BindFramebuffer(0x8D40, fbo_screen);
+         return true;
+diff --git a/src/lowerfs.cpp b/src/lowerfs.cpp
+index 51531e5..2bd8a7e 100644
+--- a/src/lowerfs.cpp
++++ b/src/lowerfs.cpp
+@@ -183,6 +183,50 @@ static u32 le32(const u8* p) { return u32(p[0]) | (u32(p[1]) << 8) | (u32(p[2])
+ 
+ struct Extent { u64 lblk, pblk; u32 len; bool uninit; };
+ 
++// Number EBR logical partitions as Linux does, beginning at five.
++static bool partition_range(const u8* image, u64 size, int part, u64& base, u64& length) {
++    if (size < 512 || le16(image + 510) != 0xaa55 || part < 1 || part > 36) return false;
++    const auto extended = [](u8 type) { return type == 0x05 || type == 0x0f; };
++    const u8* entry = nullptr;
++    u64 relative = 0;
++    if (part <= 4) {
++        entry = image + 446 + (part - 1) * 16;
++    } else {
++        u64 container = 0, sectors = 0;
++        for (int i = 0; i < 4; ++i) {
++            const u8* primary = image + 446 + i * 16;
++            if (extended(primary[4])) {
++                container = le32(primary + 8);
++                sectors = le32(primary + 12);
++                break;
++            }
++        }
++        if (!container || !sectors || (container + sectors) * 512 > size) return false;
++        u64 ebr = container;
++        std::vector<u64> visited;
++        for (int index = 5; index <= part; ++index) {
++            if (ebr < container || ebr >= container + sectors ||
++                std::find(visited.begin(), visited.end(), ebr) != visited.end()) return false;
++            visited.push_back(ebr);
++            const u8* sector = image + ebr * 512;
++            if (le16(sector + 510) != 0xaa55) return false;
++            entry = sector + 446;
++            if (!entry[4] || !le32(entry + 12)) return false;
++            if (index == part) {
++                relative = ebr;
++                if (relative + le32(entry + 8) + le32(entry + 12) > container + sectors) return false;
++                break;
++            }
++            const u8* link = entry + 16;
++            if (!extended(link[4]) || !le32(link + 12)) return false;
++            ebr = container + le32(link + 8);
++        }
++    }
++    base = (relative + le32(entry + 8)) * 512;
++    length = u64(le32(entry + 12)) * 512;
++    return base && length && base + length <= size;
++}
++
+ class Ext4Fs;
+ 
+ class Ext4File : public File {
+@@ -212,17 +256,20 @@ private:
+ 
+ class Ext4Fs : public LowerFs {
+ public:
++    ~Ext4Fs() override {
++        if (img_) UnmapViewOfFile(img_);
++        if (section_) CloseHandle(section_);
++    }
+     bool load(const std::string& card, int part, const std::string& subdir) {
+         u64 size;
+         img_ = map_whole_file(card, size, &section_);
+-        if (!img_ || size < 512 || part < 1 || part > 4) return false;
+-        const u8* pe = img_ + 446 + (part - 1) * 16;
+-        base_ = u64(le32(pe + 8)) * 512;
+-        const u64 psize = u64(le32(pe + 12)) * 512;
+-        if (!base_ || base_ + psize > size) return false;
++        u64 partition_size = 0;
++        if (!img_ || !partition_range(img_, size, part, base_, partition_size) || partition_size < 2048)
++            return false;
+         const u8* sb = img_ + base_ + 1024;
+-        if (le16(sb + 0x38) != 0xEF53) return false;
+-        bs_ = 1024u << le32(sb + 0x18);
++        const u32 shift = le32(sb + 0x18);
++        if (le16(sb + 0x38) != 0xEF53 || shift > 6) return false;
++        bs_ = 1024u << shift;
+         ipg_ = le32(sb + 0x28);
+         isz_ = le32(sb + 0x4C) >= 1 ? le16(sb + 0x58) : 128;
+         const u32 incompat = le32(sb + 0x60);
+@@ -230,6 +277,7 @@ public:
+         dsz_ = is64_ ? le16(sb + 0xFE) : 32;
+         gdt_ = le32(sb + 0x14) + 1;
+         filetype_ = incompat & 0x2;
++        if (!ipg_ || isz_ < 128 || isz_ > bs_ || dsz_ < 32 || dsz_ > bs_) return false;
+         sub_ = subdir == "/" ? "" : subdir;
+         u32 ino;
+         return walk(sub_.empty() ? "/" : sub_, ino);
+diff --git a/src/main.cpp b/src/main.cpp
+index 9473b80..9dc9947 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -29,7 +29,12 @@
+ #include <shellapi.h>
+ 
+ #include <cstdio>
++#include <fcntl.h>
++#include <io.h>
+ #include <mutex>
++#include <thread>
++
++#include "padsw.h"
+ 
+ #include "unspike.h"
+ #include "version.h"
+@@ -93,11 +98,113 @@ static void usage() {
+             "             [--upper <dir>] [--volatile <dir>] [--null-dev <path>]...\n"
+             "             [--display [--no-activate] [--splash] [--title <text>]]\n"
+             "             [--switches <fn>=<ids>,...] [--keys <fn>=<vk>,...]\n"
++            "       unspike --inspect-card <card.raw> <partition> <list|link|read> <path>\n"
+             "             [--strace] [-v] [--cwd <dir>] [--env K=V]... [--clearenv] -- <guest program> [args...]\n");
+     exit(2);
+ }
+ 
+-int main(int argc, char** argv) {
++static void monitor_pause(Process& guest, std::wstring path) {
++    // The guest creates the block and owns its lifetime. Keep one view for
++    // this process, without retaining the underlying Windows file handle.
++    std::thread([&guest, path = std::move(path)] {
++        padsw_shm* block = nullptr;
++        while (!guest.exiting && !block) {
++            HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
++                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
++                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++            if (file != INVALID_HANDLE_VALUE) {
++                LARGE_INTEGER size{};
++                if (GetFileSizeEx(file, &size) && size.QuadPart == 4096) {
++                    HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READWRITE, 0, 4096, nullptr);
++                    if (mapping) {
++                        block = static_cast<padsw_shm*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 4096));
++                        CloseHandle(mapping);
++                    }
++                }
++                CloseHandle(file);
++            }
++            if (!block) Sleep(10);
++        }
++        if (!block) return;
++        volatile padsw_shm& sw = *block;
++        while (!guest.exiting && sw.magic != PADSW_MAGIC) Sleep(10);
++        sw.pause_ack_ready = 1;
++        u64 started = 0;
++        while (!guest.exiting) {
++            const auto request = sw.pause_req;
++            if (request != sw.pause_ack) {
++                if ((request - sw.pause_ack) & 1) {
++                    if (guest.paused) {
++                        sw.paused_ms = sw.paused_ms + unsigned(GetTickCount64() - started);
++                        sw.paused = 0;
++                        guest.paused = false;
++                    } else {
++                        started = GetTickCount64();
++                        guest.paused = true;
++                        sw.paused = 1;
++                    }
++                }
++                sw.pause_ack = request;
++            }
++            if (guest.paused) {
++                // Wake a JIT slice at its next block boundary. The loop in
++                // Thread::run keeps it parked until the resume request.
++                std::lock_guard lk(guest.thr_mu);
++                for (auto& entry : guest.threads) entry.second->halt();
++            }
++            Sleep(10);
++        }
++        UnmapViewOfFile(block);
++    }).detach();
++}
++
++// Inspect a card without creating a guest, writable layer, or display.
++static int inspect_card(const std::vector<std::string>& args) {
++    if (args.size() != 6) usage();
++    char* end = nullptr;
++    const long part = strtol(args[3].c_str(), &end, 10);
++    if (*end || part < 1 || part > 36 || args[5].empty() || args[5][0] != '/') usage();
++    auto fs = open_ext4_fs(args[2], int(part), "/");
++    if (!fs) {
++        fprintf(stderr, "Cannot read card partition %ld as ext4\n", part);
++        return 3;
++    }
++    const auto path = path_normalize(args[5]);
++    LNode node;
++    if (!fs->lookup(path, node)) return 4;
++    _setmode(_fileno(stdout), _O_BINARY);
++    if (args[4] == "list" && node.type == '5') {
++        std::vector<std::pair<std::string, char>> entries;
++        fs->list(path, entries);
++        for (const auto& [name, type] : entries) {
++            if (putchar(type) == EOF || fwrite(name.data(), 1, name.size(), stdout) != name.size()
++                || putchar(0) == EOF) return 5;
++        }
++    } else if (args[4] == "link" && node.type == '2') {
++        if (fwrite(node.link.data(), 1, node.link.size(), stdout) != node.link.size()) return 5;
++    } else if (args[4] == "read" && node.type == '0') {
++        auto file = fs->open(path, node);
++        if (!file) return 5;
++        char buffer[65536];
++        for (u64 remaining = node.size; remaining;) {
++            const auto count = file->read(buffer, u32(remaining < sizeof buffer ? remaining : sizeof buffer));
++            if (count <= 0 || fwrite(buffer, 1, size_t(count), stdout) != size_t(count)) return 5;
++            remaining -= u64(count);
++        }
++    } else {
++        return 4;
++    }
++    return fflush(stdout) == 0 ? 0 : 5;
++}
++
++int wmain(int argc, wchar_t** wide_argv) {
++    std::vector<std::string> args;
++    for (int i = 0; i < argc; ++i) args.push_back(narrow(wide_argv[i]));
++    if (argc > 1 && args[1] == "--inspect-card") return inspect_card(args);
++    std::vector<char*> utf8;
++    for (auto& arg : args) utf8.push_back(arg.data());
++    char** argv = utf8.data();
++
+     SetUnhandledExceptionFilter(on_crash);
+     AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* e) -> LONG {
+         const DWORD c = e->ExceptionRecord->ExceptionCode;
+@@ -228,7 +335,8 @@ int main(int argc, char** argv) {
+             }
+         }
+     }
+-    if (display && !switches.empty()) {
++    const bool native_lcd = _wgetenv(L"PAD_NATIVE_LCD") != nullptr;
++    if (display && (native_lcd || !switches.empty())) {
+         // the keyboard's switch block, before the game starts: it carries the
+         // machine at rest (48 V closed, trough full) from the first scan
+         std::string sw = getenv_g("PAD_SW_SHM");
+@@ -236,6 +344,10 @@ int main(int argc, char** argv) {
+         if (!start_input(p->vfs.upper_path(path_normalize(sw)), switches, keys))
+             logf("[unspike] continuing without the keyboard\n");
+     }
++    if (native_lcd) {
++        const auto sw = getenv_g("PAD_SW_SHM");
++        if (!sw.empty()) monitor_pause(*p, p->vfs.upper_path(path_normalize(sw)));
++    }
+     if (display) {
+         // the GL ring the guest's glbridge attaches to, at the game's own size
+         std::string ring = getenv_g("PAD_GL_BRIDGE");
+diff --git a/src/spike2_lcd.cpp b/src/spike2_lcd.cpp
+new file mode 100644
+index 0000000..488b322
+--- /dev/null
++++ b/src/spike2_lcd.cpp
+@@ -0,0 +1,127 @@
++﻿// Sends the latest complete frame to a local VPX plugin. This worker owns
++// network and file I/O so a slow plugin never stalls the render thread.
++#include <winsock2.h>
++#include <windows.h>
++
++#include <condition_variable>
++#include <cstdio>
++#include <memory>
++#include <mutex>
++#include <thread>
++
++#include "padlcdframe.h"
++#include "unspike.h"
++
++namespace unspike {
++namespace {
++std::mutex lcd_lock;
++std::condition_variable lcd_ready;
++std::unique_ptr<padlcd_frame> latest;
++
++void write_atomic(const std::wstring& file, const void* bytes, DWORD size) {
++    const auto temp = file + L".tmp";
++    HANDLE out = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
++                             FILE_ATTRIBUTE_TEMPORARY, nullptr);
++    if (out == INVALID_HANDLE_VALUE) return;
++    DWORD written = 0;
++    const bool ok = WriteFile(out, bytes, size, &written, nullptr) && written == size;
++    CloseHandle(out);
++    if (!ok || !MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING))
++        DeleteFileW(temp.c_str());
++}
++
++SOCKET listener(const std::wstring& path) {
++    WSADATA ws{};
++    if (WSAStartup(MAKEWORD(2, 2), &ws)) return INVALID_SOCKET;
++    SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
++    if (sock != INVALID_SOCKET) {
++        sockaddr_in address{};
++        address.sin_family = AF_INET;
++        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        u_long enabled = 1;
++        int size = sizeof address;
++        if (!bind(sock, reinterpret_cast<sockaddr*>(&address), size) && !listen(sock, 1) &&
++            !getsockname(sock, reinterpret_cast<sockaddr*>(&address), &size) &&
++            !ioctlsocket(sock, FIONBIO, &enabled)) {
++            char port[16];
++            const int length = snprintf(port, sizeof port, "%u\n", unsigned(ntohs(address.sin_port)));
++            write_atomic(path + L".port", port, DWORD(length));
++            return sock;
++        }
++        closesocket(sock);
++    }
++    WSACleanup();
++    return INVALID_SOCKET;
++}
++
++bool send_frame(SOCKET client, const padlcd_frame& frame) {
++    const auto deadline = GetTickCount64() + 100;
++    auto bytes = reinterpret_cast<const char*>(&frame);
++    int sent = 0;
++    while (sent < int(PADLCD_FRAME_PACKET_BYTES)) {
++        if (GetTickCount64() >= deadline) return false;
++        const int n = send(client, bytes + sent, int(PADLCD_FRAME_PACKET_BYTES) - sent, 0);
++        if (n == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
++            fd_set writable;
++            FD_ZERO(&writable);
++            FD_SET(client, &writable);
++            timeval timeout{0, 10000};
++            if (select(0, nullptr, &writable, nullptr, &timeout) == SOCKET_ERROR) return false;
++        } else if (n <= 0) {
++            return false;
++        } else {
++            sent += n;
++        }
++    }
++    return true;
++}
++}  // namespace
++
++void start_lcd_publisher(const std::wstring& path, bool file_only) {
++    std::thread([path, file_only] {
++        const SOCKET server = file_only ? INVALID_SOCKET : listener(path);
++        if (!file_only && server == INVALID_SOCKET)
++            logf("[lcd] loopback failed, using atomic frame files\n");
++        SOCKET viewer = INVALID_SOCKET;
++        for (;;) {
++            std::unique_ptr<padlcd_frame> frame;
++            {
++                std::unique_lock lk(lcd_lock);
++                lcd_ready.wait(lk, [] { return bool(latest); });
++                frame = std::move(latest);
++            }
++            if (server == INVALID_SOCKET) {
++                write_atomic(path, frame.get(), PADLCD_FRAME_PACKET_BYTES);
++                continue;
++            }
++            if (viewer == INVALID_SOCKET) {
++                viewer = accept(server, nullptr, nullptr);
++                u_long enabled = 1;
++                if (viewer != INVALID_SOCKET && ioctlsocket(viewer, FIONBIO, &enabled)) {
++                    closesocket(viewer);
++                    viewer = INVALID_SOCKET;
++                }
++            }
++            if (viewer != INVALID_SOCKET && !send_frame(viewer, *frame)) {
++                closesocket(viewer);
++                viewer = INVALID_SOCKET;
++            }
++        }
++    }).detach();
++}
++
++void publish_lcd(const u8* rgba) {
++    auto packet = std::make_unique<padlcd_frame>();
++    packet->magic = PADLCD_FRAME_MAGIC;
++    LARGE_INTEGER capture{};
++    QueryPerformanceCounter(&capture);
++    packet->sequence = u64(capture.QuadPart);
++    for (size_t pixel = 0; pixel < PADLCD_FRAME_WIDTH * PADLCD_FRAME_HEIGHT; ++pixel)
++        memcpy(packet->rgb + pixel * 3, rgba + pixel * 4, 3);
++    std::unique_lock lk(lcd_lock, std::try_to_lock);
++    if (lk.owns_lock()) {
++        latest = std::move(packet);
++        lcd_ready.notify_one();
++    }
++}
++}  // namespace unspike
+diff --git a/src/unspike.h b/src/unspike.h
+index ed1ca6c..4bbd950 100644
+--- a/src/unspike.h
++++ b/src/unspike.h
+@@ -249,6 +249,7 @@ public:
+     std::vector<Thread*> thread_pool;
+     std::atomic<u32> next_tid{1000};
+     std::atomic<bool> exiting{false};
++    std::atomic<bool> paused{false};
+     std::atomic<int> exit_code{0};
+     std::atomic<int> live_threads{0};
+     u32 pid = 1000;

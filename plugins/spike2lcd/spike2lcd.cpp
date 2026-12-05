@@ -57,7 +57,11 @@ std::wstring envVar(const wchar_t* name)
 
 std::wstring framePath()
 {
-    return envVar(L"PAD_NATIVE_LCD");
+    auto path = envVar(L"PAD_NATIVE_LCD");
+    if (!path.empty())
+        return path;
+    const auto local = envVar(L"LOCALAPPDATA");
+    return local.empty() ? std::wstring() : local + L"\\Spike2Vpx\\native\\direct-lcd.rgb";
 }
 
 bool tcpTransportAllowed()

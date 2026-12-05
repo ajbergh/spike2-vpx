@@ -131,6 +131,21 @@ def report(setup, checks):
                         reverse=True)[:2]
     except OSError:
         recent = []
+    try:
+        native_logs = sorted((directory / "native").glob("*.log"),
+                             key=lambda file: file.stat().st_mtime, reverse=True)[:2]
+    except OSError:
+        native_logs = []
+    for path in native_logs:
+        try:
+            with path.open(encoding="utf-8", errors="replace") as file:
+                file.readline()  # The first line contains the local image path.
+                label = file.readline().strip()
+            if label == "Untested card build" or re.fullmatch(r"Tested card build [0-9.]+", label):
+                lines.append(f"Native runtime: {label}")
+        except OSError:
+            pass
+    logs.extend(("native runtime log", file) for file in native_logs)
     logs.extend(("runtime log", file) for file in recent)
     for name, path in logs:
         try:
