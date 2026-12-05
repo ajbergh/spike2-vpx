@@ -567,7 +567,9 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         launch.start()
         if progress:
             progress(launch.profile.build_label, False)
-        if not overlap:
+        # An eligible startup can replace its engine process. Wait before
+        # opening VPX so its controller binds to the final process only.
+        if not overlap or launch.firmware_retry_available:
             launch.wait_ready(timeout)
             launch.place_display()
         deadline = time.monotonic() + timeout

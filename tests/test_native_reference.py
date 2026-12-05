@@ -93,6 +93,21 @@ def test_engine_command_carries_the_upstream_launcher_env(profile_id, tmp_path):
     assert args.index("--clearenv") < args.index("--env")
 
 
+@pytest.mark.parametrize(("game", "elf_sha256", "expected"), [
+    ("avengers_infinity_le", native_card.AVENGERS_1_12_0_ELF_SHA256, "0"),
+    ("avengers_infinity_le", "a" * 64, None),
+    ("batman66", native_card.AVENGERS_1_12_0_ELF_SHA256, None),
+])
+def test_engine_command_uses_derived_firmware_identity_for_avengers_1_12_0(
+    game, elf_sha256, expected, tmp_path,
+):
+    profile = native_card.CardProfile(game, 2, 1, 3, f"/{game}", elf_sha256, {}, "", False)
+    args = native_card.engine_command(tmp_path, tmp_path / "card.raw", profile,
+                                      tmp_path / "upper", tmp_path / "volatile")
+    env = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--env")
+    assert env.get("PAD_NB_HEXREG") == expected
+
+
 def test_comparison_reports_each_disagreement(tmp_path):
     reference = BUILDS["batman66-1.14.0"]
     good = profile_from(reference, tmp_path)

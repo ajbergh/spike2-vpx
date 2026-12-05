@@ -23,6 +23,8 @@ import valsite
 
 
 TESTED_BUILDS = Path(__file__).with_name("native-tested-builds.json")
+AVENGERS_1_12_0_ELF_SHA256 = "60b34adb52bad5589ff6c4e3578df7dd59060f085a476b055048041c2ad9f053"
+UNTESTED_CARD_BUILD = "Untested card build"
 
 
 COMMON_ENV = {
@@ -74,7 +76,7 @@ def _build_label(game, *, elf=None, size=None, image_md5=None):
                     return f"Tested card build {tested['code_version']}"
     except (OSError, ValueError, TypeError, KeyError):
         pass
-    return "Untested card build"
+    return UNTESTED_CARD_BUILD
 
 
 def _write_json(path, data):
@@ -142,11 +144,20 @@ def boot_switches_for(profile, title):
     return ",".join(f"{key}={value}" for key, value in switches.items())
 
 
+def engine_environment(profile):
+    env = COMMON_ENV | profile.env
+    if profile.game == "avengers_infinity_le" and profile.elf_sha256 == AVENGERS_1_12_0_ELF_SHA256:
+        # Registry autodetection reports 128.1.64 for node 1 on this build.
+        # Keep its derived 1.42.0 identity to avoid the crashing firmware-update path.
+        env["PAD_NB_HEXREG"] = "0"
+    return env
+
+
 def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
     if mains_hz not in (50, 60):
         raise ValueError("Mains frequency must be 50 or 60 Hz.")
     guest_game = f"/games/{profile.game}"
-    env = COMMON_ENV | profile.env
+    env = engine_environment(profile)
     return [
         str(runtime / "unspike.exe"), "--card", str(card),
         "--root-part", str(profile.root_part), "--boot-part", str(profile.boot_part),

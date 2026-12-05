@@ -1,4 +1,5 @@
 ﻿from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import struct
@@ -71,6 +72,87 @@ def test_native_mechguard_restore_waits_for_guest_readiness(tmp_path, monkeypatc
     (tmp_path / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
     assert launch.poll_ready()
     assert ready.is_file()
+
+
+@pytest.mark.parametrize("scenario", ["retry", "retry-crashes", "timeout", "unrelated-crash",
+                                       "non-segv", "tested", "disabled", "no-identities", "cancelled", "ready"])
+def test_native_firmware_crash_retries_once_with_a_clean_session(tmp_path, monkeypatch, scenario):
+    profile = native_card.CardProfile(
+        "avengers_infinity_le", 2, 1, 3, "/avengers_infinity_le", "unknown-elf",
+        {"PAD_NB_HEXREG": "0"} if scenario == "disabled" else {},
+        "node=1\n" if scenario != "no-identities" else "", False,
+    )
+    monkeypatch.setattr(native_card, "derive_profile", lambda *_: profile)
+    monkeypatch.setattr(native_card, "boot_switches_for", lambda *_: "")
+    if scenario == "tested":
+        monkeypatch.setattr(native_card, "_build_label", lambda *_a, **_kw: "Tested card build 1.0")
+    monkeypatch.setattr(native_session, "session_lock", lambda *_: None)
+    monkeypatch.setattr(native_session, "process_stamp", lambda process: str(process.pid))
+    monkeypatch.setattr(native_session, "process_alive", lambda process: process is not None and process.alive)
+    monkeypatch.setattr(native_session.NativeLaunch, "_close_engine", staticmethod(lambda _, p: setattr(p, "alive", False)))
+
+    correction = b"[nbexp] node 1 claim corrected from the game's own image: variant 0x01->0x14\n"
+    fault = b"[unspike] FATAL: tid 1033: SIGSEGV reading 00000010 (pc~0055c6ec)\n"
+    attempts = []
+
+    def start_engine(command, log, _env):
+        first_attempt = not attempts
+        process = SimpleNamespace(pid=len(attempts) + 100, alive=True)
+        scratch = Path(command[command.index("--volatile") + 1])
+        attempts.append((command, log, scratch))
+        shm = scratch / "dev" / "shm"
+        shm.mkdir(parents=True)
+        (shm / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
+        with log.open("ab") as stream:
+            if first_attempt or scenario == "retry-crashes":
+                if scenario != "unrelated-crash":
+                    stream.write(correction)
+                if scenario != "timeout":
+                    stream.write(fault if scenario != "non-segv" else b"[unspike] FATAL: SIGABRT\n")
+                process.alive = first_attempt and scenario in {"timeout", "ready"}
+            else:
+                assert "PAD_NB_HEXREG=0" in command
+                assert not attempts[0][2].exists()
+                assert (launch.upper / "unspike/node_ident.txt").read_text(encoding="ascii") == "node=1\n"
+                (shm / "padled").write_bytes(native_session.LED_HEADER.ljust(16384, b"\0"))
+                stream.write(b"[sw] id=61 num=12 node=8 bit=3\n")
+        return None, process, process.pid
+
+    monkeypatch.setattr(native_session, "start_engine", start_engine)
+    owner = SimpleNamespace(alive=True, Close=lambda: None)
+    launch = native_session.NativeLaunch(profile.game, tmp_path / "card.raw", runtime=tmp_path,
+                                         data=tmp_path, owner=owner)
+    try:
+        launch.start()
+        if scenario == "cancelled":
+            launch.cancelled.set()
+        if scenario == "ready":
+            launch.ready = True
+            launch.process.alive = False
+        if scenario == "retry":
+            launch.wait_ready(5)
+            assert launch.ready
+            assert launch.switch_ids == {(8, 3): (61, 12)}
+        elif scenario == "timeout":
+            with pytest.raises(RuntimeError, match="timed out"):
+                launch.wait_ready(0.01)
+        else:
+            assert not launch.poll_ready()
+            assert not launch.poll_ready()
+        if scenario in {"retry", "retry-crashes"}:
+            assert len(attempts) == 2
+            assert "PAD_NB_HEXREG=0" in attempts[1][0]
+            assert "Retrying startup" in attempts[0][1].read_text()
+            assert str(attempts[0][1]) in launch.logfile.read_text()
+            active = json.loads((tmp_path / "native/active.json").read_text())
+            assert active["session"] == str(launch.session)
+            assert active["pid"] == launch.process.pid
+        else:
+            assert len(attempts) == 1
+    finally:
+        launch.stop()
+    assert not (tmp_path / "native/active.json").exists()
+    assert all(not scratch.exists() for _, _, scratch in attempts)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Objects and native file mapping")
@@ -275,9 +357,11 @@ def test_launcher_publishes_player_before_resume_and_defers_attach(tmp_path, mon
     assert not active.exists()
 
 
-@pytest.mark.parametrize(("overlap", "outcome"), [(False, "ready"), (True, "ready"), (True, "engine-exit"),
-                                                   (True, "player-close")])
-def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, outcome):
+@pytest.mark.parametrize(("overlap", "retry_available", "outcome"), [
+    (False, False, "ready"), (True, False, "ready"), (True, True, "ready"),
+    (True, False, "engine-exit"), (True, False, "player-close"),
+])
+def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, retry_available, outcome):
     from contextlib import contextmanager
     from unittest.mock import Mock
 
@@ -287,7 +371,8 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, ou
     import vpxsetup
 
     order = []
-    launch = Mock(ready=False, session=tmp_path, native_lcd=tmp_path / "lcd.rgb")
+    launch = Mock(ready=False, session=tmp_path, native_lcd=tmp_path / "lcd.rgb",
+                  firmware_retry_available=retry_available)
     launch.start.side_effect = lambda: order.append("engine")
     launch.stop.side_effect = lambda: order.append("engine-closed")
     launch.alive.return_value = outcome != "engine-exit"
@@ -332,7 +417,7 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, ou
         assert run() == 0
     if outcome != "ready":
         assert order == ["engine", "player", "player-closed", "engine-closed"]
-    elif overlap:
+    elif overlap and not retry_available:
         assert order == ["engine", "player", "ready", "display", "player-closed", "engine-closed"]
     else:
         assert order == ["engine", "ready", "display", "player", "player-closed", "engine-closed"]

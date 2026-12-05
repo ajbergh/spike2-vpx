@@ -241,9 +241,11 @@ class NativeLaunch:
         self.display_rect = None
         self.cancelled = threading.Event()
         self._cleanup = ExitStack()
+        self._attempt = ExitStack()
         if owner is not None:
             self._cleanup.callback(owner.Close)
         self.process = None
+        self.firmware_retry_available = False
         self.switch_ids = {}
         self._offset = 0
         self.ready = False
@@ -260,67 +262,78 @@ class NativeLaunch:
             if self.cancelled.is_set() or not self.owner_alive():
                 raise RuntimeError("The native launch was cancelled.")
             session_lock(self._cleanup, native / "locks" / (self.profile.game + ".lock"))
-            upper = native / "saves" / self.profile.game / self.profile.elf_sha256
-            upper.mkdir(parents=True, exist_ok=True)
+            self.upper = native / "saves" / self.profile.game / self.profile.elf_sha256
+            self.upper.mkdir(parents=True, exist_ok=True)
             if self.profile.node_identities:
-                identity = upper / "unspike" / "node_ident.txt"
+                identity = self.upper / "unspike" / "node_ident.txt"
                 identity.parent.mkdir(exist_ok=True)
                 identity.write_text(self.profile.node_identities, encoding="ascii")
-            scratch_root.mkdir(parents=True, exist_ok=True)
-            folder = self._cleanup.enter_context(TemporaryDirectory(prefix=SESSION_PREFIX, dir=scratch_root))
-            self.session = Path(folder)
-            self.scratch = self.session / "volatile"
-            self.shm = self.scratch / "dev" / "shm"
-            self.native_lcd = native / "direct-lcd.rgb" if self.direct else self.session / "lcd.rgb"
-            if self.direct:
-                for suffix in ("", ".port", ".tmp", ".port.tmp"):
-                    frame_file = self.native_lcd.with_name(self.native_lcd.name + suffix)
-                    frame_file.unlink(missing_ok=True)
-                    self._cleanup.callback(frame_file.unlink, missing_ok=True)
-            logs = self.data / "logs" / "native"
-            logs.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-            self.logfile = logs / f"{stamp}-{self.profile.game}-{self.session.name}.log"
-            self.logfile.write_text(f"Card {self.card}\n{self.profile.build_label}\n"
-                                    f"ELF SHA-256 {self.profile.elf_sha256}\n", encoding="utf-8")
-            command = native_card.engine_command(self.runtime, self.card, self.profile, upper,
-                                                 self.scratch, self.mains_hz)
-            env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),
-                       PAD_AUDIO_CTL=str(self.data / "audio.json"))
-            if self.display_rect:
-                env.pop("PAD_NATIVE_LCD_HIDE", None)
-            else:
-                env["PAD_NATIVE_LCD_HIDE"] = "1"
-            if self.profile.guarded_adjustments:
-                adjustments = self.session / "guarded-adjustments.txt"
-                adjustments.write_text(self.profile.guarded_adjustments, encoding="ascii")
-                env["PAD_NATIVE_MECHGUARD"] = str(adjustments)
-                env["PAD_NATIVE_PLUNGER_SAVE"] = str(upper / "unspike" / "timed-plunger.txt")
-                env["PAD_NATIVE_MECHGUARD_READY"] = str(self.session / READY_FILE)
-                (upper / "unspike").mkdir(exist_ok=True)
-            else:
-                for key in ("PAD_NATIVE_MECHGUARD", "PAD_NATIVE_PLUNGER_SAVE", "PAD_NATIVE_MECHGUARD_READY"):
-                    env.pop(key, None)
-            job, self.process, self.pid = start_engine(command, self.logfile, env)
-            self._cleanup.callback(self._close_engine, job, self.process)
-            self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": self.profile.game,
-                           "session": str(self.session), "log": str(self.logfile)}
-            self._write_record(self.session / SESSION_RECORD)
-            if self.direct:
-                self._publish()
+            self.firmware_retry_available = (
+                self.profile.build_label == native_card.UNTESTED_CARD_BUILD
+                and bool(self.profile.node_identities)
+                and not native_card.engine_environment(self.profile).get("PAD_NB_HEXREG", "1").startswith("0")
+            )
+            self._cleanup.callback(self._attempt.close)
+            self._start_attempt(self.profile)
         except BaseException:
             self.stop()
             raise
+
+    def _start_attempt(self, profile, previous_log=None):
+        native = self.data / "native"
+        scratch_root = native / "sessions"
+        scratch_root.mkdir(parents=True, exist_ok=True)
+        self.session = Path(self._attempt.enter_context(TemporaryDirectory(prefix=SESSION_PREFIX, dir=scratch_root)))
+        self.scratch = self.session / "volatile"
+        self.shm = self.scratch / "dev" / "shm"
+        self.native_lcd = native / "direct-lcd.rgb" if self.direct else self.session / "lcd.rgb"
+        if self.direct:
+            for suffix in ("", ".port", ".tmp", ".port.tmp"):
+                frame_file = self.native_lcd.with_name(self.native_lcd.name + suffix)
+                frame_file.unlink(missing_ok=True)
+                self._attempt.callback(frame_file.unlink, missing_ok=True)
+        logs = self.data / "logs" / "native"
+        logs.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        self.logfile = logs / f"{stamp}-{profile.game}-{self.session.name}.log"
+        retry_note = f"Retrying with SD-card node identities after a startup crash. First attempt: {previous_log}\n" if previous_log else ""
+        self.logfile.write_text(f"Card {self.card}\n{profile.build_label}\n"
+                                f"ELF SHA-256 {profile.elf_sha256}\n{retry_note}", encoding="utf-8")
+        command = native_card.engine_command(self.runtime, self.card, profile, self.upper,
+                                             self.scratch, self.mains_hz)
+        env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),
+                   PAD_AUDIO_CTL=str(self.data / "audio.json"))
+        if self.display_rect:
+            env.pop("PAD_NATIVE_LCD_HIDE", None)
+        else:
+            env["PAD_NATIVE_LCD_HIDE"] = "1"
+        if profile.guarded_adjustments:
+            adjustments = self.session / "guarded-adjustments.txt"
+            adjustments.write_text(profile.guarded_adjustments, encoding="ascii")
+            env["PAD_NATIVE_MECHGUARD"] = str(adjustments)
+            env["PAD_NATIVE_PLUNGER_SAVE"] = str(self.upper / "unspike" / "timed-plunger.txt")
+            env["PAD_NATIVE_MECHGUARD_READY"] = str(self.session / READY_FILE)
+            (self.upper / "unspike").mkdir(exist_ok=True)
+        else:
+            for key in ("PAD_NATIVE_MECHGUARD", "PAD_NATIVE_PLUNGER_SAVE", "PAD_NATIVE_MECHGUARD_READY"):
+                env.pop(key, None)
+        job, self.process, self.pid = start_engine(command, self.logfile, env)
+        self._attempt.callback(self._close_engine, job, self.process)
+        self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": profile.game,
+                       "session": str(self.session), "log": str(self.logfile)}
+        self._write_record(self.session / SESSION_RECORD)
+        if self.direct:
+            self._publish(self._attempt)
 
     def _write_record(self, path):
         temporary = self.session / (path.name + ".tmp")
         temporary.write_text(json.dumps(self.record), encoding="utf-8")
         temporary.replace(path)
 
-    def _publish(self):
+    def _publish(self, cleanup):
         active = self.data / "native" / "active.json"
         self._write_record(active)
-        self._cleanup.callback(active.unlink, missing_ok=True)
+        cleanup.callback(active.unlink, missing_ok=True)
 
     @contextmanager
     def player(self, command, env):
@@ -347,7 +360,7 @@ class NativeLaunch:
                     win32job.AssignProcessToJobObject(job, process)
                     self.record.update(player_pid=pid, player_created=process_stamp(process))
                     self._write_record(self.session / SESSION_RECORD)
-                    self._publish()
+                    self._publish(self._cleanup)
                     win32process.ResumeThread(thread)
                 finally:
                     thread.Close()
@@ -377,8 +390,37 @@ class NativeLaunch:
     def alive(self):
         return process_alive(self.process)
 
+    def _retry_firmware_crash(self):
+        if (not self.firmware_retry_available or self.ready or self.cancelled.is_set()
+                or not self.owner_alive()):
+            return False
+        changed_identity = False
+        with self.logfile.open("rb") as stream:
+            for line in stream:
+                if line.startswith(b"[nbexp] node ") and b" claim corrected from the game's own image:" in line:
+                    changed_identity = True
+                elif changed_identity and line.startswith(b"[unspike] FATAL:") and b"SIGSEGV" in line:
+                    break
+            else:
+                return False
+
+        self.firmware_retry_available = False
+        previous_log = self.logfile
+        with previous_log.open("a", encoding="utf-8") as stream:
+            stream.write("\nRetrying startup with SD-card node identities after a guest crash.\n")
+        self._attempt.close()
+        self.process = None
+        if self.cancelled.is_set() or not self.owner_alive():
+            return False
+        self.switch_ids.clear()
+        self._offset = 0
+        self.mapped = False
+        fallback = replace(self.profile, env={**self.profile.env, "PAD_NB_HEXREG": "0"})
+        self._start_attempt(fallback, previous_log)
+        return self.alive()
+
     def poll_ready(self):
-        if not self.alive():
+        if not self.alive() and not self._retry_firmware_crash():
             return False
         with self.logfile.open("rb") as stream:
             stream.seek(self._offset)
@@ -402,9 +444,11 @@ class NativeLaunch:
 
     def wait_ready(self, timeout):
         deadline = time.monotonic() + timeout
-        while self.alive() and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
             if self.poll_ready():
                 return
+            if not self.alive():
+                break
             time.sleep(0.05)
         self.raise_boot_error()
 
