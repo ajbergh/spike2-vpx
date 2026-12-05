@@ -34,12 +34,12 @@ Version `0.6.1` fixes a Windows settings save error that could block Setup.
 It includes the **Deadpool Color Rush** table map, WSL recovery improvements,
 and support for up to **24 DOF strip segments per side** from `0.6.0`.
 
-### [Try the 0.7.0-beta prerelease](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.0-beta)
+### [Download SPIKE 2 VPX 0.7.1](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.1)
 
-**0.7.0-beta** improves game startup, Native Stern LCD
-transport, and DOF output recovery. It adds Coilspy, updates the Deadpool
-Hell House eject, and adds a Foo Fighters Pro shaker callback.
-[0.7.0-beta release notes](Docs/Release-Notes-0.7.0-beta.md)
+**0.7.1** includes every table's own untinted, smooth VR backbox LCD,
+unsaved-change indicators for Cabinet and Settings, and an easier VPX player
+picker. It also retains the 0.7.0 startup, LCD, and DOF improvements.
+[0.7.1 release notes](Docs/Release-Notes-0.7.1.md)
 
 ## Set up
 

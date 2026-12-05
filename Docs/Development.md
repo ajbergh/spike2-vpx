@@ -34,17 +34,18 @@ See [VR launch options](User-Guide.md#play-in-vr) for OpenVR and OpenXR.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.7.0-beta`. You can enter another version for a
+`VERSION` file, currently `0.7.1`. You can enter another version for a
 specific build. The workflow runs the tests, compiles the installer, and checks
 that the executable, Setup wizard, Windows registration, and installed app
 title all report the selected version. Download the x64 installer and its
 SHA-256 file from the run's **Artifacts** section.
 
 Pushing a version tag uses the tag's version and attaches the tested installer
-and checksum to a draft GitHub release. The `v0.7.0-beta` tag produces a draft
-marked as a prerelease. The installer is currently unsigned. Review the draft
-and its assets in **Releases** and use the [0.7.0-beta release notes](Release-Notes-0.7.0-beta.md)
-as the description when publishing the beta.
+and checksum to a draft GitHub release. Pre-release tags such as `v0.7.0-beta`
+produce a draft marked as a prerelease. Stable tags such as `v0.7.1` produce
+a normal draft release. The installer is currently unsigned. Review the draft
+and its assets in **Releases** and use the matching
+[0.7.1 release notes](Release-Notes-0.7.1.md) as the stable release description.
 
 ### Build locally
 

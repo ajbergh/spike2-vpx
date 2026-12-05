@@ -33,8 +33,8 @@ after making a change.
 
 Close SPIKE 2 VPX and Visual Pinball X before running the new installer over
 your existing installation. Setup keeps the registered `SPIKE2-VPX` runtime
-in place. After installing the beta, the Setup wizard and app title show
-**SPIKE 2 VPX 0.7.0-beta**. [Beta release notes](Release-Notes-0.7.0-beta.md)
+in place. After installing 0.7.1, the Setup wizard and app title show
+**SPIKE 2 VPX 0.7.1**. [Release notes](Release-Notes-0.7.1.md)
 
 ### Choose your VPX version
 
