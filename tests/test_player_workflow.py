@@ -506,6 +506,43 @@ def test_extract_card_marks_the_cached_image_sparse(player, tmp_path, monkeypatc
     assert Path(game.image).read_bytes() == b"card"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows disk allocation")
+def test_zip_import_with_progress_releases_zero_filled_disk_space(player, tmp_path):
+    import ctypes
+    from ctypes import wintypes
+    from zipfile import ZIP_DEFLATED
+    from spike2_vpx.storage import set_sparse
+
+    with (tmp_path / "sparse-support.tmp").open("wb") as probe:
+        try:
+            set_sparse(probe)
+        except OSError as exc:
+            if exc.winerror not in (1, 50):
+                raise
+            pytest.skip("Test filesystem does not support sparse files")
+
+    mib = 1024 * 1024
+    payload = b"A" * mib + bytes(5 * mib) + b"B" * mib + bytes(mib)
+    source = tmp_path / "Stern image.zip"
+    with ZipFile(source, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("card.raw", payload)
+    player.inspect_image = lambda path, expected=None: Game("godzilla_le", str(path))
+    progress = Mock()
+
+    game, _ = player.prepare_image(source, progress=progress)
+
+    image = Path(game.image)
+    assert image.read_bytes() == payload
+    assert image.stat().st_file_attributes & stat.FILE_ATTRIBUTE_SPARSE_FILE
+    get_allocated_size = ctypes.WinDLL("kernel32", use_last_error=True).GetCompressedFileSizeW
+    get_allocated_size.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD))
+    get_allocated_size.restype = wintypes.DWORD
+    allocated = get_allocated_size(str(image), None)
+    assert 0 < allocated < len(payload) // 2
+    assert progress.call_args_list[0].args[1:] == (0, len(payload))
+    assert progress.call_args_list[-2].args[1:] == (len(payload), len(payload))
+
+
 def test_sparsify_is_a_noop_off_windows(player, tmp_path, monkeypatch):
     monkeypatch.setattr("spike2_vpx.player.os.name", "posix")
     card = tmp_path / "card.raw"

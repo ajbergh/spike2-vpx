@@ -274,43 +274,35 @@ class Player:
 
     @staticmethod
     def copy_card(data, out, size, message, progress):
-        """Copy the image, writing all-zero blocks as sparse holes when unmeasured.
-
-        Returns the list of zero byte-ranges skipped (empty when progress is shown,
-        since that path copies every byte). A hole reads back as zeros, so the
-        written file is byte-identical to the source either way.
-        """
+        """Copy the image and return the byte ranges skipped for zero-filled blocks."""
         chunk = 1024 * 1024
-        if not progress:
-            holes = []
-            done = 0
-            hole_start = None
-            while block := data.read(chunk):
-                if block == ZERO_BLOCK[:len(block)]:
-                    if hole_start is None:
-                        hole_start = done
-                else:
-                    if hole_start is not None:
-                        holes.append((hole_start, done))
-                        hole_start = None
-                    out.seek(done)
-                    out.write(block)
-                done += len(block)
-            if hole_start is not None:
-                holes.append((hole_start, done))
-            out.truncate(size)
-            return holes
+        holes = []
         done = 0
-        progress(message, 0, size)
-        next_update = monotonic() + 0.25
+        hole_start = None
+        next_update = 0.0
+        if progress:
+            progress(message, 0, size)
+            next_update = monotonic() + 0.25
         while block := data.read(chunk):
-            out.write(block)
+            if block == ZERO_BLOCK[:len(block)]:
+                if hole_start is None:
+                    hole_start = done
+            else:
+                if hole_start is not None:
+                    holes.append((hole_start, done))
+                    hole_start = None
+                    out.seek(done)
+                out.write(block)
             done += len(block)
-            now = monotonic()
-            if done == size or now >= next_update:
-                progress(message, done, size)
-                next_update = now + 0.25
-        return []
+            if progress:
+                now = monotonic()
+                if done == size or now >= next_update:
+                    progress(message, done, size)
+                    next_update = now + 0.25
+        if hole_start is not None:
+            holes.append((hole_start, done))
+        out.truncate(size)
+        return holes
 
     def sparsify(self, path, holes):
         """Mark a cached image sparse and punch its zero ranges; best-effort on NTFS."""
