@@ -364,7 +364,11 @@ def play_through(player, tmp_path, monkeypatch, vr, vr_status):
     prepare = Mock(return_value=[])
     monkeypatch.setattr(module.play_spike2, "prepare_in_place", prepare)
     monkeypatch.setattr(module.padlaunch, "Launch", Mock())
-    launched = Mock(return_value=0)
+    def play(*args, progress, **kwargs):
+        progress("Playing in Visual Pinball X", True)
+        return 0
+
+    launched = Mock(side_effect=play)
     monkeypatch.setattr(module.play_spike2, "play", launched)
     assert player.play(game, Mock()) == 0
     return launched, prepare
@@ -876,20 +880,130 @@ def test_godzilla_70th_map_selects_and_patches_v31_without_affecting_v26():
     assert patched.count("SoundSaucerLock") == 2  # once before k5.destroyball, once in Sub definition
 
 
-def test_support_zip_exports_the_preview_without_raw_logs(player, tmp_path):
+def test_support_report_holds_settings_recent_launches_and_last_sessions_without_personal_details(
+        player, tmp_path):
+    import padlaunch
     from spike2_vpx import support
+    from spike2_vpx.player import BEGINS, LAUNCH
     from spike2_vpx_setup import Check
 
-    player.log_path.write_text("Normal start\nERROR opening C:\\Users\\example\\table.vpx\n")
-    preview = support.report(player.setup, {"vpx": Check("Ready", "VPX 10.8.0 · local")})
-    assert "VPX 10.8.0" in preview
-    assert "ERROR opening [path removed]" in preview
-    assert "example" not in preview and "Normal start" not in preview
-    path = tmp_path / "support.zip"
-    support.write_report(path, preview)
-    with ZipFile(path) as bundle:
-        assert bundle.namelist() == ["support-report.txt"]
-        assert bundle.read(bundle.namelist()[0]).decode() == preview
+    home = Path.home()
+    player.setup.settings.update(vr=False, games=[{"title": "batman", "image": "card.raw",
+                                                   "table": "D:\\Tables\\Batman (PAD).vpx", "image_version": "1.0.3"}])
+    setup_log = player.setup.log_path
+    setup_log.write_text("".join(f"2026-12-05 10:0{n}:00 {LAUNCH} {BEGINS}: batman, launch {n}\n"
+                                 f"2026-12-05 10:0{n}:30 {LAUNCH} ended at 30.0 s: VPX exit code {n}\n"
+                                 for n in range(support.LAUNCHES + 1))
+                         + f"ERROR opening {home / 'Tables' / 'table.vpx'} for player@example.com\n"
+                         + "Traceback (most recent call last):\n"
+                         + "    return self._play(cleanup, game, progress, timeout)\n"
+                         + "ValueError: vr_backbox PadVrLcd takes numbers\n")
+    play = setup_log.parent / "play"
+    play.mkdir()
+    (play / "controller.log").write_text(f"10:00:00 launch: {padlaunch.SESSION}: batman\nan earlier run\n"
+                                         f"10:05:00 launch: {padlaunch.SESSION}: batman\nthe last run\n")
+    (play / "padvpx-batman.log").write_text(f"[launch] {padlaunch.SESSION}: batman\nfirst boot\n"
+                                            f"[launch] {padlaunch.SESSION}: batman\nlooking for balls\n")
+
+    text = support.report(player.setup, {"vpx": Check("Ready", f"VPX 10.9.0 · {home / 'VPX'}")})
+    assert "batman: SD card 1.0.3, table Batman (PAD).vpx" in text
+    assert [f"launch {n}" in text for n in range(support.LAUNCHES + 1)] == [False] + [True] * support.LAUNCHES
+    assert f"exit code {support.LAUNCHES}" in text
+    assert "the last run" in text and "an earlier run" not in text
+    assert "looking for balls" in text and "first boot" not in text
+    errors = text.split("== Recent errors")[1].split("==")[0]
+    assert "ValueError: vr_backbox PadVrLcd takes numbers" in errors and "self._play" not in errors
+    assert str(home) not in text and "player@example.com" not in text
+    assert "%USERPROFILE%" in text
+
+    path = support.write_report(setup_log.parent, text)
+    assert path.parent == setup_log.parent and path.name.startswith(support.REPORT_NAME)
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_support_report_keeps_the_start_and_end_of_a_long_session(tmp_path):
+    from spike2_vpx import support
+
+    log = tmp_path / "run.log"
+    log.write_bytes(b"older run\nnew session\nthe start\n" + b"x" * (support.SESSION_BYTES * 3) + b"\nthe end\n")
+    session = support.excerpt(support.last_session(log, "new session"))
+    assert session.startswith("new session\nthe start") and session.endswith("the end\n")
+    assert len(session) < support.SESSION_BYTES + 100
+
+
+def test_support_report_counts_the_balls_in_the_trough_against_the_tables_map():
+    from spike2_vpx import support
+
+    mapping = {"trough": {"switches": [72, 71, 70], "balls": 2}}
+    boot = "10:00:00 handed the game 4 switch(es) the table set while it booted: 36=0 70=1 71=1 72=0"
+    session = [boot, "10:00:05 sw 1070 -> id 70 = 0", "10:01:00 sw 1072 -> id 72 = 1",
+               "10:01:30 sw 1070 -> id 70 = 1"]
+    line = support.trough_line("\n".join(session), mapping)
+    assert "2 when the game came up, at most 3, 3 at the end" in line
+    assert "more balls than the table has" in line and "missing" not in line
+    short = support.trough_line(boot.replace("71=1", "71=0"), mapping)
+    assert "1 missing" in short and "more balls" not in short
+    assert "never came up" in support.trough_line("10:00:05 sw 1070 -> id 70 = 0", mapping)
+    assert support.trough_line(boot, {}) == ""
+
+
+def test_support_report_shows_what_vpx_puts_on_each_screen_and_which_plugins_it_loads(tmp_path, monkeypatch):
+    import play_spike2
+    from spike2_vpx import support
+
+    ini = tmp_path / "VPinballX.ini"
+    ini.write_text("[Player]\nPlayfieldDisplay = Screen A\nBallTrail = 1\n"
+                   "[ScoreView]\nScoreViewOutput = 2\n[DMD]\nProfile.1.DotSize = 0.75\n"
+                   "[Plugin.B2S]\nEnable = 0\nScanMode = 1\n")
+    monkeypatch.setattr(play_spike2, "player_ini", lambda exe: ini)
+    lines = support.vpx_display_lines(tmp_path / "VPinballX_BGFX64.exe")
+    assert lines[1:] == ["[Player] PlayfieldDisplay = Screen A", "[ScoreView] ScoreViewOutput = 2",
+                         "[Plugin.B2S] Enable = 0"]
+
+
+def test_support_report_tallies_switches_and_coils_and_thins_repeated_lines():
+    from spike2_vpx import support
+
+    session = ["[watch] cfg PAD_GAME=batman", "[watch] cfg PAD_SHIM_SRCS=hwshim.c gstvid.c",
+               "10:00:01 sw 1074 -> id 74 = 1", "10:00:02 sol 46 -> 1", "10:00:09 sw 1074 -> id 74 = 0",
+               "[event] [sw] 33805 ms -74v", "[event] [sw] 175806 ms -70v -71v +77m",
+               *(f"[vid] ch0 handed the game {60 + n} frames" for n in range(support.REPEATS + 5)),
+               "[vid] ch0 RING EMPTY for a whole frame period",
+               *(f"[vid] ch{n} owns source 0xa8e2{n:04x}b8" for n in range(support.REPEATS + 2))]
+    text = support.condense("\n".join(session))
+    assert "PAD_GAME=batman" in text and "SRCS" not in text
+    assert "switch 1074: 2, 10:00:01 to 10:00:09, 0" in text
+    assert "coil 46: 1, 10:00:02 to 10:00:02, 1" in text
+    # A run's log releases every switch as the game stops, so it shows no last state.
+    assert "switch 74: 1, 33805 ms to 33805 ms\n" in text
+    for number in (70, 71, 77):                                     # one moment's switches share a line
+        assert f"switch {number}: 1, 175806 ms to 175806 ms\n" in text
+    assert " -> " not in text and "[event] [sw]" not in text
+    handed = [line for line in text.splitlines() if line.startswith("[vid] ch0 handed")]
+    assert handed == [f"[vid] ch0 handed the game {60 + n} frames" for n in (*range(support.REPEATS),
+                                                                               support.REPEATS + 4)]
+    assert "4 x [vid] ch# handed the game # frames" in text
+    assert "RING EMPTY" in text
+    assert "1 x [vid] ch# owns source #" in text                    # hex addresses count as numbers
+
+
+def test_each_launch_logs_what_ran_its_steps_and_how_it_ended(player, tmp_path, monkeypatch):
+    from spike2_vpx import support
+
+    for _ in range(support.LAUNCHES + 1):
+        play_through(player, tmp_path, monkeypatch, False, Mock())
+    player.inspect_image.side_effect = ValueError("the card is gone")
+    with pytest.raises(ValueError):
+        player.play(Game("godzilla_le", str(tmp_path / "card.raw"), str(tmp_path / "Godzilla (PAD).vpx")), Mock())
+
+    recent = support.launches(player.setup.log_path)
+    assert len(recent) == support.LAUNCHES
+    played, failed = "\n".join(recent[-2]), "\n".join(recent[-1])
+    assert "godzilla_le, table Godzilla (PAD).vpx" in played
+    assert "VPinballX64.exe" in played and "1 screen(s)" in played
+    assert "Checking files" in played and "VPX exit code 0" in played
+    assert "before play began" not in played
+    assert "the card is gone" in failed and "before play began" in failed
 
 
 def test_audio_test_sends_a_bounded_tone_to_the_windows_default_output(monkeypatch):

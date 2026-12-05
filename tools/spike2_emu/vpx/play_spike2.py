@@ -287,10 +287,10 @@ def wait_for_game(launch, rig, deadline, player=None):
 def b2s_disabled_ini(exe, target):
     """Copy the user's 10.8 INI to *target* with B2S off. Returns the INI the
     copy stands in for: the user's, or the global one VPX would make."""
-    from padvpx import vpx_ini_path, vpx_ini_set
+    from padvpx import vpx_ini_set
 
-    users = (Path(vpx_ini_path()), exe.parent / "VPinballX.ini")
-    for source in (*users, exe.parent / "assets" / "Default_VPinballX.ini"):
+    users = player_ini(exe)
+    for source in (users, exe.parent / "assets" / "Default_VPinballX.ini"):
         try:
             copyfile(source, target)
         except FileNotFoundError:
@@ -298,22 +298,26 @@ def b2s_disabled_ini(exe, target):
         break
     # ScriptGlobalTable.Setting reads Controller from VPX's global INI.
     vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
-    return next((path for path in users if path.is_file()), users[0])
+    return users
 
 
-def bgfx_ini(exe):
-    """Locate the 10.9 preferences, including VPX's portable INI fallback."""
+def player_ini(exe):
+    """The INI the VPX player *exe* reads: the user's preferences (10.9 keeps
+    its own), or the portable INI beside the player when only that exists."""
     from padvpx import vpx_ini_path
+    from vpxsetup import vpx_is_bgfx
 
-    preferences = Path(vpx_ini_path()).parent / "10.9" / "VPinballX.ini"
-    portable = exe.parent / "VPinballX.ini"
+    preferences = Path(vpx_ini_path())
+    if vpx_is_bgfx(exe):
+        preferences = preferences.parent / "10.9" / "VPinballX.ini"
+    portable = Path(exe).parent / "VPinballX.ini"
     return portable if not preferences.is_file() and portable.is_file() else preferences
 
 
 def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
     from padvpx import vpx_ini_get, vpx_ini_set
 
-    source = bgfx_ini(exe)
+    source = player_ini(exe)
     vr_mode = vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=source)["AskToTurnOn"]
     if not native_lcd and not disable_b2s and vr_mode in (None, "2"):
         return None
@@ -474,7 +478,7 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
         if bgfx:
             # BGFX uses borderless fullscreen and ignores the old minimize flag.
             ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=native_lcd, vr=vr)
-            users = bgfx_ini(exe)
+            users = player_ini(exe)
         else:
             command.append("-ExtMinimized")
             if overlay:

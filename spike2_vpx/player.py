@@ -26,8 +26,11 @@ import cardcopy
 from inspect_vpx_card import imported_image_name
 import padvpx
 import play_spike2
+import vpxsetup
 from spike2_vpx import cabinet, runtime, sessions, storage, support
 
+# Starts each launch's lines in setup.log; support reports find launches by it.
+LAUNCH, BEGINS = "Launch", "begins"
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
 BACKGLASS_ART = APP / "assets" / "backglasses"
 
@@ -575,8 +578,41 @@ class Player:
     def play(self, game, progress, timeout=180, *, cache_update=None, activity=None, vpx_arguments=None):
         if vpx_arguments is None:
             vpx_arguments = self.vpx_arguments()
-        with ExitStack() as cleanup:
-            return self._play(cleanup, game, progress, timeout, cache_update, activity, vpx_arguments)
+        begun = monotonic()
+        shown = None
+        played = False
+
+        def step(message):
+            nonlocal shown
+            if message != shown:
+                shown = message
+                self.setup.log.info("%s step at %.1f s: %s", LAUNCH, monotonic() - begun, message)
+
+        def logged_progress(message, playing):
+            nonlocal played
+            played = played or playing
+            step(message)
+            progress(message, playing)
+
+        def ended(how):
+            before = "" if played else ", before play began"
+            self.setup.log.info("%s ended at %.1f s%s: %s", LAUNCH, monotonic() - begun, before, how)
+
+        def logged_activity(message, *more):
+            step(message)
+            activity(message, *more)
+
+        self.setup.log.info("%s %s: %s, table %s, SD card %s", LAUNCH, BEGINS, game.title, Path(game.table).name,
+                            game.image_version or "of unknown version")
+        try:
+            with ExitStack() as cleanup:
+                result = self._play(cleanup, game, logged_progress, timeout, cache_update,
+                                    activity and logged_activity, vpx_arguments)
+        except BaseException as exc:
+            ended(exc or type(exc).__name__)
+            raise
+        ended(f"VPX exit code {result}")
+        return result
 
     def _play(self, cleanup, game, progress, timeout, cache_update, activity, vpx_arguments):
         vr = self.setup.vr_wanted()
@@ -589,6 +625,9 @@ class Player:
                 raise ValueError(f"Enable VR is on, but VR is unavailable. {why} "
                                  "Turn off Enable VR to play on the desktop.")
         exe = self.setup.vpx_executable(vr=vr)
+        self.setup.log.info("%s with %s %s, VR %s, native LCD %s, VPX arguments: %s", LAUNCH, exe.name,
+                            vpxsetup.dotted(vpxsetup.vpx_file_version(exe)) or "of unknown version",
+                            "on" if vr else "off", "on" if native_lcd else "off", vpx_arguments or "none")
         if native_lcd:
             play_spike2.require_native_lcd(exe, vr)
         progress("Checking files", False)
@@ -609,6 +648,7 @@ class Player:
         layout = self.layout(monitors)
         roles = cabinet.resolve(layout, monitors)
         disable_b2s = layout.get("backglass") == cabinet.DISABLED_B2S
+        self.setup.log.info("%s on %s", LAUNCH, cabinet.describe(layout, roles, monitors))
         sessions.check_available(self.setup, game.title)
         board = self.setup.data / "rig-board"
         if self.setup.settings.get("cabinet_layout") is not None:

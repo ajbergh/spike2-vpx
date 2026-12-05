@@ -7,6 +7,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import queue
+import subprocess
 import sys
 import threading
 from time import monotonic
@@ -845,7 +846,7 @@ class PlayerWindow:
         self.backup_button.pack(side="left")
         self.restore_button = ttk.Button(actions, text="Restore backup…", command=self.restore_library)
         self.restore_button.pack(side="left", padx=8)
-        ttk.Button(actions, text="Preview support report…", command=self.preview_support).pack(side="left")
+        ttk.Button(actions, text="Save support report…", command=self.save_support_report).pack(side="left")
 
     def backup_library(self):
         path = filedialog.asksaveasfilename(parent=self.root, title="Back up your SPIKE 2 VPX library",
@@ -885,34 +886,33 @@ class PlayerWindow:
         self.reload_library()
         self.summary.configure(text="Backup restored. Use Locate on any game whose files moved.")
 
-    def preview_support(self):
+    def save_support_report(self):
         report = support.report(self.setup, self.checks)
         dialog = tk.Toplevel(self.root)
-        dialog.title("Preview support report")
-        dialog.geometry("690x500")
+        dialog.title("Save support report")
+        dialog.geometry("760x540")
         dialog.transient(self.root)
         body = ttk.Frame(dialog, padding=14)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Review what will be included before you save the ZIP.").pack(anchor="w")
+        ttk.Label(body, text="This is everything the report holds: your settings, your last launches and their "
+                             "logs, with your Windows user name and email addresses taken out.",
+                  wraplength=720, justify="left").pack(anchor="w")
         text = tk.Text(body, wrap="word", background=SURFACE, foreground=TEXT, takefocus=True)
         text.insert("1.0", report)
         text.configure(state="disabled")
         text.pack(fill="both", expand=True, pady=10)
 
-        def export():
-            path = filedialog.asksaveasfilename(parent=dialog, title="Save support report",
-                                                defaultextension=".zip", initialfile="SPIKE2-VPX-Support.zip",
-                                                filetypes=[("Support report", "*.zip")])
-            if path:
-                try:
-                    support.write_report(path, report)
-                except OSError as exc:
-                    messagebox.showerror("Save support report", str(exc), parent=dialog)
-                else:
-                    dialog.destroy()
-                    self.summary.configure(text="Support report saved.")
+        def save():
+            try:
+                path = support.write_report(self.setup.log_path.parent, report)
+                subprocess.Popen(["explorer", "/select,", str(path)])
+            except OSError as exc:
+                messagebox.showerror("Save support report", str(exc), parent=dialog)
+            else:
+                dialog.destroy()
+                self.summary.configure(text=f"Saved {path.name} in the logs folder. Attach it to your report.")
 
-        ttk.Button(body, text="Save ZIP…", command=export).pack(side="right")
+        ttk.Button(body, text="Save and show the file", command=save).pack(side="right")
         ttk.Button(body, text="Close", command=dialog.destroy).pack(side="right", padx=8)
 
     def wrap_details(self, event):
@@ -1575,7 +1575,7 @@ class PlayerWindow:
         def done(code):
             self.launch_text.set("")
             if code:
-                text = f"VPX exited with code {code}. Open logs in Settings for details."
+                text = f"VPX exited with code {code}. To report it, use Save support report in Settings."
                 failed(RuntimeError(text))
             else:
                 self.summary.configure(text="Game ended. The runtime has stopped.")
