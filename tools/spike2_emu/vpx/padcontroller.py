@@ -4545,8 +4545,17 @@ class Bridge:
                 until = until_plane[offset] if until_plane is not None else 0
                 seen = self._coil_seen.get(key)
                 on = self.sol_state.get(self._sol_num(key), 0)
+                # A drive command with no pulse or hold time moves nothing on a
+                # board. Godzilla sends one to every node 8 and 9 coil while its
+                # node boards initialize. Without this check, each one pulsed the
+                # table and DOF for MIN_PULSE_MS at every boot.
+                zero_length = (seen is not None and count == seen[0] and until and until != seen[1]
+                               and pulse is not None and not pulse[offset] and not hold[offset])
                 if seen is None:
                     on = 0   # Seed counters without replaying old fires.
+                elif zero_length:
+                    if on and now >= self._coil_off_at.get(key, 0):
+                        on = 0
                 elif count != seen[0] or (until and until != seen[1]):
                     # a fire landed: on for the command's pulse + hold
                     length = 0

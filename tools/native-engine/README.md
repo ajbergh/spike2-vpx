@@ -27,4 +27,10 @@ Use the staged runtime to build the unsigned development installer and its SHA-2
 .\scripts\build-windows-installer.ps1 -AppVersion 0.8.0-beta -NativeEngineDir C:\work\spike2-native
 ```
 
+Before marking a card build as tested, compare its derived profile with UnSpike's pinned `roms.ini` when the card matches one of its 28 entries. The script finds the entry by image size and MD5, derives the profile with the staged engine, and lists each field. It exits with 0 when every compared field matches, 1 when a field differs, and 2 when no entry applies. **Not derived** marks a value the app leaves to another source, such as boot switches that come from the table map, and doesn't count as a difference. Pass `--md5` to skip hashing the image, or `--reference` to name an entry. `unspike-roms.ini` is a verbatim copy of the pinned upstream file. Replace it when the engine revision changes.
+
+```powershell
+python tools/native-engine/check_card_profile.py --runtime C:\work\spike2-native --card 'D:\Cards\Godzilla.raw'
+```
+
 After adding an exercised card to the compatibility catalog, regenerate the **Tested card builds** column with `python tools/native-engine/update-tested-tables.py`.

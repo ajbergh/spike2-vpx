@@ -321,6 +321,46 @@ def test_foo_fighters_shaker_turns_off_without_fresh_frames(monkeypatch, ticks, 
     assert sink.values("E", 126) == [1, 0]
 
 
+def test_zero_length_drive_command_does_not_pulse_table_or_dof(monkeypatch):
+    """Godzilla initializes its node boards with full power for 0 ticks on every coil."""
+    bridge, sink = pc.Bridge(), Sink()
+    bridge.set_game("foo_fighters_pro")
+    bridge.rig = Mock()
+    bridge.sw_ids = {(0, 0): 1}
+    coil_index = pc.coilmap.COIL_N  # Foo Fighters' shaker on node 1, output 0.
+    number = 35
+
+    def drive(until, pulse_ticks=0, power=255):
+        led = bytearray(frame())
+        struct.pack_into("<I", led, pc.coilmap.DRIVE_TPS_OFF, 100)
+        struct.pack_into("<I", led, pc.coilmap.DRIVE_UNTIL_OFF + 4 * coil_index, until)
+        struct.pack_into("<H", led, pc.coilmap.DRIVE_PULSE_T_OFF + 2 * coil_index, pulse_ticks)
+        led[pc.coilmap.DRIVE_PULSE_PWR_OFF + coil_index] = power if until else 0
+        return bytes(led)
+
+    blocks = [drive(0), drive(27491), drive(27491), drive(27600, 50), drive(0)]
+    snapshots = [item for block in blocks for item in (block, None)]  # padled, then padsw
+    monkeypatch.setattr(pc, "read_block", Mock(side_effect=snapshots))
+    clock = Mock(return_value=100.0)
+    assert bridge.dof_init("foo", "test.vpx", lambda: sink)
+    monkeypatch.setattr(pc.time, "monotonic", clock)
+    try:
+        bridge._poll_once()                      # seed
+        (bridge.changed_solenoids() or [])
+        bridge._poll_once()                      # power 255 for 0 ticks
+        clock.return_value += 0.01
+        bridge._poll_once()
+        assert [number, 1] not in (bridge.changed_solenoids() or [])
+        assert not bridge.solenoid(number)
+        bridge._poll_once()                      # a real 500 ms fire
+        assert [number, 1] in (bridge.changed_solenoids() or [])
+        clock.return_value += 0.01
+        bridge._poll_once()                      # cmd 4d before the pulse ends
+        assert [number, 0] in (bridge.changed_solenoids() or [])
+    finally:
+        bridge.dof_finish()
+
+
 @pytest.mark.parametrize("scripted", [(1, 0), (1, 0, 1)])
 @pytest.mark.parametrize(("delayed", "echoed"), [(False, True), (True, True), (True, False)])
 def test_guest_switch_pulse_and_script_echoes_reach_dof_once(monkeypatch, scripted, delayed, echoed):
