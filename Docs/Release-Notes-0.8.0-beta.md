@@ -27,6 +27,8 @@ choose **More info**, then **Run anyway**.
 
 Godzilla LE 1.16.0 on Godzilla 2.6 has desktop bench coverage in VPX
 10.9 BGFX build 7122. Other card builds can be imported and are labeled
-**Untested card build** until recorded in the catalog. Clean-system
-installation, additional card builds, cabinet hardware, and headset
-qualification remain open. [Implementation and verification status](Windows-Native-Implementation-Plan.md)
+**Untested card build** until recorded in the catalog. ZIP imports are cached
+as compact **sparse** `.raw` files on NTFS, so unused and all-zero blocks take
+no disk space. Clean-system installation, additional card builds, cabinet
+hardware, and headset qualification remain open.
+[Implementation and verification status](Windows-Native-Implementation-Plan.md)

@@ -425,6 +425,37 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
     assert [call.args[1:] for call in events.call_args_list] == [(0, 4), (4, 4), ()]
 
 
+def test_copy_card_skips_zero_blocks_and_keeps_bytes_identical(player, tmp_path):
+    from io import BytesIO
+    chunk = 1024 * 1024
+    payload = b"A" * chunk + bytes(chunk) + b"B" * 10
+    out = tmp_path / "card.raw"
+    with out.open("wb") as file:
+        holes = Player.copy_card(BytesIO(payload), file, len(payload), "", None)
+    assert holes == [(chunk, 2 * chunk)]
+    assert out.read_bytes() == payload
+
+
+def test_extract_card_marks_the_cached_image_sparse(player, tmp_path, monkeypatch):
+    source = tmp_path / "Stern image.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("card.raw", b"card")
+    player.inspect_image = lambda path, expected=None: Game("godzilla_le", str(path))
+    calls = []
+    monkeypatch.setattr(Player, "sparsify", lambda self, path, holes: calls.append((path, holes)))
+    game, _ = player.prepare_image(source)
+    assert [holes for _, holes in calls] == [[]]
+    assert Path(game.image).read_bytes() == b"card"
+
+
+def test_sparsify_is_a_noop_off_windows(player, tmp_path, monkeypatch):
+    monkeypatch.setattr("spike2_vpx.player.os.name", "posix")
+    card = tmp_path / "card.raw"
+    card.write_bytes(b"card")
+    player.sparsify(card, [(0, 4)])  # must not raise or touch the file
+    assert card.read_bytes() == b"card"
+
+
 def test_zip_import_rejects_ambiguous_images_and_cleans_failed_verification(player, tmp_path):
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:

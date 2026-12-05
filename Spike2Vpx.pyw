@@ -1447,6 +1447,8 @@ class PlayerWindow:
             image, removed_version = result
             self.reload_library(image)
             summary = f"{image.name} · image verified."
+            if Path(path).suffix.casefold() == ".zip":
+                summary += " Cached a compact image."
             if removed_version:
                 summary += f" Removed the older {removed_version} import."
             self.summary.configure(text=summary)

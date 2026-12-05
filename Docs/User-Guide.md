@@ -150,11 +150,13 @@ up-posts and center ramp gate, so those mechanisms are absent from play.
 
 When you select a `.raw` file directly (or pick one with **Choose folder…**),
 the native runtime reads it in place. When you import a `.zip` containing one
-`.raw` image, the app extracts the image into `%LOCALAPPDATA%\Spike2Vpx\images`.
-Importing the same unchanged ZIP from the same location reuses its verified
-local image while that copy is available. After import, SPIKE 2 VPX reads the
-card checksum in the background to label the pairing as a **Tested card build**
-or **Untested card build**.
+`.raw` image, the app extracts the image into `%LOCALAPPDATA%\Spike2Vpx\images`
+as a compact **sparse** file: unused and all-zero blocks take no disk space on
+NTFS, so a cached card is roughly half the size of the source image. Importing
+the same unchanged ZIP from the same location reuses its verified local image
+while that copy is available. After import, SPIKE 2 VPX reads the card checksum
+in the background to label the pairing as a **Tested card build** or **Untested
+card build**.
 
 When a newer imported image replaces an existing pairing, the app updates that
 pairing and removes the superseded app-managed copy if nothing else uses it.
