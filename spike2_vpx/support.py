@@ -140,13 +140,28 @@ def _tail(path, size):
         return file.read()
 
 
-# Switch and coil changes, from controller.log and from a run's own log.
-CHANGES = (("switch", re.compile(r"^(?P<when>\d\d:\d\d:\d\d) sw (?P<number>\d+) -> id \d+ = (?P<state>\S+)$")),
-           ("coil", re.compile(r"^(?P<when>\d\d:\d\d:\d\d) sol (?P<number>\d+) -> (?P<state>\S+)$")),
-           ("switch", re.compile(r"^\[event\] \[sw\] (?P<when>\d+ ms) (?P<state>[+-])(?P<number>\d+)v$")))
+# Switch and coil changes: controller.log has one a line ("sw 1074 -> id 74 = 1",
+# "sol 46 -> 0"); a run's own log has all of one moment's switches on a line
+# ("[event] [sw] 175806 ms -70v -71v", the letter saying what set it).
+CONTROLLER_CHANGE = re.compile(r"^(?P<when>\d\d:\d\d:\d\d) (?P<kind>sw|sol) (?P<number>\d+) -> "
+                               r"(?:id \d+ = )?(?P<state>\S+)$")
+RUN_SWITCHES = re.compile(r"^\[event\] \[sw\] (?P<when>\d+ ms)(?P<changes>(?: [+-]\d+[a-z])+)$")
+RUN_SWITCH = re.compile(r"(?P<sign>[+-])(?P<number>\d+)(?P<by>[a-z])")
 # Build inputs and a binary in the runtime's settings dump.
 UNUSED_CONFIG = re.compile(r"^\[watch\] cfg \w+_(?:SRCS|B64)=")
 REPEATS = 3     # lines kept of each repeated kind, besides its last
+
+
+def changes(line):
+    """The switch and coil changes a log line records, as (when, [(kind,
+    number, state)]), or None."""
+    if found := CONTROLLER_CHANGE.match(line):
+        return found["when"], [("switch" if found["kind"] == "sw" else "coil", int(found["number"]),
+                                found["state"])]
+    if found := RUN_SWITCHES.match(line):
+        return found["when"], [("switch", int(change["number"]), change["sign"] + change["by"])
+                               for change in RUN_SWITCH.finditer(found["changes"])]
+    return None
 
 
 def condense(text):
@@ -155,11 +170,11 @@ def condense(text):
     lines = [line for line in text.splitlines() if not UNUSED_CONFIG.match(line)]
     tallies, kinds, kept = {}, [], []
     for line in lines:
-        change = next(((kind, found) for kind, pattern in CHANGES if (found := pattern.match(line))), None)
-        if change:
-            kind, found = change
-            tally = tallies.setdefault((kind, int(found["number"])), {"changes": 0, "first": found["when"]})
-            tally.update(changes=tally["changes"] + 1, last=found["when"], state=found["state"])
+        if recorded := changes(line):
+            when, moments = recorded
+            for kind, number, state in moments:
+                tally = tallies.setdefault((kind, number), {"changes": 0, "first": when})
+                tally.update(changes=tally["changes"] + 1, last=when, state=state)
             kinds.append(None)
         else:
             kinds.append(re.sub(r"\d+", "#", line))
@@ -228,6 +243,28 @@ def settings_lines(setup):
             release = f" ({game.table_release})" if game.table_release else ""
             lines.append(f"{game.title}: SD card {game.image_version or 'of unknown version'}, "
                          f"table {Path(game.table).name or 'none'}{release}")
+    if exe:
+        lines.extend(("", *vpx_display_lines(exe)))
+    return lines
+
+
+# What VPX shows where, and which plugins it loads: the extra screens' whole
+# sections, the playfield's keys, and each plugin's Enable.
+VPX_SCREENS = {"backglass", "scoreview", "topper"}
+VPX_PLAYFIELD = {"display", "playfielddisplay", "bgset"}
+
+
+def vpx_display_lines(exe):
+    from padvpx import vpx_ini_values
+    from play_spike2 import player_ini
+
+    ini = player_ini(exe)
+    values = vpx_ini_values(ini)
+    lines = [f"VPX display settings, from {ini}" if values else f"VPX display settings: {ini} not found"]
+    for (section, key), (name, written, value) in values.items():
+        if value and (section in VPX_SCREENS or (section == "player" and key in VPX_PLAYFIELD)
+                      or (section.startswith("plugin.") and key == "enable")):
+            lines.append(f"[{name}] {written} = {value}")
     return lines
 
 
@@ -259,8 +296,9 @@ def report(setup, checks):
             tail = _tail(path, 32768).decode("utf-8", errors="replace")
         except OSError:
             continue
-        errors = [line for line in tail.splitlines() if re.search(
-            r"\b(error|fail(?:ed|ure)?|exception|denied|timeout|exited)\b", line, re.IGNORECASE)]
+        # Not a traceback's indented frames and code, but its last line (ValueError: …).
+        errors = [line for line in tail.splitlines() if not line[:1].isspace() and re.search(
+            r"(?:error|exception)\b|\b(?:fail(?:ed|ure)?|denied|timeout|exited)\b", line, re.IGNORECASE)]
         lines.extend(f"{name}: {line[:300]}" for line in errors[-10:])
     try:
         runs = sorted((directory / "play").glob("padvpx-*.log"), key=lambda file: file.stat().st_mtime)

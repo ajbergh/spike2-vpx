@@ -890,7 +890,10 @@ def test_support_report_holds_settings_recent_launches_and_last_sessions_without
     setup_log.write_text("".join(f"2026-12-05 10:0{n}:00 {LAUNCH} {BEGINS}: batman, launch {n}\n"
                                  f"2026-12-05 10:0{n}:30 {LAUNCH} ended at 30.0 s: VPX exit code {n}\n"
                                  for n in range(support.LAUNCHES + 1))
-                         + f"ERROR opening {home / 'Tables' / 'table.vpx'} for player@example.com\n")
+                         + f"ERROR opening {home / 'Tables' / 'table.vpx'} for player@example.com\n"
+                         + "Traceback (most recent call last):\n"
+                         + "    return self._play(cleanup, game, progress, timeout)\n"
+                         + "ValueError: vr_backbox PadVrLcd takes numbers\n")
     play = setup_log.parent / "play"
     play.mkdir()
     (play / "controller.log").write_text(f"10:00:00 launch: {padlaunch.SESSION}: batman\nan earlier run\n"
@@ -904,6 +907,8 @@ def test_support_report_holds_settings_recent_launches_and_last_sessions_without
     assert f"exit code {support.LAUNCHES}" in text
     assert "the last run" in text and "an earlier run" not in text
     assert "looking for balls" in text and "first boot" not in text
+    errors = text.split("== Recent errors")[1].split("==")[0]
+    assert "ValueError: vr_backbox PadVrLcd takes numbers" in errors and "self._play" not in errors
     assert str(home) not in text and "player@example.com" not in text
     assert "%USERPROFILE%" in text
 
@@ -922,20 +927,36 @@ def test_support_report_keeps_the_start_and_end_of_a_long_session(tmp_path):
     assert len(session) < support.SESSION_BYTES + 100
 
 
+def test_support_report_shows_what_vpx_puts_on_each_screen_and_which_plugins_it_loads(tmp_path, monkeypatch):
+    import play_spike2
+    from spike2_vpx import support
+
+    ini = tmp_path / "VPinballX.ini"
+    ini.write_text("[Player]\nPlayfieldDisplay = Screen A\nBallTrail = 1\n"
+                   "[ScoreView]\nScoreViewOutput = 2\n[DMD]\nProfile.1.DotSize = 0.75\n"
+                   "[Plugin.B2S]\nEnable = 0\nScanMode = 1\n")
+    monkeypatch.setattr(play_spike2, "player_ini", lambda exe: ini)
+    lines = support.vpx_display_lines(tmp_path / "VPinballX_BGFX64.exe")
+    assert lines[1:] == ["[Player] PlayfieldDisplay = Screen A", "[ScoreView] ScoreViewOutput = 2",
+                         "[Plugin.B2S] Enable = 0"]
+
+
 def test_support_report_tallies_switches_and_coils_and_thins_repeated_lines():
     from spike2_vpx import support
 
     session = ["[watch] cfg PAD_GAME=batman", "[watch] cfg PAD_SHIM_SRCS=hwshim.c gstvid.c",
                "10:00:01 sw 1074 -> id 74 = 1", "10:00:02 sol 46 -> 1", "10:00:09 sw 1074 -> id 74 = 0",
-               "[event] [sw] 33805 ms -74v",
+               "[event] [sw] 33805 ms -74v", "[event] [sw] 175806 ms -70v -71v +77m",
                *(f"[vid] ch0 handed the game {60 + n} frames" for n in range(support.REPEATS + 5)),
                "[vid] ch0 RING EMPTY for a whole frame period"]
     text = support.condense("\n".join(session))
     assert "PAD_GAME=batman" in text and "SRCS" not in text
     assert "switch 1074: 2, 10:00:01 to 10:00:09, 0" in text
     assert "coil 46: 1, 10:00:02 to 10:00:02, 1" in text
-    assert "switch 74: 1, 33805 ms to 33805 ms, -" in text
-    assert " -> " not in text and "33805 ms -74v" not in text
+    assert "switch 74: 1, 33805 ms to 33805 ms, -v" in text
+    for number, state in ((70, "-v"), (71, "-v"), (77, "+m")):     # one moment's switches share a line
+        assert f"switch {number}: 1, 175806 ms to 175806 ms, {state}" in text
+    assert " -> " not in text and "[event] [sw]" not in text
     handed = [line for line in text.splitlines() if line.startswith("[vid] ch0 handed")]
     assert handed == [f"[vid] ch0 handed the game {60 + n} frames" for n in (*range(support.REPEATS),
                                                                                support.REPEATS + 4)]
