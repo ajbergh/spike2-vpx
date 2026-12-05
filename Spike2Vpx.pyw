@@ -1433,10 +1433,13 @@ class PlayerWindow:
 
     def choose_vpx(self):
         self.vpx_prompted = True
-        folder = filedialog.askdirectory(parent=self.root, title="Choose the Visual Pinball X folder")
-        if not folder:
+        # A file dialog, so the players show: picking any file picks its folder.
+        path = filedialog.askopenfilename(parent=self.root, title="Choose Visual Pinball X in its folder",
+                                          filetypes=[("Visual Pinball X", "VPinballX*.exe"),
+                                                     ("Programs", "*.exe"), ("All files", "*.*")])
+        if not path:
             return
-        self.save_vpx_selection(folder)
+        self.save_vpx_selection(path)
 
     def choose_vpx_version(self, _event):
         exe = self.vpx_choices.get(self.vpx_choice.get())

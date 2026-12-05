@@ -40,8 +40,8 @@ in place. After installing the beta, the Setup wizard and app title show
 
 The checklist also covers WSLg display and audio, Visual Pinball X 10.8+ x64,
 and the controller. The app checks `C:\vPinball\VisualPinbal` by default. If
-VPX lives elsewhere, use **Choose VPX…** to select the folder containing the
-player. **Get VPX** opens the VPX 10.8 release page. For the 10.9 beta, follow
+VPX lives elsewhere, use **Choose VPX…** and select the player, such as
+`VPinballX64.exe`; the app uses its folder. **Get VPX** opens the VPX 10.8 release page. For the 10.9 beta, follow
 the [BGFX download steps](#download-vpx-109-bgfx-for-windows-x64). If the folder
 contains multiple players, use **VPX version** in **Setup** to pick the installed
 build. The selection follows the saved executable, including when you add BGFX
@@ -75,8 +75,8 @@ B2S, or the LCD plugin. Save persistent preferences from VPX itself.
    artifact has expired, open a newer successful run.
    [Example run with build 7118](https://github.com/vpinball/vpinball/actions/runs/46398037207#artifacts).
 4. Extract the entire ZIP to a folder such as `D:\VPX 10.9`. In SPIKE 2 VPX,
-   open **Setup**, select **Choose VPX…**, and choose the extracted folder
-   containing `VPinballX_BGFX64.exe`.
+   open **Setup**, select **Choose VPX…**, and choose `VPinballX_BGFX64.exe`
+   in the extracted folder.
 
 ### Choose storage locations
 
@@ -320,7 +320,7 @@ Open the **Setup** tab and check the **Visual Pinball X** row:
   missing from your VPX folder or whether no VR/OpenXR runtime was detected.
 - If you previously pointed Setup to `VPinballX64.exe` in an older release,
   the app automatically looks in that folder for `VPinballX_GL64.exe`; you can
-  also re-select the folder with **Choose VPX**.
+  also choose its player again with **Choose VPX…**.
 
 ### 3. Launch in VR
 

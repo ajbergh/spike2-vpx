@@ -449,6 +449,14 @@ class StandaloneSetupTest(unittest.TestCase):
             self.app.set_native_lcd(False)
             self.assertFalse(setup.Setup(root).native_lcd_wanted())
 
+    def test_any_other_file_picks_its_folders_player(self):
+        folder = Path(self.app.data).resolve()
+        (folder / "VPinballX64.exe").touch()
+        (folder / "B2SBackglassServerEXE.exe").touch()
+        self.app.choose_vpx(folder / "B2SBackglassServerEXE.exe")
+        self.assertEqual(self.app.settings["vpx_dir"], str(folder))
+        self.assertEqual(self.app.settings["vpx_exe"], str(folder / "VPinballX64.exe"))
+
     def test_choose_vpx_refuses_a_folder_without_a_player(self):
         (self.app.data / "VPinballX.exe").touch()
         with self.assertRaises(ValueError):

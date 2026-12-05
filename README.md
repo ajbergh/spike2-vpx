@@ -45,8 +45,8 @@ Hell House eject, and adds a Foo Fighters Pro shaker callback.
 
 1. Install SPIKE 2 VPX and open it from the Start menu. Complete the **Setup**
    checklist, including WSL 2. Reopen the app if Windows requests a restart.
-2. In **Setup**, select **Choose VPX…** and pick the folder containing your
-   Windows x64 VPX player.
+2. In **Setup**, select **Choose VPX…** and pick your Windows x64 VPX player,
+   such as `VPinballX64.exe`.
 3. Check **Supported Tables** for the VPX table version that matches your
    Stern game and edition.
 4. In **Games**, select **Import image…**, choose your Stern ZIP or `.raw`
