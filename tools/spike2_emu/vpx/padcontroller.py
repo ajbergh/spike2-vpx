@@ -291,9 +291,19 @@ def b2s_window(title):
     return title.startswith(B2S_TITLES)
 
 
+#: Visual Pinball's player window by its title: on the desktop, and VPX 10.9's
+#: in VR, where the headset shows the playfield and this window mirrors it.
+#: Without the VR one, the LCD window keeps the focus it takes there.
+PLAYER_TITLES = ("Visual Pinball Player", "Visual Pinball Desktop Display")
+
+
+def is_player_title(title):
+    return title.startswith(PLAYER_TITLES)
+
+
 def find_player_window():
-    """Visual Pinball's playfield: the visible top-level "Visual Pinball
-    Player" window, as B2S.Server finds it - for a table that ran the
+    """Visual Pinball's playfield: the visible top-level player window
+    (PLAYER_TITLES), as B2S.Server finds it - for a table that ran the
     controller without GetPlayerHWnd."""
     import ctypes
     u = ctypes.windll.user32
@@ -304,7 +314,7 @@ def find_player_window():
         if u.IsWindowVisible(h):
             buf = ctypes.create_unicode_buffer(256)
             u.GetWindowTextW(h, buf, 256)
-            if buf.value.startswith("Visual Pinball Player"):
+            if is_player_title(buf.value):
                 found.append(h)
         return True
     u.EnumWindows(proc(cb), 0)
@@ -3788,7 +3798,7 @@ class Bridge:
             u = ctypes.windll.user32
             buf = ctypes.create_unicode_buffer(256)
             u.GetWindowTextW(u.GetForegroundWindow(), buf, 256)
-            front = buf.value.startswith("Visual Pinball Player")
+            front = is_player_title(buf.value)
         except Exception:                                   # noqa: BLE001
             return
         if getattr(self, "_player_front", True) and not front:

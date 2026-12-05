@@ -738,6 +738,14 @@ class PreparedLaunchTest(unittest.TestCase):
             bridge._poll_starting()
         attach.assert_called_once_with(block)
 
+    def test_the_player_window_is_found_on_the_desktop_and_in_10_9_vr(self):
+        pc = play.padcontroller
+        # VPX's own titles: its desktop player, 10.9's VR mirror, and its editor (not the player).
+        self.assertTrue(pc.is_player_title("Visual Pinball Player"))
+        self.assertTrue(pc.is_player_title("Visual Pinball Desktop Display"))
+        self.assertFalse(pc.is_player_title("Visual Pinball X - [Bond 60th (PAD)]"))
+        self.assertFalse(pc.is_player_title("[rig 1: PAD-VPX-1] james_bond_le - Stern Spike 2 emulator"))
+
     def test_failed_game_start_never_opens_vpx_and_cleans_up(self):
         launch = Mock(title="godzilla_le")
         launch.start.side_effect = RuntimeError("game died")
