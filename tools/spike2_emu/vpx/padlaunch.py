@@ -43,6 +43,8 @@ USER_MAPS = os.path.join(DATA_ROOT, "maps")
 LOG = os.path.join(DATA_ROOT, "logs", "play", "controller.log")
 BOARD = os.path.join(DATA_ROOT, "rig-board")
 LABEL = "PAD-VPX"
+# Opens each run in controller.log and the run's own log; support reports start there.
+SESSION = "new session"
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -664,6 +666,8 @@ class Launch:
         if why:
             log(why)
             raise RuntimeError(why)
+        log("%s: %s" % (SESSION, self.title))
+        self.note("[launch] %s: %s %s" % (SESSION, self.title, time.strftime("%Y-%m-%d %H:%M:%S")))
         self._warm_paths()
         if self.prepared and self.distro == "SPIKE2-VPX":
             if self.activity:

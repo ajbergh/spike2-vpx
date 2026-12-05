@@ -138,6 +138,25 @@ def resolve(layout, monitors):
     return roles
 
 
+def describe(layout, roles, monitors):
+    """The screens a launch uses, in one line for the log."""
+    parts = [f"{len(monitors)} screen(s)"]
+    for role, label in ROLES.items():
+        monitor = roles.get(role)
+        if monitor:
+            where = f"{screen_name(monitor)} {monitor['w']}x{monitor['h']}"
+        elif role == "backglass" and layout.get(role) == DISABLED_B2S:
+            where = "off"
+        elif role == "lcd" and layout.get(role) == WINDOWED_LCD:
+            where = "windowed"
+        else:
+            where = DEFAULTS[role]
+        parts.append(f"{label}: {where}")
+    if LCD_RECT in layout:
+        parts.append("LCD area {w}x{h} at {rx},{ry}".format(**lcd_rectangle(layout[LCD_RECT])))
+    return ", ".join(parts)
+
+
 def saved_layout(settings, monitors):
     layout = settings.get("cabinet_layout")
     if isinstance(layout, dict):

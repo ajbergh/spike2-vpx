@@ -1,7 +1,7 @@
 """Portable preferences and previewable support reports."""
 
+from collections import Counter
 from datetime import datetime, timezone
-import io
 import json
 from pathlib import Path
 import platform
@@ -11,7 +11,6 @@ from struct import pack
 import sys
 from tempfile import NamedTemporaryFile
 import wave
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from spike2_vpx.runtime import RUNTIME_VERSION
 
@@ -114,47 +113,175 @@ def app_version():
     return "Source checkout"
 
 
+REPORT_NAME = "SPIKE2-VPX-support-report"
+LAUNCHES = 3            # recent launches in a report
+LAUNCH_LINES = 200      # most lines of one launch
+SESSION_BYTES = 256 * 1024      # most of one log's last session
+
+
+def private(text):
+    """*text* without the user's profile folder, user name or email addresses."""
+    home = Path.home()
+    forms = {str(home), home.as_posix()}
+    if home.drive:
+        forms.add(f"/mnt/{home.drive[0].lower()}{home.as_posix()[len(home.drive):]}")
+    for form in sorted(forms, key=len, reverse=True):
+        text = re.sub(re.escape(form), "%USERPROFILE%", text, flags=re.IGNORECASE)
+    if home.name:
+        text = re.sub(rf"(?<=[\\/]){re.escape(home.name)}(?=[\\/]|$)", "<user>", text,
+                      flags=re.IGNORECASE | re.MULTILINE)
+    return re.sub(r"\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b", "[email removed]", text)
+
+
+def _tail(path, size):
+    with path.open("rb") as file:
+        end = file.seek(0, 2)
+        file.seek(max(0, end - size))
+        return file.read()
+
+
+# Switch and coil changes, from controller.log and from a run's own log.
+CHANGES = (("switch", re.compile(r"^(?P<when>\d\d:\d\d:\d\d) sw (?P<number>\d+) -> id \d+ = (?P<state>\S+)$")),
+           ("coil", re.compile(r"^(?P<when>\d\d:\d\d:\d\d) sol (?P<number>\d+) -> (?P<state>\S+)$")),
+           ("switch", re.compile(r"^\[event\] \[sw\] (?P<when>\d+ ms) (?P<state>[+-])(?P<number>\d+)v$")))
+# Build inputs and a binary in the runtime's settings dump.
+UNUSED_CONFIG = re.compile(r"^\[watch\] cfg \w+_(?:SRCS|B64)=")
+REPEATS = 3     # lines kept of each repeated kind, besides its last
+
+
+def condense(text):
+    """*text* with switch and coil changes tallied per number, and of any
+    other line that repeats (numbers aside) only its first REPEATS and its last."""
+    lines = [line for line in text.splitlines() if not UNUSED_CONFIG.match(line)]
+    tallies, kinds, kept = {}, [], []
+    for line in lines:
+        change = next(((kind, found) for kind, pattern in CHANGES if (found := pattern.match(line))), None)
+        if change:
+            kind, found = change
+            tally = tallies.setdefault((kind, int(found["number"])), {"changes": 0, "first": found["when"]})
+            tally.update(changes=tally["changes"] + 1, last=found["when"], state=found["state"])
+            kinds.append(None)
+        else:
+            kinds.append(re.sub(r"\d+", "#", line))
+    seen, last = Counter(), {kind: n for n, kind in enumerate(kinds)}
+    for n, (line, kind) in enumerate(zip(lines, kinds)):
+        if kind is not None:
+            seen[kind] += 1
+            if seen[kind] <= REPEATS or last[kind] == n:
+                kept.append(line)
+    left_out = sorted(((count - REPEATS - 1, kind) for kind, count in seen.items() if count > REPEATS + 1),
+                      reverse=True)
+    if left_out:
+        kept += ["", f"Repeated lines left out (each kind keeps its first {REPEATS} and its last):"]
+        kept += [f"{count} x {kind}" for count, kind in left_out]
+    if tallies:
+        kept += ["", "Switch and coil changes: number, changes, first and last, last state"]
+        kept += [f"{kind} {number}: {t['changes']}, {t['first']} to {t['last']}, {t['state']}"
+                 for (kind, number), t in sorted(tallies.items())]
+    return "\n".join(kept) + "\n"
+
+
+def last_session(path, marker):
+    """The lines of *path* from the last one holding *marker*, condensed, and
+    at most SESSION_BYTES of them: its start and its end. The log's end when
+    no line holds it."""
+    data = _tail(path, 32 * 2**20)
+    start = data.rfind(marker.encode())
+    if start < 0:
+        data = data[-SESSION_BYTES:]
+    else:
+        data = data[data.rfind(b"\n", 0, start) + 1:]
+    text = condense(data.decode("utf-8", errors="replace"))
+    if len(text) > SESSION_BYTES:
+        half = SESSION_BYTES // 2
+        text = f"{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}"
+    return text
+
+
+def launches(log_path):
+    """The setup log's lines for the last LAUNCHES launches, oldest first."""
+    from spike2_vpx.player import BEGINS, LAUNCH
+
+    lines = _tail(log_path, 4 * 2**20).decode("utf-8", errors="replace").splitlines()
+    starts = [n for n, line in enumerate(lines) if f" {LAUNCH} {BEGINS}: " in line][-LAUNCHES:]
+    return [lines[start:end][:LAUNCH_LINES] for start, end in zip(starts, [*starts[1:], len(lines)])]
+
+
+def settings_lines(setup):
+    from spike2_vpx.player import game_from_row
+    import padlaunch
+    import vpxsetup
+
+    settings = setup.settings
+    vr = setup.vr_wanted()
+    exe = setup.vpx_executable(vr=vr)
+    version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe)) if exe else ""
+    lines = [f"VPX: {Path(exe).name + ' ' + (version or 'of unknown version') if exe else 'none chosen'}",
+             f"VR: {'on' if vr else 'off'}", f"Native Stern LCD: {'on' if setup.native_lcd_wanted() else 'off'}",
+             f"Display profile: {settings.get('display_profile', 'Desktop')}",
+             f"Display layout: {json.dumps(settings.get('cabinet_layout'))}",
+             f"Volume: {settings.get('volume', 100)}", f"Cache images: {'on' if padlaunch.cache_on() else 'off'}",
+             f"VPX launch arguments: {settings.get('vpx_arguments') or 'none'}", "", "Library"]
+    for row in settings.get("games") or []:
+        game = game_from_row(row)
+        if game:
+            release = f" ({game.table_release})" if game.table_release else ""
+            lines.append(f"{game.title}: SD card {game.image_version or 'of unknown version'}, "
+                         f"table {Path(game.table).name or 'none'}{release}")
+    return lines
+
+
 def report(setup, checks):
+    import padlaunch
+
     lines = ["SPIKE 2 VPX support report", datetime.now(timezone.utc).isoformat(timespec="seconds"),
              f"App version: {app_version()}", f"Runtime package version: {RUNTIME_VERSION}",
-             f"Windows: {platform.version()}", f"Python: {platform.python_version()}", "", "Setup checks"]
-    for key, check in checks.items():
-        version = re.search(r"\b(VPX|WSLg|runtime) ([0-9]+(?:\.[0-9]+)*)", check.detail)
-        lines.append(f"{key}: {check.state}" + (f" ({version[0]})" if version else ""))
-    lines.extend(("", "Recent errors"))
-    directory = setup.log_path.parent
-    logs = [(name, directory / name) for name in ("setup.log", "player.log",
-                                                  "controller-registration.log", "wsl-platform.log")]
-    logs.append(("controller.log", directory / "play" / "controller.log"))
+             f"Windows: {platform.version()}", f"Python: {platform.python_version()}", "", "== Setup checks"]
+    lines.extend(f"{key}: {check.state}: {check.detail}" for key, check in checks.items())
+    lines.extend(("", "== Settings"))
     try:
-        recent = sorted((directory / "play").glob("padvpx-*.log"), key=lambda file: file.stat().st_mtime,
-                        reverse=True)[:2]
+        lines.extend(settings_lines(setup))
+    except Exception as exc:                                # noqa: BLE001 - a report that says why beats none
+        lines.append(f"Could not read the settings: {exc!r}")
+    directory = setup.log_path.parent
+    try:
+        recent = launches(setup.log_path)
     except OSError:
         recent = []
-    logs.extend(("runtime log", file) for file in recent)
+    lines.extend(("", f"== Last {len(recent)} launch(es), from setup.log"))
+    for launch in recent:
+        lines.extend(("", *launch))
+    lines.extend(("", "== Recent errors"))
+    logs = [(name, directory / name) for name in ("setup.log", "player.log",
+                                                  "controller-registration.log", "wsl-platform.log")]
     for name, path in logs:
         try:
-            with path.open("rb") as file:
-                size = file.seek(0, 2)
-                file.seek(max(0, size - 32768))
-                tail = file.read().decode("utf-8", errors="replace")
+            tail = _tail(path, 32768).decode("utf-8", errors="replace")
         except OSError:
             continue
         errors = [line for line in tail.splitlines() if re.search(
             r"\b(error|fail(?:ed|ure)?|exception|denied|timeout|exited)\b", line, re.IGNORECASE)]
-        for line in errors[-10:]:
-            line = re.sub(r"""["'][A-Za-z]:[\\/][^"']*["']|[A-Za-z]:[\\/].*|/mnt/[a-z]/.*|/home/.*|\\\\[^\s].*""",
-                          "[path removed]", line)
-            line = re.sub(r"\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b", "[email removed]", line)
-            lines.append(f"{name}: {line[:300]}")
-    return "\n".join(lines) + "\n"
+        lines.extend(f"{name}: {line[:300]}" for line in errors[-10:])
+    try:
+        runs = sorted((directory / "play").glob("padvpx-*.log"), key=lambda file: file.stat().st_mtime)
+    except OSError:
+        runs = []
+    sessions = [(directory / "play" / "controller.log", f"launch: {padlaunch.SESSION}")]
+    sessions += [(file, f"[launch] {padlaunch.SESSION}") for file in runs[-1:]]
+    for path, marker in sessions:
+        try:
+            text = last_session(path, marker)
+        except OSError:
+            continue
+        lines.extend(("", f"== Last session of {path.name}", text))
+    return private("\n".join(lines) + "\n")
 
 
-def write_report(path, text):
-    buffer = io.BytesIO()
-    with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
-        archive.writestr("support-report.txt", text)
-    atomic_write(path, buffer.getvalue())
+def write_report(folder, text):
+    """Save *text* in *folder* under a name that says what it is; returns its path."""
+    path = Path(folder) / f"{REPORT_NAME}-{datetime.now():%Y-%m-%d-%H%M%S}.txt"
+    atomic_write(path, text.encode("utf-8"))
+    return path
 
 
 def test_tone(volume):

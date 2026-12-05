@@ -435,8 +435,15 @@ an expired heartbeat and no live processes in its slot. Active or unverifiable
 sessions must be closed before retrying.
 
 Use **Open logs** in **Games**, **Setup**, or **Settings** to see the logs.
-In **Settings**, **Preview support report** shows the exact text you can save
-as a diagnostic ZIP using **Save ZIP…**.
+
+To report a problem, play the game until it happens, close VPX, then use
+**Save support report…** beside **Open logs**. The report holds your settings,
+your library, what happened in your last three launches and how long each
+step took, and the logs of your last game. It shows you the whole report
+first, with your Windows user name and email addresses taken out. **Save and
+show the file** saves it in the logs folder as
+`SPIKE2-VPX-support-report-<date and time>.txt` and opens that folder with the
+file selected, ready to attach to your post.
 
 ### Back up or restore the library
 
