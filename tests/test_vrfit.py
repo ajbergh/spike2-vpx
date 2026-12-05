@@ -1,4 +1,4 @@
-"""The VR backbox DMD fitted to the LCD's 16:9 (vrfit)."""
+"""The Stern LCD in the VR backbox: a flasher of our own (vrfit)."""
 
 import json
 import math
@@ -59,11 +59,11 @@ def placed(item):
     return points, struct.unpack("<f", fields["FHEI"])[0]
 
 
-class FitTest(unittest.TestCase):
-    def assert_in_plane(self, points, height):
-        for corner in world(points, ROT, height):
-            self.assertAlmostEqual(off_plane(corner, WIDE, ROT, HEIGHT), 0, places=3)
+def field(item, tag):
+    return next(payload for t, payload, _ in vpxfile.item_records(item) if t == tag)
 
+
+class FitTest(unittest.TestCase):
     def test_by_default_it_keeps_its_width_and_bottom_edge_and_grows_upwards(self):
         new, height = vrfit.reshaped(WIDE, ROT, HEIGHT)
         xs, ys = [p[0] for p in new], [p[1] for p in new]
@@ -74,67 +74,50 @@ class FitTest(unittest.TestCase):
                 self.assertAlmostEqual(u, v, places=3)
         top = lambda pts, h: max(v[2] for v in world(pts, ROT, h))
         self.assertGreater(top(new, height), top(WIDE, HEIGHT) + 150)
-        self.assert_in_plane(new, height)
+        for corner in world(new, ROT, height):
+            self.assertAlmostEqual(off_plane(corner, WIDE, ROT, HEIGHT), 0, places=3)
 
-    def test_the_item_gets_the_new_points_and_height_once(self):
-        item, line = vrfit.fit(flasher(WIDE))
-        points, height = placed(item)
-        new, want_height = vrfit.reshaped(WIDE, ROT, HEIGHT)
-        for p, q in zip(points, new):
-            self.assertAlmostEqual(p[0], q[0], places=3)
-            self.assertAlmostEqual(p[1], q[1], places=3)
-        self.assertAlmostEqual(height, want_height, places=3)
-        # The flasher's own centre follows its points, or VPX draws the picture off them.
-        fields = vrfit.dmd_flasher(item)[1]
-        xs, ys = [p[0] for p in new], [p[1] for p in new]
-        self.assertAlmostEqual(struct.unpack("<f", fields["FLAX"])[0], (min(xs) + max(xs)) / 2, places=3)
-        self.assertAlmostEqual(struct.unpack("<f", fields["FLAY"])[0], (min(ys) + max(ys)) / 2, places=3)
-        self.assertIn("DMD", line)                                  # the report names the flasher
-        self.assertIsNone(vrfit.fit(item))
-
-    def test_leaves_alone_what_it_should(self):
-        self.assertIsNone(vrfit.fit(flasher([(0, 0), (0, 90), (160.5, 90), (160.5, 0)])))   # 16:9 within 1%
-        self.assertIsNone(vrfit.fit(flasher(WIDE, dmd=0)))
-        with self.assertRaises(ValueError):                         # turned about Y: can't be reshaped
-            vrfit.fit(flasher(WIDE, rot_y=10.0))
-
-    def test_a_blended_dmd_is_made_opaque(self):
-        item, _ = vrfit.fit(flasher(WIDE, mova=0.9))
-        self.assertEqual(struct.unpack("<f", vrfit.dmd_flasher(item)[1]["MOVA"])[0], 1.0)
-        xs, ys = [p[0] for p in placed(item)[0]], [p[1] for p in placed(item)[0]]
-        self.assertAlmostEqual((max(xs) - min(xs)) / (max(ys) - min(ys)), 16 / 9, places=4)
-        self.assertIsNone(vrfit.fit(item))
-        # Opaque alone: a flasher that is 16:9 already keeps its points.
-        square = [(0, 0), (0, 90), (160, 90), (160, 0)]
-        item, _ = vrfit.fit(flasher(square, mova=0.9))
-        self.assertEqual(struct.unpack("<f", vrfit.dmd_flasher(item)[1]["MOVA"])[0], 1.0)
-        self.assertEqual(vrfit.dmd_flasher(item)[2], square)
-
-    def test_a_dmd_saved_hidden_is_made_visible(self):
-        square = [(0, 0), (0, 90), (160, 90), (160, 0)]
-        item, _ = vrfit.fit(flasher(square, visible=0))
-        self.assertEqual(struct.unpack("<i", vrfit.dmd_flasher(item)[1]["FVIS"])[0], 1)
-        self.assertEqual(vrfit.dmd_flasher(item)[2], square)
-        self.assertIsNone(vrfit.fit(item))
-
-    def test_a_map_places_it_in_its_plane_and_again_changes_nothing(self):
+    def test_the_lcd_is_placed_by_a_map_in_its_plane_and_again_changes_nothing(self):
+        lcd = vrfit.added_flasher(0.0, 952.0, 0.0)
+        rot = vrfit.ADDED["rot_x"]
+        start, start_height = placed(lcd)
         for want in ({"width": 570.0, "x": 460.0, "bottom": 490.0},
                      {"width": 620.0, "x": 438.0, "bottom": 450.0}):
             with self.subTest(want=want):
-                item, _ = vrfit.fit(flasher(WIDE, mova=0.9), want)
+                item, line = vrfit.fit(lcd, want)
                 points, height = placed(item)
-                now, _ = vrfit.placement(points, ROT, height)
+                now = vrfit.placement(points, rot, height)
                 for k, v in want.items():
                     self.assertAlmostEqual(now[k], v, places=2)
                 xs, ys = [p[0] for p in points], [p[1] for p in points]
                 self.assertAlmostEqual((max(xs) - min(xs)) / (max(ys) - min(ys)), 16 / 9, places=4)
-                self.assert_in_plane(points, height)
+                for corner in world(points, rot, height):
+                    self.assertAlmostEqual(off_plane(corner, start, rot, start_height), 0, places=3)
+                # The flasher's own centre follows its points, or VPX draws the picture off them.
+                fields = vrfit.dmd_flasher(item)[1]
+                self.assertAlmostEqual(struct.unpack("<f", fields["FLAX"])[0], (min(xs) + max(xs)) / 2, places=3)
+                self.assertAlmostEqual(struct.unpack("<f", fields["FLAY"])[0], (min(ys) + max(ys)) / 2, places=3)
+                self.assertIn(vrfit.ADDED_NAME, line)
                 self.assertIsNone(vrfit.fit(item, want))
-                # From a flasher already given the default fit: the same place.
-                again, _ = vrfit.fit(vrfit.fit(flasher(WIDE))[0], want)
-                for p, q in zip(placed(again)[0], points):
-                    self.assertAlmostEqual(p[0], q[0], places=2)
-                    self.assertAlmostEqual(p[1], q[1], places=2)
+
+    def test_a_map_depth_moves_the_lcds_plane_keeping_its_tilt(self):
+        lcd = vrfit.added_flasher(0.0, 952.0, 0.0)
+        rot = vrfit.ADDED["rot_x"]
+        start = vrfit.placement(*placed(lcd)[:1], rot, placed(lcd)[1])
+        want = {"depth": start["depth"] - 60.0, "bottom": start["bottom"] + 10.0, "width": 600.0}
+        item, _ = vrfit.fit(lcd, want)
+        self.assertEqual(struct.unpack("<f", field(item, "FROX"))[0], rot)
+        points, height = placed(item)
+        now = vrfit.placement(points, rot, height)
+        for k, v in want.items():
+            self.assertAlmostEqual(now[k], v, places=2)
+        self.assertIsNone(vrfit.fit(item, want))                    # placed: left alone
+
+    def test_leaves_alone_what_it_should(self):
+        self.assertIsNone(vrfit.fit(vrfit.added_flasher(0.0, 952.0, 0.0)))   # 16:9 already
+        self.assertIsNone(vrfit.fit(flasher(WIDE, dmd=0)))
+        with self.assertRaises(ValueError):                         # turned about Y: can't be placed
+            vrfit.fit(flasher(WIDE, rot_y=10.0))
 
     def test_a_taller_one_gets_shorter_from_the_top(self):
         tall = [(163.3, -141.7), (163.3, 222.7), (788.3, 222.7), (788.3, -141.7)]
@@ -152,31 +135,22 @@ class FitTest(unittest.TestCase):
 
 
 class AddedLcdTest(unittest.TestCase):
-    def test_a_table_without_a_dmd_gets_a_large_hidden_one_where_a_backbox_stands(self):
+    def test_the_lcd_is_large_hidden_and_where_a_backbox_stands_by_default(self):
         item = vrfit.added_flasher(0.0, 952.0, 0.0)
         name, fields, points = vrfit.dmd_flasher(item)
         self.assertEqual(name, vrfit.ADDED_NAME)
         self.assertEqual(struct.unpack("<i", fields["FVIS"])[0], 0)          # the script shows it in VR
         self.assertEqual(struct.unpack("<f", fields["MOVA"])[0], 1.0)
         height = struct.unpack("<f", fields["FHEI"])[0]
-        now, depth = vrfit.placement(points, vrfit.ADDED["rot_x"], height)
+        now = vrfit.placement(points, vrfit.ADDED["rot_x"], height)
         self.assertAlmostEqual(now["width"], 952 * vrfit.ADDED["share"], places=3)
         self.assertAlmostEqual(now["x"], 476.0, places=3)
         self.assertAlmostEqual(now["bottom"], vrfit.ADDED["bottom"], places=3)
-        self.assertAlmostEqual(depth, vrfit.ADDED["depth"], places=3)
-        self.assertIsNone(vrfit.fit(item))                                   # 16:9 and opaque already
+        self.assertAlmostEqual(now["depth"], vrfit.ADDED["depth"], places=3)
         # The records frame the item whole: it ends with its own ENDB.
         records = list(vpxfile.item_records(item))
         self.assertEqual(records[-1][0], "ENDB")
         self.assertEqual(records[-1][2] + 8, len(item))
-
-    def test_the_map_places_it_like_any_other(self):
-        item, _ = vrfit.fit(vrfit.added_flasher(0.0, 952.0, 0.0), {"width": 700.0, "bottom": 500.0})
-        name, fields, points = vrfit.dmd_flasher(item)
-        now, _ = vrfit.placement(points, vrfit.ADDED["rot_x"], struct.unpack("<f", fields["FHEI"])[0])
-        self.assertAlmostEqual(now["width"], 700.0, places=2)
-        self.assertAlmostEqual(now["bottom"], 500.0, places=2)
-        self.assertEqual(struct.unpack("<i", fields["FVIS"])[0], 0)
 
     def test_the_script_shows_it_in_vr_only(self):
         for script, nl in (("Option Explicit\r\nSub A\r\nEnd Sub\r\n", "\r\n"), ("Option Explicit\nEnd Sub", "\n")):
@@ -188,14 +162,14 @@ class AddedLcdTest(unittest.TestCase):
 
 
 class InPlaceTest(unittest.TestCase):
-    def run_fit(self, items, mapping=None, script="Option Explicit\r\n", verifies=True):
+    def run_fit(self, items, mapping=None, script="Option Explicit\r\n", verifies=True, native=False):
         """backbox_in_place on a table of *items*: (report, what it wrote or None)."""
         written = []
         table = vpxtables.table(items, script, LEFT=0.0, RGHT=952.0, TOPX=0.0)
         with patch.object(vrfit.vpxfile, "VpxTable", lambda _: table), \
                 patch.object(vrfit.vpxfile, "patch_in_place",
                              side_effect=lambda path, **changes: written.append(changes) or verifies):
-            report = vrfit.backbox_in_place("Table.vpx", mapping)
+            report = vrfit.backbox_in_place("Table.vpx", mapping, native=native)
         return report, (written[0] if written else None)
 
     def test_a_table_without_a_dmd_gets_the_lcd_and_the_line_that_shows_it(self):
@@ -205,28 +179,59 @@ class InPlaceTest(unittest.TestCase):
         (added,) = written["new_items"]
         name, fields, points = vrfit.dmd_flasher(added)
         self.assertEqual(name, vrfit.ADDED_NAME)
-        now, _ = vrfit.placement(points, vrfit.ADDED["rot_x"], struct.unpack("<f", fields["FHEI"])[0])
+        now = vrfit.placement(points, vrfit.ADDED["rot_x"], struct.unpack("<f", fields["FHEI"])[0])
         self.assertAlmostEqual(now["width"], 700.0, places=2)               # placed by its map
         self.assertTrue(written["script"].endswith("\r\n" + vrfit.SHOW_IN_VR + "\r\n"))
         self.assertTrue(written["script"].startswith("Option Explicit\r\n"))
         self.assertEqual(len(report), 1)
 
-    def test_each_dmd_is_fitted_where_it_is_and_one_that_cannot_be_is_reported(self):
-        items = [flasher(WIDE, dmd=0, name="Flasher1"), flasher(WIDE, name="DMD"),
-                 flasher(WIDE, rot_y=10.0, name="Turned")]
-        report, written = self.run_fit(items, {"vr_backbox": {"dmd": {"width": 600.0},
-                                                              "NotInThisTable": {"width": 1.0}}})
+    def test_the_tables_dmd_is_hidden_and_the_lcd_stands_on_its_spot(self):
+        report, written = self.run_fit([flasher(WIDE, dmd=0, name="Flasher1"), flasher(WIDE, name="DMD")])
         self.assertEqual(sorted(written["streams"]), ["GameItem1"])
-        points, height = placed(written["streams"]["GameItem1"])
-        self.assertAlmostEqual(vrfit.placement(points, ROT, height)[0]["width"], 600.0, places=2)
-        self.assertEqual((written["new_items"], written["script"]), ([], None))
-        self.assertEqual(len(report), 2)                            # the fit, and the one left as it is
-        self.assertTrue(any("Turned" in line for line in report))
+        self.assertEqual(field(written["streams"]["GameItem1"], "FALP"), struct.pack("<i", 0))
+        (lcd,) = written["new_items"]
+        self.assertEqual(vrfit.dmd_flasher(lcd)[0], vrfit.ADDED_NAME)
+        self.assertEqual(struct.unpack("<f", field(lcd, "FROX"))[0], ROT)      # in the DMD's plane
+        points, height = placed(lcd)
+        now = vrfit.placement(points, ROT, height)
+        dmd = vrfit.placement(WIDE, ROT, HEIGHT)
+        for k in ("width", "x", "bottom"):                          # its width, on its bottom edge
+            self.assertAlmostEqual(now[k], dmd[k], places=2)
+        self.assertTrue(written["script"].endswith(vrfit.SHOW_IN_VR + "\r\n"))
+        self.assertEqual(len(report), 2)                            # the DMD hidden, the LCD added
 
-    def test_a_fitted_table_is_not_written_again(self):
-        fitted = vrfit.fit(flasher(WIDE))[0]
-        report, written = self.run_fit([fitted])
-        self.assertEqual((report, written), ([], None))
+    def test_the_map_places_the_lcd_by_the_dmd_it_names(self):
+        items = [flasher(WIDE, name="Other"), flasher(WIDE, rot_x=-80.0, name="DMD")]
+        _, written = self.run_fit(items, {"vr_backbox": {"dmd": {"width": 600.0},
+                                                         "NotInThisTable": {"width": 1.0}}})
+        self.assertEqual(sorted(written["streams"]), ["GameItem0", "GameItem1"])    # both hidden
+        (lcd,) = written["new_items"]
+        self.assertEqual(struct.unpack("<f", field(lcd, "FROX"))[0], -80.0)
+        points, height = placed(lcd)
+        self.assertAlmostEqual(vrfit.placement(points, -80.0, height)["width"], 600.0, places=2)
+
+    def test_without_a_dmd_to_stand_on_the_lcd_stands_where_a_backbox_would(self):
+        default = vrfit.dmd_flasher(vrfit.added_flasher(0.0, 952.0, 0.0))[2]
+        for items, script in (([flasher(WIDE, rot_y=10.0, name="Turned")], "Option Explicit\r\n"),
+                              ([flasher(WIDE, name="digitgrid")], "Digits = Array(digit001)\r\n")):
+            with self.subTest(dmd=vrfit.dmd_flasher(items[0])[0]):
+                _, written = self.run_fit(items, script=script)
+                self.assertEqual(sorted(written["streams"]), ["GameItem0"])      # still hidden
+                (lcd,) = written["new_items"]
+                self.assertEqual(vrfit.dmd_flasher(lcd)[2], default)
+
+    def test_a_table_given_the_lcd_is_not_written_again(self):
+        _, written = self.run_fit([flasher(WIDE, name="DMD")])
+        again = [written["streams"]["GameItem0"]] + written["new_items"]
+        self.assertEqual(self.run_fit(again, script=written["script"]), ([], None))
+
+    def test_for_10_9_the_lcd_is_a_smoothed_display_shown_in_vr(self):
+        _, written = self.run_fit([flasher(WIDE, name="DMD")], native=True)
+        (lcd,) = written["new_items"]
+        self.assertEqual(field(lcd, "LINK")[4:], vrfit.NATIVE_LCD_URI)
+        self.assertEqual(field(lcd, "RSTL"), struct.pack("<i", vrfit.SMOOTHED))
+        self.assertEqual(field(lcd, "FVIS"), struct.pack("<i", 1))
+        self.assertEqual(field(written["streams"]["GameItem0"], "FALP"), struct.pack("<i", 0))
 
     def test_a_table_that_does_not_verify_is_reported(self):
         with self.assertRaises(OSError):
