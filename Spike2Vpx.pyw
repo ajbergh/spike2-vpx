@@ -1556,7 +1556,7 @@ class PlayerWindow:
         self.start(work, done, "Checking table compatibility…")
 
     def choose_table_map(self):
-        table_path = filedialog.askopenfilename(parent=self.root, title="Choose the prepared VPX table for this map",
+        table_path = filedialog.askopenfilename(parent=self.root, title="Choose the original or prepared VPX table",
                                                 filetypes=[("Visual Pinball X table", "*.vpx")])
         if not table_path:
             return

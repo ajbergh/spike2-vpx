@@ -1,5 +1,6 @@
 """Portable preferences and previewable support reports."""
 
+from collections import Counter
 from datetime import datetime, timezone
 import io
 import json
@@ -115,23 +116,239 @@ def app_version():
     return "Source checkout"
 
 
+LAUNCHES = 3            # recent launches in a report
+LAUNCH_LINES = 200      # most lines of one launch
+SESSION_BYTES = 256 * 1024      # most of one log's last session
+
+
+def private(text):
+    """*text* without the user's profile folder, user name or email addresses."""
+    home = Path.home()
+    forms = {str(home), home.as_posix(), str(home).replace("\\", "\\\\")}
+    if home.drive:
+        forms.add(f"/mnt/{home.drive[0].lower()}{home.as_posix()[len(home.drive):]}")
+    for form in sorted(forms, key=len, reverse=True):
+        text = re.sub(re.escape(form), "%USERPROFILE%", text, flags=re.IGNORECASE)
+    if home.name:
+        text = re.sub(rf"(?<=[\\/]){re.escape(home.name)}(?=[\\/]|$)", "<user>", text,
+                      flags=re.IGNORECASE | re.MULTILINE)
+    return re.sub(r"\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b", "[email removed]", text)
+
+
+def _tail(path, size):
+    with path.open("rb") as file:
+        end = file.seek(0, 2)
+        file.seek(max(0, end - size))
+        return file.read()
+
+
+# Switch and coil changes: controller.log has one a line ("sw 1074 -> id 74 = 1",
+# "sol 46 -> 0"); a run's own log has all of one moment's switches on a line
+# ("[event] [sw] 175806 ms -70v -71v", the letter saying what set it). A run's
+# log releases every switch as the game stops, so its last states say nothing.
+CONTROLLER_CHANGE = re.compile(r"^(?P<when>\d\d:\d\d:\d\d) (?P<kind>sw|sol) (?P<number>\d+) -> "
+                               r"(?:id (?P<id>\d+) = )?(?P<state>\S+)$")
+RUN_SWITCHES = re.compile(r"^\[event\] \[sw\] (?P<when>\d+ ms)(?P<changes>(?: [+-]\d+[a-z])+)$")
+RUN_SWITCH = re.compile(r"(?P<sign>[+-])(?P<number>\d+)(?P<by>[a-z])")
+# Build inputs and a binary in the runtime's settings dump.
+UNUSED_CONFIG = re.compile(r"^\[watch\] cfg \w+_(?:SRCS|B64)=")
+REPEATS = 3     # lines kept of each repeated kind, besides its last
+
+
+def changes(line):
+    """The switch and coil changes a log line records, as (when, [(kind,
+    number, state)]), or None."""
+    if found := CONTROLLER_CHANGE.match(line):
+        return found["when"], [("switch" if found["kind"] == "sw" else "coil", int(found["number"]),
+                                found["state"])]
+    if found := RUN_SWITCHES.match(line):
+        return found["when"], [("switch", int(change["number"]), None)
+                               for change in RUN_SWITCH.finditer(found["changes"])]
+    return None
+
+
+def condense(text):
+    """*text* with switch and coil changes tallied per number, and of any
+    other line that repeats (numbers aside) only its first REPEATS and its last."""
+    lines = [line for line in text.splitlines() if not UNUSED_CONFIG.match(line)]
+    tallies, kinds, kept = {}, [], []
+    for line in lines:
+        if recorded := changes(line):
+            when, moments = recorded
+            for kind, number, state in moments:
+                tally = tallies.setdefault((kind, number), {"changes": 0, "first": when})
+                tally.update(changes=tally["changes"] + 1, last=when, state=state)
+            kinds.append(None)
+        else:
+            # Numbers aside, hex ones too: addresses and the LCD clips' hashes.
+            kinds.append(re.sub(r"[0-9a-fA-F]*\d[0-9a-fA-F]*", "#", line))
+    seen, last = Counter(), {kind: n for n, kind in enumerate(kinds)}
+    for n, (line, kind) in enumerate(zip(lines, kinds)):
+        if kind is not None:
+            seen[kind] += 1
+            if seen[kind] <= REPEATS or last[kind] == n:
+                kept.append(line)
+    left_out = sorted(((count - REPEATS - 1, kind) for kind, count in seen.items() if count > REPEATS + 1),
+                      reverse=True)
+    if left_out:
+        kept += ["", f"Repeated lines left out (each kind keeps its first {REPEATS} and its last):"]
+        kept += [f"{count} x {kind}" for count, kind in left_out]
+    if tallies:
+        kept += ["", "Switch and coil changes: number, changes, first and last, and last state where the log "
+                     "keeps it"]
+        kept += [f"{kind} {number}: {t['changes']}, {t['first']} to {t['last']}"
+                 + (f", {t['state']}" if t["state"] is not None else "")
+                 for (kind, number), t in sorted(tallies.items())]
+    return "\n".join(kept) + "\n"
+
+
+def last_session(path, marker):
+    """The lines of *path* from the last one holding *marker*; the log's end
+    when no line holds it."""
+    data = _tail(path, 32 * 2**20)
+    start = data.rfind(marker.encode())
+    if start < 0:
+        data = data[-SESSION_BYTES:]
+    else:
+        data = data[data.rfind(b"\n", 0, start) + 1:]
+    return data.decode("utf-8", errors="replace")
+
+
+def excerpt(session):
+    """A session condensed, at most SESSION_BYTES of it: its start and its end."""
+    text = condense(session)
+    if len(text) > SESSION_BYTES:
+        half = SESSION_BYTES // 2
+        text = f"{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}"
+    return text
+
+
+# The switches the table had set when the game came up, by id ("36=0 69=1 …").
+BOOT_SWITCHES = re.compile(r" handed the game \d+ switch\(es\) the table set while it booted: (?P<states>.*)$")
+
+
+def trough_line(session, mapping):
+    """How many balls a controller.log session's trough held when the game came
+    up, at most and at the end, against the balls the table's map gives it.
+    "" when the map names no trough."""
+    trough = (mapping or {}).get("trough")
+    if not isinstance(trough, dict):
+        return ""
+    ids, balls = trough.get("switches"), trough.get("balls", 6)
+    if not isinstance(ids, list) or not ids or any(type(value) is not int for value in ids) or type(balls) is not int:
+        return ""
+    closed, start, most = {}, None, 0
+    for line in session.splitlines():
+        if found := BOOT_SWITCHES.search(line):
+            closed.update((int(n), state != "0") for n, state in re.findall(r"(\d+)=(\d+)", found["states"]))
+            start = sum(closed.get(n, False) for n in ids)
+        elif (found := CONTROLLER_CHANGE.match(line)) and found["id"]:
+            closed[int(found["id"])] = found["state"] != "0"
+        else:
+            continue
+        if start is not None:
+            most = max(most, sum(closed.get(n, False) for n in ids))
+    words = f"Trough: {balls} balls on switches {', '.join(map(str, ids))}: "
+    if start is None:
+        return words + "the game never came up"
+    end = sum(closed.get(n, False) for n in ids)
+    words += f"{start} when the game came up, at most {most}, {end} at the end"
+    if start < balls:
+        words += f"; {balls - start} missing when the game came up"
+    if most > balls:
+        words += "; more balls than the table has"
+    return words
+
+
+def launches(log_path):
+    """The setup log's lines for the last LAUNCHES launches, oldest first."""
+    from spike2_vpx.player import BEGINS, LAUNCH
+
+    lines = [line for line in _tail(log_path, 4 * 2**20).decode("utf-8", errors="replace").splitlines()
+             if len(parts := line.split(" ", 2)) == 3 and parts[2].startswith(f"{LAUNCH} ")]
+    starts = [n for n, line in enumerate(lines) if f" {LAUNCH} {BEGINS}: " in line][-LAUNCHES:]
+    return [lines[start:end] if end - start <= LAUNCH_LINES else
+            [*lines[start:start + LAUNCH_LINES - 1], lines[end - 1]]
+            for start, end in zip(starts, [*starts[1:], len(lines)])]
+
+
+def settings_lines(setup):
+    from spike2_vpx.player import game_from_row
+    import vpxsetup
+
+    settings = setup.settings
+    vr = setup.vr_wanted()
+    exe = setup.vpx_executable(vr=vr)
+    version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe)) if exe else ""
+    lines = [f"VPX: {Path(exe).name + ' ' + (version or 'of unknown version') if exe else 'none chosen'}",
+             f"VR: {'on' if vr else 'off'}", f"Native Stern LCD: {'on' if setup.native_lcd_wanted() else 'off'}",
+             f"Display profile: {settings.get('display_profile', 'Desktop')}",
+             f"Display layout: {json.dumps(settings.get('cabinet_layout'))}",
+             f"Volume: {settings.get('volume', 100)}",
+             f"VPX launch arguments: {settings.get('vpx_arguments') or 'none'}", "", "Library"]
+    games = settings.get("games")
+    for row in games if isinstance(games, list) else ():
+        game = game_from_row(row)
+        if game:
+            release = f" ({game.table_release})" if game.table_release else ""
+            lines.append(f"{game.title}: SD card {game.image_version or 'of unknown version'}, "
+                         f"table {Path(game.table).name or 'none'}{release}")
+    if exe:
+        lines.extend(("", *vpx_display_lines(exe)))
+    return lines
+
+
+# What VPX shows where, and which plugins it loads: the extra screens' whole
+# sections, the playfield's keys, and each plugin's Enable.
+VPX_SCREENS = {"backglass", "scoreview", "topper"}
+VPX_PLAYFIELD = {"display", "playfielddisplay", "bgset"}
+
+
+def vpx_display_lines(exe):
+    from padvpx import vpx_ini_values
+    from play_spike2 import bgfx_ini
+
+    ini = bgfx_ini(Path(exe))
+    values = vpx_ini_values(ini)
+    lines = [f"VPX display settings, from {ini.name}" if values else f"VPX display settings: {ini.name} not found"]
+    for (section, key), (name, written, value) in values.items():
+        if value and (section in VPX_SCREENS or (section == "player" and key in VPX_PLAYFIELD)
+                      or (section.startswith("plugin.") and key == "enable")):
+            lines.append(f"[{name}] {written} = {value}")
+    return lines
+
+
+PRIVATE_PATH = re.compile(
+    r"""["'][A-Za-z]:[\\/][^"'\r\n]*["']|[A-Za-z]:[\\/].*|/mnt/[a-z]/.*|/home/.*|\\\\[^\s].*"""
+)
+
+
+def redact_log_paths(text):
+    return PRIVATE_PATH.sub("[path removed]", text)
+
+
 def report(setup, checks):
+    import padlaunch
+
     lines = ["SPIKE 2 VPX support report", datetime.now(timezone.utc).isoformat(timespec="seconds"),
              f"App version: {app_version()}", "Runtime: Windows-native",
-             f"Windows: {platform.version()}", f"Python: {platform.python_version()}", "", "Setup checks"]
-    for key, check in checks.items():
-        version = re.search(r"\bVPX ([0-9]+(?:\.[0-9]+)*)", check.detail)
-        lines.append(f"{key}: {check.state}" + (f" ({version[0]})" if version else ""))
-    lines.extend(("", "Recent errors"))
-    directory = setup.log_path.parent
-    logs = [(name, directory / name) for name in ("setup.log", "player.log",
-                                                  "controller-registration.log")]
-    logs.append(("controller.log", directory / "play" / "controller.log"))
+             f"Windows: {platform.version()}", f"Python: {platform.python_version()}", "", "== Setup checks"]
+    lines.extend(f"{key}: {check.state}: {redact_log_paths(check.detail)}" for key, check in checks.items())
+    lines.extend(("", "== Settings"))
     try:
-        recent = sorted((directory / "play").glob("padvpx-*.log"), key=lambda file: file.stat().st_mtime,
-                        reverse=True)[:2]
+        lines.extend(settings_lines(setup))
+    except (OSError, ValueError) as exc:
+        lines.append(f"Could not read settings: {redact_log_paths(str(exc))}")
+    try:
+        recent_launches = launches(setup.log_path)
     except OSError:
-        recent = []
+        recent_launches = []
+    lines.extend(("", f"== Last {len(recent_launches)} launch(es), from setup.log"))
+    for launch in recent_launches:
+        lines.extend(("", *(redact_log_paths(line) for line in launch)))
+
+    directory = setup.log_path.parent
+    controller_log = directory / "play" / "controller.log"
     try:
         native_logs = sorted((directory / "native").glob("*.log"),
                              key=lambda file: file.stat().st_mtime, reverse=True)[:2]
@@ -140,30 +357,52 @@ def report(setup, checks):
     for path in native_logs:
         try:
             with path.open(encoding="utf-8", errors="replace") as file:
-                file.readline()  # The first line contains the local image path.
-                label = file.readline().strip()
+                file.readline(4096)  # The first line contains the local image path.
+                label = file.readline(4096).strip()
             if label == "Untested card build" or re.fullmatch(r"Tested card build [0-9.]+", label):
                 lines.append(f"Native runtime: {label}")
         except OSError:
             pass
+
+    lines.extend(("", "== Recent errors"))
+    logs = [(name, directory / name) for name in ("setup.log", "player.log",
+                                                  "controller-registration.log")]
+    logs.append(("controller.log", controller_log))
     logs.extend(("native runtime log", file) for file in native_logs)
-    logs.extend(("runtime log", file) for file in recent)
     for name, path in logs:
         try:
-            with path.open("rb") as file:
-                size = file.seek(0, 2)
-                file.seek(max(0, size - 32768))
-                tail = file.read().decode("utf-8", errors="replace")
+            tail = _tail(path, 32768).decode("utf-8", errors="replace")
         except OSError:
             continue
-        errors = [line for line in tail.splitlines() if re.search(
-            r"\b(error|fail(?:ed|ure)?|exception|denied|timeout|exited)\b", line, re.IGNORECASE)]
-        for line in errors[-10:]:
-            line = re.sub(r"""["'][A-Za-z]:[\\/][^"']*["']|[A-Za-z]:[\\/].*|/mnt/[a-z]/.*|/home/.*|\\\\[^\s].*""",
-                          "[path removed]", line)
-            line = re.sub(r"\b[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}\b", "[email removed]", line)
-            lines.append(f"{name}: {line[:300]}")
-    return "\n".join(lines) + "\n"
+        errors = [line for line in tail.splitlines() if not line[:1].isspace() and re.search(
+            r"(?:error|exception)\b|\b(?:fail(?:ed|ure)?|denied|timeout|exited)\b", line, re.IGNORECASE)]
+        lines.extend(f"{name}: {redact_log_paths(line)[:300]}" for line in errors[-10:])
+
+    try:
+        session = last_session(controller_log, padlaunch.CONTROLLER_RUN)
+    except OSError:
+        session = ""
+    if session:
+        lines.extend(("", "== Last controller session"))
+        title = re.search(rf"{re.escape(padlaunch.CONTROLLER_RUN)} ([A-Za-z0-9_-]+)", session)
+        if title:
+            try:
+                trough = trough_line(session, padlaunch.table_map(title[1]))
+            except (AttributeError, TypeError, ValueError):
+                trough = f"Trough data unavailable for {title[1]}."
+            if trough:
+                lines.extend((trough, ""))
+        lines.append(excerpt(redact_log_paths(session)))
+    if native_logs:
+        try:
+            session = _tail(native_logs[0], SESSION_BYTES).decode("utf-8", errors="replace")
+        except OSError:
+            session = ""
+        if session:
+            if session.startswith("Card "):
+                session = session.partition("\n")[2]
+            lines.extend(("", "== Last native engine log", excerpt(redact_log_paths(session))))
+    return private("\n".join(lines) + "\n")
 
 
 def write_report(path, text):

@@ -15,7 +15,9 @@
 Register the controller from the SPIKE 2 VPX Setup window.
 """
 import json
+import ntpath
 import os
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -94,7 +96,53 @@ def require_script_release(script, mapping):
                          f"or choose {mapping['table']['name']} from Supported Tables.")
 
 
-def fitting(table_path, script=None):
+def matches_table_script(script, mapping):
+    required = mapping.get("detect") or []
+    excluded = mapping.get("detect_not") or []
+    if any(not isinstance(markers, list) or any(not isinstance(word, str) or not word.strip()
+                                                for word in markers)
+           for markers in (required, excluded)):
+        raise ValueError("Use lists of non-empty table detection markers in the map.")
+    text = script.casefold()
+    return (bool(required) and all(word.casefold() in text for word in required)
+            and not any(word.casefold() in text for word in excluded)
+            and matches_script_release(script, mapping))
+
+
+def shadow_output(mapping):
+    output = mapping.get("output")
+    if not isinstance(output, str) or not re.fullmatch(r'[^\\/:*?"<>|\x00-\x1f]+\.vpx', output, re.I):
+        raise ValueError("The shadow map must name a .vpx output file without a folder.")
+    is_reserved = getattr(ntpath, "isreserved", None)
+    reserved = is_reserved(output) if is_reserved else PureWindowsPath(output).is_reserved()
+    if reserved:
+        raise ValueError("The shadow map's .vpx output uses a reserved Windows filename.")
+    return output
+
+
+def imported_shadow_fits(script, directory):
+    """Find user maps that can prepare an original via the bundled shadow patcher."""
+    for file in sorted(Path(directory).glob("*.vpxmap.json")):
+        title = file.name.removesuffix(".vpxmap.json")
+        try:
+            mapping = padlaunch.read_table_map(file, base_directory=HERE)
+            game = mapping.get("game") or title
+            if (not re.fullmatch(r"[A-Za-z0-9_-]+", title)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]+", game)
+                    or (mapping.get("platform") or "spike2").casefold() != "spike2"
+                    or (mapping.get("title") or "").casefold() != title.casefold()
+                    or not isinstance(mapping.get("switches"), dict)
+                    or mapping.get("patcher") or not matches_table_script(script, mapping)):
+                continue
+            output = shadow_output(mapping)
+        except (OSError, AttributeError, KeyError, TypeError, ValueError):
+            continue
+        yield title, {"kind": "shadow", "game": game, "map": str(file), "detect": mapping["detect"],
+                      "table": mapping.get("table") or {}, "output": output, "model": mapping.get("model", ""),
+                      "platform": "spike2", "imported": True}
+
+
+def fitting(table_path, script=None, *, user_maps=None):
     """Return matching (patch title, metadata) pairs, preferred first.
 
     The script must contain all required markers and no excluded markers,
@@ -105,15 +153,10 @@ def fitting(table_path, script=None):
         from play_spike2 import embedded_script
 
         script = embedded_script(table_path)
-    lower_script = script.lower()
-    out = []
-    for title, info in maps().items():
-        words = [w.lower() for w in info["detect"]]
-        if (words and all(w in lower_script for w in words)
-                and not any(w.lower() in lower_script for w in info.get("detect_not", []))
-                and matches_script_release(script, info)):
-            out.append((title, info))
-    return out
+    user_fits = dict(imported_shadow_fits(script, user_maps)) if user_maps is not None else {}
+    bundled_fits = [(title, info) for title, info in maps().items()
+                    if title not in user_fits and matches_table_script(script, info)]
+    return [*user_fits.items(), *bundled_fits]
 
 
 def choose(fits, title=None, card=None):
@@ -142,8 +185,8 @@ def recognise(table_path, title=None, card=None):
     return choose(fitting(table_path), title, card)
 
 
-def patch(table_path, outdir=None, card=None, title=None, log=None, *, configure_cabinet=True):
-    fits = fitting(table_path)
+def patch(table_path, outdir=None, card=None, title=None, log=None, *, configure_cabinet=True, user_maps=None):
+    fits = fitting(table_path, user_maps=user_maps)
     if title and title not in dict(fits):
         print("the map for %s does not fit this table; it fits: %s"
               % (title, ", ".join(t for t, _ in fits) or "none"))

@@ -41,6 +41,7 @@ DATA_ROOT = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~
 KIT = os.path.join(DATA_ROOT, "vpx.json")
 USER_MAPS = os.path.join(DATA_ROOT, "maps")
 LOG = os.path.join(DATA_ROOT, "logs", "play", "controller.log")
+CONTROLLER_RUN = "Controller run:"
 BOARD = os.path.join(DATA_ROOT, "rig-board")
 LABEL = "PAD-VPX"
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)

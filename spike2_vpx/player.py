@@ -25,8 +25,10 @@ import padvpx
 import play_spike2
 import native_card
 import native_session
+import vpxsetup
 from spike2_vpx import cabinet, storage, support
 
+LAUNCH, BEGINS = "Launch", "begins"
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
 BACKGLASS_ART = APP / "assets" / "backglasses"
 ZERO_BLOCK = bytes(1024 * 1024)
@@ -442,13 +444,13 @@ class Player:
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
 
     def install_table_map(self, table_path, map_path):
-        """Validate a map against the prepared table and save it as a user override."""
+        """Validate a map against the selected table and save it as a user override."""
         from padcontroller import VpxMap
 
         table = file_of_type(table_path, ".vpx")
         source = file_of_type(map_path, ".json")
         script = play_spike2.embedded_script(table)
-        title = play_spike2.read_title(table, script)
+        prepared = play_spike2.patched_script(script)
         try:
             mapping = padlaunch.read_table_map(source, base_directory=padlaunch.HERE)
         except (ValueError, FileNotFoundError) as exc:
@@ -458,9 +460,13 @@ class Player:
         platform = mapping.get("platform") or "spike2"
         if not isinstance(platform, str) or platform.casefold() != "spike2":
             raise ValueError("Choose a map for a SPIKE 2 table.")
+        title = play_spike2.read_title(table, script) if prepared else mapping.get("title")
+        if not isinstance(title, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", title):
+            raise ValueError("The map for an original table must specify a valid table title.")
         map_title = mapping.get("title", title)
         if not isinstance(map_title, str) or map_title.casefold() != title.casefold():
             raise ValueError(f"This table uses the map title {title}. Choose a map for that title.")
+        mapping["title"] = title
         map_game = mapping.get("game") or title
         if not isinstance(map_game, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", map_game):
             raise ValueError("The map must name a valid SPIKE 2 game.")
@@ -470,6 +476,12 @@ class Player:
         try:
             VpxMap().load_mapping(mapping)
             padvpx.require_script_release(script, mapping)
+            if not prepared:
+                if not isinstance(mapping.get("switches"), dict) or mapping.get("patcher"):
+                    raise ValueError("Choose a shadow map to prepare an original VPX table.")
+                padvpx.shadow_output(mapping)
+                if not padvpx.matches_table_script(script, mapping):
+                    raise ValueError("The map's detection markers do not match this original VPX table.")
             content = json.dumps(mapping, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError) as exc:
             raise ValueError(f"The map is incompatible with this table. {exc}") from exc
@@ -487,11 +499,13 @@ class Player:
             self.compatible(game, table, script)
             pairing = replace(game, table=str(table), table_release="")
             return replace(pairing, table_release=self.table_release(pairing))
-        matches = [(title, info) for title, info in padvpx.fitting(str(table), script)
+        user_maps = self.setup.data / "maps"
+        matches = [(title, info) for title, info in padvpx.fitting(str(table), script, user_maps=user_maps)
                    if info["game"].casefold() == game.title]
         if not matches:
             raise ValueError(f"No patch map matches this table and {game.name}. Choose a compatible VPX file.")
-        title, info = padvpx.choose(matches, title=game.title)
+        imported = [match for match in matches if match[1].get("imported")]
+        title, info = padvpx.choose(imported or matches, title=game.title)
         if not info["output"]:
             raise ValueError("This table map does not name a prepared output file.")
         progress(f"Creating a playable copy for {game.name}…", False)
@@ -499,7 +513,7 @@ class Player:
             stage = Path(stage)
             with self.log_path.open("ab") as log:
                 if padvpx.patch(str(table), outdir=str(stage), title=title, log=log,
-                                configure_cabinet=False):
+                                configure_cabinet=False, user_maps=user_maps):
                     raise RuntimeError("Table conversion failed. See the player log for details.")
             prepared = stage / info["output"]
             helper = stage / "PADSPIKE2.vbs"
@@ -543,8 +557,32 @@ class Player:
     def play(self, game, progress, timeout=180, *, vpx_arguments=None):
         if vpx_arguments is None:
             vpx_arguments = self.vpx_arguments()
-        with ExitStack() as cleanup:
-            return self._play(cleanup, game, progress, timeout, vpx_arguments)
+        begun = monotonic()
+        last_step = None
+        played = False
+
+        def report(message, playing):
+            nonlocal last_step, played
+            played = played or playing
+            if message != last_step:
+                self.setup.log.info("%s step at %.1f s: %s", LAUNCH, monotonic() - begun, message)
+                last_step = message
+            progress(message, playing)
+
+        def ended(outcome):
+            self.setup.log.info("%s ended at %.1f s%s: %s", LAUNCH, monotonic() - begun,
+                                "" if played else ", before play began", outcome)
+
+        self.setup.log.info("%s %s: %s, table %s, SD card %s", LAUNCH, BEGINS, game.title,
+                            Path(game.table).name, game.image_version or "of unknown version")
+        try:
+            with ExitStack() as cleanup:
+                result = self._play(cleanup, game, report, timeout, vpx_arguments)
+        except BaseException as exc:
+            ended(str(exc) or type(exc).__name__)
+            raise
+        ended(f"VPX exit code {result}")
+        return result
 
     def _play(self, cleanup, game, progress, timeout, vpx_arguments):
         native = native_session.configured_runtime()
@@ -560,6 +598,10 @@ class Player:
                              "Turn off Enable VR to play on the desktop.")
         if not exe:
             raise ValueError("Choose Visual Pinball X 10.9 BGFX x64 in Setup.")
+        version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe))
+        self.setup.log.info("%s with %s %s, VR %s, native LCD on, VPX arguments: %s",
+                            LAUNCH, exe.name, version or "of unknown version",
+                            "on" if vr else "off", vpx_arguments or "none")
         play_spike2.require_native_lcd(exe, vr)
         progress("Checking files", False)
         inspected = self.inspect_image(game.image, game)
@@ -577,6 +619,7 @@ class Player:
         monitors = padisplay.monitors()
         layout = self.layout(monitors)
         roles = cabinet.resolve(layout, monitors)
+        self.setup.log.info("%s on %s", LAUNCH, cabinet.describe(layout, roles, monitors))
         disable_b2s = layout.get("backglass") == cabinet.DISABLED_B2S
         board = self.setup.data / "rig-board"
         if self.setup.settings.get("cabinet_layout") is not None:

@@ -2375,9 +2375,10 @@ def main(argv):
         return 2
     mpath, src, outdir = argv[1:]
     from padlaunch import read_table_map
-    from padvpx import require_script_release
+    from padvpx import require_script_release, shadow_output
 
     m = read_table_map(mpath)
+    output = shadow_output(m)
     table = vpxfile.VpxTable(src)
     if not table.verify():
         print("refusing: %s does not verify against its own MAC" % src)
@@ -2416,9 +2417,9 @@ def main(argv):
         rep.append("%s made a solenoid launcher: the machine's launch coil fires it at full strength"
                    % m["plunger"]["autoplunge"])
     table.ole.close()
-    dst = os.path.join(outdir, m["output"])
+    dst = os.path.join(outdir, output)
     mac = vpxfile.write_patched(src, dst, script=script, new_items=items, streams=streams)
-    open(os.path.join(outdir, m["output"][:-4] + ".script.vbs"), "w", encoding="utf-8",
+    open(os.path.join(outdir, output[:-4] + ".script.vbs"), "w", encoding="utf-8",
          newline="").write(script)
     ok = vpxfile.VpxTable(dst).verify()
     print("wrote %s\n  MAC %s  verify %s  +%d items" % (dst, mac.hex(), "OK" if ok else "MISMATCH", len(items)))

@@ -108,6 +108,51 @@ def test_install_table_map_adds_and_updates_a_prepared_variant(player, tmp_path,
         assert padcontroller.VpxMap("deadpool_pro_v7").switch_id(55) == 121
 
 
+def test_imported_shadow_map_prepares_an_original_table(player, tmp_path, monkeypatch):
+    import padlaunch
+    import padvpx
+    import play_spike2
+
+    table = tmp_path / "Original.vpx"
+    table.write_bytes(b"original fixture")
+    source = tmp_path / "custom.shadow.json"
+    title = "avengers_infinity_le"
+    original = 'Const cGameName = "AvengersOriginal"\n\' Author marker'
+    mapping = {
+        "title": title, "detect": ["AvengersOriginal", "Author marker"],
+        "output": "Avengers (PAD).vpx", "switches": {"StartButton": 1},
+    }
+    source.write_text(json.dumps(mapping), encoding="utf-8")
+    monkeypatch.setattr(padlaunch, "USER_MAPS", str(tmp_path / "maps"))
+    monkeypatch.setattr(play_spike2, "embedded_script", lambda path: original if Path(path) == table else
+                        f'Controller.GameName = "{title}"\nCreateObject("Spike2Vpx.Controller")')
+
+    installed = player.install_table_map(table, source)
+    assert installed == tmp_path / "maps" / f"{title}.vpxmap.json"
+
+    for broken, expected in (
+        ({"detect": ["different release"]}, "detection markers"),
+        ({"output": "..\\outside.vpx"}, "without a folder"),
+        ({"patcher": "external.py"}, "Choose a shadow map"),
+    ):
+        source.write_text(json.dumps({**mapping, **broken}), encoding="utf-8")
+        with pytest.raises(ValueError, match=expected):
+            player.install_table_map(table, source)
+        assert json.loads(installed.read_text(encoding="utf-8")) == mapping
+
+    def shadow_patch(command, **_):
+        assert Path(command[1]).name == "vpxshadow.py"
+        assert Path(command[2]) == installed
+        assert Path(command[3]) == table
+        (Path(command[4]) / mapping["output"]).write_bytes(b"prepared fixture")
+        return CompletedProcess(command, 0)
+
+    monkeypatch.setattr(padvpx.subprocess, "run", shadow_patch)
+    game = player.prepare_table(Game(title, "card.raw"), table, Mock())
+    assert Path(game.table).read_bytes() == b"prepared fixture"
+    assert table.read_bytes() == b"original fixture"
+
+
 def test_backglass_artwork_prefers_local_art_then_title_and_default(tmp_path):
     from spike2_vpx.player import artwork_paths
 
@@ -913,6 +958,67 @@ def test_support_zip_exports_the_preview_without_raw_logs(player, tmp_path):
     with ZipFile(path) as bundle:
         assert bundle.namelist() == ["support-report.txt"]
         assert bundle.read(bundle.namelist()[0]).decode() == preview
+
+
+def test_support_report_records_native_launches_and_failures(player, tmp_path, monkeypatch):
+    from spike2_vpx import support
+
+    launched, _ = play_through(player, tmp_path, monkeypatch, False, Mock())
+    game = player.inspect_image.return_value
+
+    def completes(*_, progress, **_options):
+        progress("Playing", True)
+        return 0
+
+    launched.side_effect = completes
+    for _ in range(support.LAUNCHES):
+        assert player.play(game, Mock()) == 0
+    player.inspect_image.side_effect = ValueError("The card is missing")
+    with pytest.raises(ValueError, match="The card is missing"):
+        player.play(game, Mock())
+
+    recent = support.launches(player.setup.log_path)
+    assert len(recent) == support.LAUNCHES
+    played, failed = map("\n".join, recent[-2:])
+    assert "Godzilla (PAD).vpx" in played and "VPinballX_BGFX64.exe" in played
+    assert "1 screen(s)" in played and "Checking files" in played
+    assert "VPX exit code 0" in played and "before play began" not in played
+    assert "before play began: The card is missing" in failed
+
+
+def test_support_report_includes_native_diagnostics_and_redacts_logs(player, tmp_path, monkeypatch):
+    import padlaunch
+    import play_spike2
+    from spike2_vpx import support
+
+    player.setup.settings["games"] = [{"title": "godzilla_le", "image": "card.raw",
+                                       "table": "Godzilla.vpx", "image_version": "1.2.0"}]
+    player.setup.vpx_executable = lambda vr=False: tmp_path / "VPinballX_BGFX64.exe"
+    ini = tmp_path / "VPinballX.ini"
+    ini.write_text("[ScoreView]\nScoreViewOutput = 2\n[Plugin.B2S]\nEnable = 1\n")
+    monkeypatch.setattr(play_spike2, "bgfx_ini", lambda _: ini)
+    monkeypatch.setattr(padlaunch, "table_map", lambda _: {"trough": {"switches": [70], "balls": 1}})
+    directory = player.setup.log_path.parent
+    controller = directory / "play" / "controller.log"
+    controller.parent.mkdir()
+    controller.write_text(f"10:00:00 {padlaunch.CONTROLLER_RUN} previous\nold session only\n"
+                          f"10:01:00 {padlaunch.CONTROLLER_RUN} godzilla_le\n"
+                          "10:01:01 handed the game 1 switch(es) the table set while it booted: 70=1\n"
+                          "10:01:02 sw 1070 -> id 70 = 0\n")
+    engine = directory / "native" / "latest.log"
+    engine.parent.mkdir()
+    engine.write_text("Card D:\\My Cards\\secret.raw\nTested card build 1.2.0\n"
+                      f"ERROR opening {Path.home() / 'game.cfg'}\nContact player@example.com\n")
+
+    preview = support.report(player.setup, {})
+
+    assert "Windows-native" in preview and "Native runtime: Tested card build 1.2.0" in preview
+    assert "godzilla_le: SD card 1.2.0, table Godzilla.vpx" in preview
+    assert "[ScoreView] ScoreViewOutput = 2" in preview and "[Plugin.B2S] Enable = 1" in preview
+    assert "1 when the game came up, at most 1, 0 at the end" in preview
+    assert "switch 1070: 1" in preview and "old session only" not in preview
+    assert "Last native engine log" in preview and "[email removed]" in preview
+    assert "secret.raw" not in preview and str(Path.home()) not in preview and "player@example.com" not in preview
 
 
 def test_audio_test_sends_a_bounded_tone_to_the_windows_default_output(monkeypatch):

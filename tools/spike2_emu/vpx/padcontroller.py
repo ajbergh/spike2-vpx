@@ -2865,6 +2865,7 @@ class Bridge:
 
         if self._thread is not None and self._thread.is_alive():
             raise RuntimeError("Wait for the previous Stern runtime to stop.")
+        log(f"{padlaunch.CONTROLLER_RUN} {self.title or self.native_title}")
         self._find_player(unique=True)
         self.rig = NativeRig.discover(self.native_title, getattr(self, "player_hwnd", 0))
         native = configured_runtime()

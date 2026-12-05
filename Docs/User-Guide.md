@@ -346,7 +346,10 @@ details.
 
 Use **Open logs** in **Games**, **Setup**, or **Settings** to see the logs.
 In **Settings**, **Preview support report** shows the exact text you can save
-as a diagnostic ZIP using **Save ZIP…**.
+as a diagnostic ZIP using **Save ZIP…**. The report includes setup checks,
+VPX display settings, the last three app launches, and excerpts from the
+controller and native engine logs. The preview removes user profile paths
+and email addresses.
 
 ### Back up or restore the library
 
