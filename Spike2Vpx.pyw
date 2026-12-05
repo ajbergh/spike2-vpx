@@ -348,7 +348,7 @@ class PlayerWindow:
         self.catalog_detail.pack(side="left", fill="x", expand=True)
         self.table_page_button = ttk.Button(footer, text="Open table page", command=self.open_table_page)
         self.table_page_button.pack(side="right", padx=(12, 0))
-        self.table_rows = supported_tables()
+        self.table_rows = supported_tables(self.setup.data / "maps")
         self.catalog.bind("<<TreeviewSelect>>", self.show_supported_table)
         self.table_filter.trace_add("write", self.filter_supported_tables)
         self.filter_supported_tables()
@@ -1556,19 +1556,20 @@ class PlayerWindow:
         self.start(work, done, "Checking table compatibility…")
 
     def choose_table_map(self):
-        table_path = filedialog.askopenfilename(parent=self.root, title="Choose the original or prepared VPX table",
-                                                filetypes=[("Visual Pinball X table", "*.vpx")])
-        if not table_path:
-            return
-        path = filedialog.askopenfilename(parent=self.root, title=f"Choose a JSON map for {Path(table_path).stem}",
+        path = filedialog.askopenfilename(parent=self.root, title="Import a JSON table map",
                                           filetypes=[("Table map", "*.json")])
         if not path:
             return
 
-        def done(destination):
-            self.summary.configure(text=f"Imported {destination.name}.")
+        def done(_):
+            self.table_rows = supported_tables(self.setup.data / "maps")
+            if self.table_filter.get():
+                self.table_filter.set("")
+            else:
+                self.filter_supported_tables()
+            self.summary.configure(text="Map imported into Supported Tables.")
 
-        self.start(lambda: self.player.install_table_map(table_path, path), done, "Checking the table map…")
+        self.start(lambda: self.player.import_table_map(path), done, "Checking the table map…")
 
     def play(self):
         game = self.game

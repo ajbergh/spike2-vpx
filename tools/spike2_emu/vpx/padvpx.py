@@ -15,6 +15,7 @@
 Register the controller from the SPIKE 2 VPX Setup window.
 """
 import json
+from hashlib import sha256
 import ntpath
 import os
 from pathlib import Path, PureWindowsPath
@@ -91,9 +92,10 @@ def matches_script_release(script, mapping):
 
 def require_script_release(script, mapping):
     if not matches_script_release(script, mapping):
+        name = (mapping.get("table") or {}).get("name") or mapping.get("title") or "the matching table"
         raise ValueError("This table declares a different release than the patch supports. "
                          "Select the original VPX table to prepare it again, "
-                         f"or choose {mapping['table']['name']} from Supported Tables.")
+                         f"or choose {name} from Supported Tables.")
 
 
 def matches_table_script(script, mapping):
@@ -120,8 +122,8 @@ def shadow_output(mapping):
     return output
 
 
-def imported_shadow_fits(script, directory):
-    """Find user maps that can prepare an original via the bundled shadow patcher."""
+def user_table_maps(directory):
+    """Read user maps keyed by the title the controller can load."""
     for file in sorted(Path(directory).glob("*.vpxmap.json")):
         title = file.name.removesuffix(".vpxmap.json")
         try:
@@ -130,7 +132,19 @@ def imported_shadow_fits(script, directory):
             if (not re.fullmatch(r"[A-Za-z0-9_-]+", title)
                     or not re.fullmatch(r"[A-Za-z0-9_-]+", game)
                     or (mapping.get("platform") or "spike2").casefold() != "spike2"
-                    or (mapping.get("title") or "").casefold() != title.casefold()
+                    or (mapping.get("title") or title).casefold() != title.casefold()):
+                continue
+        except (OSError, AttributeError, TypeError, ValueError):
+            continue
+        yield file, title, game, mapping
+
+
+def imported_shadow_fits(script, directory):
+    """Find user maps that can prepare an original via the bundled shadow patcher."""
+    identity = sha256(script.encode("utf-8")).hexdigest()
+    for file, title, game, mapping in user_table_maps(directory):
+        try:
+            if (mapping.get("_source_script_sha256", identity) != identity
                     or not isinstance(mapping.get("switches"), dict)
                     or mapping.get("patcher") or not matches_table_script(script, mapping)):
                 continue
@@ -139,7 +153,7 @@ def imported_shadow_fits(script, directory):
             continue
         yield title, {"kind": "shadow", "game": game, "map": str(file), "detect": mapping["detect"],
                       "table": mapping.get("table") or {}, "output": output, "model": mapping.get("model", ""),
-                      "platform": "spike2", "imported": True}
+                      "platform": "spike2", "imported": True, "source_matched": "_source_script_sha256" in mapping}
 
 
 def fitting(table_path, script=None, *, user_maps=None):

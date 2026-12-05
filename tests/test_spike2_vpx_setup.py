@@ -307,20 +307,20 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertIs(window.map_button.master.master, window.tables_page)
             self.assertEqual(window.map_button.cget("text"), "Import Map")
             self.assertIsNone(window.game)
-            table = Path(folder) / "Example.vpx"
             source = Path(folder) / "map.json"
-            table.touch()
+            source.write_text('{"title":"custom_table","game":"mando_le","table":{"name":"Custom Table 1.0"}}',
+                              encoding="utf-8")
             self.assertTrue(window.map_button.instate(["!disabled"]))
-            destination = Path(folder) / "maps" / "mando_le.vpxmap.json"
+            window.table_filter.set("hide this row")
             with patch.object(self.desktop["filedialog"], "askopenfilename",
-                              side_effect=[str(table), str(source)]) as choose, \
-                    patch.object(window.player, "install_table_map", return_value=destination) as install, \
+                              return_value=str(source)) as choose, \
                     patch.object(window, "start", side_effect=lambda work, done, _: done(work())):
                 window.map_button.invoke()
-            self.assertEqual(choose.call_args_list[0].kwargs["filetypes"], [("Visual Pinball X table", "*.vpx")])
-            self.assertEqual(choose.call_args_list[1].kwargs["filetypes"], [("Table map", "*.json")])
-            install.assert_called_once_with(str(table), str(source))
-            self.assertEqual(window.summary.cget("text"), f"Imported {destination.name}.")
+            choose.assert_called_once()
+            self.assertEqual(choose.call_args.kwargs["filetypes"], [("Table map", "*.json")])
+            rows = [window.catalog.item(row, "values") for row in window.catalog.get_children()]
+            self.assertIn(("Mando LE", "Custom Table 1.0"), rows)
+            self.assertEqual(window.summary.cget("text"), "Map imported into Supported Tables.")
 
     def test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode(self):
         tk = self.desktop["tk"]

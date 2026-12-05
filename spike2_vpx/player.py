@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass, replace
 from base64 import b64encode
 from contextlib import ExitStack
 from datetime import datetime, timezone
+import errno
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -91,18 +93,41 @@ def game_from_row(row):
     return Game(row["title"], row["image"], **optional, favorite=row.get("favorite") is True)
 
 
-def supported_tables():
-    """List actual bundled patch maps with the VPX release each map targets."""
+def supported_tables(user_maps=None):
+    """List bundled and imported maps with the VPX releases they describe."""
+    bundled = padvpx.maps()
+    definitions = list(bundled.values())
+    if user_maps is not None:
+        for _, title, game, mapping in padvpx.user_table_maps(user_maps):
+            metadata = mapping.get("table") or {}
+            if not isinstance(metadata, dict):
+                continue
+            source_title = mapping.get("_source_title") or title
+            defaults = bundled.get(source_title, {}).get("table", {}) if isinstance(source_title, str) else {}
+            metadata = {**defaults, **metadata}
+            if not metadata.get("name"):
+                output = mapping.get("output")
+                metadata["name"] = (Path(output).stem.removesuffix(" (PAD)") if isinstance(output, str)
+                                    and output else Game(title, "").name)
+            definitions.append({"game": game, "table": metadata, "listed": True})
     rows = set()
-    for mapping in padvpx.maps().values():
+    for mapping in definitions:
         metadata = mapping["table"]
-        if not mapping["listed"] or not metadata.get("name"):
+        name = metadata.get("name")
+        if not mapping["listed"] or not isinstance(name, str) or not name.strip():
             continue
         source = metadata.get("url") or ""
-        link = urlsplit(source)
-        url = source if link.scheme == "https" and link.hostname else ""
-        rows.add(SupportedTable(Game(mapping["game"], "").name, metadata["name"],
-                                metadata.get("by") or "", url))
+        url = ""
+        if isinstance(source, str):
+            try:
+                link = urlsplit(source)
+                if link.scheme == "https" and link.hostname:
+                    url = source
+            except ValueError:
+                pass
+        author = metadata.get("by")
+        rows.add(SupportedTable(Game(mapping["game"], "").name, name.strip(),
+                                author if isinstance(author, str) else "", url))
     return sorted(rows, key=lambda row: (row.game.casefold(), row.table.casefold(), row.url))
 
 
@@ -111,6 +136,30 @@ def file_of_type(path, suffix):
     if not file.is_file() or file.suffix.casefold() != suffix:
         raise ValueError(f"Choose an existing {suffix} file.")
     return file
+
+
+def read_map_for_import(source):
+    try:
+        mapping = padlaunch.read_table_map(file_of_type(source, ".json"), base_directory=padlaunch.HERE)
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"Could not read the table map. {exc}") from exc
+    if not mapping:
+        raise ValueError("Choose a JSON file containing a SPIKE 2 table map.")
+    platform = mapping.get("platform") or "spike2"
+    if not isinstance(platform, str) or platform.casefold() != "spike2":
+        raise ValueError("Choose a map for a SPIKE 2 table.")
+    return mapping
+
+
+def shadow_map_identity(mapping):
+    """Use the map's detection and release fields to distinguish table revisions."""
+    padvpx.matches_table_script("", mapping)  # Validate the detection fields.
+    metadata = mapping.get("table") or {}
+    release = metadata.get("script_version") or {}
+    return {"detect": sorted(word.casefold() for word in mapping.get("detect") or []),
+            "detect_not": sorted(word.casefold() for word in mapping.get("detect_not") or []),
+            "constant": (release.get("constant") or "").casefold(),
+            "versions": sorted(release.get("values") or [])}
 
 
 def folder_images(folder):
@@ -237,7 +286,9 @@ class Player:
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
         title = native_card.identify_game(native, image, expected.title if expected else None)
-        if not any(mapping["game"] == title for mapping in padvpx.maps().values()):
+        bundled = any(mapping["game"].casefold() == title.casefold() for mapping in padvpx.maps().values())
+        imported = padvpx.user_table_maps(self.setup.data / "maps")
+        if not bundled and not any(game.casefold() == title.casefold() for _, _, game, _ in imported):
             raise ValueError(f"No SPIKE 2 VPX table map was found for {title}.")
         return Game(title, str(image), image_version=image_version(image.name))
 
@@ -306,33 +357,33 @@ class Player:
         out.truncate(size)
         return holes
 
-    def sparsify(self, path, holes):
-        """Mark a cached image sparse and punch its zero ranges; best-effort on NTFS."""
-        if os.name != "nt":
-            return
-        try:
-            with path.open("r+b") as file:
-                storage.set_sparse(file)
-                if holes:
-                    storage.set_sparse(file, unused=holes)
-        except OSError:
-            self.setup.log.warning("Could not sparsify cached image %s", path, exc_info=True)
-
     def extract_card(self, data, size, expected, *, progress=None):
         directory = storage.native_image_dir(self.setup.data, self.setup.settings)
         directory.mkdir(parents=True, exist_ok=True)
-        if size > shutil.disk_usage(directory).free:
-            raise ValueError(f"Free up space on {directory.anchor} to extract this image "
-                             f"({size / 1024**3:.1f} GiB required).")
         with TemporaryDirectory(dir=directory) as stage:
             extracted = Path(stage) / "card.raw"
-            with extracted.open("wb") as out:
-                holes = self.copy_card(data, out, size, "Extracting the SD-card image…", progress)
+            try:
+                with extracted.open("wb") as out:
+                    sparse = False
+                    if os.name == "nt":
+                        try:
+                            storage.set_sparse(out)
+                        except OSError:
+                            self.setup.log.info("Sparse storage unavailable for %s", directory, exc_info=True)
+                        else:
+                            sparse = True
+                    if not sparse and size > shutil.disk_usage(directory).free:
+                        raise ValueError(f"Free up space on {directory.anchor} to extract this image "
+                                         f"({size / 1024**3:.1f} GiB required).")
+                    self.copy_card(data, out, size, "Extracting the SD-card image…", progress)
+            except OSError as exc:
+                if exc.errno != errno.ENOSPC and getattr(exc, "winerror", None) not in (39, 112):
+                    raise
+                raise ValueError(f"Free up space on {directory.anchor} to extract this SD-card image.") from exc
             if progress:
                 progress("Verifying the SD-card image…")
             game = self.inspect_image(extracted, expected)
             self.check_image_title(game, expected)
-            self.sparsify(extracted, holes)
             destination = directory / (uuid4().hex + ".raw")
             extracted.replace(destination)
         return replace(game, image=str(destination))
@@ -443,52 +494,164 @@ class Player:
                 and not (table.parent / "PADSPIKE2.vbs").is_file()):
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
 
+    def import_table_map(self, map_path):
+        """Register a map and its catalog metadata without opening a VPX file."""
+        from padcontroller import VpxMap
+
+        mapping = read_map_for_import(map_path)
+        title = mapping.get("title")
+        if not isinstance(title, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", title):
+            raise ValueError("The JSON map must specify a valid table title.")
+        directory = self.setup.data / "maps"
+        canonical = directory / f"{title}.vpxmap.json"
+        saved = list(padvpx.user_table_maps(directory))
+        previous = next((row for row in saved if row[1].casefold() == title.casefold()), None)
+        source_title = (previous[3].get("_source_title") or title) if previous else title
+        if not isinstance(source_title, str):
+            source_title = title
+        bundled = padvpx.maps().get(source_title.casefold())
+        expected_game = bundled["game"] if bundled else (previous[2] if previous else "")
+        game = mapping.get("game") or expected_game or title
+        if not isinstance(game, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", game):
+            raise ValueError("The map must name a valid SPIKE 2 game.")
+        if expected_game and game.casefold() != expected_game.casefold():
+            raise ValueError(f"This table belongs to {Game(expected_game, '').name}.")
+        metadata = mapping.get("table", {})
+        if not isinstance(metadata, dict):
+            raise ValueError("The JSON table metadata must be an object.")
+        if any(field in metadata and not isinstance(metadata[field], str) for field in ("name", "by", "url")):
+            raise ValueError("The JSON table name, author, and URL must be text.")
+        release = metadata.get("script_version")
+        if release is not None and (not isinstance(release, dict)
+                or not isinstance(release.get("constant"), str) or not release["constant"].strip()
+                or not isinstance(release.get("values"), list) or not release["values"]
+                or any(not isinstance(value, str) or not value.strip() for value in release["values"])):
+            raise ValueError("The script version must name a constant and its supported values.")
+        mapping.pop("_source_title", None)
+        mapping.pop("_source_script_sha256", None)
+        shadow = Path(map_path).name.casefold().endswith(".shadow.json") or (
+            isinstance(mapping.get("switches"), dict) and bool(mapping.get("detect")) and not mapping.get("patcher"))
+        destination = canonical
+        retire_previous = False
+        try:
+            VpxMap().load_mapping(mapping)
+            if shadow:
+                if not isinstance(mapping.get("switches"), dict) or not mapping.get("detect") or mapping.get("patcher"):
+                    raise ValueError("A shadow map needs switches and detection markers for the original table.")
+                padvpx.shadow_output(mapping)
+                identity = shadow_map_identity(mapping)
+                matches = []
+                for file, saved_title, saved_game, existing in saved:
+                    old_source = existing.get("_source_title") or saved_title
+                    if old_source != source_title or saved_game.casefold() != game.casefold():
+                        continue
+                    try:
+                        if shadow_map_identity(existing) == identity:
+                            matches.append(file)
+                    except (AttributeError, TypeError, ValueError):
+                        continue
+                aliases = [file for file in matches if file != canonical]
+                if len(aliases) == 1:
+                    destination = aliases[0]
+                elif bundled or (previous and canonical not in matches):
+                    digest = sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
+                    destination = directory / f"{source_title[:160].lower()}_import_{digest[:16]}.vpxmap.json"
+                retire_previous = bool(bundled and previous and previous[0] == canonical
+                                       and previous[3] == mapping and canonical != destination)
+                mapping["_source_title"] = source_title
+            elif bundled and source_title == title:
+                bundled_release = bundled["table"].get("script_version")
+                if release and release != bundled_release:
+                    raise ValueError("Use a shadow map with detection markers to register another table release.")
+                if bundled_release:
+                    mapping["table"] = {**metadata, "script_version": bundled_release}
+            mapping["title"] = destination.name.removesuffix(".vpxmap.json")
+            mapping["game"] = game
+            content = json.dumps(mapping, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError) as exc:
+            raise ValueError(f"The JSON is not a compatible SPIKE 2 table map. {exc}") from exc
+        directory.mkdir(parents=True, exist_ok=True)
+        support.atomic_write(destination, content.encode("utf-8"))
+        if retire_previous:
+            canonical.unlink(missing_ok=True)
+        return destination
+
     def install_table_map(self, table_path, map_path):
         """Validate a map against the selected table and save it as a user override."""
         from padcontroller import VpxMap
 
         table = file_of_type(table_path, ".vpx")
-        source = file_of_type(map_path, ".json")
         script = play_spike2.embedded_script(table)
         prepared = play_spike2.patched_script(script)
-        try:
-            mapping = padlaunch.read_table_map(source, base_directory=padlaunch.HERE)
-        except (ValueError, FileNotFoundError) as exc:
-            raise ValueError(f"Could not read the table map. {exc}") from exc
-        if not mapping:
-            raise ValueError("Choose a JSON file containing a SPIKE 2 table map.")
-        platform = mapping.get("platform") or "spike2"
-        if not isinstance(platform, str) or platform.casefold() != "spike2":
-            raise ValueError("Choose a map for a SPIKE 2 table.")
+        mapping = read_map_for_import(map_path)
         title = play_spike2.read_title(table, script) if prepared else mapping.get("title")
         if not isinstance(title, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", title):
             raise ValueError("The map for an original table must specify a valid table title.")
+        directory = self.setup.data / "maps"
+        previous_path = directory / f"{title}.vpxmap.json"
+        try:
+            previous = padlaunch.read_table_map(previous_path)
+        except (OSError, ValueError):
+            previous = {}
+        source_title = previous.get("_source_title", title) if prepared else title
+        if not isinstance(source_title, str):
+            source_title = title
+        mapping.pop("_source_title", None)
+        mapping.pop("_source_script_sha256", None)
         map_title = mapping.get("title", title)
-        if not isinstance(map_title, str) or map_title.casefold() != title.casefold():
+        if not isinstance(map_title, str) or map_title.casefold() not in (title.casefold(), source_title.casefold()):
             raise ValueError(f"This table uses the map title {title}. Choose a map for that title.")
         mapping["title"] = title
-        map_game = mapping.get("game") or title
+        previous_game = previous.get("game") if prepared else None
+        map_game = mapping.get("game") or previous_game or title
         if not isinstance(map_game, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", map_game):
             raise ValueError("The map must name a valid SPIKE 2 game.")
-        bundled = padvpx.maps().get(title.casefold())
+        if prepared and source_title != title and map_game.casefold() != (
+                previous_game.casefold() if isinstance(previous_game, str) else source_title.casefold()):
+            raise ValueError("Choose a map for the SPIKE 2 game already assigned to this prepared table.")
+        bundled = padvpx.maps().get(source_title.casefold())
         if bundled and map_game.casefold() != bundled["game"].casefold():
             raise ValueError(f"Choose a map for {Game(bundled['game'], '').name} and the table title {title}.")
+        retire_previous = False
         try:
             VpxMap().load_mapping(mapping)
             padvpx.require_script_release(script, mapping)
-            if not prepared:
+            if prepared:
+                if bundled and source_title == title:
+                    bundled_release = bundled["table"].get("script_version")
+                    release = (mapping.get("table") or {}).get("script_version")
+                    if release and release != bundled_release:
+                        raise ValueError("Import this map with its original VPX table to keep other releases playable.")
+                    if bundled_release:
+                        mapping["table"] = {**(mapping.get("table") or {}), "script_version": bundled_release}
+                        padvpx.require_script_release(script, mapping)
+                if "_source_script_sha256" in previous:
+                    mapping["_source_script_sha256"] = previous["_source_script_sha256"]
+                    mapping["_source_title"] = source_title
+            else:
                 if not isinstance(mapping.get("switches"), dict) or mapping.get("patcher"):
                     raise ValueError("Choose a shadow map to prepare an original VPX table.")
                 padvpx.shadow_output(mapping)
                 if not padvpx.matches_table_script(script, mapping):
                     raise ValueError("The map's detection markers do not match this original VPX table.")
+                identity = sha256(script.encode("utf-8")).hexdigest()
+                if bundled or (previous and previous.get("_source_script_sha256") != identity and previous != mapping):
+                    retire_previous = bool(bundled and previous == mapping)
+                    title = f"{title[:160].lower()}_import_{identity[:16]}"
+                mapping["_source_title"] = source_title
+                mapping["_source_script_sha256"] = identity
+                mapping["title"] = title
+            if map_game != title:
+                mapping["game"] = map_game
             content = json.dumps(mapping, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError) as exc:
             raise ValueError(f"The map is incompatible with this table. {exc}") from exc
         # Save shared maps with their wiring so one atomic replacement publishes the complete map.
-        destination = self.setup.data / "maps" / f"{title}.vpxmap.json"
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination = directory / f"{title}.vpxmap.json"
+        directory.mkdir(parents=True, exist_ok=True)
         support.atomic_write(destination, content.encode("utf-8"))
+        if retire_previous:
+            previous_path.unlink(missing_ok=True)
         return destination
 
     def prepare_table(self, game, path, progress):
@@ -505,7 +668,8 @@ class Player:
         if not matches:
             raise ValueError(f"No patch map matches this table and {game.name}. Choose a compatible VPX file.")
         imported = [match for match in matches if match[1].get("imported")]
-        title, info = padvpx.choose(imported or matches, title=game.title)
+        source_matches = [match for match in imported if match[1].get("source_matched")]
+        title, info = padvpx.choose(source_matches or imported or matches, title=game.title)
         if not info["output"]:
             raise ValueError("This table map does not name a prepared output file.")
         progress(f"Creating a playable copy for {game.name}…", False)

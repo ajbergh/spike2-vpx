@@ -129,6 +129,7 @@ def test_imported_shadow_map_prepares_an_original_table(player, tmp_path, monkey
 
     installed = player.install_table_map(table, source)
     assert installed == tmp_path / "maps" / f"{title}.vpxmap.json"
+    saved = installed.read_bytes()
 
     for broken, expected in (
         ({"detect": ["different release"]}, "detection markers"),
@@ -138,7 +139,7 @@ def test_imported_shadow_map_prepares_an_original_table(player, tmp_path, monkey
         source.write_text(json.dumps({**mapping, **broken}), encoding="utf-8")
         with pytest.raises(ValueError, match=expected):
             player.install_table_map(table, source)
-        assert json.loads(installed.read_text(encoding="utf-8")) == mapping
+        assert installed.read_bytes() == saved
 
     def shadow_patch(command, **_):
         assert Path(command[1]).name == "vpxshadow.py"
@@ -151,6 +152,116 @@ def test_imported_shadow_map_prepares_an_original_table(player, tmp_path, monkey
     game = player.prepare_table(Game(title, "card.raw"), table, Mock())
     assert Path(game.table).read_bytes() == b"prepared fixture"
     assert table.read_bytes() == b"original fixture"
+
+
+def test_imported_release_keeps_bundled_and_custom_maps_addressable(player, tmp_path, monkeypatch):
+    import padcontroller
+    import padlaunch
+    import padvpx
+    import play_spike2
+
+    directory = tmp_path / "maps"
+    directory.mkdir()
+    monkeypatch.setattr(padlaunch, "USER_MAPS", str(directory))
+    monkeypatch.setattr(padcontroller, "USER_MAPS", str(directory))
+    original = tmp_path / "Custom.vpx"
+    original.touch()
+    older = tmp_path / "Bundled (PAD).vpx"
+    older.touch()
+    source = tmp_path / "custom.shadow.json"
+    mapping = {"title": "mando_le", "switches": {}, "detect": ["custom mark"], "output": "Custom (PAD).vpx",
+               "table": {"name": "Custom 5.0", "script_version": {"constant": "mapVersion", "values": ["5.0"]}},
+               "switch_rewrite": {"55": 124}}
+    source.write_text(json.dumps(mapping), encoding="utf-8")
+    old_override = directory / "mando_le.vpxmap.json"
+    old_override.write_bytes(source.read_bytes())
+    script = '\' Custom mark\nConst mapVersion = "5.0"'
+    monkeypatch.setattr(play_spike2, "embedded_script", lambda _: script)
+
+    installed = player.install_table_map(original, source)
+    title = installed.name.removesuffix(".vpxmap.json")
+    assert title.startswith("mando_le_import_")
+    assert not old_override.exists()
+    assert player.install_table_map(original, source) == installed
+    assert padvpx.fitting(original, script, user_maps=directory)[0][0] == title
+    assert not padvpx.fitting(original, script + "\n' Different copy", user_maps=directory)
+
+    game = Game("mando_le", "card.raw")
+    bundled_script = 'Controller.GameName = "mando_le"\nCreateObject("Spike2Vpx.Controller")'
+    custom_script = script + f'\nController.GameName = "{title}"\nCreateObject("Spike2Vpx.Controller")'
+    player.compatible(game, older, bundled_script)
+    player.compatible(game, original, custom_script)
+    assert padcontroller.VpxMap("mando_le").path != str(installed)
+    assert padcontroller.VpxMap(title).switch_id(55) == 124
+    assert padlaunch.game_for(title) == game.title
+
+    monkeypatch.setattr(play_spike2, "embedded_script", lambda _: custom_script)
+    mapping["switch_rewrite"]["55"] = 125
+    source.write_text(json.dumps(mapping), encoding="utf-8")
+    assert player.install_table_map(original, source) == installed
+    assert padcontroller.VpxMap(title).switch_id(55) == 125
+    assert padvpx.fitting(original, script, user_maps=directory)[0][0] == title
+
+
+@pytest.mark.parametrize("map_title", ["avengers_infinity_le", "avengers_infinity_le_custom"])
+def test_imported_map_allows_sd_card_import_for_its_game(player, tmp_path, monkeypatch, map_title):
+    import native_card
+    import native_session
+
+    game = "avengers_infinity_le"
+    source = tmp_path / "map.json"
+    source.write_text(json.dumps({"title": map_title, "game": game,
+                                  "table": {"name": "Avengers LE ver 0.0.5"}}), encoding="utf-8")
+    image = tmp_path / "avengers_1_0_0.raw"
+    image.touch()
+    monkeypatch.setattr(native_session, "configured_runtime", lambda: tmp_path / "native-engine")
+    monkeypatch.setattr(native_card, "identify_game", lambda runtime, card, expected: game)
+    with pytest.raises(ValueError, match="No SPIKE 2 VPX table map"):
+        player.prepare_image(image)
+
+    player.import_table_map(source)
+    direct, _ = player.prepare_image(image)
+    assert (direct.title, direct.image) == (game, str(image))
+
+    archive = tmp_path / "avengers.zip"
+    with ZipFile(archive, "w") as zip:
+        zip.writestr(image.name, b"RAW fixture")
+    cached, _ = player.prepare_image(archive)
+    assert cached.title == game
+    assert Path(cached.image).read_bytes() == b"RAW fixture"
+
+
+def test_json_only_map_uses_declared_table_identity_and_preserves_bundled_release(player, tmp_path):
+    import padvpx
+
+    source = tmp_path / "unrelated-filename.json"
+    mapping = {"title": "mando_le", "switches": {}, "detect": ["Custom Mark"], "output": "Custom (PAD).vpx",
+               "table": {"name": "Custom Release 5.0", "by": "Map Author",
+                         "url": "https://example.com/table",
+                         "script_version": {"constant": "build", "values": ["5.0"]}}}
+    source.write_text(json.dumps(mapping), encoding="utf-8")
+    installed = player.import_table_map(source)
+    assert installed.name.startswith("mando_le_import_")
+    assert not (installed.parent / "mando_le.vpxmap.json").exists()
+    assert not any(tmp_path.glob("*.vpx"))
+    rows = supported_tables(installed.parent)
+    row = next(row for row in rows if row.table == "Custom Release 5.0")
+    assert (row.game, row.author, row.url) == ("Mando LE", "Map Author", "https://example.com/table")
+    matches = padvpx.fitting("table.vpx", '\' Custom Mark\nConst build = "5.0"', user_maps=installed.parent)
+    assert matches[0][1]["map"] == str(installed)
+    assert not padvpx.fitting("table.vpx", '\' Custom Mark\nConst build = "5.1"', user_maps=installed.parent)
+
+    mapping["table"]["name"] = "Updated Custom Release 5.0"
+    source.write_text(json.dumps(mapping), encoding="utf-8")
+    assert player.import_table_map(source) == installed
+    assert not any(row.table == "Custom Release 5.0" for row in supported_tables(installed.parent))
+    assert any(row.table == "Updated Custom Release 5.0" for row in supported_tables(installed.parent))
+
+    mapping["output"] = "../outside.vpx"
+    source.write_text(json.dumps(mapping), encoding="utf-8")
+    with pytest.raises(ValueError, match="without a folder"):
+        player.import_table_map(source)
+    assert json.loads(installed.read_text(encoding="utf-8"))["output"] == "Custom (PAD).vpx"
 
 
 def test_backglass_artwork_prefers_local_art_then_title_and_default(tmp_path):
@@ -538,22 +649,24 @@ def test_copy_card_skips_zero_blocks_and_keeps_bytes_identical(player, tmp_path)
     assert out.read_bytes() == payload
 
 
-def test_extract_card_marks_the_cached_image_sparse(player, tmp_path, monkeypatch):
+def test_zip_import_checks_full_size_when_sparse_is_unavailable(player, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("card.raw", b"card")
-    player.inspect_image = lambda path, expected=None: Game("godzilla_le", str(path))
-    calls = []
-    monkeypatch.setattr(Player, "sparsify", lambda self, path, holes: calls.append((path, holes)))
-    game, _ = player.prepare_image(source)
-    assert [holes for _, holes in calls] == [[]]
-    assert Path(game.image).read_bytes() == b"card"
+    monkeypatch.setattr("spike2_vpx.storage.set_sparse", Mock(side_effect=OSError("unsupported filesystem")))
+    monkeypatch.setattr("spike2_vpx.player.shutil.disk_usage", lambda _: SimpleNamespace(free=2))
+    with pytest.raises(ValueError, match="Free up space"):
+        player.prepare_image(source)
+    assert not list((tmp_path / "images").iterdir())
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows disk allocation")
-def test_zip_import_with_progress_releases_zero_filled_disk_space(player, tmp_path):
+def test_zip_import_with_progress_stays_sparse_before_verification(player, tmp_path, monkeypatch):
     import ctypes
     from ctypes import wintypes
+    from types import SimpleNamespace
     from zipfile import ZIP_DEFLATED
     from spike2_vpx.storage import set_sparse
 
@@ -570,29 +683,34 @@ def test_zip_import_with_progress_releases_zero_filled_disk_space(player, tmp_pa
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("card.raw", payload)
-    player.inspect_image = lambda path, expected=None: Game("godzilla_le", str(path))
-    progress = Mock()
-
-    game, _ = player.prepare_image(source, progress=progress)
-
-    image = Path(game.image)
-    assert image.read_bytes() == payload
-    assert image.stat().st_file_attributes & stat.FILE_ATTRIBUTE_SPARSE_FILE
     get_allocated_size = ctypes.WinDLL("kernel32", use_last_error=True).GetCompressedFileSizeW
     get_allocated_size.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD))
     get_allocated_size.restype = wintypes.DWORD
-    allocated = get_allocated_size(str(image), None)
-    assert 0 < allocated < len(payload) // 2
+    monkeypatch.setattr("spike2_vpx.player.shutil.disk_usage", lambda _: SimpleNamespace(free=4 * mib))
+
+    def inspect(path, expected=None):
+        assert path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_SPARSE_FILE
+        assert 0 < get_allocated_size(str(path), None) < 4 * mib
+        return Game("godzilla_le", str(path))
+
+    player.inspect_image = inspect
+    progress = Mock()
+    game, _ = player.prepare_image(source, progress=progress)
+    assert Path(game.image).read_bytes() == payload
     assert progress.call_args_list[0].args[1:] == (0, len(payload))
     assert progress.call_args_list[-2].args[1:] == (len(payload), len(payload))
 
 
-def test_sparsify_is_a_noop_off_windows(player, tmp_path, monkeypatch):
-    monkeypatch.setattr("spike2_vpx.player.os.name", "posix")
-    card = tmp_path / "card.raw"
-    card.write_bytes(b"card")
-    player.sparsify(card, [(0, 4)])  # must not raise or touch the file
-    assert card.read_bytes() == b"card"
+def test_zip_import_cleans_up_after_disk_full_during_write(player, tmp_path, monkeypatch):
+    import errno
+
+    source = tmp_path / "Stern image.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("card.raw", b"card")
+    monkeypatch.setattr(player, "copy_card", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
+    with pytest.raises(ValueError, match="Free up space"):
+        player.prepare_image(source)
+    assert not list((tmp_path / "images").iterdir())
 
 
 def test_zip_import_rejects_ambiguous_images_and_cleans_failed_verification(player, tmp_path):
@@ -949,10 +1067,13 @@ def test_support_zip_exports_the_preview_without_raw_logs(player, tmp_path):
     from spike2_vpx_setup import Check
 
     player.log_path.write_text("Normal start\nERROR opening C:\\Users\\example\\table.vpx\n")
+    player.setup.settings["vpx_arguments"] = r'-ini "C:\Users\OtherProfile\Private\VPX.ini" -DisableTrueFullscreen'
     preview = support.report(player.setup, {"vpx": Check("Ready", "VPX 10.8.0 · local")})
     assert "VPX 10.8.0" in preview
     assert "ERROR opening [path removed]" in preview
     assert "example" not in preview and "Normal start" not in preview
+    assert "VPX launch arguments: -ini [path removed] -DisableTrueFullscreen" in preview
+    assert "OtherProfile" not in preview
     path = tmp_path / "support.zip"
     support.write_report(path, preview)
     with ZipFile(path) as bundle:

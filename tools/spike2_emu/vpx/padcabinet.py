@@ -495,8 +495,9 @@ def rom_name(out_vpx):
     (the ROM's), else its cGameName. Read from the table's script; None when
     it cannot be read."""
     try:
-        import vpxfile
-        script = vpxfile.VpxTable(out_vpx).script()
+        from play_spike2 import embedded_script
+
+        script = embedded_script(out_vpx)
     except Exception:                                   # noqa: BLE001
         return None
     for rx in (r'^\s*PadB2SName\s*=\s*"([^"]+)"', r'^\s*Const\s+cGameName\s*=\s*"([^"]+)"',

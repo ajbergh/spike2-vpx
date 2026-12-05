@@ -112,6 +112,10 @@ the table's INI when VPX closes; the session's overrides are not.
 
 ## Prepare and play
 
+If you have a custom JSON map, use **Import Map** on **Supported Tables**.
+The list uses the table name and release details from the map. When you later
+choose the VPX file in **Games**, the app checks it against the imported map.
+
 1. Open **Supported Tables** and find your Stern game and edition. Select its
    row and use **Open table page** to get the listed VPX version. The
    [supported tables reference](Supported-Tables.md) also lists editions and

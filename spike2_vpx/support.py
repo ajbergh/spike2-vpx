@@ -285,7 +285,7 @@ def settings_lines(setup):
              f"Display profile: {settings.get('display_profile', 'Desktop')}",
              f"Display layout: {json.dumps(settings.get('cabinet_layout'))}",
              f"Volume: {settings.get('volume', 100)}",
-             f"VPX launch arguments: {settings.get('vpx_arguments') or 'none'}", "", "Library"]
+             f"VPX launch arguments: {redact_log_paths(settings.get('vpx_arguments') or 'none')}", "", "Library"]
     games = settings.get("games")
     for row in games if isinstance(games, list) else ():
         game = game_from_row(row)
@@ -314,12 +314,12 @@ def vpx_display_lines(exe):
     for (section, key), (name, written, value) in values.items():
         if value and (section in VPX_SCREENS or (section == "player" and key in VPX_PLAYFIELD)
                       or (section.startswith("plugin.") and key == "enable")):
-            lines.append(f"[{name}] {written} = {value}")
+            lines.append(redact_log_paths(f"[{name}] {written} = {value}"))
     return lines
 
 
 PRIVATE_PATH = re.compile(
-    r"""["'][A-Za-z]:[\\/][^"'\r\n]*["']|[A-Za-z]:[\\/].*|/mnt/[a-z]/.*|/home/.*|\\\\[^\s].*"""
+    r"""["'](?:[A-Za-z]:[\\/]|\\\\)[^"'\r\n]*["']|[A-Za-z]:[\\/].*|/mnt/[a-z]/.*|/home/.*|\\\\[^\s].*"""
 )
 
 
