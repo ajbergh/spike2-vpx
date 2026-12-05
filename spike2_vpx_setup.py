@@ -253,14 +253,17 @@ class Setup:
         """Save the chosen VPX executable, or the preferred player in a folder.
         Any other file stands for the folder it is in."""
         chosen = Path(path).resolve()
+        native = bool(native_session.configured_runtime())
         if chosen.is_file() and vpxsetup.vpx_player(chosen):
             folder, exe = chosen.parent, chosen
         else:
             folder = chosen.parent if chosen.is_file() else chosen
             saved = self._saved_vpx_executable(folder)
+            if native and not vpxsetup.vpx_is_bgfx(saved):
+                saved = None
             preferred = vpxsetup.vpx_exe_for(str(folder))
             exe = saved if saved and saved.is_file() else preferred
-        if native_session.configured_runtime() and not vpxsetup.native_player_supported(exe):
+        if native and not vpxsetup.native_player_supported(exe):
             raise ValueError("Choose VPX 10.9 BGFX x64 build 7092 or later in the 10.9 family.")
         if not exe:
             raise ValueError(f"That folder has no {vpxsetup.vpx_exe_names()}. "

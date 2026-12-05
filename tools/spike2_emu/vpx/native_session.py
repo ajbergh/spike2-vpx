@@ -223,7 +223,8 @@ class NativeLaunch:
                 env["PAD_NATIVE_MECHGUARD_READY"] = str(self._mechguard_ready)
                 (upper / "unspike").mkdir(exist_ok=True)
             else:
-                env.pop("PAD_NATIVE_MECHGUARD", None)
+                for key in ("PAD_NATIVE_MECHGUARD", "PAD_NATIVE_PLUNGER_SAVE", "PAD_NATIVE_MECHGUARD_READY"):
+                    env.pop(key, None)
             job, self.process, self.pid = start_engine(command, self.logfile, env)
             self._cleanup.callback(self._close_engine, job, self.process)
             self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": self.profile.game,

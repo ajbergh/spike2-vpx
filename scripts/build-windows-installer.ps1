@@ -3,7 +3,7 @@
 Builds installer\Output\SPIKE2-VPX-Setup.exe from the local checkout.
 
 .EXAMPLE
-.\scripts\build-windows-installer.ps1 -AppVersion 0.7.2
+.\scripts\build-windows-installer.ps1 -AppVersion 0.8.0-beta -NativeEngineDir C:\work\spike2-native
 #>
 [CmdletBinding()]
 param(

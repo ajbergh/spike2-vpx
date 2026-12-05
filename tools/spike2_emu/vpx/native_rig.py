@@ -60,10 +60,14 @@ class NativeRig:
     def discover(title):
         if os.name != "nt":
             return None
-        import pywintypes
-
         active = Path(padlaunch.DATA_ROOT) / "native" / "active.json"
         expected = os.environ.get("PAD_NATIVE_SESSION")
+        if not active.is_file():
+            if expected:
+                raise RuntimeError("The native engine session has closed.")
+            return None
+        import pywintypes
+
         try:
             record = json.loads(active.read_text(encoding="utf-8"))
             if record["title"] == title and (not expected or Path(record["session"]) == Path(expected)):

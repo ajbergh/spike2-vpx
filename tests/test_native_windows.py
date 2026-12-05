@@ -221,3 +221,47 @@ def test_direct_poll_cleans_up_when_player_is_killed(tmp_path, monkeypatch):
     finally:
         job_player.Close()
         launch.stop()
+
+
+def test_discover_without_active_session_does_not_require_pywintypes(tmp_path, monkeypatch):
+    monkeypatch.setattr(native_rig.padlaunch, "DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("PAD_NATIVE_SESSION", raising=False)
+    monkeypatch.setitem(sys.modules, "pywintypes", None)
+    assert native_rig.NativeRig.discover("godzilla_le") is None
+    monkeypatch.setenv("PAD_NATIVE_SESSION", str(tmp_path / "missing"))
+    with pytest.raises(RuntimeError, match="has closed"):
+        native_rig.NativeRig.discover("godzilla_le")
+
+
+def test_native_choose_vpx_picks_bgfx_from_other_file_over_stale_dx9_selection(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    import spike2_vpx_setup
+    import vpxsetup
+
+    vpx_dir = tmp_path / "vpx"
+    vpx_dir.mkdir()
+    dx9 = vpx_dir / "VPinballX64.exe"
+    bgfx = vpx_dir / vpxsetup.VPX_BGFX
+    other = vpx_dir / "B2SBackglassServerEXE.exe"
+    headers = bytearray(80)
+    headers[:2] = b"MZ"
+    struct.pack_into("<I4sH", headers, 60, 64, b"PE\0\0", 0x8664)
+    dx9.write_bytes(headers)
+    bgfx.write_bytes(headers)
+    other.touch()
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    app = spike2_vpx_setup.Setup(data_dir, log_to_file=False)
+    app.settings["vpx_dir"] = str(vpx_dir)
+    app.settings["vpx_exe"] = str(dx9)
+    monkeypatch.setattr(native_session, "configured_runtime", lambda: tmp_path / "runtime")
+    monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 9, 0, 7122))
+
+    app.choose_vpx(other)
+    assert app.settings["vpx_dir"] == str(vpx_dir.resolve())
+    assert app.settings["vpx_exe"] == str(bgfx.resolve())
+    with pytest.raises(ValueError, match="VPX 10.9 BGFX"):
+        app.choose_vpx(dx9)
