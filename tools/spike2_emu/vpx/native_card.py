@@ -122,6 +122,25 @@ def hash_image(card, data, progress, cancelled):
         _write_json(output, {"md5": digest.hexdigest(), "seconds": round(monotonic() - started, 3)})
 
 
+def boot_switches_for(profile, title):
+    """Fill missing boot inputs from the selected prepared table's wiring."""
+    switches = dict(item.split("=", 1) for item in profile.boot_switches.split(",") if item)
+    mapping = padlaunch.table_map(title)
+    cabinet = mapping.get("cabinet", {})
+    interlock = cabinet.get("coin_door_interlock", 0)
+    if type(interlock) is int and 1000 < interlock < 1256:
+        switches.setdefault("interlock", str(interlock - 1000))
+    shadow_trough = mapping.get("trough", {})
+    holds = mapping.get("switch_holds", {})
+    ids = shadow_trough.get("switches") or holds.get("trough") or []
+    count = shadow_trough.get("balls", holds.get("balls", 6))
+    if isinstance(ids, list) and type(count) is int and 0 < count <= 6:
+        trough = [str(sid) for sid in ids[:count] if type(sid) is int and 0 < sid < 256]
+        if trough:
+            switches.setdefault("trough", "+".join(trough))
+    return ",".join(f"{key}={value}" for key, value in switches.items())
+
+
 def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
     if mains_hz not in (50, 60):
         raise ValueError("Mains frequency must be 50 or 60 Hz.")
@@ -271,7 +290,7 @@ def _analysis(elf, game, hexdir):
     silent, _ = nodecensus.silent_nodes(counts, switch_nodes, identities)
     directory = nodecensus.node_directory(elf)
     optional = nodecensus.optional_node4_in(directory)
-    silent = set(silent) | (optional - identities) | set(nodecensus.topper_nodes(directory))
+    silent = set(silent) | (optional - identities)
     env.update(PAD_NB_SILENT=",".join(map(str, sorted(silent))),
                PAD_NB_SILENT_FF=",".join(map(str, sorted(optional & silent))) or "0")
     if rows:
@@ -281,7 +300,7 @@ def _analysis(elf, game, hexdir):
         if not 0 < sid < 256:
             continue
         name = name.strip().upper()
-        if name == "COIN DOOR INTERLOCK":
+        if name in ("COIN DOOR INTERLOCK", "COIN DOOR POWER INTERLOCK"):
             initial.setdefault("interlock", []).append(str(sid))
         elif re.fullmatch(r"TROUGH [1-9][0-9]*", name):
             initial.setdefault("trough", []).append(str(sid))
@@ -304,7 +323,7 @@ def derive_profile(runtime, card, title, cache=None):
     saved = None
     if cache is not None:
         cache = Path(cache)
-        key = sha256(json.dumps([2, identity, game], ensure_ascii=True).encode()).hexdigest()
+        key = sha256(json.dumps([4, identity, game], ensure_ascii=True).encode()).hexdigest()
         saved = cache / (key + ".json")
         try:
             return CardProfile(**json.loads(saved.read_text(encoding="utf-8")))

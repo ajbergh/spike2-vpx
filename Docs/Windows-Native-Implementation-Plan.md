@@ -11,6 +11,28 @@
 | VPX, cabinet, and OpenXR | The branch adds a native controller transport and a BGFX launch path. The renderer patch publishes offscreen LCD frames over localhost with an atomic file mode. The audio patch reads the app's gain and mute settings on the WASAPI worker. Pause requests now use the shared-switch acknowledgement fields and park the guest at JIT block boundaries. Audio, pause, and the hidden LCD window still need a hardware run. A prepared table opened directly in VPX can resolve a registered card and start the same native engine. Direct VPX play and the mechguard port still need work before release. Real cabinet I/O, LCD frame pacing, and OpenXR still need qualification. |
 | Native installer and release | The native packaging path stages the engine and its file manifest, targets a per-user install, and includes a gate for uninstalling WSL-based releases. The native installer compiled with Inno Setup. The install, repair, upgrade, and uninstall runs remain open. |
 
+### Godzilla Windows bench
+
+The user-supplied card extracted to 7,861,174,272 bytes with MD5
+`e5a13f9507237eeb774a59ab64199931`, matching Godzilla LE 1.16.0 in the
+pinned UnSpike catalog. ZIP extraction and hashing took 60.5 seconds combined.
+The bundled Godzilla 2.6 patcher produced a table with a valid VPX MAC.
+
+The first engine run took 6.98 seconds through profile derivation and process
+creation. It found root 2, boot 1 and games 3. The node array
+`0x007bceb0` and validation sites `0x7d6c1c` and `0x7f86a0` matched the
+reference. The prepared-run census also silenced topper nodes 12 and 14 in
+addition to the reference's node 2. The engine rendered attract video and
+reported WASAPI output. A hidden-window capture delivered 30 consecutive
+640 ? 360 frames with monotonically increasing sequence values and a
+32.6 ms median receive interval.
+
+The first run timed out at the cabinet gate. The LCD showed the coin door
+interlock warning and the LED block stayed zeroed. The next run uses the
+prepared table map to seed the interlock and trough when the ELF switch
+decoder cannot supply them. Windows successfully activated the controller
+registered for the standard user.
+
 ## Target
 
 Deliver SPIKE 2 VPX as a Windows x64 application that plays supported SPIKE 2 card images in **Visual Pinball X 10.9 BGFX x64**, including desktop play, DirectOutput Framework (DOF), B2S, and OpenXR VR with the live Stern LCD in the table's backbox. A fresh Windows installation must be able to install, import a card, prepare and launch a table, export a front-end command, and uninstall with WSL and Virtual Machine Platform disabled. Windows on ARM is out of scope because the engine is an x64 build.

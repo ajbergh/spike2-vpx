@@ -157,3 +157,9 @@ def test_native_player_requires_supported_bgfx_family_and_pe_machine(tmp_path, m
     assert vpxsetup.native_player_supported(exe) is expected
     assert not vpxsetup.native_player_supported(exe.with_name("VPinballX64.exe"))
     assert not vpxsetup.native_player_supported(exe.with_name("VPinballX_GL64.exe"))
+
+def test_godzilla_fallback_seeds_interlock_and_six_trough_switches():
+    profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla_le", "hash", {}, "", False)
+    actions = dict(item.split("=") for item in native_card.boot_switches_for(profile, "godzilla_le").split(","))
+    assert actions["interlock"] == "33"
+    assert set(map(int, actions["trough"].split("+"))) == set(range(66, 72))

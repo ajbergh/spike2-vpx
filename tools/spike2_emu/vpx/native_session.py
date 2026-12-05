@@ -1,6 +1,7 @@
 """Own one Windows-native Stern runtime from startup through shutdown."""
 
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import os
@@ -164,6 +165,7 @@ class NativeLaunch:
         try:
             session_lock(self._cleanup, native / "locks" / "session.lock")
             self.profile = native_card.derive_profile(self.runtime, self.card, self.title, native / "profiles")
+            self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
             if self.cancelled.is_set():
                 raise RuntimeError("The native launch was cancelled.")
             session_lock(self._cleanup, native / "locks" / (self.profile.game + ".lock"))
@@ -250,8 +252,16 @@ class NativeLaunch:
             if self.poll_ready():
                 return
             time.sleep(0.05)
+        missing = []
+        if not block_header(self.shm / "padsw", 4096, SW_HEADER):
+            missing.append("padsw ABI")
+        if not block_header(self.shm / "padled", 16384, LED_HEADER):
+            missing.append("padled ABI")
+        if not self.switch_ids:
+            missing.append("guest switch table")
         problem = "timed out during boot" if self.alive() else "exited during boot"
-        raise RuntimeError(f"The native Stern runtime {problem}. See {self.logfile}.")
+        detail = f" Waiting for {', '.join(missing)}." if missing else ""
+        raise RuntimeError(f"The native Stern runtime {problem}.{detail} See {self.logfile}.")
 
     def stop(self):
         try:
