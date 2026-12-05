@@ -534,3 +534,66 @@ class StandaloneSetupTest(unittest.TestCase):
                 controller.change("register")
             controller.change("unregister")
             change.assert_not_called()
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
+class UnsavedChangesTest(unittest.TestCase):
+    """The Cabinet and Settings tabs say when what they show isn't what's saved."""
+
+    def setUp(self):
+        self.desktop = runpy.run_path(str(setup.APP / "Spike2Vpx.pyw"))
+        self.player = self.desktop["PlayerWindow"]
+        self.rect = self.desktop["cabinet"].LCD_RECT
+
+    def layout_unsaved(self, shown, saved):
+        window = Mock(selected_layout=Mock(return_value=shown))
+        window.player.layout.return_value = saved
+        return self.player.layout_unsaved(window)
+
+    def test_the_layout_is_unsaved_only_when_it_differs_from_the_saved_one(self):
+        saved = {"lcd": "screen-1", self.rect: {"rx": 0, "ry": 0, "w": 1024, "h": 576}}
+        typed = {"lcd": "screen-1", self.rect: {"rx": "0", "ry": "0", "w": "1024", "h": "576"}}
+        self.assertFalse(self.layout_unsaved(typed, saved))           # the entries hold text
+        self.assertTrue(self.layout_unsaved({**typed, self.rect: {**typed[self.rect], "w": "2000"}}, saved))
+        self.assertTrue(self.layout_unsaved({**typed, "lcd": "screen-2"}, saved))
+        self.assertTrue(self.layout_unsaved({"lcd": "screen-1"}, saved))   # region mode left
+        self.assertTrue(self.layout_unsaved({**typed, self.rect: {**typed[self.rect], "w": ""}}, saved))
+
+    def settings_window(self):
+        window = Mock(saved_volume=Mock(return_value=80))
+        window.player.vpx_arguments.return_value = "-c1 x"
+        window.saved_settings = lambda: self.player.saved_settings(window)
+        return window
+
+    def settings_unsaved(self, volume, cache, arguments):
+        window = self.settings_window()
+        window.volume.get.side_effect = volume if isinstance(volume, Exception) else None
+        window.volume.get.return_value = volume
+        window.cache.get.return_value = cache
+        window.vpx_arguments.get.return_value = arguments
+        with patch.object(self.desktop["padlaunch"], "cache_on", return_value=True):
+            self.player.check_settings(window)
+        (unsaved,), _ = window.settings_unsaved.show.call_args
+        return unsaved
+
+    def test_settings_are_unsaved_only_when_one_differs_from_the_saved_value(self):
+        self.assertFalse(self.settings_unsaved(80, True, "-c1 x"))
+        self.assertTrue(self.settings_unsaved(50, True, "-c1 x"))
+        self.assertTrue(self.settings_unsaved(80, False, "-c1 x"))
+        self.assertTrue(self.settings_unsaved(80, True, ""))
+        self.assertTrue(self.settings_unsaved(self.desktop["tk"].TclError(), True, "-c1 x"))
+
+    def test_revert_puts_the_saved_settings_back(self):
+        window = self.settings_window()
+        with patch.object(self.desktop["padlaunch"], "cache_on", return_value=False):
+            self.player.revert_settings(window)
+        window.volume.set.assert_called_once_with(80)
+        window.cache.set.assert_called_once_with(False)
+        window.vpx_arguments.set.assert_called_once_with("-c1 x")
+
+    def test_revert_shows_the_saved_layout_again(self):
+        window = Mock()
+        self.player.revert_layout(window)
+        window.player.layout.assert_called_once_with(window.screens)
+        window.set_screen_choices.assert_called_once_with(window.player.layout.return_value)
+
