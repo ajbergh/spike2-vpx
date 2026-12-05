@@ -30,13 +30,26 @@ When Setup detects an older release, it offers to run the old uninstaller.
 
 A native package is unsigned during the preview. Compare the installer hash
 against the accompanying SHA-256 file. If Windows SmartScreen displays a warning
-for that verified installer, choose **More info ? Run anyway**. Keep Defender
+for that verified installer, choose **More info**, then **Run anyway**. Keep Defender
 enabled during installation and play.
 
-Import a local `.raw` card or a ZIP containing one `.raw` card. Code revisions
-of a listed title can be tried and get an **Untested card build** label until
-the project records a native run. The **Tested card builds** column tracks
-qualification results. [Supported tables](Supported-Tables.md)
+1. Open SPIKE 2 VPX. In **Setup**, choose your VPX 10.9 BGFX x64 installation
+   and complete the controller check.
+2. In **Games**, select **Import image** and choose a local `.raw` card or a ZIP
+   containing one `.raw` card. The app reads raw images in place and extracts
+   ZIP imports into its Windows library.
+3. Select **Choose table** and pick a matching VPX table release. A supported
+   card revision plays with an **Untested card build** label until the project
+   records a native run.
+4. Select **Play** to launch the pairing. For a front end, select **Export** to
+   save a Windows command that opens the same card and table. Re-export
+   commands from an older installation to capture the new paths and settings.
+   [Supported tables](Supported-Tables.md)
+
+To remove the preview, close VPX and SPIKE 2 VPX, then uninstall
+**SPIKE 2 VPX** from **Installed apps** in Windows Settings. This removes the
+controller registration, app-owned storage, and native saves. Source cards
+outside app-managed storage, VPX, and B2S and DOF installations are kept.
 
 ## Set up
 

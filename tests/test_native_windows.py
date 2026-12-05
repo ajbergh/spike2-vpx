@@ -52,6 +52,22 @@ def test_command_keeps_unicode_windows_paths_and_partition_mounts(tmp_path):
     assert profile.build_label == "Untested card build"
 
 
+def test_native_mechguard_restore_waits_for_guest_readiness(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    monkeypatch.setattr(launch, "alive", lambda: True)
+    launch.shm = tmp_path
+    launch.logfile = tmp_path / "engine.log"
+    launch._mechguard_ready = tmp_path / "guest-ready"
+    launch.logfile.write_bytes(b"[input] keyboard configured\n[sw] id=61 num=12 node=8 bit=3\n")
+    assert not launch.poll_ready()
+    assert not launch._mechguard_ready.exists()
+
+    (tmp_path / "padled").write_bytes(native_session.LED_HEADER.ljust(16384, b"\0"))
+    (tmp_path / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
+    assert launch.poll_ready()
+    assert launch._mechguard_ready.is_file()
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Objects and native file mapping")
 def test_native_job_lock_and_block_replacement(tmp_path):
     pytest.importorskip("win32api")
@@ -163,3 +179,45 @@ def test_godzilla_fallback_seeds_interlock_and_six_trough_switches():
     actions = dict(item.split("=") for item in native_card.boot_switches_for(profile, "godzilla_le").split(","))
     assert actions["interlock"] == "33"
     assert set(map(int, actions["trough"].split("+"))) == set(range(66, 72))
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows process handles and Job Objects")
+def test_direct_poll_cleans_up_when_player_is_killed(tmp_path, monkeypatch):
+    pytest.importorskip("win32api")
+    import win32event
+    import win32process
+    from unittest.mock import Mock
+
+    from padcontroller import Bridge
+
+    command = [sys.executable, "-c", "import time; time.sleep(60)"]
+    job_player, player, _ = native_session.start_engine(command, tmp_path / "vpx.log", dict(os.environ))
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", owner=player)
+    try:
+        job_engine, engine, _ = native_session.start_engine(command, tmp_path / "engine.log", dict(os.environ))
+        launch.process = engine
+        stopped = []
+
+        def stop_engine():
+            job_engine.Close()
+            try:
+                stopped.append(win32event.WaitForSingleObject(engine, 5000))
+            finally:
+                engine.Close()
+
+        launch._cleanup.callback(stop_engine)
+        bridge = Bridge()
+        bridge.launch = launch
+        bridge.running = True
+        output_loss = Mock()
+        monkeypatch.setattr(bridge, "_output_loss", output_loss)
+        assert launch.owner_alive()
+        win32process.TerminateProcess(player, 1)
+        assert win32event.WaitForSingleObject(player, 5000) == win32event.WAIT_OBJECT_0
+        bridge._poll_loop()
+        output_loss.assert_called_once_with(immediate=True)
+        assert stopped == [win32event.WAIT_OBJECT_0]
+        assert launch.owner is None
+        assert not bridge.running
+    finally:
+        job_player.Close()
+        launch.stop()

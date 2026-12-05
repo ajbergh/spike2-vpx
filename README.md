@@ -18,6 +18,16 @@ No Stern or game code is shipped in this repo.
 
 [Legal notice](LEGAL.md)
 
+## Windows-native development preview
+
+The 0.8.0-beta development branch runs the Stern runtime on Windows x64 with
+Visual Pinball X **10.9 BGFX x64**, starting at build **7092**. Install the
+preview, choose VPX in Setup, import your own card image, and prepare a
+matching table. The preview installer is unsigned. The release notes cover
+the required uninstall of older WSL editions and the tests still open.
+[Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview)
+[0.8.0-beta development notes](Docs/Release-Notes-0.8.0-beta.md)
+
 ## Download for Windows
 
 Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
@@ -32,7 +42,7 @@ VPX table.
 LED and lamp monitoring, and updates the Foo Fighters LE table mapping.
 [0.7.2 release notes](Docs/Release-Notes-0.7.2.md)
 
-## Set up
+## Set up the previous WSL release
 
 1. Install SPIKE 2 VPX and open it from the Start menu. Complete the **Setup**
    checklist, including WSL 2. Reopen the app if Windows requests a restart.

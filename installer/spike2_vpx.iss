@@ -96,20 +96,84 @@ begin
 end;
 
 #ifdef NativeEngineDir
+var
+  SetupUserSid: String;
+
 const
   PreviousApp = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SPIKE2-VPX_is1';
   WslRegistry = 'Software\Microsoft\Windows\CurrentVersion\Lxss';
   ControllerKey = 'Software\Classes\Spike2Vpx.Controller\CLSID';
   WslUninstallHelp = 'Finish uninstalling the previous SPIKE 2 VPX release, then retry. ' +
     'If WSL is disabled, re-enable it long enough to uninstall or run wsl --unregister SPIKE2-VPX yourself.';
+  WslAccountHelp = 'The previous uninstaller needs administrator rights in the Windows account that owns the SPIKE2-VPX WSL distro. ' +
+    'Sign in to that account, finish uninstalling the previous release, then retry Setup.';
+  WrongWindowsAccount = 19766;
+  PowerShellOptions = '-NoLogo -NoProfile -NonInteractive -Command ';
+  UserSidExpression = '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value';
+
+procedure ReadSetupUserSid(const Line: String; const Error, FirstLine: Boolean);
+begin
+  if FirstLine and not Error then
+    SetupUserSid := Trim(Line);
+end;
+
+function PowerShellString(const Value: String): String;
+var
+  Index: Integer;
+begin
+  // Pass data as UTF-16 code units so paths cannot change the elevated command.
+  Result := '(-join [char[]](';
+  for Index := 1 to Length(Value) do
+  begin
+    if Index > 1 then
+      Result := Result + ',';
+    Result := Result + IntToStr(Ord(Value[Index]));
+  end;
+  Result := Result + '))';
+end;
+
+function RunMachineUninstaller(const Exe: String; var Code: Integer): Boolean;
+var
+  PowerShell, Params, SystemDir: String;
+begin
+  Result := False;
+  SystemDir := ExpandConstant('{sys}');
+  PowerShell := SystemDir + '\WindowsPowerShell\v1.0\powershell.exe';
+  SetupUserSid := '';
+  if not ExecAndLogOutput(PowerShell, PowerShellOptions + UserSidExpression, SystemDir,
+    SW_HIDE, ewWaitUntilTerminated, Code, @ReadSetupUserSid) then
+    Exit;
+  if (Code <> 0) or (SetupUserSid = '') then
+    Exit;
+  Params := PowerShellOptions + '"$ErrorActionPreference=''Stop''; ' +
+    'if ((' + UserSidExpression + ') -ne ' + PowerShellString(SetupUserSid) + ') { exit ' +
+    IntToStr(WrongWindowsAccount) + ' }; ' +
+    '$exe = ' + PowerShellString(Exe) + '; ' +
+    '$process = Start-Process -FilePath $exe -NoNewWindow -Wait -PassThru; ' +
+    'if ($null -eq $process.ExitCode) { exit 1 }; exit $process.ExitCode"';
+  Result := ShellExec('runas', PowerShell, Params, SystemDir, SW_HIDE, ewWaitUntilTerminated, Code);
+end;
 
 function OldInstall(Root: Integer): Boolean;
 var
-  Folder: String;
+  Folder, Version: String;
+  Number: Int64;
+  Suffix: Integer;
 begin
   Result := False;
   if not RegKeyExists(Root, PreviousApp) then
     Exit;
+  if RegQueryStringValue(Root, PreviousApp, 'DisplayVersion', Version) then
+  begin
+    Suffix := Pos('-', Version);
+    if Suffix > 0 then
+      Version := Copy(Version, 1, Suffix - 1);
+    if (StrToVersion(Version, Number) or StrToVersion(Version + '.0', Number)) and (ComparePackedVersion(Number, PackVersionComponents(0, 8, 0, 0)) < 0) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
   if not RegQueryStringValue(Root, PreviousApp, 'InstallLocation', Folder) then
     RegQueryStringValue(Root, PreviousApp, 'Inno Setup: App Path', Folder);
   Result := (Folder = '') or FileExists(AddBackslash(Folder) + 'installer\setup_spike2_wsl.ps1') or
@@ -136,7 +200,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Root, Code: Integer;
-  Command, Exe, Verb: String;
+  Command, Exe: String;
 begin
   Result := '';
   Root := 0;
@@ -159,12 +223,19 @@ begin
     if not RegQueryStringValue(Root, PreviousApp, 'UninstallString', Command) then
       Exit;
     Exe := RemoveQuotes(Trim(Command));
-    if not FileExists(Exe) then
+    if not FileExists(Exe) or (CompareText(ExtractFileExt(Exe), '.exe') <> 0) then
       Exit;
-    Verb := 'open';
     if Root <> HKCU then
-      Verb := 'runas';
-    if not ShellExec(Verb, Exe, '', ExtractFileDir(Exe), SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
+    begin
+      if not RunMachineUninstaller(Exe, Code) then
+        Exit;
+      if Code = WrongWindowsAccount then
+      begin
+        Result := WslAccountHelp;
+        Exit;
+      end;
+    end
+    else if not ShellExec('open', Exe, '', ExtractFileDir(Exe), SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
       Exit;
     if (Code <> 0) or RegKeyExists(Root, PreviousApp) then
       Exit;

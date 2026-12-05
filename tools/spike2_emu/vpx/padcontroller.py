@@ -2791,7 +2791,7 @@ class Bridge:
         on - switches before that are kept and handed over at attach (the
         table's trough, set once at its Init), Visual Pinball never waits."""
         from native_rig import NativeRig
-        from native_session import NativeLaunch, configured_runtime, player_path, registered_card
+        from native_session import NativeLaunch, configured_runtime, open_player, registered_card
 
         if self._thread is not None and self._thread.is_alive():
             raise RuntimeError("Wait for the previous Stern runtime to stop.")
@@ -2802,15 +2802,19 @@ class Bridge:
             import vpxsetup
 
             self._find_player()
-            if not self.player_hwnd:
+            if not getattr(self, "player_hwnd", 0):
                 raise RuntimeError("Could not identify Visual Pinball X. Open the table through SPIKE 2 VPX.")
-            player = player_path(self.player_hwnd)
-            if not vpxsetup.native_player_supported(player) or not vpxsetup.native_lcd_installed(player):
-                raise RuntimeError("Use VPX 10.9 BGFX x64 build 7092 or newer with the SPIKE 2 LCD plugin.")
-            card = registered_card(self.title)
-            if not card:
-                raise RuntimeError(f"Import a Windows-local SPIKE 2 card for {self.native_title} first.")
-            direct_launch = NativeLaunch(self.title, card, runtime=native, direct=True)
+            player, owner = open_player(self.player_hwnd)
+            try:
+                if not vpxsetup.native_player_supported(player) or not vpxsetup.native_lcd_installed(player):
+                    raise RuntimeError("Use VPX 10.9 BGFX x64 build 7092 or newer with the SPIKE 2 LCD plugin.")
+                card = registered_card(self.title)
+                if not card:
+                    raise RuntimeError(f"Import a Windows-local SPIKE 2 card for {self.native_title} first.")
+                direct_launch = NativeLaunch(self.title, card, runtime=native, owner=owner)
+            except BaseException:
+                owner.Close()
+                raise
         elif self.rig is None:
             self.rig = Rig(self.native_title)
         self.external_start = "native engine" if direct else self.rig.label if self.rig.prepared_launch else ""
@@ -3806,14 +3810,24 @@ class Bridge:
 
         direct = self.launch if isinstance(self.launch, NativeLaunch) else None
         try:
-            self._poll_running()
+            self._poll_running(direct)
         finally:
-            if direct and direct.cancelled.is_set():
-                direct.stop()
+            if direct:
+                try:
+                    if self.running:
+                        log("native direct session ended before VPX called Stop")
+                        self.running = False
+                        self._output_loss(immediate=True)
+                        self._stop_inputs()
+                        self._loading_end("up")
+                finally:
+                    direct.stop()
 
-    def _poll_running(self):
+    def _poll_running(self, direct=None):
         last_front = 0.0
         while self.running:
+            if direct and (not direct.owner_alive() or (self.attached and not direct.alive())):
+                return
             now = time.monotonic()
             # PAD-893: the backglass's grab is undone for any run, not only
             # one this bridge started, so the watch runs for every Run

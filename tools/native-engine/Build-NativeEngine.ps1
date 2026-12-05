@@ -34,8 +34,13 @@ if ((Test-Path -LiteralPath $output) -and (Get-ChildItem -LiteralPath $output -F
     throw 'Choose an empty output directory for this runtime.'
 }
 
-git -C $source apply --reverse --check $patch 2>$null
-if ($LASTEXITCODE -ne 0) {
+function Test-PatchApplied {
+    $ErrorActionPreference = 'Continue'
+    git -C $source apply --reverse --check $patch 2>$null
+    return $LASTEXITCODE -eq 0
+}
+
+if (-not (Test-PatchApplied)) {
     git -C $source apply --check $patch
     Assert-Exit 'Checking the UnSpike patch'
     git -C $source apply $patch
@@ -66,5 +71,7 @@ Get-ChildItem -LiteralPath $output -Recurse -File | Sort-Object FullName | ForEa
     $relative = $_.FullName.Substring($output.Length).TrimStart('\').Replace('\', '/')
     $entries[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
-[ordered]@{ unspike = $revision; dynarmic = $dynarmicRevision; upstream = $archiveDigest; files = $entries } |
+$patchDigest = (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash.ToLowerInvariant()
+[ordered]@{ unspike = $revision; dynarmic = $dynarmicRevision; upstream = $archiveDigest
+            patch = $patchDigest; files = $entries } |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'manifest.json') -Encoding UTF8

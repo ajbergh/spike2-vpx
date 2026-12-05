@@ -23,7 +23,7 @@ build** until a native run has been recorded. [Native test catalog](../tools/spi
 | Black Knight: Sword of Rage | LE | [Black Knight Sword Of Rage LE](https://vpuniverse.com/files/file/32118-black-knight-sword-of-rage-stern-2019/) | Unverified | Pending |
 | Deadpool | Pro | [JP’s Deadpool 7.0.1, 7.0.0, or 6.1.0](https://www.vpforums.org/index.php?app=downloads&showfile=15967) or [Deadpool v610 nfozzy Color Rush 1.0.0](https://vpuniverse.com/files/file/28212-deadpool-v610-nfozzy-color-rush/) | Topper | Pending |
 | Foo Fighters | Pro, LE | [JP’s Foo Fighters 0.5.0](https://www.vpforums.org/index.php?app=downloads&showfile=19519) | Speakers | Pending |
-| Godzilla | LE | [Godzilla Limited Edition v2.6](https://vpuniverse.com/files/file/8449-godzilla-limited-edition/) or [Godzilla 70th Anniversary Premium (v3.1 nFozzy 70th B&W)](https://vpuniverse.com/files/file/26391-godzilla-70th-anniversary-premium/) | Topper | Pending |
+| Godzilla | LE | [Godzilla Limited Edition v2.6](https://vpuniverse.com/files/file/8449-godzilla-limited-edition/) or [Godzilla 70th Anniversary Premium (v3.1 nFozzy 70th B&W)](https://vpuniverse.com/files/file/26391-godzilla-70th-anniversary-premium/) | Topper | LE 1.16.0 on Godzilla Limited Edition v2.6 (VPX 10.9.0.7122) |
 | Guardians of the Galaxy | Pro, LE | [Guardians of the Galaxy 2.1.1](https://vpuniverse.com/files/file/6127-guardians-of-the-galaxy/) | Unverified | Pending |
 | Iron Maiden: Legacy of the Beast | LE | [Iron Maiden (Original 2022) VPW 1.0.12](https://vpuniverse.com/files/file/12603-iron-maiden-legacy-of-the-beast-original-2022-vpw/) | Unverified | Pending |
 | James Bond 007 | Pro, LE | [BOND for Visual Pinball X 4.3](https://vpuniverse.com/files/file/11827-bond-60-th/) | Unverified | Pending |

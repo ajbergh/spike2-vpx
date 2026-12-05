@@ -55,6 +55,7 @@ class CardProfile:
     node_identities: str
     test_card: bool
     boot_switches: str = ""
+    guarded_adjustments: str = ""
 
     @property
     def build_label(self):
@@ -308,6 +309,21 @@ def _analysis(elf, game, hexdir):
     return env, identity.read_text(encoding="ascii") if rows else "", boot_switches
 
 
+def _guarded_adjustments(elf):
+    try:
+        from mechguard import TIMED_PLUNGER, _read
+
+        ids, hold, table = _read(elf.read_bytes())
+        address, stride = table
+    except (ImportError, ValueError, RuntimeError, TypeError, KeyError, IndexError, struct.error):
+        return ""
+    rows = [(index, name, 1) for index, name in ids.items()]
+    if hold:
+        index, maximum = hold
+        rows.append((index, TIMED_PLUNGER, maximum))
+    return "".join(f"{address + index * stride:x} {name} {maximum}\n" for index, name, maximum in rows)
+
+
 def _card_identity(card):
     info = card.stat()
     return [str(card), info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino]
@@ -323,7 +339,7 @@ def derive_profile(runtime, card, title, cache=None):
     saved = None
     if cache is not None:
         cache = Path(cache)
-        key = sha256(json.dumps([4, identity, game], ensure_ascii=True).encode()).hexdigest()
+        key = sha256(json.dumps([6, identity, game], ensure_ascii=True).encode()).hexdigest()
         saved = cache / (key + ".json")
         try:
             return CardProfile(**json.loads(saved.read_text(encoding="utf-8")))
@@ -358,10 +374,12 @@ def derive_profile(runtime, card, title, cache=None):
                 else:
                     target.touch()  # The node analysis uses the firmware filename for these boards.
         env, nodes, boot_switches = _analysis(elf, game, hexdir)
+        guarded_adjustments = _guarded_adjustments(elf)
     if _card_identity(card) != identity:
         raise ValueError("The card image changed during profile derivation. Retry with a stable image.")
     profile = CardProfile(game, root, boot, games, path, digest, env, nodes,
-                          parts.images_conf_testcard(config.decode("utf-8", "replace")), boot_switches)
+                          parts.images_conf_testcard(config.decode("utf-8", "replace")), boot_switches,
+                          guarded_adjustments)
     if saved is not None:
         _write_json(saved, asdict(profile))
     return profile

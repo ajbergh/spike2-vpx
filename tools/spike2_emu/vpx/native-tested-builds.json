@@ -1,1 +1,19 @@
-{"schema": 1, "builds": []}
+{
+  "schema": 1,
+  "builds": [
+    {
+      "game": "godzilla_le",
+      "title": "Godzilla",
+      "edition": "LE",
+      "code_version": "1.16.0",
+      "size": 7861174272,
+      "md5": "e5a13f9507237eeb774a59ab64199931",
+      "elf_sha256": "af6b2f8a4b3d18498f024d75284fdf1c3e02faf3bbdd021eca71f104285a11fa",
+      "tables": [
+        "Godzilla Limited Edition v2.6"
+      ],
+      "vpx_build": "10.9.0.7122",
+      "scope": "Desktop attract, direct VPX and front-end export, input edges, loopback LCD, pause, NVRAM reload, and forced engine or VPX exit"
+    }
+  ]
+}

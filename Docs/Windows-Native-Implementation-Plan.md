@@ -7,9 +7,10 @@
 | Milestone | Status |
 | --- | --- |
 | Pinned engine source and card inspection | UnSpike v1.0.0 resolves to `5593939cc09480655f437fb255fef1cc3a5e1734`. The branch adds an engine patch for read-only ext4 inspection, logical partition numbering, and Unicode arguments. The upstream runtime archive passed its published SHA-256 check. The patched engine built for Windows x64 with MSVC 19.44, Vita3K Dynarmic and Boost 1.86.0. [Build instructions](../tools/native-engine/README.md) |
-| Card derivation and native boot | The branch derives and caches card profiles, stages per-profile saves, and starts the engine in a kill-on-close Job Object. Three Windows-native tests passed with synthetic fixtures for logical partition selection, Unicode launch arguments, Job Object shutdown, lock contention, and shared-file replacement. The app and exported commands can select the staged engine through the kit's `native_runtime` setting. The card catalog starts empty, with background import checksums and an Untested label. The Godzilla boot, compatibility comparisons, startup timing, and hard-kill save checks remain open. |
-| VPX, cabinet, and OpenXR | The branch adds a native controller transport and a BGFX launch path. The renderer patch publishes offscreen LCD frames over localhost with an atomic file mode. The audio patch reads the app's gain and mute settings on the WASAPI worker. Pause requests now use the shared-switch acknowledgement fields and park the guest at JIT block boundaries. Audio, pause, and the hidden LCD window still need a hardware run. A prepared table opened directly in VPX can resolve a registered card and start the same native engine. Direct VPX play and the mechguard port still need work before release. Real cabinet I/O, LCD frame pacing, and OpenXR still need qualification. |
-| Native installer and release | The native packaging path stages the engine and its file manifest, targets a per-user install, and includes a gate for uninstalling WSL-based releases. The native installer compiled with Inno Setup. The install, repair, upgrade, and uninstall runs remain open. |
+| Card derivation and native boot | The branch derives and caches card profiles, stages per-profile saves, and starts the engine in a kill-on-close Job Object. Windows tests cover logical ext4 partitions, Unicode launch arguments, Job Object shutdown, lock contention, and shared-file replacement. The app and exported commands can select the staged engine through the kit's `native_runtime` setting. The native card catalog records the Godzilla desktop run. Import checksums run in the background, and other card builds remain labeled Untested until verified. Godzilla LE 1.16.0 reached desktop attract and reloaded existing NVRAM after a forced engine stop. More revisions and a kill during a score write remain open. |
+| VPX, cabinet, and OpenXR | The branch adds a native controller transport and a BGFX launch path. The renderer patch publishes offscreen LCD frames over localhost with an atomic file mode. The audio patch reads the app's gain and mute settings on the WASAPI worker. Pause requests now use the shared-switch acknowledgement fields and park the guest at JIT block boundaries. Godzilla passed desktop loopback LCD, WASAPI output, and pause acknowledgement on the bench. A prepared table opened directly in VPX can resolve a registered local card. The Godzilla mechanism guard passed live adjustment checks and restores the timed plunger after guest readiness. The runtime can place its external LCD window in a cabinet layout. Direct desktop VPX play and cleanup after a player crash passed the Godzilla bench. Qualification remains open for cabinet placement and physical I/O, and OpenXR. |
+| Native installer and release | The native packaging path stages the engine and its file manifest, targets a per-user install, and includes a gate for uninstalling WSL-based releases. The release workflow builds the pinned native engine, publishes a SHA-256 sidecar, and wraps the per-user installer smoke test in a Windows process trace for `wsl.exe`. The smoke test checks legacy refusal, repair, COM registration, and uninstall data ownership. The old machine-wide uninstaller now starts only when the elevated Windows account matches the account that started Setup. A compiled installer fixture passed both SID outcomes and launched a harmless executable from a path with spaces, brackets, apostrophes, and Unicode. The fixture simulated the account mismatch without UAC. The complete installer compiled and its 0.8.0-beta version and SHA-256 were checked. An exported Godzilla command passed desktop launch and shutdown. The hosted smoke run, real UAC handoff, and clean-machine release gates remain open. |
+| Native upgrade verification | The installer smoke test accepts an older native package and tests an in-place upgrade using the recorded install directory. It checks the installed version and hashes the game library, prepared-table fixture, cabinet and VPX preferences, and native saves across repair and upgrade. Two minimal Inno fixture packages upgraded in place and preserved the test file hash. The test exposed a short-path alias in Inno's registry entry, so the smoke test normalizes the path before comparing it. Preflight rejected both a same-version baseline and the bench profile with existing app data. WMI process tracing also requires permission this account lacks. The manual Windows workflow now accepts a previous native release tag and verifies the downloaded installer against its SHA-256 sidecar. Local workflow validation passed for a valid package and for rejection of invalid hashes and invalid tags. A hosted two-package run with the application installers remains open. [Smoke-test instructions](Development.md#qualify-an-in-place-native-upgrade) |
 
 ### Godzilla Windows bench
 
@@ -24,7 +25,7 @@ creation. It found root 2, boot 1 and games 3. The node array
 reference. The prepared-run census also silenced topper nodes 12 and 14 in
 addition to the reference's node 2. The engine rendered attract video and
 reported WASAPI output. A hidden-window capture delivered 30 consecutive
-640 ? 360 frames with monotonically increasing sequence values and a
+640 x 360 frames with monotonically increasing sequence values and a
 32.6 ms median receive interval.
 
 The first run timed out at the cabinet gate. The LCD showed the coin door
@@ -32,6 +33,96 @@ interlock warning and the LED block stayed zeroed. The next run uses the
 prepared table map to seed the interlock and trough when the ELF switch
 decoder cannot supply them. Windows successfully activated the controller
 registered for the standard user.
+
+With the interlock and six trough switches seeded and only node 2 silenced,
+the profile matched the pinned reference. VPX 10.9 BGFX x64 build 7122
+loaded the Godzilla 2.6 table and the LCD plugin, and rendered live LCD
+frames over TCP. The engine reached the shared-block gate in 22.56 seconds
+from the start of the warm-save launch, including 5.41 seconds through
+profile derivation and process creation. The controller connected when
+VPX finished loading, read 97 switch positions and v9 output data, and
+logged the table's trough changes. Pause requests 3 and 4 were
+acknowledged for pause and resume. VPX closed with exit code 0 and its
+engine exited. The engine had reloaded the NVRAM written during the
+previous run. A subsequent fault run confirmed the coin, start and two
+flipper switch edges in the guest's merged input array, then killed the
+engine while VPX was open. The launcher reported the failure and stopped
+the session. No output changes were observed during that short input
+sequence. A high-score write interrupted by a kill and hardware DOF, B2S,
+and OpenXR runs remain unverified. The bench host had no active OpenXR
+runtime. The temporary COM registration was removed after the bench runs.
+
+The latest x64 engine rebuilt and booted the same card. It identified five
+operator-adjustment descriptors, reloaded saved NVRAM and reached the
+shared-block gate in 18.16 seconds. The Windows suite finished with 358
+tests passed, 12 skipped and 95 subtests passed.
+
+The Godzilla 2.6 table also opened directly in VPX 10.9 BGFX x64 build
+7122 from the VPX command line, with the card registered in the temporary
+bench kit. The per-user controller started UnSpike and forwarded seven
+queued trough states. It then mapped 97 switches and v9 output data.
+VPX rendered the live LCD over loopback TCP. Forcibly closing VPX without
+a table Stop call stopped the engine and removed the active session
+record within the test's 10-second deadline. A Windows regression test
+also verifies the immediate software output-clear call and the Job
+Object shutdown when the player process dies. The isolated Windows
+suite passed with 359 tests, 12 skipped and 95 subtests passed.
+
+The Godzilla bench also exercised **Export** through the actual generated
+Windows command. It reopened the prepared Godzilla 2.6 table against the
+local LE 1.16.0 card in VPX build 7122. VPX rendered the live Stern LCD and
+the command returned exit code 0 on normal close. The active engine record
+was removed. The temporary card selection and COM registration were removed
+after the test.
+
+The save-recovery bench used a disposable copy of the Godzilla native saves.
+It truncated the newest `NVM` generation (`00000001`) and kept its old
+CRC-32 sidecar to represent an interrupted update. At restart, the guest
+opened that generation and then read the previous valid `00000000`. It
+wrote `00000002` with a matching CRC-32, preserved the previous generation
+byte for byte, and reached the shared-block and switch-table readiness gate
+in 28.19 seconds with syscall tracing enabled.
+
+A second run interrupted a live Godzilla NVM update in another disposable
+copy. A bench-only engine build paused immediately after Windows accepted
+the 47,039-byte `00000002` payload. The launcher saw the payload and no
+CRC-32 file, then terminated the engine. The unmodified engine restarted
+against the same data, reached readiness in 15.12 seconds, preserved the
+previous valid generation byte for byte, and rewrote `00000002` with a
+matching CRC-32. This interruption occurred during a boot-time NVM update.
+A forced stop during a high-score update in play remains open.
+
+The Godzilla mechanism bench used a test engine that reported the real
+guest adjustment slots and copied saves. The guard ignored an invalid
+check byte, turned the magnet-disable adjustment Off, and held a 17-second
+timed plunger at Off while backing up the setting. An initial restart
+restored too early and the game overwrote the value during initialization.
+After the fix, the launcher retained the backup until it saw valid shared
+blocks and the guest switch table. The restarted guest kept the restored
+17-second value through the observation period, and the backup was removed.
+The production engine patch applied to the clean pinned source and linked
+without bench probes. The Windows suite finished with 360 passed, 12 skipped,
+and 95 passed subtests.
+
+### LCD capture bench
+
+The production Windows engine streamed Godzilla's Guided Setup screen at
+640 × 360 over loopback TCP. The captured text was upright in all three
+window states, and the frame sequence stayed strictly increasing across an
+engine restart.
+
+| Native LCD window | Complete frames | Mean rate | Median capture interval | 95th percentile | Longest interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Visible | 237 | 29.51 fps | 33.37 ms | 35.25 ms | 172.92 ms |
+| Minimized | 241 | 30.03 fps | 33.36 ms | 35.11 ms | 36.18 ms |
+| Hidden after restart | 146 | 29.10 fps | 33.35 ms | 35.45 ms | 184.17 ms |
+
+These are engine-to-client measurements on the bench. The renderer
+disconnected a stalled TCP reader, then sent 12 ordered frames to its
+replacement. In a separate five-second atomic file run, a Windows reader
+observed 113 complete ordered frames with 72 distinct images and no TCP
+port sidecar. The Windows OpenXR loader had no active runtime entry, so
+headset presentation remains open.
 
 ## Target
 
@@ -163,7 +254,7 @@ The first native release replaces every earlier, WSL-based release outright. It 
   | App files: `audio.json`, `setup.json`, `vpx.json` | Other WSL distributions, and the WSL feature itself |
 
   The native release therefore starts with an empty library. The user re-imports each card, selects VPX 10.9 BGFX, and prepares tables again. Release notes must say so plainly.
-- **The old uninstaller needs WSL running.** It calls `wsl --terminate` and `wsl --unregister SPIKE2-VPX`, and it fails if WSL can't remove the distro. If the user has already disabled WSL, setup must stop. The message tells them to re-enable WSL long enough to finish, or to run `wsl --unregister SPIKE2-VPX` themselves and retry. Don't delete the WSL registration or its disk directly. Release notes must say to install the native release **before** turning WSL off. The distro is registered per user, so test elevation with a different administrator account as well.
+- **The old uninstaller needs WSL running.** It calls `wsl --terminate` and `wsl --unregister SPIKE2-VPX`, and it fails if WSL can't remove the distro. If the user has already disabled WSL, setup must stop. The message tells them to re-enable WSL long enough to finish, or to run `wsl --unregister SPIKE2-VPX` themselves and retry. Don't delete the WSL registration or its disk directly. Release notes must say to install the native release **before** turning WSL off. The distro is registered per user, so the elevated handoff checks the Windows account SID before running the old uninstaller. The interactive release test must confirm that credentials from a different administrator account stop the handoff before legacy cleanup runs.
 - **Native install.** Update Setup and the installer to check the native engine, VPX 10.9 BGFX, the LCD plugin, and controller registration. Verify per-user installation and COM registration on a standard account. Remove WSL feature checks, distro setup, WSLg probes, cache controls, and recovery prompts. Keep the Linux tooling only where it still serves development, with no installed dependency. Package the pinned engine, required libraries, plugin, and license notices in the installer or a versioned native payload with a verified digest. The files are unsigned until the release is stable (decision 4). [Setup](../spike2_vpx_setup.py) · [Installer](../installer/spike2_vpx.iss)
 - Update saved executable selection, the in-app launch action, `Play-Spike2Vpx.ps1`, exported commands, support reports, the README, and the User Guide for the 10.9 BGFX requirement. Retire the 10.8 DirectX 9 and OpenGL selection, the OpenGL VR capture path, and the matching installer and Setup checks. Preserve meaningful front-end arguments, and report incompatible legacy launch flags with a clear way to re-export. [Front-end entry point](../Play-Spike2Vpx.ps1)
 - **Later native-to-native upgrades** install in place and keep game entries, prepared table paths, layout, DOF and backglass settings, VPX arguments, and native saves.
@@ -175,7 +266,7 @@ The first native release replaces every earlier, WSL-based release outright. It 
 
 | Area | Automated coverage | Release evidence |
 | --- | --- | --- |
-| Setup and packaging | Accept eligible 10.9 BGFX, reject the 10.8 DirectX 9 and OpenGL players and 10.9 builds that are too old, verify payload digests (and signatures, once signing starts), fail a smoke test on any `wsl.exe` invocation. Detect WSL-based releases by version and marker file, and refuse to continue while the old uninstall entry, distro, or controller registration remains. | Fresh standard-user install and play with WSL and Virtual Machine Platform disabled and Defender on. Install over 0.7.0-beta with WSL enabled, with WSL disabled, and with the uninstall declined. |
+| Setup and packaging | Accept eligible 10.9 BGFX, reject the 10.8 DirectX 9 and OpenGL players and 10.9 builds that are too old, verify payload digests (and signatures, once signing starts), fail a smoke test on any `wsl.exe` invocation. Detect WSL-based releases by version and marker file, and refuse to continue while the old uninstall entry, distro, or controller registration remains. Use two native packages to check that an upgrade stays in the installed directory and preserves the saved files. | Fresh standard-user install and play with WSL and Virtual Machine Platform disabled and Defender on. Install over 0.7.0-beta with WSL enabled, with WSL disabled, and with the uninstall declined. |
 | Card profiles | Run the derivation scripts on synthetic ELF and partition fixtures. Compare the derived fields with every `roms.ini` entry as golden data. Test refusal of Spike 3 cards and cards with no map, and reporting of each underivable field. | Derived profiles boot on every tested build in the list, including at least one build absent from `roms.ini` for each title where such a card is available. Untested builds show the label and are named in support reports. |
 | Launch and storage | Test command-line construction from derived profiles, replaced images, invalid ZIPs, path quoting, cancellation, timeout, lock contention, and teardown with a fake engine. | First-time and warm starts, clean restart after a forced kill, no stuck processes, and save retention across a hard kill. |
 | Controller and DOF | Feed synthetic blocks and switch edges through the native adapter and existing decoder. Check ABI version mismatch, engine death, output clearing, reconnect, B2S/DOF routing, and the `E126` regression. | Godzilla and Foo Fighters Pro on a cabinet with real DOF feedback, including a forced engine kill. |

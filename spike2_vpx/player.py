@@ -686,7 +686,8 @@ class Player:
         if vpx_arguments is not None:
             play_spike2.split_vpx_arguments(vpx_arguments)
         support.atomic_write(self.audio_path, json.dumps({"gain": volume / 100, "muted": volume == 0}).encode("utf-8"))
-        padlaunch.set_cache_on(cache)
+        if not native_session.configured_runtime():
+            padlaunch.set_cache_on(cache)
         self.setup.settings["volume"] = volume
         if vpx_arguments is not None:
             self.setup.settings["vpx_arguments"] = vpx_arguments
@@ -709,7 +710,8 @@ class Player:
                     self.audio_path.unlink(missing_ok=True)
                 else:
                     support.atomic_write(self.audio_path, old_audio)
-                padlaunch.set_cache_on(old_cache)
+                if not native_session.configured_runtime():
+                    padlaunch.set_cache_on(old_cache)
             except OSError:
                 self.setup.log.exception("Could not restore preferences after a failed backup import")
             raise

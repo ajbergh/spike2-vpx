@@ -50,16 +50,24 @@ def registered_card(title):
         return None
 
 
-def player_path(window):
+def open_player(window):
+    """Keep the exact VPX process identity even after its window is gone."""
     import win32api
     import win32process
 
     _, pid = win32process.GetWindowThreadProcessId(window)
-    handle = win32api.OpenProcess(0x410, False, pid)  # QUERY_INFORMATION | VM_READ
+    handle = win32api.OpenProcess(0x100410, False, pid)  # SYNCHRONIZE | QUERY_INFORMATION | VM_READ
     try:
-        return Path(win32process.GetModuleFileNameEx(handle, 0))
-    finally:
+        return Path(win32process.GetModuleFileNameEx(handle, 0)), handle
+    except BaseException:
         handle.Close()
+        raise
+
+
+def process_alive(handle):
+    import win32event
+
+    return handle is not None and win32event.WaitForSingleObject(handle, 0) == win32event.WAIT_TIMEOUT
 
 
 def process_stamp(handle):
@@ -145,20 +153,25 @@ def block_header(path, size, header):
 
 
 class NativeLaunch:
-    def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, direct=False):
+    def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None):
         self.title = title
         self.card = Path(card).resolve()
         self.runtime = Path(runtime or runtime_folder()).resolve()
         self.data = Path(data or padlaunch.DATA_ROOT).resolve()
         self.mains_hz = mains_hz
-        self.direct = direct
+        self.owner = owner
+        self.direct = owner is not None
+        self.display_rect = None
         self.cancelled = threading.Event()
         self._cleanup = ExitStack()
+        if owner is not None:
+            self._cleanup.callback(owner.Close)
         self.process = None
         self.switch_ids = {}
         self._offset = 0
         self.ready = False
         self.mapped = False
+        self._mechguard_ready = None
 
     def start(self):
         native = self.data / "native"
@@ -166,7 +179,7 @@ class NativeLaunch:
             session_lock(self._cleanup, native / "locks" / "session.lock")
             self.profile = native_card.derive_profile(self.runtime, self.card, self.title, native / "profiles")
             self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
-            if self.cancelled.is_set():
+            if self.cancelled.is_set() or not self.owner_alive():
                 raise RuntimeError("The native launch was cancelled.")
             session_lock(self._cleanup, native / "locks" / (self.profile.game + ".lock"))
             upper = native / "saves" / self.profile.game / self.profile.elf_sha256
@@ -195,8 +208,22 @@ class NativeLaunch:
                                     f"ELF SHA-256 {self.profile.elf_sha256}\n", encoding="utf-8")
             command = native_card.engine_command(self.runtime, self.card, self.profile, upper,
                                                  self.scratch, self.mains_hz)
-            env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd), PAD_NATIVE_LCD_HIDE="1",
+            env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),
                        PAD_AUDIO_CTL=str(self.data / "audio.json"))
+            if self.display_rect:
+                env.pop("PAD_NATIVE_LCD_HIDE", None)
+            else:
+                env["PAD_NATIVE_LCD_HIDE"] = "1"
+            if self.profile.guarded_adjustments:
+                adjustments = self.session / "guarded-adjustments.txt"
+                adjustments.write_text(self.profile.guarded_adjustments, encoding="ascii")
+                env["PAD_NATIVE_MECHGUARD"] = str(adjustments)
+                env["PAD_NATIVE_PLUNGER_SAVE"] = str(upper / "unspike" / "timed-plunger.txt")
+                self._mechguard_ready = self.session / "guest-ready"
+                env["PAD_NATIVE_MECHGUARD_READY"] = str(self._mechguard_ready)
+                (upper / "unspike").mkdir(exist_ok=True)
+            else:
+                env.pop("PAD_NATIVE_MECHGUARD", None)
             job, self.process, self.pid = start_engine(command, self.logfile, env)
             self._cleanup.callback(self._close_engine, job, self.process)
             self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": self.profile.game,
@@ -220,10 +247,11 @@ class NativeLaunch:
         finally:
             process.Close()
 
-    def alive(self):
-        import win32event
+    def owner_alive(self):
+        return not self.direct or process_alive(self.owner)
 
-        return self.process is not None and win32event.WaitForSingleObject(self.process, 0) == win32event.WAIT_TIMEOUT
+    def alive(self):
+        return process_alive(self.process)
 
     def poll_ready(self):
         if not self.alive():
@@ -243,7 +271,10 @@ class NativeLaunch:
                            and block_header(self.shm / "padled", 16384, LED_HEADER))
         # A validated switch table is a guest readiness signal. The upstream
         # [input] prefix is also used by host keyboard setup before guest boot.
-        self.ready = self.mapped and bool(self.switch_ids)
+        if not self.ready and self.mapped and self.switch_ids:
+            if self._mechguard_ready is not None:
+                self._mechguard_ready.touch()
+            self.ready = True
         return self.ready
 
     def wait_ready(self, timeout):
@@ -263,8 +294,27 @@ class NativeLaunch:
         detail = f" Waiting for {', '.join(missing)}." if missing else ""
         raise RuntimeError(f"The native Stern runtime {problem}.{detail} See {self.logfile}.")
 
+    def place_display(self):
+        if not self.display_rect:
+            return
+        import win32con
+        import win32gui
+        import win32process
+
+        x, y, right, bottom = self.display_rect
+
+        def place(window, _):
+            if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
+                    and win32gui.GetClassName(window) == "unspike-display"):
+                win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
+                win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
+                                      win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+
+        win32gui.EnumWindows(place, None)
+
     def stop(self):
         try:
             self._cleanup.close()
         finally:
             self.process = None
+            self.owner = None

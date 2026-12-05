@@ -250,6 +250,18 @@ index 4eda6b7..be0926e 100644
          map_fbo[0] = fbo_screen;
          gl.BindFramebuffer(0x8D40, fbo_screen);
          return true;
+diff --git a/src/loader.cpp b/src/loader.cpp
+index 8d6bd32..9e84ee6 100644
+--- a/src/loader.cpp
++++ b/src/loader.cpp
+@@ -85,6 +85,7 @@ int load_program(Process& p, const std::string& path, LoadInfo& li) {
+     int r = load_image(p, path, prog);
+     if (r < 0) return r;
+     li.prog_entry = prog.entry;
++    li.prog_bias = prog.load_bias;
+     li.entry = prog.entry;
+     li.phdr = prog.phdr;
+     li.phnum = prog.phnum;
 diff --git a/src/lowerfs.cpp b/src/lowerfs.cpp
 index 51531e5..2bd8a7e 100644
 --- a/src/lowerfs.cpp
@@ -342,23 +354,24 @@ index 51531e5..2bd8a7e 100644
          u32 ino;
          return walk(sub_.empty() ? "/" : sub_, ino);
 diff --git a/src/main.cpp b/src/main.cpp
-index 9473b80..9dc9947 100644
+index 9473b80..aad2ec7 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -29,7 +29,12 @@
+@@ -29,7 +29,13 @@
  #include <shellapi.h>
  
  #include <cstdio>
 +#include <fcntl.h>
 +#include <io.h>
  #include <mutex>
++#include <string_view>
 +#include <thread>
 +
 +#include "padsw.h"
  
  #include "unspike.h"
  #include "version.h"
-@@ -93,11 +98,113 @@ static void usage() {
+@@ -93,11 +99,200 @@ static void usage() {
              "             [--upper <dir>] [--volatile <dir>] [--null-dev <path>]...\n"
              "             [--display [--no-activate] [--splash] [--title <text>]]\n"
              "             [--switches <fn>=<ids>,...] [--keys <fn>=<vk>,...]\n"
@@ -423,6 +436,93 @@ index 9473b80..9dc9947 100644
 +    }).detach();
 +}
 +
++static u8 adjustment_checksum(const u8* value) {
++    return u8(~(unsigned(value[0]) + value[1] + value[2] + value[3]));
++}
++
++// The app derives the live adjustment locations from the game's ELF. The
++// worker uses the same value and check byte as the Windows-native guest.
++static void monitor_mechs(Process& guest, u32 bias, const wchar_t* path) {
++    FILE* file = _wfopen(path, L"rb");
++    if (!file) return;
++    struct Adjustment { u32 descriptor; std::string name; int maximum; bool reported = false; };
++    std::vector<Adjustment> settings;
++    unsigned address;
++    char name[120];
++    int maximum;
++    while (settings.size() < 128 && fscanf(file, "%x %119s %d", &address, name, &maximum) == 3) {
++        const u64 descriptor = u64(address) + bias;
++        if (descriptor < UINT32_MAX && std::string_view(name).starts_with("AD_") && maximum > 0 && maximum <= 3600)
++            settings.push_back({u32(descriptor), name, maximum});
++    }
++    fclose(file);
++    if (settings.empty()) return;
++    const char* hold_env = getenv("PAD_LAUNCH_HOLD");
++    const bool hold = hold_env && !strcmp(hold_env, "1");
++    const auto save_env = _wgetenv(L"PAD_NATIVE_PLUNGER_SAVE");
++    const std::wstring saved = save_env ? save_env : L"";
++    const auto ready_env = _wgetenv(L"PAD_NATIVE_MECHGUARD_READY");
++    const std::wstring ready = ready_env ? ready_env : L"";
++    std::thread([&guest, settings = std::move(settings), saved, ready, hold]() mutable {
++        const HANDLE self = GetCurrentProcess();
++        while (!guest.exiting) {
++            for (auto& setting : settings) {
++                u32 target = 0;
++                u8 current[5]{};
++                if (!guest.mem.check(setting.descriptor, sizeof target, P_R)
++                    || !ReadProcessMemory(self, guest.mem.ptr(setting.descriptor), &target, sizeof target, nullptr)
++                    || !guest.mem.check(target, sizeof current, P_W)
++                    || !ReadProcessMemory(self, guest.mem.ptr(target), current, sizeof current, nullptr)
++                    || current[4] != adjustment_checksum(current)) continue;
++                int value = 0, replacement = 0;
++                memcpy(&value, current, sizeof value);
++                if (value < 0 || value > setting.maximum) continue;
++                const bool plunger = setting.name == "AD_TIMED_PLUNGER";
++                if (plunger) {
++                    if (saved.empty()) continue;
++                    if (hold && value != 0) {
++                        // Keep the operator setting before temporarily holding it at Off.
++                        const auto pending = saved + L".tmp";
++                        FILE* backup = _wfopen(pending.c_str(), L"wb");
++                        if (!backup) continue;
++                        const bool written = fprintf(backup, "%d\n", value) > 0;
++                        const bool closed = fclose(backup) == 0;
++                        if (!written || !closed ||
++                            !MoveFileExW(pending.c_str(), saved.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
++                            continue;
++                    } else if (!hold) {
++                        // The guest can still load its stored value over a valid startup default.
++                        if (ready.empty() || GetFileAttributesW(ready.c_str()) == INVALID_FILE_ATTRIBUTES)
++                            continue;
++                        FILE* backup = _wfopen(saved.c_str(), L"rb");
++                        if (!backup) continue;
++                        const bool read = fscanf(backup, "%d", &replacement) == 1;
++                        fclose(backup);
++                        if (value || !read || replacement < 1 || replacement > setting.maximum) {
++                            DeleteFileW(saved.c_str());
++                            continue;
++                        }
++                    } else {
++                        continue;
++                    }
++                } else if (value != 1) {
++                    continue;
++                }
++                u8 next[5];
++                memcpy(next, &replacement, sizeof replacement);
++                next[4] = adjustment_checksum(next);
++                if (!WriteProcessMemory(self, guest.mem.ptr(target), next, sizeof next, nullptr)) continue;
++                if (plunger && !hold) DeleteFileW(saved.c_str());
++                if (!setting.reported) {
++                    logf("[mechguard] %s changed from %d to %d\n", setting.name.c_str(), value, replacement);
++                    setting.reported = true;
++                }
++            }
++            Sleep(500);
++        }
++    }).detach();
++}
++
 +// Inspect a card without creating a guest, writable layer, or display.
 +static int inspect_card(const std::vector<std::string>& args) {
 +    if (args.size() != 6) usage();
@@ -473,7 +573,7 @@ index 9473b80..9dc9947 100644
      SetUnhandledExceptionFilter(on_crash);
      AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* e) -> LONG {
          const DWORD c = e->ExceptionRecord->ExceptionCode;
-@@ -228,7 +335,8 @@ int main(int argc, char** argv) {
+@@ -228,7 +423,8 @@ int main(int argc, char** argv) {
              }
          }
      }
@@ -483,7 +583,7 @@ index 9473b80..9dc9947 100644
          // the keyboard's switch block, before the game starts: it carries the
          // machine at rest (48 V closed, trough full) from the first scan
          std::string sw = getenv_g("PAD_SW_SHM");
-@@ -236,6 +344,10 @@ int main(int argc, char** argv) {
+@@ -236,6 +432,10 @@ int main(int argc, char** argv) {
          if (!start_input(p->vfs.upper_path(path_normalize(sw)), switches, keys))
              logf("[unspike] continuing without the keyboard\n");
      }
@@ -494,6 +594,15 @@ index 9473b80..9dc9947 100644
      if (display) {
          // the GL ring the guest's glbridge attaches to, at the game's own size
          std::string ring = getenv_g("PAD_GL_BRIDGE");
+@@ -283,6 +483,8 @@ int main(int argc, char** argv) {
+     LoadInfo li;
+     if (int r = load_program(*p, prog, li); r < 0) fatal("cannot load %s (%d)", gargv[0].c_str(), r);
+     map_vector_page(*p);
++    if (const auto adjustments = _wgetenv(L"PAD_NATIVE_MECHGUARD"); adjustments && *adjustments)
++        monitor_mechs(*p, li.prog_bias, adjustments);
+     const u32 sp = build_stack(*p, li, gargv, env, gargv[0]);
+     if (g_verbose) logf("[unspike] %s: entry %08x, sp %08x, brk %08x, %s dynarmic\n", exe.c_str(), li.entry, sp, li.brk, S2_JIT_NAME);
+     const int code = p->run_main(li.entry, sp);
 diff --git a/src/spike2_lcd.cpp b/src/spike2_lcd.cpp
 new file mode 100644
 index 0000000..488b322
@@ -628,7 +737,7 @@ index 0000000..488b322
 +}
 +}  // namespace unspike
 diff --git a/src/unspike.h b/src/unspike.h
-index ed1ca6c..4bbd950 100644
+index ed1ca6c..f355ee1 100644
 --- a/src/unspike.h
 +++ b/src/unspike.h
 @@ -249,6 +249,7 @@ public:
@@ -639,3 +748,11 @@ index ed1ca6c..4bbd950 100644
      std::atomic<int> exit_code{0};
      std::atomic<int> live_threads{0};
      u32 pid = 1000;
+@@ -316,6 +317,7 @@ struct LoadInfo {
+     u32 entry = 0;        // where to start (interpreter entry if any)
+     u32 prog_entry = 0;   // AT_ENTRY
+     u32 phdr = 0, phnum = 0, phent = 0;
++    u32 prog_bias = 0;    // relocated guest ELF addresses
+     u32 interp_base = 0;  // AT_BASE
+     u32 brk = 0;
+ };

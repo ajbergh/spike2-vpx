@@ -829,9 +829,10 @@ class PlayerWindow:
         ttk.Label(page, text="Game volume", style="Section.TLabel").grid(row=1, column=0, sticky="w", pady=10)
         ttk.Spinbox(page, textvariable=self.volume, from_=0, to=100, width=6).grid(
             row=1, column=1, sticky="w", padx=16)
-        ttk.Label(page, text="SD-card cache", style="Section.TLabel").grid(row=2, column=0, sticky="w", pady=10)
-        ttk.Checkbutton(page, variable=self.cache, text="Cache images on first load").grid(
-            row=2, column=1, sticky="w", padx=16)
+        if not configured_runtime():
+            ttk.Label(page, text="SD-card cache", style="Section.TLabel").grid(row=2, column=0, sticky="w", pady=10)
+            ttk.Checkbutton(page, variable=self.cache, text="Cache images on first load").grid(
+                row=2, column=1, sticky="w", padx=16)
         ttk.Label(page, text="VPX launch arguments", style="Section.TLabel").grid(
             row=3, column=0, sticky="w", pady=10)
         ttk.Entry(page, textvariable=self.vpx_arguments).grid(row=3, column=1, sticky="ew", padx=16)

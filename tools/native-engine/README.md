@@ -1,4 +1,4 @@
-﻿# Build the native Windows engine
+# Build the native Windows engine
 
 Use Windows x64, Visual Studio 2022 C++ Build Tools, CMake and Ninja. Run the build from an x64 Developer PowerShell. The engine source is UnSpike v1.0.0 at `5593939cc09480655f437fb255fef1cc3a5e1734`. Check out Vita3K Dynarmic at `e6fc9c5d8e6bad0572fd916a734d144d5048258c` and initialize its submodules. Use Boost 1.86.0 headers. [UnSpike source](https://github.com/mGGk-fr/unspike-emulator/tree/5593939cc09480655f437fb255fef1cc3a5e1734) · [Dynarmic source](https://github.com/Vita3K/dynarmic/tree/e6fc9c5d8e6bad0572fd916a734d144d5048258c) · [Boost 1.86.0](https://www.boost.org/releases/1.86.0/)
 
@@ -19,3 +19,12 @@ For a bench run, register this checkout's `Spike2Vpx.Controller`, install the LC
 .\Play-Spike2Vpx.ps1 -NativeRuntime C:\work\spike2-native -Card 'D:\Cards\Godzilla.raw' `
   -Table 'D:\Tables\Godzilla.vpx' -VpxExe 'C:\Visual Pinball\VPinballX_BGFX64.exe'
 ```
+
+
+Use the staged runtime to build the unsigned development installer and its SHA-256 file.
+
+```powershell
+.\scripts\build-windows-installer.ps1 -AppVersion 0.8.0-beta -NativeEngineDir C:\work\spike2-native
+```
+
+After adding an exercised card to the compatibility catalog, regenerate the **Tested card builds** column with `python tools/native-engine/update-tested-tables.py`.

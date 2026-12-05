@@ -15,6 +15,13 @@ if (-not $AppVersion) {
 if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
     throw "Use a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
 }
+$versionNumber = [version]($AppVersion.Split('-')[0])
+if ($versionNumber -ge [version]'0.8.0' -and !$NativeEngineDir) {
+    throw 'Build and stage the pinned native engine, then pass -NativeEngineDir for version 0.8.0 or later.'
+}
+if ($versionNumber -lt [version]'0.8.0' -and $NativeEngineDir) {
+    throw 'Use version 0.8.0 or later for a Windows-native installer.'
+}
 if (-not $InnoSetupPath) {
     $InnoSetupPath = (Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
                      Select-Object -First 1 -ExpandProperty Source)

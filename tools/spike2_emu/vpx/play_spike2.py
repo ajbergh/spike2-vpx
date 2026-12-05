@@ -543,11 +543,18 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     if not native_player_supported(exe):
         raise ValueError("Native SPIKE 2 play requires VPX 10.9 BGFX x64, build 7092 or newer.")
     require_native_lcd(exe, vr)
-    require_native_lcd_flasher(table)
+    launch.display_rect = None if vr else vpx_lcd.placement_target()
+    in_table = not launch.display_rect
+    if in_table:
+        require_native_lcd_flasher(table)
     check_controller(native=True)
     vpx_args = split_vpx_arguments(vpx_arguments)
     with ExitStack() as cleanup:
         ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=True, vr=vr)
+        if not in_table:
+            from padvpx import vpx_ini_set
+
+            vpx_ini_set({"Enable": 0}, section="Plugin.Spike2LCD", path=ini)
         cleanup.callback(launch.stop)
         if progress:
             progress("Starting native Stern runtime", False)
@@ -555,6 +562,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         if progress:
             progress(launch.profile.build_label, False)
         launch.wait_ready(timeout)
+        launch.place_display()
         env = dict(os.environ, PAD_NATIVE_LCD=str(launch.native_lcd), PAD_NATIVE_SESSION=str(launch.session))
         for key in ("PAD_WSL_DISTRO", "PAD_ROOT_WSL", "PAD_SLOT"):
             env.pop(key, None)

@@ -23,7 +23,9 @@ python tools/spike2_emu/vpx/padvpx.py patch "C:\Tables\Godzilla limited edition.
 .\Play-Spike2Vpx.ps1 -Card "C:\Images\godzilla_le.sdcard.raw" -Table "C:\Tables\Godzilla limited edition (PAD).vpx"
 ```
 
-The PowerShell launcher also accepts `-VpxExe` and `-Distro` overrides.
+The PowerShell launcher accepts a `-VpxExe` override. Use
+`-NativeRuntime` with `-Card` to bench a staged Windows engine from a
+source checkout. `-Distro` applies to the older WSL release.
 Use `-VpxArguments` to pass a single line of custom VPX arguments. Use
 Windows command-line quoting inside the PowerShell string for arguments
 that contain spaces. Batch scripts exported from the desktop player
@@ -34,31 +36,54 @@ See [VR launch options](User-Guide.md#play-in-vr) for OpenVR and OpenXR.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.7.1`. You can enter another version for a
-specific build. The workflow runs the tests, compiles the installer, and checks
-that the executable, Setup wizard, Windows registration, and installed app
-title all report the selected version. Download the x64 installer and its
-SHA-256 file from the run's **Artifacts** section.
+`VERSION` file, currently `0.8.0-beta`. You can enter another version for a
+specific build. The workflow builds the pinned Windows-native engine,
+runs the tests, and smoke-tests the per-user installer. Download the x64
+installer and SHA-256 file from the run's **Artifacts** section.
+To include an in-place upgrade, enter an earlier native release tag in
+**previous_native_tag**. The runner downloads the installer and checksum
+from that release in this repository and checks the file before running it.
 
-Pushing a version tag uses the tag's version and attaches the tested installer
-and checksum to a draft GitHub release. Pre-release tags such as `v0.7.0-beta`
-produce a draft marked as a prerelease. Stable tags such as `v0.7.1` produce
-a normal draft release. The installer is currently unsigned. Review the draft
-and its assets in **Releases** and use the matching
-[0.7.1 release notes](Release-Notes-0.7.1.md) as the stable release description.
+Pushing a version tag uses the tag's version and attaches the installer
+and checksum to a draft release. Pre-release tags such as `v0.8.0-beta`
+create an unsigned prerelease draft with the matching release notes;
+stable tags such as `v0.8.0` create a normal draft release.
+[0.8.0-beta development notes](Release-Notes-0.8.0-beta.md)
 
 ### Build locally
 
-Run `.\scripts\build-windows-installer.ps1` with full x64 Python with Tcl/Tk,
-CMake, Visual C++, and Inno Setup 6.3 or later. The build reads `VERSION` by
-default. `-AppVersion` sets the version for both the installer and its bundled
-app. The build writes
-`installer\Output\SPIKE2-VPX-Setup.exe`. The installer bundles the tools and
-Python. The first setup downloads the upstream runtime image and verifies
-its pinned SHA-256.
+Build and stage the [pinned native engine](../tools/native-engine/README.md).
+Then run the Windows installer builder with x64 Python including Tcl/Tk,
+CMake, Visual C++, and Inno Setup 6.3 or later.
+
+```powershell
+.\scripts\build-windows-installer.ps1 -NativeEngineDir C:\work\spike2-native
+```
+
+The build reads `VERSION` by default. `-AppVersion` sets the version for
+the installer and its bundled app. It writes the unsigned installer and
+its SHA-256 sidecar under `installer\Output`. The installer bundles the
+engine, the Python tools and runtime, and the LCD plugin.
 
 The Windows installer build compiles the plugin with SDK headers pinned to
 the supported VPX build. [VPX plugin headers](https://github.com/vpinball/vpinball/tree/0001745d2/plugins/plugins)
+
+### Qualify an in-place native upgrade
+
+In a disposable Windows profile with permission to subscribe to WMI
+process-start events, run the installer smoke test with two verified native
+packages. Keep each build under a different filename.
+
+```powershell
+.\installer\Test-NativeInstaller.ps1 -Installer C:\work\SPIKE2-VPX-0.8.1.exe `
+    -Version 0.8.1 -PreviousInstaller C:\work\SPIKE2-VPX-0.8.0-beta.exe
+```
+
+The test installs and repairs the previous version, updates it in place,
+checks the selected install directory and saved data, then uninstalls the
+new version. The files checked across repair and upgrade include the game
+library, a prepared-table fixture, cabinet and VPX preferences, and native
+saves. Run with just `-Installer` and `-Version` for the single-package test.
 
 ## Run tests
 
@@ -67,7 +92,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-## Monitor coil and switch activity
+## Monitor coil and switch activity in the previous WSL release
 
 Run Coilspy inside `SPIKE2-VPX` while a game is running. From PowerShell, use
 the WSL path to your checkout.
