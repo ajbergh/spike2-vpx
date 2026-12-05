@@ -559,6 +559,8 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
             from padvpx import vpx_ini_set
 
             vpx_ini_set({"Enable": 0}, section="Plugin.Spike2LCD", path=ini)
+        if ini is not None:
+            cleanup.callback(keep_vpx_changes(ini, bgfx_ini(exe)))      # after VPX has closed
         cleanup.callback(launch.stop)
         if progress:
             progress("Starting native Stern runtime", False)

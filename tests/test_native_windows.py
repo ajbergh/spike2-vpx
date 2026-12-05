@@ -319,6 +319,7 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, ou
     monkeypatch.setattr(play, "require_native_lcd_flasher", lambda *_: None)
     monkeypatch.setattr(play, "check_controller", lambda **_: overlap)
     monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: None)
+    monkeypatch.setattr(play, "bgfx_ini", lambda *_: tmp_path / "users.ini")
     monkeypatch.setattr(play, "bgfx_launch_ini", lambda *_a, **_kw: tmp_path / "vpx.ini")
 
     def run():
@@ -335,6 +336,53 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, ou
         assert order == ["engine", "player", "ready", "display", "player-closed", "engine-closed"]
     else:
         assert order == ["engine", "ready", "display", "player", "player-closed", "engine-closed"]
+
+
+def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    win32event = pytest.importorskip("win32event")
+    import win32process
+    import padvpx
+    import play_spike2 as play
+    import vpxsetup
+
+    prefs = tmp_path / "10.9" / "VPinballX.ini"
+    prefs.parent.mkdir()
+    prefs.write_text("[Player]\nVolume = 80\n[PlayerVR]\nAskToTurnOn = 1\nRoomOffsetZ = -8\n",
+                     encoding="utf-8")
+    exe = tmp_path / "VPinballX_BGFX64.exe"
+    exe.touch()
+
+    launch = Mock(ready=True, session=tmp_path, native_lcd=tmp_path / "lcd.rgb")
+    launch.alive.return_value = True
+
+    @contextmanager
+    def player(args, _env):
+        copy = Path(args[args.index("-Ini") + 1])
+        padvpx.vpx_ini_set({"RoomOffsetZ": -50, "AskToTurnOn": 3}, section="PlayerVR", path=str(copy))
+        padvpx.vpx_ini_set({"Enable": 1}, section="Plugin.Spike2LCD", path=str(copy))
+        yield object()
+
+    launch.player.side_effect = player
+    checks = iter((False,))
+    monkeypatch.setattr(padvpx, "vpx_ini_path", lambda: str(tmp_path / "VPinballX.ini"))
+    monkeypatch.setattr(native_session, "process_alive", lambda _: next(checks))
+    monkeypatch.setattr(win32process, "GetExitCodeProcess", lambda _: 0)
+    monkeypatch.setattr(win32event, "WaitForSingleObject", lambda *_: None)
+    monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: True)
+    monkeypatch.setattr(play, "require_native_lcd", lambda *_: None)
+    monkeypatch.setattr(play, "check_controller", lambda **_: False)
+    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: (0, 0, 1280, 720))
+
+    assert play.play_native(launch, exe, tmp_path / "Table.vpx", 10, vr=False) == 0
+    saved = {key: value for key, (_, _, value) in padvpx.vpx_ini_values(prefs).items()}
+    assert saved == {
+        ("player", "volume"): "80",
+        ("playervr", "asktoturnon"): "1",
+        ("playervr", "roomoffsetz"): "-50",
+    }
 
 def test_native_poll_continues_during_switch_confirmation(monkeypatch):
     rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
