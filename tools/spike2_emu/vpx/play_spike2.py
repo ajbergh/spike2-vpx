@@ -567,6 +567,8 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         for key in ("PAD_WSL_DISTRO", "PAD_ROOT_WSL", "PAD_SLOT"):
             env.pop(key, None)
         args = [str(exe), *vpx_args, "-Ini", str(ini), "-play", str(table)]
+        if progress:
+            progress("Opening VPX", False)
         with subprocess.Popen(args, cwd=exe.parent, env=env,
                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) as vpx:
             try:
@@ -616,9 +618,9 @@ def main():
     parser.add_argument("--table", type=Path, required=True, help="PAD-patched .vpx file")
     parser.add_argument("--vpx-exe", type=Path, help="Override the installed VPX player")
     parser.add_argument("--vr", action="store_true",
-                        help="Play in VR with VPX 10.8 OpenGL or 10.9 BGFX and Native Stern LCD")
+                        help="Play in VR with VPX 10.9 BGFX x64 and OpenXR")
     parser.add_argument("--native-lcd", action="store_true",
-                        help="Use the optional Stern LCD plugin in the VPX 10.9 BGFX beta")
+                        help="Use the bundled Stern LCD plugin in VPX 10.9 BGFX (automatic in native play)")
     parser.add_argument("--native-runtime", type=Path, help="Path to a patched UnSpike runtime for native play")
     parser.add_argument("--distro", help="Override the prepared WSL distribution")
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")

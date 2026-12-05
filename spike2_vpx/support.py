@@ -13,8 +13,6 @@ from tempfile import NamedTemporaryFile
 import wave
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from spike2_vpx.runtime import RUNTIME_VERSION
-
 
 PROFILES = ("Desktop", "Cabinet")
 BACKUP_FORMAT = "spike2-vpx-library"
@@ -32,11 +30,14 @@ def atomic_write(path, content):
             temporary.unlink(missing_ok=True)
 
 
-def backup(settings, cache):
+def backup(settings, cache=None):
     preferences = {key: settings[key] for key in ("games", "cabinet_layout", "display_profiles",
                                                    "display_profile", "lcd_monitor", "volume",
                                                    "vpx_arguments") if key in settings}
-    return {"format": BACKUP_FORMAT, "version": 1, "preferences": preferences, "card_cache": cache}
+    data = {"format": BACKUP_FORMAT, "version": 1, "preferences": preferences}
+    if cache is not None:
+        data["card_cache"] = bool(cache)
+    return data
 
 
 def read_backup(path):
@@ -55,7 +56,7 @@ def read_backup(path):
             or type(data.get("version")) is not int or data["version"] != 1):
         raise ValueError("This SPIKE 2 VPX backup format is unsupported.")
     preferences = data.get("preferences")
-    if not isinstance(preferences, dict) or type(data.get("card_cache")) is not bool:
+    if not isinstance(preferences, dict) or ("card_cache" in data and type(data["card_cache"]) is not bool):
         raise ValueError("The backup is missing its preferences.")
     games = preferences.get("games", [])
     if not isinstance(games, list) or any(game_from_row(row) is None for row in games):
@@ -90,7 +91,7 @@ def read_backup(path):
     legacy = preferences.get("lcd_monitor", 0)
     if type(legacy) is not int or legacy < 0:
         raise ValueError("The backup contains an invalid LCD setting.")
-    return backup(preferences, data["card_cache"])
+    return backup(preferences, data.get("card_cache"))
 
 
 def app_version():
@@ -116,15 +117,15 @@ def app_version():
 
 def report(setup, checks):
     lines = ["SPIKE 2 VPX support report", datetime.now(timezone.utc).isoformat(timespec="seconds"),
-             f"App version: {app_version()}", f"Runtime package version: {RUNTIME_VERSION}",
+             f"App version: {app_version()}", "Runtime: Windows-native",
              f"Windows: {platform.version()}", f"Python: {platform.python_version()}", "", "Setup checks"]
     for key, check in checks.items():
-        version = re.search(r"\b(VPX|WSLg|runtime) ([0-9]+(?:\.[0-9]+)*)", check.detail)
+        version = re.search(r"\bVPX ([0-9]+(?:\.[0-9]+)*)", check.detail)
         lines.append(f"{key}: {check.state}" + (f" ({version[0]})" if version else ""))
     lines.extend(("", "Recent errors"))
     directory = setup.log_path.parent
     logs = [(name, directory / name) for name in ("setup.log", "player.log",
-                                                  "controller-registration.log", "wsl-platform.log")]
+                                                  "controller-registration.log")]
     logs.append(("controller.log", directory / "play" / "controller.log"))
     try:
         recent = sorted((directory / "play").glob("padvpx-*.log"), key=lambda file: file.stat().st_mtime,

@@ -9,9 +9,9 @@ Pinball Asset Decryptor can be installed side by side.
 
 **SPIKE 2 VPX** is a heavily modified fork of
 [Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor)
-by **David Vanderburgh**, extended with a Windows launcher, WSL 2 setup, VPX
-table integration, cabinet display management, and expression lighting support.
-All credit to David Vanderburgh for the underlying SPIKE 2
+by **David Vanderburgh**, extended with a Windows-native launcher and runtime,
+VPX table integration, cabinet display management, and expression lighting
+support. All credit to David Vanderburgh for the underlying SPIKE 2
 emulation foundation.
 
 No Stern or game code is shipped in this repo.
@@ -20,34 +20,32 @@ No Stern or game code is shipped in this repo.
 
 ## Windows-native development preview
 
-The 0.8.0-beta development branch runs the Stern runtime on Windows x64 with
-Visual Pinball X **10.9 BGFX x64**, starting at build **7092**. Install the
-preview, choose VPX in Setup, import your own card image, and prepare a
-matching table. The preview installer is unsigned. The release notes cover
-the required uninstall of older WSL editions and the tests still open.
-[Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview)
+The 0.8.0-beta development branch runs the Stern runtime directly on Windows x64
+with Visual Pinball X **10.9 BGFX x64**, starting at build **7092** (no WSL
+required). Install the preview, choose VPX 10.9 BGFX in Setup, import your own
+card image, and prepare a matching table. The preview installer is unsigned. The
+release notes cover the required uninstall of older WSL editions and the tests
+still open.
+[Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview) ·
 [0.8.0-beta development notes](Docs/Release-Notes-0.8.0-beta.md)
 
-## Download for Windows
+## Requirements
 
-Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
-10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
-VPX table.
+Requires Windows 10 build 19044 or later (x64) and Visual Pinball X **10.9 BGFX
+x64** (build 7092 or later). Bring your own Stern SPIKE 2 SD-card image and
+compatible VPX table.
 
-### [Download SPIKE 2 VPX 0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2)
+The previous WSL-based release ([0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2),
+[release notes](Docs/Release-Notes-0.7.2.md)) remains available on the releases
+page; uninstall it before installing 0.8.0-beta.
 
-**Windows x64 installer:** [SPIKE2-VPX-Setup-0.7.2-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.7.2/SPIKE2-VPX-Setup-0.7.2-x64.exe)
-
-**0.7.2** preserves VPX settings changed during play, adds enhanced Coilspy
-LED and lamp monitoring, and updates the Foo Fighters LE table mapping.
-[0.7.2 release notes](Docs/Release-Notes-0.7.2.md)
-
-## Set up the previous WSL release
+## Set up
 
 1. Install SPIKE 2 VPX and open it from the Start menu. Complete the **Setup**
-   checklist, including WSL 2. Reopen the app if Windows requests a restart.
-2. In **Setup**, select **Choose VPX…** and pick your Windows x64 VPX player,
-   such as `VPinballX64.exe`.
+   checklist to verify the Windows-native runtime and register the table
+   controller.
+2. In **Setup**, select **Choose VPX…** and pick `VPinballX_BGFX64.exe` from
+   your VPX 10.9 BGFX x64 folder (build 7092 or later).
 3. Check **Supported Tables** for the VPX table version that matches your
    Stern game and edition.
 4. In **Games**, select **Import image…**, choose your Stern ZIP or `.raw`

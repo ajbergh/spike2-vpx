@@ -6,29 +6,26 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import re
 import shutil
-import subprocess
-from tempfile import NamedTemporaryFile, TemporaryDirectory, TemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError, iterparse
 from zipfile import BadZipFile, ZipFile
 
-from spike2_vpx_setup import APP, DISTRO, RIG, distro_registration
+from spike2_vpx_setup import APP, RIG
 
 # The setup module loads the VPX kit from the same location as the console launcher.
 import padisplay
 import padlaunch
-import cardcopy
-from inspect_vpx_card import imported_image_name
 import padvpx
 import play_spike2
 import native_card
 import native_session
-from spike2_vpx import cabinet, runtime, sessions, storage, support
+from spike2_vpx import cabinet, support
 
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
 BACKGLASS_ART = APP / "assets" / "backglasses"
@@ -182,31 +179,19 @@ class Player:
         return game
 
     def managed_card(self, game):
-        """Recognize compact imports in the app's Windows or WSL import directories."""
+        """Recognize extracted card images managed under the app's Windows storage."""
         path = Path(game.image)
-        if not re.fullmatch(re.escape(game.title[:200]) + r"-[0-9a-f]{32}\.raw", path.name):
-            return None
-        windows = PureWindowsPath(game.image)
-        wsl = (windows.drive.casefold() in (rf"\\wsl.localhost\{DISTRO}".casefold(), rf"\\wsl$\{DISTRO}".casefold())
-               and len(windows.parts) == 8
-               and windows.parts[1] == "home"
-               and windows.parts[3:-1] == (".local", "share", "spike2-vpx", "images"))
         try:
-            if wsl:
-                folder = path.parent
-            else:
-                cache = next((root for root in storage.cache_folders(APP) if path.parent == root / "imports"), None)
-                if cache is None:
-                    return None
-                folder = cache.resolve(strict=True) / "imports"
-            if not path.is_symlink() and path.is_file() and path.resolve(strict=True) == folder / path.name:
+            images = (self.setup.data / "images").resolve(strict=True)
+            if (not path.is_symlink() and path.is_file()
+                    and path.resolve(strict=True).parent == images):
                 return path
         except OSError:
             pass
         return None
 
     def install_image(self, image, previous=None):
-        """Save an image, then retire a superseded compact import if it is no longer used."""
+        """Save an image, then retire a superseded app-managed import if it is no longer used."""
         library = self.library()
         managed = self.managed_card(image)
         matches = [game for game in library if game.title == image.title]
@@ -236,10 +221,8 @@ class Player:
             resolved = old.resolve()
             if any(Path(row.image).resolve() == resolved for row in self.library()):
                 return False
-            if any(sessions.records(self.setup, game.title)):
-                return False
             old.unlink()
-        except (OSError, RuntimeError):
+        except OSError:
             self.setup.log.warning("Could not remove superseded card image %s", game.image, exc_info=True)
             return False
         self.setup.log.info("Removed superseded %s %s import at %s", game.title, game.image_version, old)
@@ -248,21 +231,12 @@ class Player:
     def inspect_image(self, path, expected=None):
         image = file_of_type(path, ".raw")
         native = native_session.configured_runtime()
-        if native:
-            title = native_card.identify_game(native, image, expected.title if expected else None)
-            if not any(mapping["game"] == title for mapping in padvpx.maps().values()):
-                raise ValueError(f"No SPIKE 2 VPX table map was found for {title}.")
-            return Game(title, str(image), image_version=image_version(image.name))
-        paths = padlaunch.padpath.to_wsl_many([str(RIG), str(image)], DISTRO)
-        script = paths[0] + "/inspect_vpx_card.py"
-        out = self.setup.wsl("python3", "-B", script, paths[1], timeout=150)
-        if out.returncode:
-            try:
-                error = json.loads(out.stdout)["error"]
-            except (ValueError, TypeError, KeyError):
-                error = runtime._why(out)
-            raise ValueError(error)
-        return Game(json.loads(out.stdout)["title"], str(image), image_version=image_version(image.name))
+        if not native:
+            raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
+        title = native_card.identify_game(native, image, expected.title if expected else None)
+        if not any(mapping["game"] == title for mapping in padvpx.maps().values()):
+            raise ValueError(f"No SPIKE 2 VPX table map was found for {title}.")
+        return Game(title, str(image), image_version=image_version(image.name))
 
     def import_archive(self, path, expected=None, *, progress=None):
         source = file_of_type(path, ".zip")
@@ -288,10 +262,7 @@ class Player:
                         self.check_image_title(game, expected)
                         return game
                 with archive.open(member) as data:
-                    if not native_session.configured_runtime() and padlaunch.cache_on():
-                        game = self.import_local_card(data, member.file_size, expected, progress=progress)
-                    else:
-                        game = self.extract_card(data, member.file_size, expected, progress=progress)
+                    game = self.extract_card(data, member.file_size, expected, progress=progress)
         except (BadZipFile, RuntimeError, NotImplementedError) as exc:
             raise ValueError(f"Unable to extract this ZIP. Download it again or extract the .raw manually. {exc}") from exc
         game = replace(game, image_version=image_version(Path(member.filename).name) or image_version(source.name))
@@ -301,30 +272,21 @@ class Player:
         return game
 
     @staticmethod
-    def copy_card(data, out, size, message, progress, *, sparse=False):
-        if not progress and not sparse:
+    def copy_card(data, out, size, message, progress):
+        if not progress:
             shutil.copyfileobj(data, out, length=1024 * 1024)
             return
-        chunk = 128 * 1024 if sparse else 1024 * 1024
-        zero = bytes(chunk) if sparse else None
+        chunk = 1024 * 1024
         done = 0
-        if progress:
-            progress(message, 0, size)
+        progress(message, 0, size)
         next_update = monotonic() + 0.25
         while block := data.read(chunk):
-            if zero is not None and block == zero[:len(block)]:
-                out.seek(len(block), os.SEEK_CUR)
-            else:
-                out.write(block)
+            out.write(block)
             done += len(block)
             now = monotonic()
-            if progress and (done == size or now >= next_update):
+            if done == size or now >= next_update:
                 progress(message, done, size)
                 next_update = now + 0.25
-        if sparse:
-            if done != size:
-                raise ValueError("The ZIP image transfer stopped before it was complete.")
-            out.truncate(size)
 
     def extract_card(self, data, size, expected, *, progress=None):
         directory = self.setup.data / "images"
@@ -338,72 +300,9 @@ class Player:
                 self.copy_card(data, out, size, "Extracting the SD-card image…", progress)
             if progress:
                 progress("Verifying the SD-card image…")
-            game = (self.inspect_image(extracted, expected) if native_session.configured_runtime()
-                    else self.inspect_image(extracted))
+            game = self.inspect_image(extracted, expected)
             self.check_image_title(game, expected)
             destination = directory / (uuid4().hex + ".raw")
-            extracted.replace(destination)
-        return replace(game, image=str(destination))
-
-    def import_local_card(self, data, size, expected, *, progress=None):
-        cache = storage.cache_folder(APP)
-        if cache is not None:
-            return self.import_windows_card(data, size, expected, cache / "imports", progress=progress)
-        # The Windows process already has access to the ZIP, including on an SMB share.
-        # WSL only receives bytes, so it does not need the share mounted or credentials.
-        rig = padlaunch.padpath.to_wsl(str(RIG), DISTRO)
-        registration = distro_registration()
-        runtime_dir = registration[0] if registration else self.setup.runtime_dir
-        # Leave the same host-drive margin as the runtime cache. WSL's virtual disk
-        # can report free space even when its backing drive is almost full.
-        budget = max(0, shutil.disk_usage(runtime_dir.anchor).free - 4 * 1024**3)
-        command = padlaunch.wsl_head(DISTRO) + ["-e", "python3", "-B", rig + "/import_vpx_card.py",
-                                                str(size), str(budget), expected.title if expected else "-"]
-        with TemporaryFile() as output:
-            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
-                                  env=dict(os.environ, WSL_UTF8="1"),
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
-                try:
-                    with child.stdin as stream:
-                        self.copy_card(data, stream, size, "Copying the SD-card image to local storage…", progress)
-                        # ZIP CRC checking finishes at EOF. Only publish after that succeeds.
-                        stream.write(b"\x01")
-                    if progress:
-                        progress("Verifying and compacting the local image…")
-                except BrokenPipeError:
-                    pass  # The importer stopped reading and reports the reason below.
-            output.seek(0)
-            reply = runtime._text(output.read()).strip()
-        try:
-            result = json.loads(reply.splitlines()[-1])
-        except (IndexError, ValueError) as exc:
-            raise ValueError(reply or "The SPIKE 2 runtime did not finish importing the image.") from exc
-        if child.returncode:
-            raise ValueError(result["error"])
-        game = Game(result["title"], result.get("image", ""))
-        self.check_image_title(game, expected)
-        return game
-
-    def import_windows_card(self, data, size, expected, directory, *, progress=None):
-        directory.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=directory) as stage:
-            extracted = Path(stage) / "card.raw"
-            with extracted.open("w+b") as out:
-                try:
-                    storage.set_sparse(out)
-                except OSError as exc:
-                    raise ValueError(f"Could not create a sparse file in {directory}. "
-                                     f"Use a cache folder on a drive that supports sparse files. {exc}") from exc
-                self.copy_card(data, out, size, "Copying the SD-card image to the selected cache…", progress,
-                               sparse=True)
-                out.flush()
-                if progress:
-                    progress("Verifying and compacting the local image…")
-                game = self.inspect_image(extracted)
-                self.check_image_title(game, expected)
-                storage.set_sparse(out, unused=cardcopy.unused_ranges(extracted))
-                os.fsync(out.fileno())
-            destination = directory / imported_image_name(game.title)
             extracted.replace(destination)
         return replace(game, image=str(destination))
 
@@ -415,16 +314,9 @@ class Player:
     def prepare_image(self, path, expected=None, *, progress=None):
         if Path(path).suffix.casefold() == ".zip":
             return self.import_archive(path, expected, progress=progress), "The verified local image is ready."
-        native = native_session.configured_runtime()
-        game = self.inspect_image(path, expected) if native else self.inspect_image(path)
+        game = self.inspect_image(path, expected)
         self.check_image_title(game, expected)
-        if native or not padlaunch.cache_on():
-            return game, "Read directly from the source image."
-        if progress:
-            progress("Checking space for the SD-card cache…")
-        launch = padlaunch.Launch(game.title, game.image, dist=DISTRO, prepared=True)
-        info = launch.cache_check()
-        return game, padlaunch.space_words(info or {})[1] + "."
+        return game, "Read directly from the source image."
 
     def layout(self, monitors):
         return cabinet.saved_layout(self.setup.settings, monitors)
@@ -472,8 +364,7 @@ class Player:
         warnings = self.preflight(game)
         table = file_of_type(game.table, ".vpx")
         image = file_of_type(game.image, ".raw")
-        native = native_session.configured_runtime()
-        inspected = self.inspect_image(image, game) if native else self.inspect_image(image)
+        inspected = self.inspect_image(image, game)
         if inspected.title != game.title:
             raise ValueError("The image now contains a different title. Select the image again.")
         self.compatible(game, table, play_spike2.embedded_script(table))
@@ -493,11 +384,7 @@ class Player:
             "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
         )
         encoded = b64encode(command.encode("utf-16-le")).decode("ascii")
-        legacy_note = ("" if native else
-                       "rem WSL may stay running after VPX closes. Leave it running between games.\n"
-                       f"rem When done playing, run wsl --terminate {DISTRO} in PowerShell to free WSL memory.\n")
         script = ("@echo off\n"
-                  f"{legacy_note}"
                   "setlocal DisableDelayedExpansion\n"
                   '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" '
                   f"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}\n"
@@ -586,38 +473,37 @@ class Player:
         return replace(game, table=str(target),
                        table_release=info["table"].get("name") or prepared.stem)
 
-    def play(self, game, progress, timeout=180, *, cache_update=None, activity=None, vpx_arguments=None):
+    def play(self, game, progress, timeout=180, *, vpx_arguments=None):
         if vpx_arguments is None:
             vpx_arguments = self.vpx_arguments()
         with ExitStack() as cleanup:
-            return self._play(cleanup, game, progress, timeout, cache_update, activity, vpx_arguments)
+            return self._play(cleanup, game, progress, timeout, vpx_arguments)
 
-    def _play(self, cleanup, game, progress, timeout, cache_update, activity, vpx_arguments):
+    def _play(self, cleanup, game, progress, timeout, vpx_arguments):
         native = native_session.configured_runtime()
+        if not native:
+            raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
         vr = self.setup.vr_wanted()
         if self.setup.check_vpx().state != "Ready":
-            raise ValueError("Choose a compatible Visual Pinball X folder in Setup.")
-        native_lcd = bool(native) or self.setup.native_lcd_wanted()
-        if vr and not native:
-            runtime, why = self.setup.vr_status()
-            if not runtime:
-                raise ValueError(f"Enable VR is on, but VR is unavailable. {why} "
-                                 "Turn off Enable VR to play on the desktop.")
-        exe = self.setup.vpx_executable(vr=vr and not native)
-        if native_lcd:
-            play_spike2.require_native_lcd(exe, vr)
+            raise ValueError("Choose Visual Pinball X 10.9 BGFX x64 in Setup.")
+        exe = self.setup.vpx_executable(vr=vr)
+        if vr and not exe:
+            _, why = self.setup.vr_status()
+            raise ValueError(f"Enable VR is on, but VR is unavailable. {why} "
+                             "Turn off Enable VR to play on the desktop.")
+        if not exe:
+            raise ValueError("Choose Visual Pinball X 10.9 BGFX x64 in Setup.")
+        play_spike2.require_native_lcd(exe, vr)
         progress("Checking files", False)
-        overlap = play_spike2.check_controller() if not native else False
-        inspected = self.inspect_image(game.image, game) if native else self.inspect_image(game.image)
+        inspected = self.inspect_image(game.image, game)
         if inspected.title != game.title:
             raise ValueError("The image now contains a different title. Select the image again.")
         table = file_of_type(game.table, ".vpx")
         script = play_spike2.embedded_script(table)
         self.compatible(game, table, script)
         title = play_spike2.read_title(table, script)
-        if native_lcd:
-            progress("Preparing the native LCD table", False)
-        table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, native_lcd,
+        progress("Preparing table", False)
+        table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, True,
                                                        cache_dir=play_spike2.native_table_cache(self.setup.data))
         for line in lines:
             self.setup.log.info("%s", line)
@@ -625,8 +511,6 @@ class Player:
         layout = self.layout(monitors)
         roles = cabinet.resolve(layout, monitors)
         disable_b2s = layout.get("backglass") == cabinet.DISABLED_B2S
-        if not native:
-            sessions.check_available(self.setup, game.title)
         board = self.setup.data / "rig-board"
         if self.setup.settings.get("cabinet_layout") is not None:
             cabinet.apply(board, roles, monitors, None if disable_b2s else table,
@@ -641,16 +525,9 @@ class Player:
             started = started or playing
             progress(message, playing)
 
-        if native:
-            launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data)
-            result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
-                                             disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments)
-        else:
-            launch = padlaunch.Launch(title, game.image, dist=DISTRO, minutes=0, prepared=True,
-                                      audio_control=str(self.audio_path), cache_update=cache_update, activity=activity)
-            result = play_spike2.play(launch, exe.resolve(), table, timeout, progress=report, overlap=overlap,
-                                      disable_b2s=disable_b2s, vr=vr, native_lcd=native_lcd,
-                                      vpx_arguments=vpx_arguments)
+        launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data)
+        result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
+                                         disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments)
         if started:
             try:
                 self.record_played(game)
@@ -682,12 +559,10 @@ class Player:
         arguments = self.setup.settings.get("vpx_arguments", "")
         return arguments if isinstance(arguments, str) else ""
 
-    def save_preferences(self, volume, cache, vpx_arguments=None, *, preserve_play_history=True):
+    def save_preferences(self, volume, vpx_arguments=None, *, preserve_play_history=True):
         if vpx_arguments is not None:
             play_spike2.split_vpx_arguments(vpx_arguments)
         support.atomic_write(self.audio_path, json.dumps({"gain": volume / 100, "muted": volume == 0}).encode("utf-8"))
-        if not native_session.configured_runtime():
-            padlaunch.set_cache_on(cache)
         self.setup.settings["volume"] = volume
         if vpx_arguments is not None:
             self.setup.settings["vpx_arguments"] = vpx_arguments
@@ -696,13 +571,12 @@ class Player:
     def restore(self, data):
         previous = self.setup.settings.copy()
         old_audio = self.audio_path.read_bytes() if self.audio_path.exists() else None
-        old_cache = padlaunch.cache_on()
         preferences = data["preferences"]
-        portable = support.backup(previous, old_cache)["preferences"]
+        portable = support.backup(previous)["preferences"]
         self.setup.settings = {**{key: value for key, value in previous.items() if key not in portable},
                                **preferences}
         try:
-            self.save_preferences(preferences.get("volume", 100), data["card_cache"], preserve_play_history=False)
+            self.save_preferences(preferences.get("volume", 100), preserve_play_history=False)
         except OSError:
             self.setup.settings = previous
             try:
@@ -710,8 +584,6 @@ class Player:
                     self.audio_path.unlink(missing_ok=True)
                 else:
                     support.atomic_write(self.audio_path, old_audio)
-                if not native_session.configured_runtime():
-                    padlaunch.set_cache_on(old_cache)
             except OSError:
                 self.setup.log.exception("Could not restore preferences after a failed backup import")
             raise

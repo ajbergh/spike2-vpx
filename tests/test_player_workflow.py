@@ -101,17 +101,17 @@ def test_directb2s_preview_rejects_xml_entities(tmp_path):
     assert backglass.thumbnail(backglass.preview_key(table)) == b""
 
 
-def test_image_title_comes_from_the_content_probe(player, tmp_path, monkeypatch):
+def test_image_title_comes_from_the_native_probe(player, tmp_path, monkeypatch):
     from spike2_vpx import player as module
 
     image = tmp_path / "custom name.RAW"
     image.write_bytes(b"original")
-    monkeypatch.setattr(module.padlaunch.padpath, "to_wsl_many",
-                        lambda paths, distro: ["/rig", "/mnt/c/custom name.RAW"])
-    player.setup.wsl = Mock(return_value=CompletedProcess([], 0, b'{"title":"godzilla_le"}', b""))
+    runtime = tmp_path / "native-engine"
+    monkeypatch.setattr(module.native_session, "configured_runtime", lambda: runtime)
+    identify = Mock(return_value="godzilla_le")
+    monkeypatch.setattr(module.native_card, "identify_game", identify)
     assert player.inspect_image(image) == Game("godzilla_le", str(image))
-    player.setup.wsl.assert_called_once_with("python3", "-B", "/rig/inspect_vpx_card.py",
-                                             "/mnt/c/custom name.RAW", timeout=150)
+    identify.assert_called_once_with(runtime, image.resolve(), None)
     assert image.read_bytes() == b"original"
 
 
@@ -317,15 +317,17 @@ def test_failed_conversion_leaves_source_folder_intact(player, tmp_path, monkeyp
 def test_play_refuses_a_saved_image_replaced_with_another_title(player, tmp_path, monkeypatch):
     from spike2_vpx import player as module
 
-    player.setup.vpx_executable = Mock(return_value=tmp_path / "VPinballX64.exe")
+    bgfx = tmp_path / "VPinballX_BGFX64.exe"
+    player.setup.vpx_executable = Mock(return_value=bgfx)
     player.setup.check_vpx = Mock(return_value=Mock(state="Ready"))
-    monkeypatch.setattr(module.play_spike2, "check_controller", Mock())
+    monkeypatch.setattr(module.native_session, "configured_runtime", lambda: tmp_path / "native-engine")
+    monkeypatch.setattr(module.play_spike2, "require_native_lcd", Mock())
     player.inspect_image = Mock(return_value=Game("jaws_le", "card.raw"))
-    launch = Mock()
-    monkeypatch.setattr(module.padlaunch, "Launch", launch)
+    launched = Mock()
+    monkeypatch.setattr(module.play_spike2, "play_native", launched)
     with pytest.raises(ValueError, match="different title"):
         player.play(Game("godzilla_le", "card.raw", "table.vpx"), Mock())
-    launch.assert_not_called()
+    launched.assert_not_called()
 
 
 def test_play_in_vr_refuses_plainly_when_vr_is_unavailable(player, tmp_path, monkeypatch):
@@ -333,66 +335,66 @@ def test_play_in_vr_refuses_plainly_when_vr_is_unavailable(player, tmp_path, mon
 
     player.setup.settings["vr"] = True
     player.setup.check_vpx = Mock(return_value=Mock(state="Ready"))
+    player.setup.vpx_executable = Mock(return_value=None)
     why = "the reason Setup gave"
     player.setup.vr_status = Mock(return_value=("", why))
-    launch = Mock()
-    monkeypatch.setattr(module.padlaunch, "Launch", launch)
+    monkeypatch.setattr(module.native_session, "configured_runtime", lambda: tmp_path / "native-engine")
+    launched = Mock()
+    monkeypatch.setattr(module.play_spike2, "play_native", launched)
     with pytest.raises(ValueError, match=why):                 # the player is told why
         player.play(Game("godzilla_le", "card.raw", "table.vpx"), Mock())
-    launch.assert_not_called()
+    launched.assert_not_called()
 
 
 def play_through(player, tmp_path, monkeypatch, vr, vr_status):
     """Play a game with Enable VR set to *vr* until the launch: what
-    play_spike2.play and prepare_in_place were given."""
+    play_spike2.play_native and prepare_launch_table were given."""
     from spike2_vpx import player as module
 
     image, table = tmp_path / "card.raw", tmp_path / "Godzilla (PAD).vpx"
     image.touch()
     table.touch()
     game = Game("godzilla_le", str(image), str(table))
+    bgfx = tmp_path / "VPinballX_BGFX64.exe"
     player.setup.settings["vr"] = vr
     player.setup.check_vpx = Mock(return_value=Mock(state="Ready"))
     player.setup.vr_status = vr_status
-    player.setup.vpx_executable = lambda vr=False: tmp_path / ("VPinballX_GL64.exe" if vr else "VPinballX64.exe")
+    player.setup.vpx_executable = lambda vr=False: bgfx
     player.inspect_image = Mock(return_value=game)
+    monkeypatch.setattr(module.native_session, "configured_runtime", lambda: tmp_path / "native-engine")
+    monkeypatch.setattr(module.play_spike2, "require_native_lcd", Mock())
     monkeypatch.setattr(module.padisplay, "monitors", lambda: [
         {"n": 1, "x": 0, "y": 0, "w": 1920, "h": 1080, "primary": True, "device": "primary"}])
-    monkeypatch.setattr(module.play_spike2, "check_controller", Mock())
     monkeypatch.setattr(module.play_spike2, "embedded_script", lambda _: (
         'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
-    prepare = Mock(return_value=[])
-    monkeypatch.setattr(module.play_spike2, "prepare_in_place", prepare)
-    monkeypatch.setattr(module.padlaunch, "Launch", Mock())
+    prepare = Mock(return_value=(table, []))
+    monkeypatch.setattr(module.play_spike2, "prepare_launch_table", prepare)
     launched = Mock(return_value=0)
-    monkeypatch.setattr(module.play_spike2, "play", launched)
+    monkeypatch.setattr(module.play_spike2, "play_native", launched)
     assert player.play(game, Mock()) == 0
     return launched, prepare
 
 
-def test_play_in_vr_launches_the_vr_player_in_vr(player, tmp_path, monkeypatch):
-    launched, prepare = play_through(player, tmp_path, monkeypatch, True, Mock(return_value=("SteamVR", "")))
-    assert launched.call_args.args[1] == (tmp_path / "VPinballX_GL64.exe").resolve()
+def test_play_in_vr_launches_bgfx_in_vr(player, tmp_path, monkeypatch):
+    launched, prepare = play_through(player, tmp_path, monkeypatch, True, Mock(return_value=("OpenXR", "")))
+    assert launched.call_args.args[1] == (tmp_path / "VPinballX_BGFX64.exe").resolve()
     assert launched.call_args.kwargs["vr"] is True
-    assert prepare.call_args.args[3] is True                    # the backbox is fitted for VR
+    assert prepare.call_args.args[4] is True                    # the backbox is fitted for VR
 
 
 def test_desktop_play_never_waits_on_vr(player, tmp_path, monkeypatch):
     # A broken VR setup must not block play with Enable VR off.
     broken = Mock(side_effect=AssertionError("VR was checked for a desktop game"))
     launched, prepare = play_through(player, tmp_path, monkeypatch, False, broken)
-    assert launched.call_args.args[1] == (tmp_path / "VPinballX64.exe").resolve()
+    assert launched.call_args.args[1] == (tmp_path / "VPinballX_BGFX64.exe").resolve()
     assert launched.call_args.kwargs["vr"] is False
-    assert prepare.call_args.args[3] is False
+    assert prepare.call_args.args[4] is False
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows command-line parsing")
 def test_desktop_play_reads_saved_vpx_arguments(player, tmp_path, monkeypatch):
-    import padlaunch
-
     arguments = '-c1 "Cabinet A"'
-    monkeypatch.setattr(padlaunch, "set_cache_on", Mock())
-    player.save_preferences(100, True, arguments)
+    player.save_preferences(100, arguments)
     reloaded = Player(Setup(player.setup.data))
     try:
         launched, _ = play_through(reloaded, tmp_path, monkeypatch, False, Mock())
@@ -402,20 +404,17 @@ def test_desktop_play_reads_saved_vpx_arguments(player, tmp_path, monkeypatch):
 
 
 def test_zip_import_extracts_one_verified_card_without_using_archive_paths(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("../../card.RAW", b"card")
         archive.writestr("readme.txt", b"instructions")
     original = source.read_bytes()
 
-    def inspect(path):
+    def inspect(path, expected=None):
         assert path.read_bytes() == b"card"
         return Game("godzilla_le", str(path))
 
     player.inspect_image = inspect
-    monkeypatch.setattr(module.padlaunch, "cache_on", lambda: False)
     events = Mock()
     game, _ = player.prepare_image(source, progress=events)
     assert game.title == "godzilla_le"
@@ -426,10 +425,7 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
     assert [call.args[1:] for call in events.call_args_list] == [(0, 4), (4, 4), ()]
 
 
-def test_zip_import_rejects_ambiguous_images_and_cleans_failed_verification(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
-    monkeypatch.setattr(module.padlaunch, "cache_on", lambda: False)
+def test_zip_import_rejects_ambiguous_images_and_cleans_failed_verification(player, tmp_path):
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("card1.raw", b"card")
@@ -445,13 +441,10 @@ def test_zip_import_rejects_ambiguous_images_and_cleans_failed_verification(play
 
 
 def test_reimport_reuses_verified_image_and_reimports_if_missing_or_changed(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("godzilla_1_12_0.raw", b"first version")
-    monkeypatch.setattr(module.padlaunch, "cache_on", lambda: False)
-    identify = Mock(side_effect=lambda path: Game("godzilla_le", str(path)))
+    identify = Mock(side_effect=lambda path, expected=None: Game("godzilla_le", str(path)))
     monkeypatch.setattr(player, "inspect_image", identify)
     first, _ = player.prepare_image(source)
     player.save(first)
@@ -474,60 +467,6 @@ def test_reimport_reuses_verified_image_and_reimports_if_missing_or_changed(play
     assert updated.image_version == "1.13.0"
     assert Path(updated.image).read_bytes() == b"new version"
     assert identify.call_count == 3
-
-
-def test_zip_import_passes_only_the_member_to_the_local_runtime(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
-    source = tmp_path / "share" / "Stern image.zip"
-    source.parent.mkdir()
-    with ZipFile(source, "w") as archive:
-        archive.writestr("folder/godzilla_1_12_0.RAW", b"card")
-    local = Game("godzilla_le", r"\\wsl.localhost\SPIKE2-VPX\home\pad\card.raw")
-    expected = Game("godzilla_le", "old.raw")
-
-    def import_local(data, size, selected, *, progress):
-        assert data.read() == b"card"
-        assert size == 4
-        assert selected == expected
-        assert progress is events
-        return local
-
-    monkeypatch.setattr(module.padlaunch, "cache_on", lambda: True)
-    monkeypatch.setattr(player, "import_local_card", import_local)
-    events = Mock()
-    game, _ = player.prepare_image(source, expected, progress=events)
-    assert game.image == local.image
-    assert game.image_version == "1.12.0"
-    assert not (tmp_path / "images").exists()
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows sparse cache files")
-def test_zip_import_uses_the_installer_cache_and_preserves_sparse_image(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
-    cache = tmp_path / "Selected cache"
-    (tmp_path / "storage.ini").write_text(f"[Storage]\ncache = {cache}\n", encoding="utf-8")
-    monkeypatch.setattr(module, "APP", tmp_path)
-    monkeypatch.setattr(module.padlaunch, "cache_on", lambda: True)
-    source = tmp_path / "Stern image.zip"
-    block = 128 * 1024
-    with ZipFile(source, "w") as archive:
-        archive.writestr("card.raw", b"x" * block + b"y" * block + bytes(block))
-
-    def inspect(image):
-        assert image.read_bytes()[block] == ord("y")
-        return Game("godzilla_le", str(image))
-
-    monkeypatch.setattr(player, "inspect_image", inspect)
-    monkeypatch.setattr(module.cardcopy, "unused_ranges", lambda _: [(block, 2 * block)])
-    game, _ = player.prepare_image(source)
-    image = Path(game.image)
-    assert image.parent == cache / "SPIKE2-VPX-cardcache" / "imports"
-    assert image.name.startswith("godzilla_le-")
-    assert list(image.parent.iterdir()) == [image]
-    assert image.stat().st_file_attributes & stat.FILE_ATTRIBUTE_SPARSE_FILE
-    assert image.read_bytes() == b"x" * block + bytes(2 * block)
 
 
 def test_cabinet_uses_device_identity_and_preflights_backglass(player, tmp_path, monkeypatch):
@@ -617,15 +556,15 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
     image.touch()
     table.touch()
     game = Game("godzilla_le", str(image), str(table))
-    player.setup.vpx_executable = Mock(return_value=tmp_path / "VPinballX64.exe")
+    player.setup.vpx_executable = Mock(return_value=tmp_path / "VPinballX_BGFX64.exe")
     player.setup.check_vpx = Mock(return_value=Mock(state="Ready"))
     player.inspect_image = Mock(return_value=game)
+    monkeypatch.setattr(module.native_session, "configured_runtime", lambda: tmp_path / "native-engine")
+    monkeypatch.setattr(module.play_spike2, "require_native_lcd", Mock())
     monkeypatch.setattr(module.padisplay, "monitors", lambda: screens)
-    monkeypatch.setattr(module.play_spike2, "check_controller", Mock())
-    monkeypatch.setattr(module.play_spike2.padcontroller.Rig, "board_run", Mock(return_value=None))
     monkeypatch.setattr(module.play_spike2, "embedded_script", lambda _: (
         'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
-    monkeypatch.setattr(module.padlaunch, "Launch", Mock())
+    monkeypatch.setattr(module.play_spike2, "prepare_launch_table", lambda cleanup, t, *_, **__: (t, []))
     path = tmp_path / "rig-board" / "display.conf"
     if custom:
         rect = {"rx": 0, "ry": 96, "w": 1024, "h": 576}
@@ -649,7 +588,7 @@ def test_play_places_the_lcd_on_a_spare_display(player, tmp_path, monkeypatch, c
             assert "x=0 y=0 w=1024 h=768 fs=1" in conf
         return 0
 
-    monkeypatch.setattr(module.play_spike2, "play", start)
+    monkeypatch.setattr(module.play_spike2, "play_native", start)
     assert player.play(game, Mock()) == 0
     assert "lcd" not in cabinet.resolve({}, [primary])
     assert "lcd" not in cabinet.resolve({"backglass": "spare"}, screens)
@@ -669,22 +608,18 @@ def test_moved_image_can_restore_the_saved_pairing(player, tmp_path):
     assert game.table == old.table
 
 
-def test_newer_compact_card_replaces_the_pairing_and_retires_only_the_old_import(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
-    cache = tmp_path / "cache"
-    imports = cache / "imports"
-    imports.mkdir(parents=True)
-    monkeypatch.setattr(module.storage, "cache_folders", lambda _: (cache,))
+def test_newer_managed_card_replaces_the_pairing_and_retires_only_the_old_import(player, tmp_path, monkeypatch):
+    images = tmp_path / "images"
+    images.mkdir(parents=True)
     title = "godzilla_le"
-    old = Game(title, str(imports / module.imported_image_name(title)), "table.vpx", "1.9.0", favorite=True)
-    new = Game(title, str(imports / module.imported_image_name(title)), image_version="1.10.0")
+    old = Game(title, str(images / "old.raw"), "table.vpx", "1.9.0", favorite=True)
+    new = Game(title, str(images / "new.raw"), image_version="1.10.0")
     source = tmp_path / "original.zip"
-    original_raw = tmp_path / module.imported_image_name(title)
-    for path in (Path(old.image), Path(new.image), source, original_raw):
+    external_raw = tmp_path / "external.raw"
+    for path in (Path(old.image), Path(new.image), source, external_raw):
         path.touch()
     player.save(old)
-    player.save(Game("godzilla_pro", str(original_raw), image_version="1.8.0"))
+    player.save(Game("godzilla_pro", str(external_raw), image_version="1.8.0"))
 
     with monkeypatch.context() as failed:
         failed.setattr(player.setup, "save", Mock(side_effect=OSError("save failed")))
@@ -697,76 +632,28 @@ def test_newer_compact_card_replaces_the_pairing_and_retires_only_the_old_import
     assert (saved.image, saved.table, saved.favorite, retired) == (new.image, old.table, True, "1.9.0")
     assert saved in player.library()
     assert not Path(old.image).exists()
-    assert all(path.is_file() for path in (Path(new.image), source, original_raw))
+    assert all(path.is_file() for path in (Path(new.image), source, external_raw))
 
 
-def test_explicit_replacement_keeps_an_active_import_and_another_version(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
-    cache = tmp_path / "cache"
-    imports = cache / "imports"
-    imports.mkdir(parents=True)
-    monkeypatch.setattr(module.storage, "cache_folders", lambda _: (cache,))
+def test_explicit_replacement_keeps_another_version(player, tmp_path):
+    images = tmp_path / "images"
+    images.mkdir(parents=True)
     game = []
-    for version in ("1.9.0", "1.10.0", "1.8.0"):
-        image = imports / module.imported_image_name("godzilla_le")
+    for name, version in (("old.raw", "1.9.0"), ("new.raw", "1.10.0"), ("other.raw", "1.8.0")):
+        image = images / name
         image.touch()
         game.append(Game("godzilla_le", str(image), image_version=version))
     old, new, separate = game
     player.save(old)
     player.save(separate)
-    monkeypatch.setattr(module.sessions, "records", lambda *_: iter([object()]))
     saved, retired = player.install_image(new, previous=old)
-    assert saved == new and not retired
+    assert saved == new and retired == "1.9.0"
     assert player.library() == [new, separate]
-    assert all(Path(row.image).is_file() for row in game)
+    assert not Path(old.image).exists()
+    assert all(Path(row.image).is_file() for row in (new, separate))
 
 
-def test_recovery_requires_an_expired_owned_record_and_no_live_processes(player, monkeypatch):
-    from spike2_vpx import sessions
-
-    board = player.setup.data / "rig-board"
-    board.mkdir()
-    record = board / "slot-2.run"
-    record.write_text('{"emu":"spike2","distro":"SPIKE2-VPX","game":"godzilla_le",'
-                      '"label":"PAD-VPX-320","slot":2,"pid":92}')
-    stale = time.time() - 300
-    probe = Mock(return_value=CompletedProcess([], 0, b"0\n", b""))
-    monkeypatch.setattr(sessions, "run", probe)
-    monkeypatch.setattr(sessions.padpath, "to_wsl", lambda *_: "/rig")
-    with pytest.raises(RuntimeError, match="active or its status"):
-        sessions.check_available(player.setup, "godzilla_le")
-    probe.assert_not_called()
-    os.utime(record, (stale, stale))
-    probe.side_effect = [CompletedProcess([], 0, b"", b""), CompletedProcess([], 0, b"1", b"")]
-    with pytest.raises(RuntimeError, match="active or its status"):
-        sessions.check_available(player.setup, "godzilla_le")
-    assert record.is_file()
-    probe.side_effect = None
-    with pytest.raises(sessions.StaleSession, match="Recover"):
-        sessions.check_available(player.setup, "godzilla_le")
-    sessions.recover(player.setup, "godzilla_le")
-    assert not record.exists()
-    assert ("PAD_SLOT=2" in probe.call_args.args[0])
-    sessions.check_available(player.setup, "godzilla_le")
-
-
-def test_recovery_refuses_records_owned_by_another_distribution(player, monkeypatch):
-    from spike2_vpx import sessions
-
-    board = player.setup.data / "rig-board"
-    board.mkdir()
-    record = board / "slot-2.run"
-    record.write_text('{"emu":"spike2","distro":"Debian","game":"godzilla_le",'
-                      '"label":"PAD-VPX-320","slot":2,"pid":92}')
-    with pytest.raises(RuntimeError, match="recovery scope"):
-        sessions.recover(player.setup, "godzilla_le")
-    assert record.is_file()
-
-
-def test_desktop_settings_save_preserves_a_frontend_play_timestamp(player, tmp_path, monkeypatch):
-    from spike2_vpx import player as module
-
+def test_desktop_settings_save_preserves_a_frontend_play_timestamp(player, tmp_path):
     game = Game("godzilla_le", str(tmp_path / "card.raw"), str(tmp_path / "table.vpx"))
     player.save(game)
     frontend = Player(Setup(tmp_path, log_to_file=False))
@@ -778,8 +665,7 @@ def test_desktop_settings_save_preserves_a_frontend_play_timestamp(player, tmp_p
     assert frontend.library()[0].favorite
     assert not player.library()[0].last_played
 
-    monkeypatch.setattr(module.padlaunch, "set_cache_on", Mock())
-    player.save_preferences(55, True)
+    player.save_preferences(55)
     saved = Setup(tmp_path, log_to_file=False)
     assert saved.settings["volume"] == 55
     assert Player(saved).library()[0].last_played == played
@@ -798,7 +684,7 @@ def test_frontend_play_does_not_restore_a_removed_pairing(player, tmp_path):
     assert not Player(Setup(tmp_path, log_to_file=False)).library()
 
 
-def test_game_metadata_and_backup_round_trip_without_machine_registration(player, tmp_path, monkeypatch):
+def test_game_metadata_and_backup_round_trip_without_machine_registration(player, tmp_path):
     from spike2_vpx import support
     from spike2_vpx import player as module
 
@@ -814,19 +700,16 @@ def test_game_metadata_and_backup_round_trip_without_machine_registration(player
     player.setup.settings.update(display_profiles={"Desktop": {"lcd": "windowed"}, "Cabinet": region},
                                  display_profile="Desktop", volume=55, restart_boot="machine-only")
     path = tmp_path / "backup.json"
-    support.atomic_write(path, module.json.dumps(support.backup(player.setup.settings, False)).encode())
+    support.atomic_write(path, module.json.dumps(support.backup(player.setup.settings)).encode())
     data = support.read_backup(path)
     assert "restart_boot" not in data["preferences"]
     player.setup.settings["games"] = []
-    cache_set = Mock()
-    monkeypatch.setattr(module.padlaunch, "set_cache_on", cache_set)
     player.restore(data)
     assert player.library()[0].favorite
     assert player.setup.settings["volume"] == 55
     assert player.setup.settings["restart_boot"] == "machine-only"
     assert player.profiles()["Desktop"] == {"lcd": "windowed"}
     assert player.profiles()["Cabinet"] == region
-    cache_set.assert_called_once_with(False)
 
 
 def test_godzilla_70th_map_selects_and_patches_v31_without_affecting_v26():

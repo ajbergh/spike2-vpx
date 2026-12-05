@@ -1,4 +1,4 @@
-"""Remove the private runtime and files created by the Windows installation."""
+"""Remove the Windows installation's controller registration and app-owned files."""
 
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import sys
 
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from spike2_vpx_setup import APP, DISTRO, Setup, distro_registration, run, runtime, storage  # noqa: E402
+from spike2_vpx_setup import APP, Setup  # noqa: E402
 from play_spike2 import native_table_cache  # noqa: E402
 
 
@@ -42,27 +42,8 @@ def stop_bundled_processes():
             process.Close()
 
 
-def remove_runtime(setup):
-    registered = distro_registration()
-    if registered is None:
-        return
-    base, version = registered
-    if not setup.owns_runtime(base):
-        return
-    wsl = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "wsl.exe"
-    run([str(wsl), "--terminate", DISTRO], timeout=60)
-    if distro_registration() != registered:
-        raise RuntimeError("The SPIKE2-VPX WSL registration changed during uninstall. Try again.")
-    # Unregister also stops the distro if it was already stopped or stale during terminate.
-    result = run([str(wsl), "--unregister", DISTRO], timeout=120)
-    if result.returncode or distro_registration() is not None:
-        raise RuntimeError(f"WSL could not remove the SPIKE 2 runtime. {runtime._why(result)}")
-    if version == 2 and (base / "ext4.vhdx").exists():
-        raise RuntimeError(f"WSL left the runtime disk at {base / 'ext4.vhdx'}.")
-
-
 def remove_owned_tree(path):
-    # Reject redirected parents before attempting recursive deletion from an elevated uninstall.
+    # Reject redirected parents before attempting recursive deletion.
     for component in (*reversed(path.parents), path):
         try:
             info = component.lstat()
@@ -75,9 +56,7 @@ def remove_owned_tree(path):
     shutil.rmtree(path)
 
 
-def remove_player_files(data, caches):
-    for cache in caches:
-        remove_owned_tree(cache)
+def remove_player_files(data):
     for name in ("downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
         remove_owned_tree(data / name)
     remove_owned_tree(native_table_cache(data))
@@ -111,13 +90,8 @@ def uninstall():
     stop_bundled_processes()
     local = shell.SHGetFolderPath(0, shellcon.CSIDL_LOCAL_APPDATA, 0, 0)
     setup = Setup(Path(local) / "Spike2Vpx", log_to_file=False)
-    if (APP / "native-install.txt").is_file():
-        standalone_controller.change_user("unregister")
-        remove_player_files(setup.data, ())
-    else:
-        remove_runtime(setup)
-        standalone_controller.change("unregister")
-        remove_player_files(setup.data, storage.cache_folders(APP))
+    standalone_controller.change_user("unregister")
+    remove_player_files(setup.data)
     remove_bytecode()
 
 
