@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 $revision = '5593939cc09480655f437fb255fef1cc3a5e1734'
 $dynarmicRevision = 'e6fc9c5d8e6bad0572fd916a734d144d5048258c'
 $archiveDigest = '13be826e93dd020e08d74d2bb3bf987a9be95710c84223e424e9b6e5a20dee08'
-$source = (Resolve-Path -LiteralPath $UnSpikeSource).Path
+$checkout = (Resolve-Path -LiteralPath $UnSpikeSource).Path
 $dynarmic = (Resolve-Path -LiteralPath $DynarmicSource).Path
 $boost = (Resolve-Path -LiteralPath $BoostHeaders).Path
 $archive = (Resolve-Path -LiteralPath $UpstreamArchive).Path
@@ -25,44 +25,63 @@ function Assert-Exit([string]$Step) {
     if ($LASTEXITCODE -ne 0) { throw "$Step failed with exit code $LASTEXITCODE." }
 }
 
-if ((git -C $source rev-parse HEAD) -ne $revision) { throw "UnSpike source must be at $revision." }
-if ((git -C $dynarmic rev-parse HEAD) -ne $dynarmicRevision) { throw "Dynarmic source must be at $dynarmicRevision." }
+if ((git -C $checkout rev-parse HEAD) -ne $revision) { throw "UnSpike source must be at $revision." }
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $archiveDigest) {
     throw 'The upstream UnSpike archive failed SHA-256 verification.'
 }
-if ((Test-Path -LiteralPath $output) -and (Get-ChildItem -LiteralPath $output -Force | Select-Object -First 1)) {
-    throw 'Choose an empty output directory for this runtime.'
+if ((git -C $dynarmic rev-parse HEAD) -ne $dynarmicRevision) { throw "Dynarmic source must be at $dynarmicRevision." }
+foreach ($directory in @($build, $output)) {
+    if ((Test-Path -LiteralPath $directory) -and
+        (!(Test-Path -LiteralPath $directory -PathType Container) -or (Get-ChildItem -LiteralPath $directory -Force | Select-Object -First 1))) {
+        throw "Choose a new or empty directory: $directory"
+    }
 }
 
-function Test-PatchApplied {
-    $ErrorActionPreference = 'Continue'
-    git -C $source apply --reverse --check $patch 2>$null
-    return $LASTEXITCODE -eq 0
-}
+# Export the commit so patches and generated files stay in the build directory.
+$source = Join-Path $build 'unspike-src'
+$sourceTar = Join-Path $build 'unspike-src.tar'
+New-Item -ItemType Directory -Path $source -Force | Out-Null
+git -C $checkout archive --format=tar "--output=$sourceTar" $revision
+Assert-Exit 'Exporting the pinned UnSpike source'
+tar.exe -xf $sourceTar -C $source
+Assert-Exit 'Extracting the UnSpike source'
+Remove-Item -LiteralPath $sourceTar
 
-if (-not (Test-PatchApplied)) {
-    git -C $source apply --check $patch
-    Assert-Exit 'Checking the UnSpike patch'
-    git -C $source apply $patch
-    Assert-Exit 'Applying the UnSpike patch'
-}
+# Give git apply its own repository root even when the build is inside another checkout.
+git -C $source init --quiet
+Assert-Exit 'Initializing the UnSpike patch directory'
+git -C $source apply --whitespace=nowarn $patch
+Assert-Exit 'Applying the UnSpike patch'
 foreach ($header in @('padlcdframe.h', 'padsw.h')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../spike2_emu/$header") -Destination (Join-Path $source "src/$header")
 }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../../assets/spike2_vpx.ico") -Destination (Join-Path $source 'assets')
 cmake -S $source -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DS2_DYNARMIC_DIR=$dynarmic" "-DBoost_INCLUDE_DIR=$boost" -DS2_ENGINE_ONLY=ON
 Assert-Exit 'Configuring UnSpike'
 cmake --build $build --target unspike
 Assert-Exit 'Building UnSpike'
 
+# Use the verified upstream binaries and notices for the ANGLE and guest runtime.
 $upstream = Join-Path $build 'unspike-release'
-Expand-Archive -LiteralPath $archive -DestinationPath $upstream -Force
+Expand-Archive -LiteralPath $archive -DestinationPath $upstream
 $release = Join-Path $upstream 'UnSpike-1.0.0'
 New-Item -Path $output -ItemType Directory -Force | Out-Null
 foreach ($item in @('libEGL.dll', 'libGLESv2.dll', 'runtime', 'licenses')) {
     Copy-Item -LiteralPath (Join-Path $release $item) -Destination $output -Recurse
 }
-$crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
-foreach ($dll in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+# The VC++ redistributable DLLs ship under the redist root in a versioned CRT
+# folder such as Microsoft.VC143.CRT. Package all DLLs from the same folder.
+$crtDlls = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+$crtCandidates = @()
+if ($env:VCToolsRedistDir) {
+    $crtCandidates += (Get-ChildItem -Path (Join-Path $env:VCToolsRedistDir 'x64') -Recurse -Filter 'msvcp140.dll' -EA SilentlyContinue | Select-Object -ExpandProperty DirectoryName)
+}
+$crt = $crtCandidates | Where-Object {
+    $candidate = $_
+    @($crtDlls | Where-Object { !(Test-Path -LiteralPath (Join-Path $candidate $_) -PathType Leaf) }).Count -eq 0
+} | Select-Object -First 1
+if (-not $crt) { throw 'Install the x64 VC++ redistributable files with Visual Studio Build Tools.' }
+foreach ($dll in $crtDlls) {
     Copy-Item -LiteralPath (Join-Path $crt $dll) -Destination $output
 }
 Copy-Item -LiteralPath (Join-Path $build 'unspike.exe') -Destination $output

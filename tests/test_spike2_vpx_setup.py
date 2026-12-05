@@ -72,7 +72,13 @@ class StandaloneSetupTest(unittest.TestCase):
         with patch.object(setup.native_session, "configured_runtime", return_value=runtime):
             self.assertEqual(self.app.check_native_runtime().state, "Ready")
             (runtime / "unspike.exe").write_bytes(b"modified")
-            self.assertEqual(self.app.check_native_runtime().state, "Repair needed")
+            check = self.app.check_native_runtime()
+            self.assertEqual(check.state, "Repair needed")
+            self.assertNotIn("unspike", check.detail.lower())
+            (runtime / "unspike.exe").unlink()
+            check = self.app.check_native_runtime()
+            self.assertEqual(check.state, "Missing")
+            self.assertNotIn("unspike", check.detail.lower())
 
     @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
     def test_desktop_title_uses_the_version_beside_the_app(self):

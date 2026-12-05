@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
+from pathlib import Path
 import sys
 
 # The bundled Python uses an isolated search path.
@@ -12,7 +13,7 @@ import padcontroller  # noqa: E402
 import vpxsetup  # noqa: E402
 
 
-def registration(root, prefix="", progid=controller_id.PROGID, clsid_=controller_id.CLSID):
+def registration(root, prefix="", progid=controller_id.PROGID, clsid_=controller_id.CLSID, *, app=None):
     import winreg
 
     def default(key):
@@ -25,12 +26,15 @@ def registration(root, prefix="", progid=controller_id.PROGID, clsid_=controller
     base = rf"CLSID\{clsid_}"
     paths = default(base + r"\PythonCOMPath")
     server = default(base + r"\LocalServer32")
+    paths_match = vpxsetup.registered_here(paths) if app is None else (
+        paths and Path(paths).resolve() == (app / "tools" / "spike2_emu" / "vpx").resolve())
     if (clsid and clsid.casefold() != clsid_.casefold()
-            or paths and not vpxsetup.registered_here(paths)
+            or paths and not paths_match
             or server and not paths):
         return "foreign"
     if clsid and vpxsetup.registration_ok(paths, server):
-        expected = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        expected = str(app / "python" / "pythonw.exe") if app is not None else (
+            os.path.join(os.path.dirname(sys.executable), "pythonw.exe"))
         actual = vpxsetup.server_exe(server)
         if os.path.normcase(os.path.realpath(actual)) == os.path.normcase(os.path.realpath(expected)):
             return "ours"
@@ -77,7 +81,7 @@ def change(action):
     drop_legacy(winreg)
 
 
-def change_user(action):
+def change_user(action, *, previous_app=None):
     import ctypes
     import winreg
 
@@ -86,6 +90,11 @@ def change_user(action):
     machine = registration(winreg.HKEY_LOCAL_MACHINE, prefix)
     if action == "unregister" and current != "ours":
         return
+    if previous_app is not None:
+        previous = registration(winreg.HKEY_CURRENT_USER, prefix, app=previous_app)
+        if current != "foreign" or previous != "ours":
+            return
+        current = previous
     if action == "register" and (current == "foreign" or machine != "absent"):
         raise RuntimeError("Remove the previous Spike2Vpx.Controller registration before continuing.")
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, prefix.rstrip("\\"), 0, winreg.KEY_ALL_ACCESS) as classes:

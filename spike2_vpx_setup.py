@@ -223,7 +223,8 @@ class Setup:
         )
         missing = next((filename for filename in required if not (folder / filename).is_file()), None)
         if missing:
-            return Check("Missing", f"The native engine folder is missing {missing}. Repair the native runtime.")
+            self.log.warning("Missing native runtime file: %s", folder / missing)
+            return Check("Missing", "The SPIKE 2 VPX runtime is incomplete. Repair the installation.")
         manifest_path = folder / "manifest.json"
         if not manifest_path.is_file():
             return Check("Repair needed", "The native engine manifest is missing.")
@@ -236,7 +237,8 @@ class Setup:
             file = (folder / name).resolve()
             if (not file.is_relative_to(folder) or not file.is_file()
                     or payloads.file_sha256(file) != digest):
-                return Check("Repair needed", f"The native engine failed verification for {name}.")
+                self.log.warning("Native runtime verification failed for: %s", name)
+                return Check("Repair needed", "The SPIKE 2 VPX runtime failed verification. Repair the installation.")
         if not set(required) <= manifest["files"].keys():
             return Check("Repair needed", "The native engine manifest is incomplete.")
         return Check("Ready", f"Verified the Windows x64 runtime at {folder}.")

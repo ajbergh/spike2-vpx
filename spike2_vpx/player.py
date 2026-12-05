@@ -183,7 +183,7 @@ class Player:
         """Recognize extracted card images managed under the app's Windows storage."""
         path = Path(game.image)
         try:
-            images = (self.setup.data / "images").resolve(strict=True)
+            images = storage.native_image_dir(self.setup.data, self.setup.settings).resolve(strict=True)
             if (not path.is_symlink() and path.is_file()
                     and path.resolve(strict=True).parent == images):
                 return path
@@ -325,7 +325,7 @@ class Player:
             self.setup.log.warning("Could not sparsify cached image %s", path, exc_info=True)
 
     def extract_card(self, data, size, expected, *, progress=None):
-        directory = self.setup.data / "images"
+        directory = storage.native_image_dir(self.setup.data, self.setup.settings)
         directory.mkdir(parents=True, exist_ok=True)
         if size > shutil.disk_usage(directory).free:
             raise ValueError(f"Free up space on {directory.anchor} to extract this image "

@@ -107,7 +107,7 @@ index 3dbaffc..e9b012f 100644
          impl->jit->ClearHalt();
      }
 diff --git a/src/display.cpp b/src/display.cpp
-index 4eda6b7..be0926e 100644
+index 4eda6b7..8e22a8a 100644
 --- a/src/display.cpp
 +++ b/src/display.cpp
 @@ -29,6 +29,7 @@
@@ -140,6 +140,24 @@ index 4eda6b7..be0926e 100644
      X(void, DeleteFramebuffers, (int, const unsigned*))
  
  struct Gl {
+@@ -450,7 +459,7 @@
+     }
+     static std::vector<Line> content() {
+         std::vector<Line> l;
+-        l.push_back({TITLE, g_display_title.empty() ? std::wstring(L"UnSpike") : g_display_title});
++        l.push_back({TITLE, g_display_title.empty() ? std::wstring(L"SPIKE 2 VPX") : g_display_title});
+         l.push_back({SUB, g_display_noactivate ? L"Visual Pinball table  \x00B7  quick guide" : L"Test run  \x00B7  quick guide"});
+         l.push_back({HEAD, L"This screen"});
+         l.push_back({BODY, L"Drag anywhere to move it, drag an edge or a corner to resize it, double-click to maximize "
+@@ -719,7 +728,7 @@
+             SetTextColor(dc, RGB(220, 220, 220));
+             RECT tr{0, 0, W, text_h};
+             FillRect(dc, &tr, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+-            DrawTextW(dc, L"Powered by", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
++            DrawTextW(dc, L"SPIKE 2 VPX", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+             GdiFlush();
+             const int text_y = H * 22 / 100;
+             for (int y = 0; y < text_h; y++) {
 @@ -1090,6 +1099,53 @@ struct Renderer {
  
      // guest FBO 0 is an offscreen texture of the game's size; the window gets
@@ -206,6 +224,15 @@ index 4eda6b7..be0926e 100644
              hdr->frame_ack++;
              break;
          case OP_TARGET:  // a second display (not on this title): rendered offscreen, not shown
+@@ -1577,7 +1636,7 @@ struct Renderer {
+         if (cw > maxw) { ch = ch * maxw / cw; cw = maxw; }
+         if (ch > maxh) { cw = cw * maxh / ch; ch = maxh; }
+         // always on top: the game's screen stays over the Visual Pinball table (or any other window)
+-        wnd = CreateWindowExW(kWndExStyle, wc.lpszClassName, UNSPIKE_WNAME L" - Screen (F1: stats, F2: guide)",
++        wnd = CreateWindowExW(kWndExStyle, wc.lpszClassName, L"SPIKE 2 VPX - LCD",
+                               kWndStyle, CW_USEDEFAULT, CW_USEDEFAULT, cw, ch, nullptr, nullptr, wc.hInstance, nullptr);
+         if (!wnd) { why = "CreateWindow failed"; return false; }
+         // where it was last time, for this machine (screen.ini)
 @@ -1592,10 +1651,11 @@ struct Renderer {
          // the launcher starts unspike hidden (it has no console to show).
          // --no-activate (a run Visual Pinball started): shown without taking the
@@ -756,3 +783,16 @@ index ed1ca6c..f355ee1 100644
      u32 interp_base = 0;  // AT_BASE
      u32 brk = 0;
  };
+diff --git a/src/unspike.rc b/src/unspike.rc
+index cf17bae..ecbfb7f 100644
+--- a/src/unspike.rc
++++ b/src/unspike.rc
+@@ -1,6 +1,2 @@
+-// unspike.rc - the UnSpike icon, for unspike.exe and unspike-launcher.exe.
+-// Resource 1 is the exe's icon in Explorer, and both windows load it (LoadIconW(inst, MAKEINTRESOURCEW(1))).
+-// assets/unspike.ico is made from assets/icon.png by tools/make-icon.py.
+-// Resource 101 is the logo PNG shown on the display splash ("Powered by").
+-1 ICON "../assets/unspike.ico"
+-101 RCDATA "../assets/logo.png"
++// Resource 1 supplies the SPIKE 2 VPX icon for the executable and LCD window.
++1 ICON "../assets/spike2_vpx.ico"

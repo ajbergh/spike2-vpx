@@ -3,13 +3,13 @@
 import os
 from pathlib import Path
 import shutil
-import stat
 import sys
 
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike2_vpx_setup import APP, Setup  # noqa: E402
 from play_spike2 import native_table_cache  # noqa: E402
+from spike2_vpx.storage import cached_raw_files, native_image_dir, plain_directory  # noqa: E402
 
 
 def stop_bundled_processes():
@@ -43,17 +43,8 @@ def stop_bundled_processes():
 
 
 def remove_owned_tree(path):
-    # Reject redirected parents before attempting recursive deletion.
-    for component in (*reversed(path.parents), path):
-        try:
-            info = component.lstat()
-        except FileNotFoundError:
-            return
-        if not stat.S_ISDIR(info.st_mode) or (
-            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-        ):
-            raise RuntimeError(f"Uninstall cannot safely clean the redirected folder {component}.")
-    shutil.rmtree(path)
+    if plain_directory(path):
+        shutil.rmtree(path)
 
 
 def remove_player_files(data):
@@ -91,6 +82,12 @@ def uninstall():
     local = shell.SHGetFolderPath(0, shellcon.CSIDL_LOCAL_APPDATA, 0, 0)
     setup = Setup(Path(local) / "Spike2Vpx", log_to_file=False)
     standalone_controller.change_user("unregister")
+    images = native_image_dir(setup.data, setup.settings)
+    if images != setup.data / "images" and plain_directory(images):
+        for image in cached_raw_files(images):
+            image.unlink()
+        if next(images.iterdir(), None) is None:
+            images.rmdir()
     remove_player_files(setup.data)
     remove_bytecode()
 

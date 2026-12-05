@@ -7,6 +7,7 @@ VersionInfoVersion={#Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1)}
 VersionInfoProductTextVersion={#AppVersion}
 #ifdef NativeEngineDir
 DefaultDirName={localappdata}\Programs\SPIKE 2 VPX
+DisableDirPage=no
 #else
 DefaultDirName={autopf}\SPIKE 2 VPX
 #endif
@@ -57,7 +58,11 @@ Source: "{#ProjectDir}\tools\spike2_emu\*"; DestDir: "{app}\tools\spike2_emu"; F
 Name: "{group}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"
 
 [Run]
+#ifdef NativeEngineDir
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"" --setup"; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: CacheSetupReady
+#else
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"" --setup"; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent
+#endif
 
 [UninstallDelete]
 Type: files; Name: "{app}\storage.ini"
@@ -98,6 +103,9 @@ end;
 #ifdef NativeEngineDir
 var
   SetupUserSid: String;
+  NativeCachePage: TInputDirWizardPage;
+  PreviousNativeDir: String;
+  CacheSetupFailed: Boolean;
 
 const
   PreviousApp = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SPIKE2-VPX_is1';
@@ -110,6 +118,40 @@ const
   WrongWindowsAccount = 19766;
   PowerShellOptions = '-NoLogo -NoProfile -NonInteractive -Command ';
   UserSidExpression = '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value';
+  NativeCacheValue = 'SPIKE 2 VPX Cache Folder';
+
+procedure InitializeWizard;
+var
+  Selection: String;
+begin
+  RegQueryStringValue(HKCU, PreviousApp, 'InstallLocation', PreviousNativeDir);
+  if not FileExists(AddBackslash(PreviousNativeDir) + 'native-install.txt') then
+    PreviousNativeDir := '';
+  NativeCachePage := CreateInputDirPage(wpSelectDir, 'SD-card cache',
+    'Choose where SPIKE 2 VPX stores RAW images extracted from ZIP files.',
+    'Setup creates a SPIKE2-VPX-SD-Cache subfolder at a custom location and moves existing cached images there.',
+    False, SetupMessage(msgNewFolderName));
+  NativeCachePage.Add('SD-card cache location:');
+  Selection := ExpandConstant('{param:CACHE|*}');
+  if Selection = '*' then
+    if not RegQueryStringValue(HKCU, PreviousApp, NativeCacheValue, Selection) then
+      Selection := '';
+  if Selection = '' then
+    Selection := ExpandConstant('{localappdata}\Spike2Vpx\images');
+  NativeCachePage.Values[0] := Selection;
+end;
+
+function InitializeUninstall: Boolean;
+var
+  InstalledApp: String;
+begin
+  Result := True;
+  if RegQueryStringValue(HKCU, PreviousApp, 'InstallLocation', InstalledApp) then
+    Result := CompareText(RemoveBackslashUnlessRoot(InstalledApp), ExpandConstant('{app}')) = 0;
+  if not Result then
+    SuppressibleMsgBox('Run the SPIKE 2 VPX uninstaller from the current installation folder.',
+      mbError, MB_OK, IDOK);
+end;
 
 procedure ReadSetupUserSid(const Line: String; const Error, FirstLine: Boolean);
 begin
@@ -247,6 +289,62 @@ begin
     Result := 'Remove the previous Spike2Vpx.Controller registration and retry Setup.'
   else
     Result := '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Selection, Report, Issue: String;
+  Details: TArrayOfString;
+  Status: Integer;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  WizardForm.StatusLabel.Caption := 'Preparing the SD-card cache...';
+  Selection := ExpandConstant('{tmp}\spike2-vpx-cache-selection.txt');
+  Report := ExpandConstant('{tmp}\spike2-vpx-cache-report.txt');
+  SetArrayLength(Details, 2);
+  Details[0] := Trim(NativeCachePage.Values[0]);
+  Details[1] := PreviousNativeDir;
+  Issue := '';
+  if not SaveStringsToUTF8File(Selection, Details, False) then
+    Issue := 'Could not save the SD-card cache choice.'
+  else if not Exec(ExpandConstant('{app}\python\python.exe'),
+      '-I -B -m spike2_vpx.native_cache "' + Selection + '" "' + Report + '"',
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Status) then
+    Issue := 'Could not start SD-card cache setup. ' + SysErrorMessage(Status)
+  else if Status <> 0 then
+  begin
+    if LoadStringsFromFile(Report, Details) and (GetArrayLength(Details) > 0) then
+      Issue := Details[0]
+    else
+      Issue := 'SD-card cache setup failed. Exit code ' + IntToStr(Status) + '.';
+  end
+  else if LoadStringsFromFile(Report, Details) and (GetArrayLength(Details) > 0) then
+  begin
+    Log(Details[0]);
+    SuppressibleMsgBox(Details[0], mbInformation, MB_OK, IDOK);
+  end;
+  CacheSetupFailed := Issue <> '';
+  if CacheSetupFailed then
+  begin
+    Log(Issue);
+    SuppressibleMsgBox(Issue, mbError, MB_OK, IDOK);
+    Exit;
+  end;
+  if not RegWriteStringValue(HKCU, PreviousApp, NativeCacheValue, Trim(NativeCachePage.Values[0])) then
+    Log('Could not save the cache folder as the default for the next installation.');
+end;
+
+function CacheSetupReady: Boolean;
+begin
+  Result := not CacheSetupFailed;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if CacheSetupFailed then
+    Result := 10;
 end;
 #else
 procedure BrowseStorage(Sender: TObject);

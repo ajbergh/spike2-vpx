@@ -403,7 +403,13 @@ def test_desktop_play_reads_saved_vpx_arguments(player, tmp_path, monkeypatch):
         reloaded.setup.log.handlers[0].close()
 
 
-def test_zip_import_extracts_one_verified_card_without_using_archive_paths(player, tmp_path, monkeypatch):
+@pytest.mark.parametrize("custom_cache", [False, True])
+def test_zip_import_extracts_one_verified_card_without_using_archive_paths(player, tmp_path, custom_cache):
+    cache = tmp_path / "images"
+    if custom_cache:
+        parent = tmp_path / "Game Cache"
+        player.setup.settings["native_cache_parent"] = str(parent)
+        cache = parent / "SPIKE2-VPX-SD-Cache"
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("../../card.RAW", b"card")
@@ -418,9 +424,9 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
     events = Mock()
     game, _ = player.prepare_image(source, progress=events)
     assert game.title == "godzilla_le"
-    assert Path(game.image).parent == tmp_path / "images"
+    assert Path(game.image).parent == cache
     assert Path(game.image).read_bytes() == b"card"
-    assert list((tmp_path / "images").iterdir()) == [Path(game.image)]
+    assert list(cache.iterdir()) == [Path(game.image)]
     assert source.read_bytes() == original
     assert [call.args[1:] for call in events.call_args_list] == [(0, 4), (4, 4), ()]
 

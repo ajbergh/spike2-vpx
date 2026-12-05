@@ -177,6 +177,7 @@ class PlayerWindow:
         header.pack(fill="x", pady=(0, 14))
         ttk.Label(header, text="SPIKE 2 VPX", style="Heading.TLabel").pack(side="left")
         ttk.Button(header, text="Cabinet mode  ·  F11", command=self.toggle_cabinet).pack(side="right")
+        ttk.Button(header, text="Credits…", command=self.show_credits).pack(side="right", padx=(0, 8))
         root.bind("<F11>", lambda _: self.toggle_cabinet())
         self.tabs = ttk.Notebook(page)
         self.tabs.pack(fill="both", expand=True)
@@ -864,6 +865,37 @@ class PlayerWindow:
         self.library_filter.set("All games")
         self.reload_library()
         self.summary.configure(text="Backup restored. Use Locate on any game whose files moved.")
+
+    def show_credits(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("SPIKE 2 VPX Credits")
+        dialog.transient(self.root)
+        body = ttk.Frame(dialog, padding=20)
+        body.pack(fill="both", expand=True)
+
+        ttk.Label(body, text="SPIKE 2 VPX", style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(body, text="Adam Bergh and the SPIKE 2 VPX contributors", wraplength=430,
+                  justify="left").pack(anchor="w", pady=(4, 12))
+        ttk.Label(body, text="Upstream projects", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(body, text=(
+            "Pinball Asset Decryptor by David Vanderburgh\n"
+            "UnSpike native engine by mGGk\n"
+            "Visual Pinball X by the Visual Pinball contributors\n"
+            "Dynarmic, Boost, and ANGLE"
+        ), justify="left").pack(anchor="w", pady=(4, 12))
+        ttk.Label(body, text="The installer includes third-party license notices under native-engine/licenses.",
+                  style="Hint.TLabel", wraplength=430, justify="left").pack(anchor="w")
+
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", pady=(16, 0))
+        ttk.Button(actions, text="Project contributors", command=lambda: webbrowser.open(
+            "https://github.com/ajbergh/spike2-vpx/graphs/contributors")).pack(side="left")
+        close = ttk.Button(actions, text="Close", command=dialog.destroy)
+        close.pack(side="right", padx=(12, 0))
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        dialog.resizable(False, False)
+        dialog.grab_set()
+        close.focus_set()
 
     def preview_support(self):
         report = support.report(self.setup, self.checks)
@@ -1645,6 +1677,7 @@ def main():
             except OSError:
                 messagebox.showinfo("SPIKE 2 VPX", "SPIKE 2 VPX is already open.", parent=root)
                 return
+            setup.settings = setup._read_settings()
             PlayerWindow(root, setup, auto_setup="--setup" in sys.argv[1:])
             root.deiconify()
             root.mainloop()

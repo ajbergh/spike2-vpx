@@ -3,6 +3,9 @@ param([Parameter(Mandatory)][string]$WorkDirectory)
 
 $ErrorActionPreference = 'Stop'
 $work = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkDirectory)
+if ((Test-Path -LiteralPath $work) -and (Get-ChildItem -LiteralPath $work -Force | Select-Object -First 1)) {
+    throw 'Choose an empty workspace for the release build.'
+}
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
 function Get-Source([string]$Name, [string]$Repository, [string]$Revision) {

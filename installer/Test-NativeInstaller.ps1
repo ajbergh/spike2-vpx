@@ -40,9 +40,10 @@ New-Item -ItemType Directory -Path $work | Out-Null
 $setupArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"")
 $python = Join-Path $target 'python/python.exe'
 
-function Start-Setup($setup, [switch]$KeepPreviousDirectory) {
+function Start-Setup($setup, [switch]$KeepPreviousDirectory, [string]$Cache) {
     $arguments = $setupArgs
     if (!$KeepPreviousDirectory) { $arguments += "/DIR=`"$target`"" }
+    if ($Cache) { $arguments += "/CACHE=`"$Cache`"" }
     return Start-Process -FilePath $setup.FullName -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
 }
 
@@ -144,6 +145,38 @@ try {
         Test-InstalledApplication $Version
         Assert-SavedFiles $expectedHashes
     }
+    $raw = Join-Path $data 'images/smoke.raw'
+    New-Item -ItemType Directory -Path (Split-Path $raw) -Force | Out-Null
+    Set-Content -LiteralPath $raw -Value 'cached RAW fixture'
+    $rawHash = (Get-FileHash -LiteralPath $raw).Hash
+    $settings = Get-Content -Raw -LiteralPath $library | ConvertFrom-Json
+    $settings.games[0].image = $raw
+    $settings | Add-Member -NotePropertyName zip_imports -NotePropertyValue @{
+        'smoke.zip' = @{ signature = @(1); game = @{ image = $raw } }
+    }
+    [IO.File]::WriteAllText($library, ($settings | ConvertTo-Json -Depth 6))
+    $expectedHashes.Remove($library)
+    $target = Join-Path $work 'Relocated SPIKE2 VPX'
+    $python = Join-Path $target 'python/python.exe'
+    $cache = Join-Path $work 'New Card Cache'
+    if ((Start-Setup $package -Cache $cache).ExitCode -ne 0) {
+        Get-Content -LiteralPath $log -Tail 60
+        throw 'Native reinstall with new install and cache folders failed.'
+    }
+    $migrated = Join-Path $cache 'SPIKE2-VPX-SD-Cache/smoke.raw'
+    $settings = Get-Content -Raw -LiteralPath $library | ConvertFrom-Json
+    if ((Test-Path -LiteralPath $raw) -or (Get-FileHash -LiteralPath $migrated).Hash -ne $rawHash -or
+        $settings.games[0].image -ne $migrated -or $settings.zip_imports.'smoke.zip'.game.image -ne $migrated) {
+        throw 'Native reinstall did not migrate the RAW cache or update its library and ZIP references.'
+    }
+    & $python -I -c 'from spike2_vpx_setup import Setup; check = Setup(log_to_file=False).check_controller(); assert check.state == "Ready", check'
+    if ($LASTEXITCODE -ne 0) { throw 'Native reinstall did not move the existing controller registration.' }
+    Test-InstalledApplication $Version
+    Assert-SavedFiles $expectedHashes
+    if ((Start-Setup $package -KeepPreviousDirectory).ExitCode -ne 0 -or
+        !(Test-Path -LiteralPath $migrated)) {
+        throw 'Native repair did not retain the relocated cache.'
+    }
     $uninstallLog = Join-Path $work 'uninstall.log'
     $player = Start-Process -FilePath $python -ArgumentList '-B -c "import time; time.sleep(180)"' -PassThru -WindowStyle Hidden
     try {
@@ -155,6 +188,7 @@ try {
             (Test-Path -LiteralPath $controllerKey) -or (Test-Path -LiteralPath $uninstallKey) -or
             (Test-Path -LiteralPath $save) -or (Test-Path -LiteralPath $preferences) -or
             (Test-Path -LiteralPath $library) -or (Test-Path -LiteralPath $table) -or
+            (Test-Path -LiteralPath $migrated) -or
             (Get-Content -LiteralPath $userFile) -ne 'user-owned fixture') {
             Get-Content -LiteralPath $uninstallLog -Tail 60
             throw 'Native uninstall failed its process, registry, or data cleanup checks.'

@@ -174,7 +174,7 @@ class CardReader:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ValueError(f"Could not inspect card partition {partition}. {exc}") from exc
+            raise ValueError(f"The SPIKE 2 VPX runtime could not inspect card partition {partition}.") from exc
         if result.returncode in (3, 4):
             return None
         if result.returncode:

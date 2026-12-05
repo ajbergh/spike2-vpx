@@ -627,7 +627,7 @@ def main():
                         help="Play in VR with VPX 10.9 BGFX x64 and OpenXR")
     parser.add_argument("--native-lcd", action="store_true",
                         help="Use the bundled Stern LCD plugin in VPX 10.9 BGFX (automatic in native play)")
-    parser.add_argument("--native-runtime", type=Path, help="Path to a patched UnSpike runtime for native play")
+    parser.add_argument("--native-runtime", type=Path, help="Path to the SPIKE 2 VPX native runtime")
     parser.add_argument("--distro", help="Override the prepared WSL distribution")
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
     parser.add_argument("--vpx-arguments-base64", help=argparse.SUPPRESS)
