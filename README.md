@@ -36,6 +36,8 @@ and support for up to **24 DOF strip segments per side** from `0.6.0`.
 
 ### [Download SPIKE 2 VPX 0.7.1](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.1)
 
+**Windows x64 installer:** [SPIKE2-VPX-Setup-0.7.1-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.7.1/SPIKE2-VPX-Setup-0.7.1-x64.exe)
+
 **0.7.1** includes every table's own untinted, smooth VR backbox LCD,
 unsaved-change indicators for Cabinet and Settings, and an easier VPX player
 picker. It also retains the 0.7.0 startup, LCD, and DOF improvements.
