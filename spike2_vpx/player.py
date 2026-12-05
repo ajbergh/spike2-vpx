@@ -441,7 +441,7 @@ class Player:
                 and not (table.parent / "PADSPIKE2.vbs").is_file()):
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
 
-    def install_table_map(self, game, table_path, map_path):
+    def install_table_map(self, table_path, map_path):
         """Validate a map against the prepared table and save it as a user override."""
         from padcontroller import VpxMap
 
@@ -462,8 +462,11 @@ class Player:
         if not isinstance(map_title, str) or map_title.casefold() != title.casefold():
             raise ValueError(f"This table uses the map title {title}. Choose a map for that title.")
         map_game = mapping.get("game") or title
-        if not isinstance(map_game, str) or map_game.casefold() != game.title.casefold():
-            raise ValueError(f"Choose a map for {game.name} and the table title {title}.")
+        if not isinstance(map_game, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", map_game):
+            raise ValueError("The map must name a valid SPIKE 2 game.")
+        bundled = padvpx.maps().get(title.casefold())
+        if bundled and map_game.casefold() != bundled["game"].casefold():
+            raise ValueError(f"Choose a map for {Game(bundled['game'], '').name} and the table title {title}.")
         try:
             VpxMap().load_mapping(mapping)
             padvpx.require_script_release(script, mapping)

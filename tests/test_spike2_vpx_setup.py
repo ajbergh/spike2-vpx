@@ -295,9 +295,7 @@ class UnsavedChangesTest(unittest.TestCase):
         window.player.layout.assert_called_once_with(window.screens)
         window.set_screen_choices.assert_called_once_with(window.player.layout.return_value)
 
-    def test_map_button_opens_the_table_and_json_pickers(self):
-        from spike2_vpx.player import Game
-
+    def test_supported_tables_map_button_imports_without_a_selected_game(self):
         root = self.desktop["tk"].Tk()
         root.withdraw()
         self.addCleanup(root.destroy)
@@ -305,12 +303,13 @@ class UnsavedChangesTest(unittest.TestCase):
             app = setup.Setup(folder, log_to_file=False)
             window = self.player(root, app)
             self.addCleanup(window.preview_executor.shutdown, wait=False)
-            self.assertTrue(window.map_button.instate(["disabled"]))
+            window.open_tab(window.tables_page)
+            self.assertIs(window.map_button.master.master, window.tables_page)
+            self.assertEqual(window.map_button.cget("text"), "Import Map")
+            self.assertIsNone(window.game)
             table = Path(folder) / "Example.vpx"
             source = Path(folder) / "map.json"
             table.touch()
-            game = Game("mando_le", str(Path(folder) / "card.raw"), str(table))
-            window.show_game(game)
             self.assertTrue(window.map_button.instate(["!disabled"]))
             destination = Path(folder) / "maps" / "mando_le.vpxmap.json"
             with patch.object(self.desktop["filedialog"], "askopenfilename",
@@ -318,10 +317,10 @@ class UnsavedChangesTest(unittest.TestCase):
                     patch.object(window.player, "install_table_map", return_value=destination) as install, \
                     patch.object(window, "start", side_effect=lambda work, done, _: done(work())):
                 window.map_button.invoke()
-            self.assertEqual(choose.call_args_list[0].kwargs["initialfile"], table.name)
+            self.assertEqual(choose.call_args_list[0].kwargs["filetypes"], [("Visual Pinball X table", "*.vpx")])
             self.assertEqual(choose.call_args_list[1].kwargs["filetypes"], [("Table map", "*.json")])
-            install.assert_called_once_with(game, str(table), str(source))
-            self.assertEqual(window.summary.cget("text"), f"Saved {destination.name}.")
+            install.assert_called_once_with(str(table), str(source))
+            self.assertEqual(window.summary.cget("text"), f"Imported {destination.name}.")
 
     def test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode(self):
         tk = self.desktop["tk"]

@@ -72,7 +72,6 @@ def test_install_table_map_adds_and_updates_a_prepared_variant(player, tmp_path,
     monkeypatch.setattr(play_spike2, "embedded_script", lambda _: script)
     monkeypatch.setattr(padlaunch, "USER_MAPS", str(tmp_path / "maps"))
     monkeypatch.setattr(padcontroller, "USER_MAPS", str(tmp_path / "maps"))
-    game = Game("deadpool_pro", "card.raw")
     source = tmp_path / "custom.json"
     mapping = {
         "base_map": "deadpool_pro.shadow.json",
@@ -82,18 +81,18 @@ def test_install_table_map_adds_and_updates_a_prepared_variant(player, tmp_path,
         "switch_rewrite": {"55": 120},
     }
     source.write_text(json.dumps(mapping), encoding="utf-8-sig")
-    installed = player.install_table_map(game, table, source)
+    installed = player.install_table_map(table, source)
     assert installed == tmp_path / "maps" / "deadpool_pro_v7.vpxmap.json"
     runtime_map = padcontroller.VpxMap("deadpool_pro_v7")
     assert Path(runtime_map.path) == installed
     assert runtime_map.cabinet == padcontroller.VpxMap("deadpool_pro").cabinet
     assert runtime_map.switch_id(55) == 120
-    assert padlaunch.game_for("deadpool_pro_v7") == game.title
+    assert padlaunch.game_for("deadpool_pro_v7") == "deadpool_pro"
     assert "base_map" not in padlaunch.table_map("deadpool_pro_v7")
 
     mapping["switch_rewrite"]["55"] = 121
     source.write_text(json.dumps(mapping), encoding="utf-8")
-    assert player.install_table_map(game, table, source) == installed
+    assert player.install_table_map(table, source) == installed
     assert padcontroller.VpxMap("deadpool_pro_v7").switch_id(55) == 121
 
     for broken, error in (
@@ -105,7 +104,7 @@ def test_install_table_map_adds_and_updates_a_prepared_variant(player, tmp_path,
     ):
         source.write_text(json.dumps({**mapping, **broken}), encoding="utf-8")
         with pytest.raises(ValueError, match=error):
-            player.install_table_map(game, table, source)
+            player.install_table_map(table, source)
         assert padcontroller.VpxMap("deadpool_pro_v7").switch_id(55) == 121
 
 
