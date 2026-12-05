@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
+from time import sleep
 
 from spike2_vpx import payloads
 
@@ -137,6 +138,17 @@ class Setup:
             temporary = Path(file.name)
             json.dump(settings, file, indent=2)
         try:
+            # A Windows reader can briefly hold setup.json without delete
+            # sharing. Retry the same atomic replacement under the writer lock.
+            for delay in (0.01, 0.025, 0.05, 0.1):
+                try:
+                    temporary.replace(self.settings_path)
+                except PermissionError as exc:
+                    if getattr(exc, "winerror", None) not in (5, 32):
+                        raise
+                    sleep(delay)
+                else:
+                    return
             temporary.replace(self.settings_path)
         finally:
             temporary.unlink(missing_ok=True)

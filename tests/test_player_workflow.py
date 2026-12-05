@@ -672,6 +672,21 @@ def test_desktop_settings_save_preserves_a_frontend_play_timestamp(player, tmp_p
     assert player.library()[0].last_played == played
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing")
+def test_settings_save_retries_while_windows_reader_has_file_open(player, monkeypatch):
+    import spike2_vpx_setup
+
+    player.setup.save()
+    player.setup.settings["volume"] = 48
+    with player.setup.settings_path.open("rb") as reader:
+        wait = Mock(side_effect=lambda _: reader.close())
+        monkeypatch.setattr(spike2_vpx_setup, "sleep", wait)
+        player.setup.save()
+
+    assert wait.call_count >= 1
+    assert json.loads(player.setup.settings_path.read_text(encoding="utf-8"))["volume"] == 48
+
+
 def test_frontend_play_does_not_restore_a_removed_pairing(player, tmp_path):
     game = Game("godzilla_le", str(tmp_path / "card.raw"), str(tmp_path / "table.vpx"))
     player.save(game)

@@ -145,8 +145,13 @@ _LOG_START = threading.Lock()
 
 def _log_write(lines):
     try:
-        with open(LOG, "a", encoding="utf-8") as f:
-            f.write("".join(lines))
+        try:
+            output = open(LOG, "a", encoding="utf-8")
+        except FileNotFoundError:
+            os.makedirs(os.path.dirname(LOG), exist_ok=True)
+            output = open(LOG, "a", encoding="utf-8")
+        with output:
+            output.write("".join(lines))
     except OSError:
         pass
 
@@ -291,7 +296,7 @@ def b2s_window(title):
     return title.startswith(B2S_TITLES)
 
 
-def find_player_window():
+def find_player_window(*, unique=False):
     """Visual Pinball's playfield: the visible top-level "Visual Pinball
     Player" window, as B2S.Server finds it - for a table that ran the
     controller without GetPlayerHWnd."""
@@ -308,7 +313,7 @@ def find_player_window():
                 found.append(h)
         return True
     u.EnumWindows(proc(cb), 0)
-    return found[0] if found else 0
+    return found[0] if found and (not unique or len(found) == 1) else 0
 
 
 def kit_window_in_front():
@@ -1966,7 +1971,7 @@ class _DofProcess:
 
 
 class _DofEvent:
-    __slots__ = ("args", "key", "stateful", "supersedable", "delivered", "final_retry")
+    __slots__ = ("args", "key", "stateful", "supersedable", "delivered", "final_retry", "release")
 
     def __init__(self, args, stateful):
         self.args = args
@@ -1975,6 +1980,7 @@ class _DofEvent:
         self.supersedable = False
         self.delivered = False
         self.final_retry = False
+        self.release = False
 
 
 class _DofOutput:
@@ -1993,12 +1999,12 @@ class _DofOutput:
         self._closing = False
         self._release_before_close = None
 
-    def put(self, args, *, stateful=False, brightness=False):
+    def put(self, args, *, stateful=False, brightness=False, repeat=False):
         key = args[:-1]
         with self._ready:
             if self._closing:
                 return None
-            if stateful:
+            if stateful and not repeat:
                 previous = self._desired.get(key)
                 if previous is not None and previous.args == args:
                     return previous
@@ -2022,9 +2028,38 @@ class _DofOutput:
             self._ready.notify()
             return event
 
-    def levels(self):
+    def release(self, kind=None):
+        """Discard undelivered game events and prioritize OFF for their outputs."""
         with self._ready:
-            return tuple(event.args for event in self._desired.values())
+            if self._closing:
+                return ()
+            releases = {}
+            for key, event in self._desired.items():
+                if kind is not None and key[0] != kind:
+                    continue
+                if event.args[-1]:
+                    event = _DofEvent((*key, 0), stateful=True)
+                    self._desired[key] = event
+                    self._pending[event] = None
+                    self._retries.pop(key, None)
+                if not event.delivered:
+                    # Keep any OFF already in flight or waiting for a retry.
+                    event.release = True
+                    releases[key] = event
+            for event in tuple(self._pending):
+                if kind is not None and event.key[0] != kind:
+                    continue
+                self._brightness.pop(event.key, None)
+                if releases.get(event.key) is not event:
+                    del self._pending[event]
+                    self._ordered.pop(event, None)
+            for event in reversed(releases.values()):
+                if event in self._pending:
+                    self._pending.move_to_end(event, last=False)
+                    self._ordered[event] = None
+                    self._ordered.move_to_end(event, last=False)
+            self._ready.notify()
+            return tuple(releases.values())
 
     def unreleased(self, kind):
         with self._ready:
@@ -2043,7 +2078,7 @@ class _DofOutput:
                     self._closing = True
                     self._release_before_close = None
                 delay = None
-                if self._retries:
+                if self._retries and not (self._pending and next(iter(self._pending)).release):
                     key = next(iter(self._retries))
                     event, at = self._retries[key]
                     delay = at - time.monotonic()
@@ -2071,6 +2106,8 @@ class _DofOutput:
         with self._ready:
             if event.stateful and not event.final_retry and self._desired.get(event.key) is event:
                 self._retries[event.key] = event, time.monotonic() + self.RETRY_S
+                if event.release:
+                    self._retries.move_to_end(event.key, last=False)
 
     def close(self):
         with self._ready:
@@ -2236,7 +2273,9 @@ class DofHost:
 
     def send(self, kind, number, value):
         if self.up:
-            self._output.put((kind, int(number), int(value)))
+            # Preserve explicit script events and retain the last level for
+            # cleanup if the game exits before the script sends its OFF.
+            self._output.put((kind, int(number), int(value)), stateful=True, repeat=True)
 
     def send_state(self, kind, number, value, *, brightness=False):
         if self.up:
@@ -2345,12 +2384,13 @@ class B2SHost:
         if self.up:
             self._output.put(("B2SSetIllumination", str(name), int(value)), stateful=True, brightness=True)
 
-    def data(self, number, value, *, brightness=False):
+    def data(self, number, value, *, brightness=False, repeat=False):
         """A DOF E event through B2S.Server (PAD-1480): B2SSetData with a
         number is what controller.vbs's own DOF sub sends, and B2S.Server's
         DOF plugin takes it as E<number>."""
         if self.up:
-            return self._output.put(("B2SSetData", int(number), int(value)), stateful=True, brightness=brightness)
+            return self._output.put(("B2SSetData", int(number), int(value)), stateful=True,
+                                    brightness=brightness, repeat=repeat)
 
     def finish(self):
         if self.up:
@@ -2373,7 +2413,7 @@ class Bridge:
     def __init__(self):
         self.lock = threading.Lock()
         self._dof_lock = threading.RLock()
-        self._cabinet_lock = threading.Lock()
+        self._cabinet_lock = threading.RLock()
         self._retiring_dof = self._retiring_b2s = None
         self._cabinet_host = self._cabinet_release = None
         self._cabinet_reset = set()
@@ -2536,9 +2576,10 @@ class Bridge:
             return self.dof.up
 
     def dof_send(self, kind, number, value):
-        host = self.dof
-        if host:
-            host.send(kind, number, value)
+        with self.lock:
+            host = self.dof
+            if host and not self._outputs_cleared:
+                host.send(kind, number, value)
 
     def dof_finish(self):
         with self._dof_lock:
@@ -2558,10 +2599,13 @@ class Bridge:
         if host is None or not host.up:
             return
         m = self.map
-        self._poll_dof_lamps(host, m, data)
-        for n, key in m.dof_sols.items():
-            level = max(host.flashers.get(n, 0), int(bool(self.sol_state.get(sol_number(*key)))))
-            host.send_state("S", n, level)
+        if self._poll_dof_lamps(host, m, data):
+            # Coil edges already go through _coil_set. Reconcile when a host
+            # first sees the frame or the flasher levels may have changed.
+            with self.lock:
+                for n, key in m.dof_sols.items():
+                    level = max(host.flashers.get(n, 0), int(bool(self.sol_state.get(sol_number(*key)))))
+                    host.send_state("S", n, level)
         if cabinet:
             self._apply_cabinet_events(host, self._cab_snapshot(data))
             if host.cabinet_snapshot is not None:
@@ -2572,7 +2616,7 @@ class Bridge:
                   data[coilmap.HI_OFF:coilmap.HI_READ] if len(data) >= coilmap.HI_READ else b"")
         previous = host.lamp_source
         if source == previous:
-            return
+            return False
         if previous is not None and previous[0] is not mapping:
             old = previous[0]
             for n in old.dof_lamps.keys() - mapping.dof_lamps.keys():
@@ -2589,6 +2633,7 @@ class Bridge:
             if n not in mapping.dof_sols:
                 host.send_state("S", n, flashers[n], brightness=True)
         host.lamp_source, host.flashers = source, flashers
+        return True
 
     #: how often the controller log says what the strips sent DOF (PAD-1603)
     STRIP_LOG_S = 30.0
@@ -2739,13 +2784,34 @@ class Bridge:
             except Exception as exc:                        # noqa: BLE001
                 log("B2S.Server not taken: %s" % exc)
                 return False
-            self._retiring_b2s, self.b2s = self.b2s, replacement
-            if self._retiring_b2s is not None:
-                releases = self._apply_cabinet_events(self._retiring_b2s, ((), ()), release=True)
-                self._retiring_b2s._output.close_after_release(releases)
+            with self._cabinet_lock:
+                self._retiring_b2s, self.b2s = self.b2s, replacement
+                if self._retiring_b2s is not None:
+                    releases = self._release_outputs(self._retiring_b2s, "B2SSetData")
+                    self._retiring_b2s._output.close_after_release(releases)
         log("B2S.Server handed over; BACKBOX GI bulbs for %s: %s"
             % (self.title, ", ".join(self.cab["gi_bulbs"].get(self.title, [])) or "none named"))
         return True
+
+    def b2s_dof(self, number, value):
+        """Queue an E event from the table's B2S fallback route."""
+        with self._cabinet_lock:
+            host = self.b2s
+            if host is None:
+                return
+            with self.lock:
+                if (not self._outputs_cleared and host.up and not (self.dof and self.dof.up)
+                        and self._cabinet_route_ready(host)):
+                    host.data(number, value, repeat=True)
+
+    def _release_outputs(self, host, kind=None):
+        with self._cabinet_lock:
+            releases = host._output.release(kind)
+            host.cabinet_snapshot = ((), ())
+            host.cabinet_state.clear()
+            host.cabinet_releases = {event.key[1]: event for event in releases
+                                     if event.key[0] == (kind or "E")}
+            return releases
 
     def b2s_finish(self):
         with self._dof_lock:
@@ -2753,7 +2819,9 @@ class Bridge:
             if retiring is not None and retiring.finish():
                 self._retiring_b2s = None
             if self.b2s is not None:
-                host, self.b2s = self.b2s, None
+                with self._cabinet_lock:
+                    host, self.b2s = self.b2s, None
+                    self._release_outputs(host, "B2SSetData")
                 if host.finish() is False and self._retiring_b2s is None:
                     self._retiring_b2s = host
             if self._retiring_b2s is not None and self._retiring_b2s.closed:
@@ -2795,13 +2863,13 @@ class Bridge:
 
         if self._thread is not None and self._thread.is_alive():
             raise RuntimeError("Wait for the previous Stern runtime to stop.")
-        self.rig = NativeRig.discover(self.native_title)
+        self._find_player(unique=True)
+        self.rig = NativeRig.discover(self.native_title, getattr(self, "player_hwnd", 0))
         native = configured_runtime()
         direct = native is not None and self.rig is None
         if direct:
             import vpxsetup
 
-            self._find_player()
             if not getattr(self, "player_hwnd", 0):
                 raise RuntimeError("Could not identify Visual Pinball X. Open the table through SPIKE 2 VPX.")
             player, owner = open_player(self.player_hwnd)
@@ -2855,11 +2923,7 @@ class Bridge:
         if direct:
             log("starting the native engine for %s" % self.native_title)
         elif isinstance(self.rig, NativeRig):
-            data, _ = self.rig.blocks(READ_N)
-            if not self._rig_up(data):
-                self.rig.close()
-                raise RuntimeError("The native engine's shared blocks are unavailable.")
-            self._attach(data, pipe=self.rig)
+            log("waiting for the launcher's native engine readiness")
         elif self._rig_up(data := read_block(self.rig.led_path(), READ_N) if SHARE_ON else None):
             self._attach(data)
         elif self.external_start:
@@ -3340,11 +3404,7 @@ class Bridge:
                 return
             if launch.poll_ready():
                 self.rig = NativeRig(launch.record)
-                data, _ = self.rig.blocks(READ_N)
-                if not self._rig_up(data):
-                    self.rig.close()
-                    raise RuntimeError("The native engine's shared blocks disappeared during startup.")
-                self._attach(data, pipe=self.rig)
+                self._attach_native()
                 self._loading_end("up", time.monotonic() - self.start_t)
             elif not launch.alive() or time.monotonic() - self.start_t > self.START_TIMEOUT_S:
                 raise RuntimeError(f"Native startup did not complete. See {launch.logfile}.")
@@ -3355,12 +3415,28 @@ class Bridge:
             self.launch = None
             self.running = False
 
+    def _attach_native(self):
+        data, _ = self.rig.blocks(READ_N)
+        if not self._rig_up(data):
+            self.rig.close()
+            raise RuntimeError("The native engine's shared blocks disappeared during startup.")
+        self._attach(data, pipe=self.rig)
+
     def _poll_starting(self):
         """Wait for a bridge-owned or launcher-owned run and attach when ready."""
+        from native_rig import NativeRig
         from native_session import NativeLaunch
 
         if isinstance(self.launch, NativeLaunch):
             self._poll_native_starting(self.launch)
+            return
+        if isinstance(self.rig, NativeRig):
+            try:
+                if self.rig.connect():
+                    self._attach_native()
+            except (OSError, RuntimeError) as exc:
+                log(f"native startup: {exc}")
+                raise
             return
         if self.launch is None and not self.external_start:
             return
@@ -3467,6 +3543,8 @@ class Bridge:
             pending = self._thread.is_alive()
             if not pending or not direct:
                 self._thread = None
+        if direct or isinstance(self.rig, NativeRig):
+            self._output_loss(immediate=True)
         if getattr(self, "_grips", None):
             self._grips.stop()
             self._grips = None
@@ -3492,6 +3570,8 @@ class Bridge:
     INPUT_CLOSE_S = 3.0
 
     def _stop_inputs(self):
+        from native_rig import NativeRig
+
         writer = self._input_thread
         if writer is not None:
             self._input_queue.put(None)
@@ -3499,8 +3579,12 @@ class Bridge:
         with self.lock:
             self._input_queue = self._input_thread = None
             self._held_input.clear()
+            self._early.clear()
+            pending_rig = self.rig if self.pipe is None and isinstance(self.rig, NativeRig) else None
             pipes = tuple(p for p in (self.pipe, self._standby_link, getattr(self, "_unshared", None))
                           if p is not None)
+            if pending_rig is not None:
+                pipes += (pending_rig,)
             self.pipe = self._standby_link = self._unshared = None
         if not pipes:
             return
@@ -3806,24 +3890,28 @@ class Bridge:
 
     # -- the poll
     def _poll_loop(self):
+        from native_rig import NativeRig
         from native_session import NativeLaunch
 
         direct = self.launch if isinstance(self.launch, NativeLaunch) else None
         try:
             self._poll_running(direct)
         finally:
-            if direct:
+            if direct or isinstance(self.rig, NativeRig):
                 try:
                     if self.running:
-                        log("native direct session ended before VPX called Stop")
+                        log("native session ended before VPX called Stop")
                         self.running = False
                         self._output_loss(immediate=True)
                         self._stop_inputs()
                         self._loading_end("up")
                 finally:
-                    direct.stop()
+                    if direct:
+                        direct.stop()
 
     def _poll_running(self, direct=None):
+        from native_rig import NativeRig
+
         last_front = 0.0
         while self.running:
             if direct and (not direct.owner_alive() or (self.attached and not direct.alive())):
@@ -3841,6 +3929,8 @@ class Bridge:
             if not self.player_placed and now - self.start_t < FRONT_WATCH_S:
                 self._place_player()
             if not self.attached:
+                if isinstance(self.rig, NativeRig) and not self.rig.alive():
+                    return
                 self._poll_starting()
                 time.sleep(0.25 if self.external_start else 1.0)
                 continue
@@ -3849,6 +3939,8 @@ class Bridge:
                 self._poll_boot()
             t0 = time.monotonic()
             self._poll_once()
+            if self._outputs_cleared and isinstance(self.rig, NativeRig):
+                return
             if now - getattr(self, "_front_check", 0.0) >= 0.25:
                 self._front_check = now
                 self._watch_focus()
@@ -3870,7 +3962,7 @@ class Bridge:
         news.wait(max(0.0, POLL_S - self.LINK_MIN_S))
         news.clear()
 
-    def _find_player(self):
+    def _find_player(self, *, unique=False):
         """The player window of a table that ran the controller without
         GetPlayerHWnd (PAD-933: The Beatles' and TMNT's `Controller.Run`, as
         their ROM scripts had it): found by its title, as B2S.Server finds it,
@@ -3879,7 +3971,7 @@ class Bridge:
         if sys.platform != "win32" or getattr(self, "player_hwnd", 0):
             return
         try:
-            hwnd = find_player_window()
+            hwnd = find_player_window(unique=unique)
         except Exception:                                   # noqa: BLE001
             return
         if hwnd:
@@ -4411,21 +4503,19 @@ class Bridge:
             self._switch_echoes.clear()
         dof, b2s = self.dof, self.b2s
         if dof and dof.up:
-            for kind, number, level in dof._output.levels():
-                if level and kind in ("S", "L", "W"):
-                    dof.send_state(kind, number, 0)
+            self._release_outputs(dof)
             dof.lamp_source = dof.switch_source = None
             dof.flashers = {}
-            self._apply_cabinet_events(dof, ((), ()))
         if b2s and b2s.up:
-            self._apply_cabinet_events(b2s, ((), ()))
+            self._release_outputs(b2s, "B2SSetData")
 
     def _poll_cabinet(self, data):
         dof, b2s = self.dof, self.b2s
         if dof and not dof.up:
             dof = None
         route = dof or (b2s if b2s and b2s.up else None)
-        ready = self._cabinet_route_ready(route)
+        with self._cabinet_lock:
+            ready = self._cabinet_route_ready(route)
         if dof:
             if ready:
                 self._poll_dof(data)
@@ -4434,7 +4524,9 @@ class Bridge:
         if b2s and b2s.up and (self._retiring_b2s is None or self._retiring_b2s.closed):
             self._poll_b2s(data)
             if ready and route is b2s:
-                self._poll_b2s_dof(data)
+                with self._cabinet_lock:
+                    if self.b2s is b2s and self._cabinet_host is b2s:
+                        self._poll_b2s_dof(data)
         elif self.polls == 1250 and not dof:
             self._tell_no_e_route()
 
@@ -4449,7 +4541,10 @@ class Bridge:
         if previous is not route or self._cabinet_release is not None:
             if previous is not None and previous.up:
                 if self._cabinet_release is None:
-                    self._cabinet_release = self._apply_cabinet_events(previous, ((), ()), release=True)
+                    if isinstance(previous, B2SHost):
+                        self._cabinet_release = self._release_outputs(previous, "B2SSetData")
+                    else:
+                        self._cabinet_release = self._apply_cabinet_events(previous, ((), ()), release=True)
                 if previous.up and any(not event.delivered for event in self._cabinet_release):
                     return False
             if isinstance(previous, B2SHost) and previous.disconnected:
@@ -4942,7 +5037,7 @@ class PadController:
             return 0
         if key == "padstatus":
             return json.dumps(b.status())
-        if key == "padnativestartup":
+        if key in ("padnativestartup", "padnativeoverlap"):
             return True
         if key == "padexternalstartup":
             return True
@@ -4960,6 +5055,11 @@ class PadController:
         # once it runs, and takes it back before it stops it
         if key == "padb2s":
             return b.b2s_attach(args[0]) if args and args[0] is not None else False
+        if key == "padb2sdof":
+            b.b2s_dof(int(args[0] or 0), int(args[1] or 0))
+            return None
+        if key == "padmanagedb2sdof":
+            return True
         if key == "padb2sfinish":
             b.b2s_finish()
             return None

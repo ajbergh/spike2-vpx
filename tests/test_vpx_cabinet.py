@@ -588,7 +588,7 @@ class FakeB2SData(FakeB2S):
         self.got.append(("E", number, value))
 
 
-def test_bridge_sends_the_shaker_through_b2s_without_a_dof_of_its_own(tmp_path):
+def test_bridge_sends_the_shaker_through_b2s_without_a_dof_of_its_own(tmp_path, wait_for_output):
     """PAD-1480 (Mike St P: E192 mapped to the shaker, nothing on Jaws): an
     original table PAD drives keeps its DOF inside B2S.Server, PAD hosts none,
     so the cabinet's E events go to B2S.Server as B2SSetData (controller.vbs's
@@ -605,8 +605,10 @@ def test_bridge_sends_the_shaker_through_b2s_without_a_dof_of_its_own(tmp_path):
     b._poll_b2s_dof(_data(pc, {(1, 2): 255}))               # unchanged: nothing again
     b._poll_coils(_coil_data(pc, {(1, 0): 1}), t + 5)       # the board ended it
     b._poll_b2s_dof(_data(pc, {(1, 2): 255}))
+    wait_for_output(lambda: len(fake.got) >= 5)
     b.b2s_finish()
-    assert fake.got == [("E", 190, 0), ("E", 192, 0), ("E", 190, 255), ("E", 192, 1), ("E", 192, 0)]
+    assert fake.got == [("E", 190, 0), ("E", 192, 0), ("E", 190, 255), ("E", 192, 1),
+                        ("E", 192, 0), ("E", 190, 0)]
     # nothing set: nothing sent through B2S either
     pc, b = _bridge(tmp_path / "2", {})
     fake = FakeB2SData()
@@ -638,7 +640,8 @@ def test_poll_routes_cabinet_events_to_one_dof_only():
 
 
 @pytest.mark.parametrize("native_dof", [False, True])
-def test_cabinet_dof_retires_remapped_events_and_recovers_after_output_loss(tmp_path, monkeypatch, native_dof):
+def test_cabinet_dof_retires_remapped_events_and_recovers_after_output_loss(
+        tmp_path, monkeypatch, native_dof, wait_for_output):
     pc, bridge = _bridge(tmp_path, padcabinet.update({}, dof_start=190))
     clock = Mock(return_value=100.0)
     monkeypatch.setattr(pc.time, "monotonic", clock)
@@ -661,6 +664,7 @@ def test_cabinet_dof_retires_remapped_events_and_recovers_after_output_loss(tmp_
         bridge._poll_once()
         bridge.cab["dof_start"] = 400
         bridge._poll_once()
+        wait_for_output(lambda: ("E", 400, 255) in sink.got)
 
         # A short read failure keeps the live level. A longer loss clears it once.
         led.return_value = None
@@ -673,14 +677,19 @@ def test_cabinet_dof_retires_remapped_events_and_recovers_after_output_loss(tmp_
         clock.return_value += bridge.OUTPUT_LOSS_GRACE_S * 2
         bridge._poll_once()
         bridge._poll_once()
+        wait_for_output(lambda: ("E", 400, 0) in sink.got)
         led.return_value = bytes(frame)
         bridge._poll_once()
         bridge._poll_once()
+        wait_for_output(lambda: sink.got.count(("E", 400, 255)) >= 2)
     finally:
         bridge.dof_finish()
         bridge.b2s_finish()
     expected = [("E", 190, 255), ("E", 190, 0), ("E", 400, 255), ("E", 400, 0), ("E", 400, 255)]
     if native_dof:
         expected.insert(0, ("E", 910, 1))
+        expected.insert(4, ("E", 910, 0))
         assert [event for event in sink.got if event[0] == "L"] == [("L", 1, 1), ("L", 1, 0), ("L", 1, 1)]
+    else:
+        expected.append(("E", 400, 0))
     assert [event for event in sink.got if event[0] == "E"] == expected

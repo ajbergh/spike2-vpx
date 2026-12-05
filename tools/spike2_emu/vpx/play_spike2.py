@@ -237,7 +237,7 @@ def check_controller(*, native=False):
         if native:
             if controller.PadNativeStartup is not True:
                 raise RuntimeError("Register the native SPIKE 2 VPX controller in Setup.")
-            return True
+            return getattr(controller, "PadNativeOverlap", False) is True
         return controller.PadExternalStartup is True
     except (AttributeError, com.com_error) as exc:
         if native:
@@ -538,6 +538,10 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
 
 def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False, vr=False,
                 vpx_arguments=""):
+    import win32event
+    import win32process
+
+    from native_session import process_alive
     from vpxsetup import native_player_supported
 
     if not native_player_supported(exe):
@@ -547,7 +551,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     in_table = not launch.display_rect
     if in_table:
         require_native_lcd_flasher(table)
-    check_controller(native=True)
+    overlap = check_controller(native=True)
     vpx_args = split_vpx_arguments(vpx_arguments)
     with ExitStack() as cleanup:
         ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=True, vr=vr)
@@ -561,35 +565,35 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         launch.start()
         if progress:
             progress(launch.profile.build_label, False)
-        launch.wait_ready(timeout)
-        launch.place_display()
+        if not overlap:
+            launch.wait_ready(timeout)
+            launch.place_display()
+        deadline = time.monotonic() + timeout
         env = dict(os.environ, PAD_NATIVE_LCD=str(launch.native_lcd), PAD_NATIVE_SESSION=str(launch.session))
         for key in ("PAD_WSL_DISTRO", "PAD_ROOT_WSL", "PAD_SLOT"):
             env.pop(key, None)
         args = [str(exe), *vpx_args, "-Ini", str(ini), "-play", str(table)]
         if progress:
             progress("Opening VPX", False)
-        with subprocess.Popen(args, cwd=exe.parent, env=env,
-                              creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) as vpx:
-            try:
-                if progress:
-                    progress("Playing in Visual Pinball X", True)
-                while vpx.poll() is None:
-                    if not launch.alive():
-                        # Let the controller observe engine death and release its outputs.
-                        try:
-                            vpx.wait(timeout=1)
-                        except subprocess.TimeoutExpired:
-                            pass
-                        raise RuntimeError(f"The native Stern runtime exited. See {launch.logfile}.")
-                    try:
-                        return vpx.wait(timeout=0.1)
-                    except subprocess.TimeoutExpired:
-                        pass
-                return vpx.returncode
-            finally:
-                if vpx.poll() is None:
-                    vpx.terminate()
+        with launch.player(args, env) as vpx:
+            if launch.ready and progress:
+                progress("Playing in Visual Pinball X", True)
+            while process_alive(vpx):
+                if not launch.alive():
+                    if not launch.ready:
+                        launch.raise_boot_error()
+                    # Let the controller observe engine death and release its outputs.
+                    win32event.WaitForSingleObject(vpx, 1000)
+                    raise RuntimeError(f"The native Stern runtime exited. See {launch.logfile}.")
+                if not launch.ready:
+                    if time.monotonic() >= deadline:
+                        launch.raise_boot_error()
+                    if launch.poll_ready():
+                        launch.place_display()
+                        if progress:
+                            progress("Playing in Visual Pinball X", True)
+                win32event.WaitForSingleObject(vpx, 100)
+            return win32process.GetExitCodeProcess(vpx)
 
 
 def play_app_game(title, card, table, timeout, vpx_arguments=None):

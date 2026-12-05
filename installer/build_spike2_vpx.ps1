@@ -22,6 +22,18 @@ if ($versionNumber -ge [version]'0.8.0' -and !$NativeEngineDir) {
 if ($versionNumber -lt [version]'0.8.0' -and $NativeEngineDir) {
     throw 'Use version 0.8.0 or later for a Windows-native installer.'
 }
+if ($NativeEngineDir) {
+    $NativeEngineDir = (Resolve-Path -LiteralPath $NativeEngineDir).Path
+    $manifestPath = Join-Path $NativeEngineDir 'manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw 'Build and stage the native engine before packaging the Windows-native installer.'
+    }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $patch = Join-Path $project 'tools/native-engine/unspike.patch'
+    if ($manifest.patch -ne (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash) {
+        throw 'The staged native engine was not built with this checkout''s patch. Rebuild the pinned runtime.'
+    }
+}
 if (-not $InnoSetupPath) {
     $InnoSetupPath = (Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
                      Select-Object -First 1 -ExpandProperty Source)
@@ -86,10 +98,6 @@ $appVersionFile = Join-Path $stage "VERSION"
 Set-Content -LiteralPath $appVersionFile -Value $AppVersion -Encoding ASCII
 $nativeOptions = @()
 if ($NativeEngineDir) {
-    $NativeEngineDir = (Resolve-Path -LiteralPath $NativeEngineDir).Path
-    if (-not (Test-Path -LiteralPath (Join-Path $NativeEngineDir 'manifest.json') -PathType Leaf)) {
-        throw "Build and stage the native engine before packaging the Windows-native installer."
-    }
     $nativeMarker = Join-Path $stage 'native-install.txt'
     Set-Content -LiteralPath $nativeMarker -Value 'Windows-native SPIKE 2 VPX' -Encoding ASCII
     $nativeOptions += "/DNativeEngineDir=$NativeEngineDir", "/DNativeInstallMarker=$nativeMarker"

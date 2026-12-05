@@ -98,6 +98,8 @@ Dim PadB2SName : PadB2SName = ""
 ' (0 sound, 1 toy, 2 both), honoured only while a toy can answer.
 Dim DOFeffects(9)
 Dim PadDOFOn : PadDOFOn = False
+Dim PadManagedB2SDOF : PadManagedB2SDOF = False
+Dim PadB2SAttached : PadB2SAttached = False
 Function SoundFX(Sound, Effect)
 	If PadDOFOn And (Effect = 0 Or DOFeffects(Effect) = 1) Then
 		SoundFX = ""
@@ -124,10 +126,17 @@ Sub DOF(DOFevent, State)
 		End If
 	ElseIf B2SOnALT Then
 		If State = 2 Then
-			B2SController.B2SSetData DOFevent, 1 : B2SController.B2SSetData DOFevent, 0
+			PadSendB2SDOF DOFevent, 1 : PadSendB2SDOF DOFevent, 0
 		Else
-			B2SController.B2SSetData DOFevent, State
+			PadSendB2SDOF DOFevent, State
 		End If
+	End If
+End Sub
+Private Sub PadSendB2SDOF(eventNumber, level)
+	If PadManagedB2SDOF Then
+		If PadB2SAttached Then Controller.PadB2SDOF eventNumber, level
+	Else
+		B2SController.B2SSetData eventNumber, level
 	End If
 End Sub
 Sub DOFALT(DOFevent, State) : DOF DOFevent, State : End Sub
@@ -357,7 +366,10 @@ Private Sub PadStartB2S
 	PadLog "B2S.Server: started as " & name & " err=" & e
 	' PAD-1304: The SPIKE 2 controller lights the backglass's bulbs the kit names for
 	' BACKBOX GI (an older controller has no PadB2S: nothing changes)
-	If B2SOnALT Then Controller.PadB2S B2SController
+	PadB2SAttached = False
+	If B2SOnALT Then PadB2SAttached = CBool(Controller.PadB2S(B2SController))
+	Err.Clear
+	PadManagedB2SDOF = CBool(Controller.PadManagedB2SDOF)
 	Err.Clear
 End Sub
 

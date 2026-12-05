@@ -32,7 +32,7 @@ unsigned int getDisplays, displaysChanged, gameStart, gameEnd;
 std::atomic_bool active;
 std::jthread reader;
 std::mutex frameMutex;
-Pixels pixels;
+std::unique_ptr<padlcd_frame> currentFrame;
 unsigned int frameId;
 bool frameArrived, announced, pattern;
 
@@ -219,23 +219,29 @@ bool recvFrame(SOCKET sock, padlcd_frame& frame, FileFrames& file, bool received
     return received == bytes && frame.magic == PADLCD_FRAME_MAGIC;
 }
 
-void publishFrame(const padlcd_frame& frame, uint64_t& last)
+void publishFrame(std::unique_ptr<padlcd_frame>& frame, uint64_t& last)
 {
     // Both transports use the renderer's monotonic capture timestamp.
-    if (frame.sequence <= last)
+    if (frame->sequence <= last)
         return;
+    last = frame->sequence;
     std::lock_guard lock(frameMutex);
-    std::copy_n(frame.rgb, pixels.size(), pixels.begin());
-    last = frame.sequence;
+    // Reuse the previous packet as the reader's next buffer. Publishing
+    // only swaps ownership, so it does not copy pixels under the render lock.
+    currentFrame.swap(frame);
     ++frameId;
     frameArrived = true;
 }
 
-void streamTcpFrames(SOCKET sock, padlcd_frame& frame, FileFrames& file,
+void streamTcpFrames(SOCKET sock, std::unique_ptr<padlcd_frame>& frame, FileFrames& file,
                      bool& tcpAnnounced, std::stop_token stop)
 {
     bool receivedFrame = false;
-    while (recvFrame(sock, frame, file, receivedFrame, stop)) {
+    while (!stop.stop_requested()) {
+        if (!frame)
+            frame = std::make_unique<padlcd_frame>();
+        if (!recvFrame(sock, *frame, file, receivedFrame, stop))
+            break;
         receivedFrame = true;
         if (!tcpAnnounced) {
             logInfo("Streaming live Stern LCD frames over loopback TCP");
@@ -264,7 +270,7 @@ void FileFrames::poll()
         && count == header && frame->magic == PADLCD_FRAME_MAGIC && frame->sequence > last
         && ReadFile(file, frame->rgb, PADLCD_FRAME_BYTES, &count, nullptr)
         && count == PADLCD_FRAME_BYTES) {
-        publishFrame(*frame, last);
+        publishFrame(frame, last);
     }
     CloseHandle(file);
 }
@@ -289,9 +295,7 @@ void readFrames(std::stop_token stop, const std::wstring& path)
             if (port != 0 && (port != lastPort || now >= nextTcpAttempt)) {
                 SOCKET sock = connectLoopback(port, file, stop);
                 if (sock != INVALID_SOCKET) {
-                    if (!tcpFrame)
-                        tcpFrame = std::make_unique<padlcd_frame>();
-                    streamTcpFrames(sock, *tcpFrame, file, tcpAnnounced, stop);
+                    streamTcpFrames(sock, tcpFrame, file, tcpAnnounced, stop);
                     closesocket(sock);
                 }
                 // Forwarding can become available after the port file appears.
@@ -306,14 +310,14 @@ void readFrames(std::stop_token stop, const std::wstring& path)
     }
 }
 
-void testPattern()
+void testPattern(padlcd_frame& frame)
 {
     for (int y = 0; y < PADLCD_FRAME_HEIGHT; ++y)
         for (int x = 0; x < PADLCD_FRAME_WIDTH; ++x) {
             const auto offset = (y * PADLCD_FRAME_WIDTH + x) * 3;
-            pixels[offset] = x * 255 / (PADLCD_FRAME_WIDTH - 1);
-            pixels[offset + 1] = y * 255 / (PADLCD_FRAME_HEIGHT - 1);
-            pixels[offset + 2] = x % 64 < 3 || y % 64 < 3 ? 255 : 0;
+            frame.rgb[offset] = x * 255 / (PADLCD_FRAME_WIDTH - 1);
+            frame.rgb[offset + 1] = y * 255 / (PADLCD_FRAME_HEIGHT - 1);
+            frame.rgb[offset + 2] = x % 64 < 3 || y % 64 < 3 ? 255 : 0;
         }
 }
 
@@ -326,8 +330,8 @@ DisplayFrame MSGPIAPI renderFrame(void*)
     const char* notice = nullptr;
     {
         std::lock_guard lock(frameMutex);
-        if (snapshotId != frameId) {
-            snapshot = pixels;
+        if (currentFrame && snapshotId != frameId) {
+            std::copy_n(currentFrame->rgb, snapshot.size(), snapshot.begin());
             snapshotId = frameId;
         }
         if (frameArrived && !announced) {
@@ -367,12 +371,12 @@ void MSGPIAPI start(unsigned int, void*, void*)
         return;
     {
         std::lock_guard lock(frameMutex);
-        pixels.fill(0);
+        currentFrame = std::make_unique<padlcd_frame>();
         pattern = path == L"test";
         frameArrived = pattern;
         announced = false;
         if (pattern)
-            testPattern();
+            testPattern(*currentFrame);
         ++frameId;
     }
     if (path != L"test")

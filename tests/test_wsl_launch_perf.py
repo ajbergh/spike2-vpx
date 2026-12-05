@@ -1,5 +1,6 @@
 """Tests for batched WSL path/account launch helpers and the Windows Spike2LCD plugin."""
 
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import os
 from pathlib import Path
@@ -427,6 +428,36 @@ class Spike2LcdPluginTransportTest(unittest.TestCase):
 
             def exercise(query_render):
                 self._wait_pixel(query_render, 0x5A, timeout=3.0)
+
+            self._run_plugin({"PAD_NATIVE_LCD": str(lcd_path), "PAD_NATIVE_LCD_TRANSPORT": "auto"}, exercise)
+
+    def test_late_tcp_preserves_the_render_snapshot_and_drops_stale_frames(self):
+        with TemporaryDirectory() as folder, socket.socket() as server:
+            lcd_path = Path(folder) / "lcd.rgb"
+            lcd_path.write_bytes(_pack_frame(100, 0x11))
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            server.settimeout(2.0)
+
+            def exercise(query_render):
+                self._wait_pixel(query_render, 0x11)
+                old = query_render()
+                lcd_path.with_suffix(".rgb.port").write_text(f"{server.getsockname()[1]}\n", encoding="ascii")
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(2.0)
+                    conn.sendall(_pack_frame(90, 0x22))
+                    conn.sendall(_pack_frame(200, 0x33))
+                    with ThreadPoolExecutor(max_workers=1) as renderer:
+                        new_id = renderer.submit(self._wait_pixel, query_render, 0x33).result(timeout=3)
+                    # Publishing and rendering on another thread leave this
+                    # render thread's previous snapshot untouched.
+                    self.assertEqual(ctypes.string_at(old.frame, PADLCD_FRAME_BYTES),
+                                     bytes([0x11]) * PADLCD_FRAME_BYTES)
+                    self.assertEqual(new_id, old.frameId + 1)
+                    new = query_render()
+                    self.assertEqual(ctypes.string_at(new.frame, PADLCD_FRAME_BYTES),
+                                     bytes([0x33]) * PADLCD_FRAME_BYTES)
 
             self._run_plugin({"PAD_NATIVE_LCD": str(lcd_path), "PAD_NATIVE_LCD_TRANSPORT": "auto"}, exercise)
 

@@ -75,6 +75,20 @@ the command returned exit code 0 on normal close. The active engine record
 was removed. The temporary card selection and COM registration were removed
 after the test.
 
+With separate copies of the same Godzilla saves and the same VPX build,
+the controller attached in 40.23 seconds with serial startup and in
+34.05 seconds with VPX loading during Stern boot. The launcher recorded
+the VPX process identity before resuming it, and the controller waited
+for the guest-readiness marker before mapping outputs. Both desktop
+runs exited cleanly and removed their active records. Terminating Stern
+before guest readiness reported a boot failure, stopped VPX, and removed
+the active record. Older registered controllers use serial startup.
+
+Windows cabinet tests blocked an in-flight DOF call while more actuator
+commands queued. On engine loss or B2S replacement, the workers discarded
+the queued activations and sent OFF once the call returned. A synthetic
+128-pulse backlog covering 16 outputs drained as 16 OFF calls.
+
 The save-recovery bench used a disposable copy of the Godzilla native saves.
 It truncated the newest `NVM` generation (`00000001`) and kept its old
 CRC-32 sidecar to represent an interrupted update. At restart, the guest
@@ -123,6 +137,11 @@ replacement. In a separate five-second atomic file run, a Windows reader
 observed 113 complete ordered frames with 72 distinct images and no TCP
 port sidecar. The Windows OpenXR loader had no active runtime entry, so
 headset presentation remains open.
+
+The rebuilt VPX plugin renders the live Godzilla LCD over loopback TCP
+with one fewer 691,200-byte copy per published frame. The Windows DLL
+tests also cover a late TCP port, stale frame rejection across transports,
+and a render snapshot remaining intact while another thread renders.
 
 ## Target
 

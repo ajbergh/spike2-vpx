@@ -65,6 +65,11 @@ jobs:
         run: |
           .\tools\native-engine\Build-ReleaseEngine.ps1 -WorkDirectory (Join-Path $env:RUNNER_TEMP 'spike2-engine')
 
+      - name: Fetch the pinned VPX plugin SDK
+        run: |
+          $sdk = .\installer\vpx_plugin_sdk.ps1 -Path (Join-Path $env:RUNNER_TEMP 'vpx-plugin-sdk') -Download
+          Add-Content -Path $env:GITHUB_ENV -Value "VPX_PLUGIN_SDK=$sdk" -Encoding utf8
+
       - name: Run tests
         env:
           SPIKE2_NATIVE_TEST_RUNTIME: ${{ runner.temp }}\spike2-engine\runtime
@@ -77,7 +82,7 @@ jobs:
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          .\scripts\build-windows-installer.ps1 -AppVersion $env:APP_VERSION -NativeEngineDir (Join-Path $env:RUNNER_TEMP 'spike2-engine/runtime')
+          .\scripts\build-windows-installer.ps1 -AppVersion $env:APP_VERSION -NativeEngineDir (Join-Path $env:RUNNER_TEMP 'spike2-engine/runtime') -VpxPluginSdk $env:VPX_PLUGIN_SDK
 
       - name: Download and verify the previous native installer
         if: github.event_name == 'workflow_dispatch' && inputs.previous_native_tag != ''

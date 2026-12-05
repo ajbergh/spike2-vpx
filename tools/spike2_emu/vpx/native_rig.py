@@ -57,7 +57,7 @@ class NativeRig:
     share = True
 
     @staticmethod
-    def discover(title):
+    def discover(title, window=0):
         if os.name != "nt":
             return None
         active = Path(padlaunch.DATA_ROOT) / "native" / "active.json"
@@ -70,16 +70,21 @@ class NativeRig:
 
         try:
             record = json.loads(active.read_text(encoding="utf-8"))
-            if record["title"] == title and (not expected or Path(record["session"]) == Path(expected)):
-                return NativeRig(record)
+            rig = NativeRig(record, map_blocks=False)
         except (OSError, ValueError, KeyError, TypeError, pywintypes.error):
             if expected:
                 raise RuntimeError("The native engine session has closed.")
-        if expected:
-            raise RuntimeError("The native engine session does not match this table.")
-        return None
+            return None
+        try:
+            if rig.title != title or not native_session.player_matches(
+                    window, record.get("player_pid"), record.get("player_created")):
+                raise RuntimeError("The native engine session belongs to another Visual Pinball player.")
+            return rig
+        except BaseException:
+            rig.close()
+            raise
 
-    def __init__(self, record):
+    def __init__(self, record, *, map_blocks=True):
         import win32api
 
         self.session = Path(record["session"])
@@ -88,16 +93,32 @@ class NativeRig:
         self.title = record["title"]
         self.process = win32api.OpenProcess(0x101000, False, record["pid"])  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
         self.lock = threading.RLock()
+        self.write_lock = threading.Lock()
         self.held = {}
         self.led = self.sw = None
+        self._lost = False
         try:
             if native_session.process_stamp(self.process) != record["created"] or not self.alive():
                 raise OSError("The original Stern runtime exited.")
-            self.led = _Block(Path(self.led_path()), 16384, native_session.LED_HEADER)
-            self.sw = _Block(Path(self.sw_path()), 4096, native_session.SW_HEADER, write=True)
+            if map_blocks:
+                self._map_blocks()
         except BaseException:
             self.close()
             raise
+
+    def _map_blocks(self):
+        self.led = _Block(Path(self.led_path()), 16384, native_session.LED_HEADER)
+        self.sw = _Block(Path(self.sw_path()), 4096, native_session.SW_HEADER, write=True)
+
+    def connect(self):
+        """Map outputs after the launcher has confirmed guest readiness."""
+        with self.lock:
+            if self.led is not None and self.sw is not None:
+                return True
+            if not (self.session / native_session.READY_FILE).is_file():
+                return False
+            self._map_blocks()
+            return True
 
     def led_path(self):
         return str(self.session / "volatile" / "dev" / "shm" / "padled")
@@ -120,29 +141,38 @@ class NativeRig:
         return switches
 
     def alive(self):
-        import win32event
-
-        return (self.process is not None
-                and win32event.WaitForSingleObject(self.process, 0) == win32event.WAIT_TIMEOUT
+        return (not self._lost
+                and native_session.process_alive(self.process)
                 and (self.led is None or self.led.present())
-                and (self.sw is None or self.sw.present()))
+                and (self.sw is None or self._switch_present()))
+
+    def _switch_present(self):
+        return (self.sw.present()
+                and self.sw.view[:len(native_session.SW_HEADER)] == native_session.SW_HEADER)
 
     def blocks(self, length):
         with self.lock:
-            if not self.alive():
+            if self._lost or self.led is None or self.sw is None:
                 return None, None
+            # Windows keeps the mapped files readable across replacement. Check
+            # their identity and the process after copying, before publishing.
             data = self.led.view[:length]
             merged = self.sw.view[padsw.OFF_MRG:padsw.OFF_MRG + padsw.MAX_ID]
             if not self.alive() or not data.startswith(native_session.LED_HEADER):
+                self._lost = True
                 return None, None
             return data, merged
 
     def set(self, sid, level):
-        with self.lock:
-            if not 0 <= sid < padsw.MAX_ID or not self.alive():
-                return
-            self.held[sid] = level
-            padsw.set_confirmed(self.sw.view, sid, level)
+        with self.write_lock:
+            with self.lock:
+                if not 0 <= sid < padsw.MAX_ID or not self.alive():
+                    return
+                self.held[sid] = level
+                view = self.sw.view
+            # The guest can take up to CONFIRM_S to adopt an input. Keep the
+            # mapping open without blocking output reads during that wait.
+            padsw.set_confirmed(view, sid, level)
 
     @property
     def pause_status(self):
@@ -158,13 +188,14 @@ class NativeRig:
         return None
 
     def close(self):
-        with self.lock:
+        with self.write_lock, self.lock:
             if self.sw is not None:
-                if self.alive():
+                # Loss of the output block does not invalidate the switch map.
+                if (self.held and native_session.process_alive(self.process)
+                        and self._switch_present()):
                     for sid in self.held:
                         self.sw.view[padsw.OFF_SCR_HELD + sid] = 0
-                    if self.held:
-                        padsw.bump(self.sw.view)
+                    padsw.bump(self.sw.view)
                 self.sw.close()
                 self.sw = None
             if self.led is not None:

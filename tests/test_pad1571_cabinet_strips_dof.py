@@ -268,7 +268,7 @@ def test_bridge_sends_the_blades_to_dof(tmp_path):
     assert e[16:] == [("E", 208, 255), ("E", 208, 0)]
 
 
-def test_bridge_sends_the_speakers_through_b2s_on_a_title_without_blades(tmp_path):
+def test_bridge_sends_the_speakers_through_b2s_on_a_title_without_blades(tmp_path, wait_for_output):
     kit = padcabinet.update({}, dof_strips=200)
     pc, b = _bridge(tmp_path, kit, blades=False)
     assert b.cab_strips["source"] == "speakers"
@@ -276,8 +276,9 @@ def test_bridge_sends_the_speakers_through_b2s_on_a_title_without_blades(tmp_pat
     assert b.b2s_attach(fake, direct=True)
     b._poll_b2s_dof(_data(pc, {}))
     b._poll_b2s_dof(_data(pc, {(7, 2): 255}))                    # one speaker pixel blue
+    wait_for_output(lambda: len(fake.got) >= 18)
     b.b2s_finish()
-    assert fake.got[16:] == [("E", 205, 255), ("E", 213, 255)]
+    assert fake.got[16:] == [("E", 205, 255), ("E", 213, 255), ("E", 205, 0), ("E", 213, 0)]
     assert "speakers, node 7, 23+23 pixels" in b._strips_words()
 
 
@@ -291,7 +292,7 @@ def test_bridge_sends_no_strips_unless_asked(tmp_path):
     assert b._strips_words().startswith("off (blades, node 2")
 
 
-def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(tmp_path, monkeypatch):
+def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(tmp_path, monkeypatch, wait_for_output):
     from unittest.mock import Mock
 
     kit = padcabinet.update({}, dof_strips=200, strip_parts=24)
@@ -307,11 +308,13 @@ def test_strip_output_reuses_unchanged_banks_and_replays_to_a_replacement_host(t
         b._poll_b2s_dof(lit)
         b._poll_b2s_dof(unrelated)
         assert evaluate.call_count == 1
+        wait_for_output(lambda: len(first.got) >= 24 * 2 * 8)
         assert b.b2s_attach(replacement, direct=True)
         b._retiring_b2s._thread.join(2)
         assert b._retiring_b2s.closed
         b._poll_b2s_dof(lit)
         assert evaluate.call_count == 1
+        wait_for_output(lambda: len(replacement.got) >= 24 * 2 * 8)
         b._poll_b2s_dof(unrelated[:coilmap.DRIVE_READ])
         assert evaluate.call_count == 2
     finally:
@@ -371,7 +374,7 @@ def test_strip_lit_names_side_part_and_colour():
     assert padcabinet.strip_lit(0, 1, [(208, 51)]) == []
 
 
-def test_strip_log_reuses_decoded_output_at_the_same_dof_brightness(tmp_path, monkeypatch):
+def test_strip_log_reuses_decoded_output_at_the_same_dof_brightness(tmp_path, monkeypatch, wait_for_output):
     from unittest.mock import Mock
 
     pc, b = _bridge(tmp_path, padcabinet.update({}, dof_strips=200, strip_parts=24))
@@ -388,9 +391,11 @@ def test_strip_log_reuses_decoded_output_at_the_same_dof_brightness(tmp_path, mo
 
         b._poll_b2s_dof(_data(pc, {(2, 1): 238}))
         assert decode.call_count == 2
+        wait_for_output(lambda: len(host.got) >= 385)
     finally:
         b.b2s_finish()
-    assert host.got == [("E", 200, 255)] + [("E", n, 0) for n in range(201, 584)] + [("E", 200, 238)]
+    assert [event for event in host.got if event[1] == 200] == [("E", 200, 255), ("E", 200, 238), ("E", 200, 0)]
+    assert [event for event in host.got if event[1] != 200] == [("E", n, 0) for n in range(201, 584)]
 
 
 def test_the_log_says_what_the_strips_sent_and_when_they_stayed_dark(tmp_path, monkeypatch):

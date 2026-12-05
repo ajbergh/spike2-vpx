@@ -1149,15 +1149,26 @@ def gen(m, had, quiet=None, dof=None):
         out.append("Dim bs%s" % k)
     out += ["", "' the B2S.Server LoadEM made (DOF, the backglass): `Controller` is",
             "' PAD.Controller once Table1_Init has run, so B2S calls go here",
-            "Dim PadB2S",
+            "Dim PadB2S, PadManagedB2SDOF, PadB2SAttached",
             "Function PadB2SCtl",
             "\tIf IsObject(PadB2S) Then Set PadB2SCtl = PadB2S Else Set PadB2SCtl = Controller",
             "End Function",
             "Function PadB2SText(t)   ' controller.vbs as it loads: its B2S calls to PadB2SCtl",
             "\tDim re : Set re = New RegExp",
             "\tre.Pattern = \"\\bController\\.B2S\" : re.IgnoreCase = True : re.Global = True",
-            "\tPadB2SText = re.Replace(t, \"PadB2SCtl.B2S\")",
-            "End Function"]
+            "\tt = re.Replace(t, \"PadB2SCtl.B2S\")",
+            # controller.vbs's DOF sub sends this parameter. Keep other
+            # B2SSetData calls (scores and backglass controls) on the table.
+            "\tre.Pattern = \"\\bPadB2SCtl\\.B2SSetData[ \\t]+(?=DOFevent\\b)\"",
+            "\tPadB2SText = re.Replace(t, \"PadSendShadowDOF \")",
+            "End Function",
+            "Sub PadSendShadowDOF(eventNumber, level)",
+            "\tIf PadManagedB2SDOF Then",
+            "\t\tIf PadB2SAttached Then Controller.PadB2SDOF eventNumber, level",
+            "\tElse",
+            "\t\tPadB2SCtl.B2SSetData eventNumber, level",
+            "\tEnd If",
+            "End Sub"]
     if dof or m.get("flipper_dof"):
         out += ["Sub PadDOF(e, s, toy)   ' a DOF call of the table's, from a sub the bridge stands in for",
                 "\tOn Error Resume Next   ' a table without controller.vbs has no DOF",
@@ -1198,7 +1209,9 @@ def gen(m, had, quiet=None, dof=None):
             # PAD-1480: the B2S.Server LoadEM made, to PAD.Controller: DOF runs
             # inside it here, so the cabinet's E events (the shaker, the
             # buttons) and the BACKBOX GI bulbs go through it
-            "\tIf IsObject(PadB2S) Then Controller.PadB2S PadB2S",
+            "\tPadB2SAttached = False",
+            "\tIf IsObject(PadB2S) Then PadB2SAttached = CBool(Controller.PadB2S(PadB2S))",
+            "\tPadManagedB2SDOF = CBool(Controller.PadManagedB2SDOF)",
             "\tErr.Clear",
             "\tController.Run GetPlayerHWnd",
             "\tIf Err Then MsgBox \"Can't start the game: \" & Err.Description",

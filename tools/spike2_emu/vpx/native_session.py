@@ -1,12 +1,13 @@
 """Own one Windows-native Stern runtime from startup through shutdown."""
 
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import threading
@@ -21,6 +22,9 @@ import padsw
 LED_HEADER = b"PLED" + struct.pack("<I", 9)
 SW_HEADER = struct.pack("<I", padsw.MAGIC)
 SWITCH_ROW = re.compile(rb"^\[sw\] id=\s*(\d+)\s+num=\s*(\d+)\s+node=\s*(\d+)\s+bit=\s*(\d+)")
+READY_FILE = "guest-ready"
+SESSION_PREFIX = "spike2-"
+SESSION_RECORD = "session.json"
 DEFAULT_RUNTIME = Path(padlaunch.RIG).parents[1] / "native-engine"
 
 
@@ -76,6 +80,19 @@ def process_stamp(handle):
     return win32process.GetProcessTimes(handle)["CreationTime"].isoformat()
 
 
+def player_matches(window, pid, created):
+    import win32api
+    import win32process
+
+    if not window or win32process.GetWindowThreadProcessId(window)[1] != pid:
+        return False
+    process = win32api.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+    try:
+        return process_stamp(process) == created
+    finally:
+        process.Close()
+
+
 def session_lock(cleanup, path):
     import pywintypes
     import win32file
@@ -90,6 +107,69 @@ def session_lock(cleanup, path):
     cleanup.callback(handle.Close)
 
 
+def _kill_on_close_job(*, release_children=False):
+    import win32job
+
+    job = win32job.CreateJobObject(None, "")
+    try:
+        info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+        flags = win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if release_children:
+            flags |= win32job.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+        info["BasicLimitInformation"]["LimitFlags"] |= flags
+        win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+        return job
+    except BaseException:
+        job.Close()
+        raise
+
+
+def _process_stopped(pid, created):
+    import pywintypes
+    import win32api
+    import winerror
+
+    if type(pid) is not int or pid <= 0 or not isinstance(created, str) or not created:
+        return False
+    try:
+        handle = win32api.OpenProcess(0x101000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+    except pywintypes.error as exc:
+        return exc.winerror == winerror.ERROR_INVALID_PARAMETER
+    try:
+        # A recycled PID cannot keep an old session alive.
+        return not process_alive(handle) or process_stamp(handle) != created
+    except pywintypes.error:
+        return False
+    finally:
+        handle.Close()
+
+
+def _reap_crashed_sessions(root):
+    """Recover only recorded scratch owned by a stopped session. Caller holds session.lock."""
+    active = root.parent / "active.json"
+    for session in root.glob(f"{SESSION_PREFIX}*"):
+        try:
+            # Skip junctions, symlinks, and records that do not name this exact directory.
+            if session.resolve(strict=True) != session or not session.is_dir():
+                continue
+            record_path = session / SESSION_RECORD
+            if record_path.resolve(strict=True) != record_path:
+                continue
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            if Path(record["session"]) != session or not _process_stopped(record["pid"], record["created"]):
+                continue
+            if "player_pid" in record and not _process_stopped(record["player_pid"], record["player_created"]):
+                continue
+            shutil.rmtree(session)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            continue  # Keep anything we cannot verify or cannot safely remove.
+        try:
+            if json.loads(active.read_text(encoding="utf-8")) == record:
+                active.unlink()
+        except (OSError, ValueError):
+            pass
+
+
 def start_engine(command, logfile, env):
     """Assign a suspended engine to the job before any guest code can run."""
     import msvcrt
@@ -102,11 +182,8 @@ def start_engine(command, logfile, env):
     import win32process
 
     with ExitStack() as failure:
-        job = win32job.CreateJobObject(None, "")
+        job = _kill_on_close_job()
         failure.callback(job.Close)
-        info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
-        info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
         with open(logfile, "ab", buffering=0) as output, open("NUL", "rb") as empty:
             handles = []
             with ExitStack() as inherited:
@@ -171,12 +248,13 @@ class NativeLaunch:
         self._offset = 0
         self.ready = False
         self.mapped = False
-        self._mechguard_ready = None
 
     def start(self):
         native = self.data / "native"
         try:
             session_lock(self._cleanup, native / "locks" / "session.lock")
+            scratch_root = native / "sessions"
+            _reap_crashed_sessions(scratch_root)
             self.profile = native_card.derive_profile(self.runtime, self.card, self.title, native / "profiles")
             self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
             if self.cancelled.is_set() or not self.owner_alive():
@@ -188,9 +266,8 @@ class NativeLaunch:
                 identity = upper / "unspike" / "node_ident.txt"
                 identity.parent.mkdir(exist_ok=True)
                 identity.write_text(self.profile.node_identities, encoding="ascii")
-            scratch_root = native / "sessions"
             scratch_root.mkdir(parents=True, exist_ok=True)
-            folder = self._cleanup.enter_context(TemporaryDirectory(dir=scratch_root))
+            folder = self._cleanup.enter_context(TemporaryDirectory(prefix=SESSION_PREFIX, dir=scratch_root))
             self.session = Path(folder)
             self.scratch = self.session / "volatile"
             self.shm = self.scratch / "dev" / "shm"
@@ -219,8 +296,7 @@ class NativeLaunch:
                 adjustments.write_text(self.profile.guarded_adjustments, encoding="ascii")
                 env["PAD_NATIVE_MECHGUARD"] = str(adjustments)
                 env["PAD_NATIVE_PLUNGER_SAVE"] = str(upper / "unspike" / "timed-plunger.txt")
-                self._mechguard_ready = self.session / "guest-ready"
-                env["PAD_NATIVE_MECHGUARD_READY"] = str(self._mechguard_ready)
+                env["PAD_NATIVE_MECHGUARD_READY"] = str(self.session / READY_FILE)
                 (upper / "unspike").mkdir(exist_ok=True)
             else:
                 for key in ("PAD_NATIVE_MECHGUARD", "PAD_NATIVE_PLUNGER_SAVE", "PAD_NATIVE_MECHGUARD_READY"):
@@ -229,14 +305,61 @@ class NativeLaunch:
             self._cleanup.callback(self._close_engine, job, self.process)
             self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": self.profile.game,
                            "session": str(self.session), "log": str(self.logfile)}
-            active = native / "active.json"
-            next_record = self.session / "active.json"
-            next_record.write_text(json.dumps(self.record), encoding="utf-8")
-            next_record.replace(active)
-            self._cleanup.callback(active.unlink, missing_ok=True)
+            self._write_record(self.session / SESSION_RECORD)
+            if self.direct:
+                self._publish()
         except BaseException:
             self.stop()
             raise
+
+    def _write_record(self, path):
+        temporary = self.session / (path.name + ".tmp")
+        temporary.write_text(json.dumps(self.record), encoding="utf-8")
+        temporary.replace(path)
+
+    def _publish(self):
+        active = self.data / "native" / "active.json"
+        self._write_record(active)
+        self._cleanup.callback(active.unlink, missing_ok=True)
+
+    @contextmanager
+    def player(self, command, env):
+        """Publish the exact VPX process before its table can activate COM."""
+        import pywintypes
+        import win32con
+        import win32event
+        import win32job
+        import win32process
+
+        with ExitStack() as handles:
+            # Own the player itself. Front-end and table helpers may have
+            # an independent lifetime and must stay outside this job.
+            job = _kill_on_close_job(release_children=True)
+            handles.callback(job.Close)
+            process, thread, pid, _ = win32process.CreateProcess(
+                command[0], subprocess.list2cmdline(command), None, None, False,
+                win32con.CREATE_SUSPENDED | subprocess.CREATE_NEW_PROCESS_GROUP, env,
+                str(Path(command[0]).parent), win32process.STARTUPINFO(),
+            )
+            handles.callback(process.Close)
+            try:
+                try:
+                    win32job.AssignProcessToJobObject(job, process)
+                    self.record.update(player_pid=pid, player_created=process_stamp(process))
+                    self._write_record(self.session / SESSION_RECORD)
+                    self._publish()
+                    win32process.ResumeThread(thread)
+                finally:
+                    thread.Close()
+                yield process
+            finally:
+                if process_alive(process):
+                    try:
+                        win32process.TerminateProcess(process, 1)
+                    except pywintypes.error:
+                        if process_alive(process):
+                            raise
+                    win32event.WaitForSingleObject(process, win32event.INFINITE)
 
     @staticmethod
     def _close_engine(job, process):
@@ -273,8 +396,7 @@ class NativeLaunch:
         # A validated switch table is a guest readiness signal. The upstream
         # [input] prefix is also used by host keyboard setup before guest boot.
         if not self.ready and self.mapped and self.switch_ids:
-            if self._mechguard_ready is not None:
-                self._mechguard_ready.touch()
+            (self.session / READY_FILE).touch()
             self.ready = True
         return self.ready
 
@@ -284,6 +406,9 @@ class NativeLaunch:
             if self.poll_ready():
                 return
             time.sleep(0.05)
+        self.raise_boot_error()
+
+    def raise_boot_error(self):
         missing = []
         if not block_header(self.shm / "padsw", 4096, SW_HEADER):
             missing.append("padsw ABI")

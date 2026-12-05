@@ -10,7 +10,8 @@ param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
     [string]$AppVersion = "",
-    [string]$NativeEngineDir = ""
+    [string]$NativeEngineDir = "",
+    [string]$VpxPluginSdk = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +27,9 @@ if ($InnoSetupPath) {
 
 if ($NativeEngineDir) {
     $options.NativeEngineDir = $NativeEngineDir
+}
+if ($VpxPluginSdk) {
+    $options.VpxPluginSdk = $VpxPluginSdk
 }
 
 & (Join-Path $installer "build_spike2_vpx.ps1") @options

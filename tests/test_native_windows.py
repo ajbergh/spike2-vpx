@@ -2,7 +2,11 @@
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
+from threading import Event, Lock, Thread
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -56,16 +60,17 @@ def test_native_mechguard_restore_waits_for_guest_readiness(tmp_path, monkeypatc
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
     monkeypatch.setattr(launch, "alive", lambda: True)
     launch.shm = tmp_path
+    launch.session = tmp_path
     launch.logfile = tmp_path / "engine.log"
-    launch._mechguard_ready = tmp_path / "guest-ready"
+    ready = tmp_path / native_session.READY_FILE
     launch.logfile.write_bytes(b"[input] keyboard configured\n[sw] id=61 num=12 node=8 bit=3\n")
     assert not launch.poll_ready()
-    assert not launch._mechguard_ready.exists()
+    assert not ready.exists()
 
     (tmp_path / "padled").write_bytes(native_session.LED_HEADER.ljust(16384, b"\0"))
     (tmp_path / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
     assert launch.poll_ready()
-    assert launch._mechguard_ready.is_file()
+    assert ready.is_file()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Job Objects and native file mapping")
@@ -94,12 +99,17 @@ def test_native_job_lock_and_block_replacement(tmp_path):
         try:
             assert rig.switch_ids("godzilla_le") == {(8, 3): 61}
             assert rig.blocks(128)[0].startswith(native_session.LED_HEADER)
+            rig.set(61, 1)
             led = shm / "padled"
             led.rename(shm / "stale-led")
             led.write_bytes(native_session.LED_HEADER.ljust(16384, b"\0"))
             assert rig.blocks(128) == (None, None)
+            led.unlink()
+            (shm / "stale-led").rename(led)
+            assert rig.blocks(128) == (None, None)  # Loss is terminal for this connection.
         finally:
             rig.close()
+        assert (shm / "padsw").read_bytes()[native_session.padsw.OFF_SCR_HELD + 61] == 0
         off_abi = b"PLED" + struct.pack("<I", 8)
         (shm / "padled").write_bytes(off_abi.ljust(16384, b"\0"))
         with pytest.raises(RuntimeError, match="ABI version"):
@@ -110,6 +120,265 @@ def test_native_job_lock_and_block_replacement(tmp_path):
             assert win32event.WaitForSingleObject(process, 5000) == win32event.WAIT_OBJECT_0
         finally:
             process.Close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Objects")
+def test_launcher_crash_stops_owned_processes_and_recovers_scratch(tmp_path):
+    win32api = pytest.importorskip("win32api")
+    import win32event
+    import win32process
+    import json
+
+    child = """
+import os, site, sys, time
+from pathlib import Path
+site.addsitedir(sys.argv[2])
+sys.path.insert(0, sys.argv[3])
+import native_card, native_session
+
+data = Path(sys.argv[1])
+profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla_le", "hash", {}, "", False)
+native_card.derive_profile = lambda *_: profile
+native_card.boot_switches_for = lambda *_: ""
+sleeping = [sys.executable, "-c", "import time; time.sleep(60)"]
+native_card.engine_command = lambda *_: sleeping
+launch = native_session.NativeLaunch(profile.game, data / "card.raw", runtime=data, data=data)
+launch.start()
+player_code = (
+    "import pathlib, subprocess, sys, time; "
+    "helper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']); "
+    "path = pathlib.Path(sys.argv[1]); pending = path.with_suffix('.tmp'); "
+    "pending.write_text(str(helper.pid)); pending.replace(path); time.sleep(60)"
+)
+with launch.player([sys.executable, "-c", player_code, str(data / "helper-pid")], dict(os.environ)):
+    (data / "launched").touch()
+    time.sleep(60)
+"""
+    deps = Path(win32api.__file__).parents[1]
+    launcher = subprocess.Popen(
+        [sys.executable, "-c", child, str(tmp_path), str(deps), str(VPX)],
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        stderr=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    native = tmp_path / "native"
+    active = native / "active.json"
+    lock_path = native / "locks" / "session.lock"
+    started = []
+    with launcher, ExitStack() as handles:
+        try:
+            deadline = time.monotonic() + 45
+            helper_pid = tmp_path / "helper-pid"
+            while (not (helper_pid.is_file() and (tmp_path / "launched").is_file())
+                   and time.monotonic() < deadline and launcher.poll() is None):
+                time.sleep(.02)
+            if not (helper_pid.is_file() and (tmp_path / "launched").is_file()):
+                if launcher.poll() is None:
+                    launcher.kill()
+                _, errors = launcher.communicate(timeout=5)
+                pytest.fail(f"Test launcher did not start both processes: {errors.decode(errors='replace')}")
+            record = json.loads(active.read_text())
+            session, log = Path(record["session"]), Path(record["log"])
+            for pid in (record["pid"], record["player_pid"], int(helper_pid.read_text())):
+                handle = win32api.OpenProcess(0x101001, False, pid)
+                handles.callback(handle.Close)
+                started.append(handle)
+                assert native_session.process_alive(handle)
+            with ExitStack() as contender, pytest.raises(RuntimeError, match="already holds"):
+                native_session.session_lock(contender, lock_path)
+
+            launcher.kill()  # The launcher cannot run its Python finally blocks.
+            launcher.wait(timeout=5)
+            for handle in started[:2]:
+                assert win32event.WaitForSingleObject(handle, 5000) == win32event.WAIT_OBJECT_0
+            assert native_session.process_alive(started[2])
+            assert session.is_dir() and active.is_file()
+            lookalike = session.with_name(native_session.SESSION_PREFIX + "unowned")
+            lookalike.mkdir()
+            (lookalike / native_session.SESSION_RECORD).write_text(json.dumps(record))
+            with ExitStack() as next_launch:
+                native_session.session_lock(next_launch, lock_path)
+                native_session._reap_crashed_sessions(session.parent)
+            assert not session.exists() and not active.exists()
+            assert lookalike.is_dir() and log.is_file()
+        finally:
+            if launcher.poll() is None:
+                launcher.kill()
+            for handle in started:
+                if native_session.process_alive(handle):
+                    win32process.TerminateProcess(handle, 1)
+                    win32event.WaitForSingleObject(handle, 5000)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows process identity and shared memory")
+def test_launcher_publishes_player_before_resume_and_defers_attach(tmp_path, monkeypatch):
+    pytest.importorskip("win32api")
+    import win32event
+    import win32process
+    import json
+    from padcontroller import Bridge
+
+    monkeypatch.setattr(native_rig.padlaunch, "DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("PAD_NATIVE_SESSION", raising=False)
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.session = tmp_path / "native" / "session"
+    shm = launch.session / "volatile" / "dev" / "shm"
+    shm.mkdir(parents=True)
+    active = launch.session.parent / "active.json"
+    log = tmp_path / "engine.log"
+    log.write_bytes(b"[sw] id=61 num=12 node=8 bit=3\n")
+    job, engine, pid = native_session.start_engine(
+        [sys.executable, "-c", "import time; time.sleep(60)"], log, dict(os.environ))
+    launch._cleanup.callback(launch._close_engine, job, engine)
+    launch.record = dict(session=str(launch.session), log=str(log), title="godzilla_le", pid=pid,
+                         created=native_session.process_stamp(engine))
+    player_code = (
+        "import json, os, pathlib, sys; "
+        "assert json.loads(pathlib.Path(sys.argv[1]).read_text())['player_pid'] == os.getpid()"
+    )
+    bridge = Bridge()
+    try:
+        with launch.player([sys.executable, "-c", player_code, str(active)], dict(os.environ)) as player:
+            assert win32event.WaitForSingleObject(player, 5000) == win32event.WAIT_OBJECT_0
+            assert win32process.GetExitCodeProcess(player) == 0
+            record = json.loads(active.read_text())
+            assert record["player_created"] == native_session.process_stamp(player)
+
+            # Provide stable handles for discovery after the probe has exited.
+            monkeypatch.setattr(win32process, "GetWindowThreadProcessId", lambda hwnd: (1, hwnd))
+            with pytest.raises(RuntimeError, match="another Visual Pinball player"):
+                native_rig.NativeRig.discover("godzilla_le", window=pid)
+            assert not native_session.player_matches(pid, pid, "a different creation time")
+            # Use the still-live engine process as a stand-in for the correct window owner.
+            record.update(player_pid=pid, player_created=record["created"])
+            active.write_text(json.dumps(record))
+            cancelled = Bridge()
+            cancelled.rig = native_rig.NativeRig.discover("godzilla_le", window=pid)
+            cancelled._early[61] = 1
+            cancelled._stop_inputs()
+            assert not cancelled._early and cancelled.rig.process is None
+
+            bridge.set_game("godzilla_le")
+            bridge.rig = native_rig.NativeRig.discover("godzilla_le", window=pid)
+            bridge._early[61] = 1
+            bridge._poll_starting()
+            assert not bridge.attached
+
+            (shm / "padled").write_bytes(native_session.LED_HEADER.ljust(16384, b"\0"))
+            (shm / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
+            (launch.session / native_session.READY_FILE).touch()
+            bridge._poll_starting()
+            assert bridge.attached
+            assert bridge.rig.held[61] == 1
+    finally:
+        bridge._stop_inputs()
+        launch.stop()
+    assert not active.exists()
+
+
+@pytest.mark.parametrize(("overlap", "outcome"), [(False, "ready"), (True, "ready"), (True, "engine-exit"),
+                                                   (True, "player-close")])
+def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, outcome):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    win32event = pytest.importorskip("win32event")
+    import win32process
+    import play_spike2 as play
+    import vpxsetup
+
+    order = []
+    launch = Mock(ready=False, session=tmp_path, native_lcd=tmp_path / "lcd.rgb")
+    launch.start.side_effect = lambda: order.append("engine")
+    launch.stop.side_effect = lambda: order.append("engine-closed")
+    launch.alive.return_value = outcome != "engine-exit"
+    launch.raise_boot_error.side_effect = RuntimeError("engine exited during boot")
+    launch.place_display.side_effect = lambda: order.append("display")
+
+    def ready(*_):
+        launch.ready = True
+        order.append("ready")
+        return True
+
+    launch.wait_ready.side_effect = launch.poll_ready.side_effect = ready
+
+    @contextmanager
+    def player(_args, _env):
+        order.append("player")
+        try:
+            yield object()
+        finally:
+            order.append("player-closed")
+
+    launch.player.side_effect = player
+    checks = iter((outcome != "player-close", False))
+    monkeypatch.setattr(native_session, "process_alive", lambda _: next(checks))
+    monkeypatch.setattr(win32process, "GetExitCodeProcess", lambda _: 0)
+    monkeypatch.setattr(win32event, "WaitForSingleObject", lambda *_: None)
+    monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: True)
+    monkeypatch.setattr(play, "require_native_lcd", lambda *_: None)
+    monkeypatch.setattr(play, "require_native_lcd_flasher", lambda *_: None)
+    monkeypatch.setattr(play, "check_controller", lambda **_: overlap)
+    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: None)
+    monkeypatch.setattr(play, "bgfx_launch_ini", lambda *_a, **_kw: tmp_path / "vpx.ini")
+
+    def run():
+        return play.play_native(launch, tmp_path / "VPX.exe", tmp_path / "Table.vpx", 10)
+
+    if outcome == "engine-exit":
+        with pytest.raises(RuntimeError, match="exited during boot"):
+            run()
+    else:
+        assert run() == 0
+    if outcome != "ready":
+        assert order == ["engine", "player", "player-closed", "engine-closed"]
+    elif overlap:
+        assert order == ["engine", "player", "ready", "display", "player-closed", "engine-closed"]
+    else:
+        assert order == ["engine", "ready", "display", "player", "player-closed", "engine-closed"]
+
+def test_native_poll_continues_during_switch_confirmation(monkeypatch):
+    rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
+    rig.lock, rig.write_lock = Lock(), Lock()
+    rig._lost = False
+    rig.held = {}
+    rig.alive = lambda: True
+    rig.led = SimpleNamespace(view=native_session.LED_HEADER)
+    rig.sw = SimpleNamespace(view=bytes(4096))
+    confirming, unblock, polled = Event(), Event(), Event()
+    snapshots = []
+
+    def confirm(*_):
+        confirming.set()
+        unblock.wait(3)
+
+    def poll():
+        snapshots.append(rig.blocks(128))
+        polled.set()
+
+    monkeypatch.setattr(native_session.padsw, "set_confirmed", confirm)
+    writer = Thread(target=rig.set, args=(61, 1))
+    reader = Thread(target=poll)
+    writer.start()
+    try:
+        assert confirming.wait(2)
+        reader.start()
+        assert polled.wait(1)
+        assert snapshots[0][0] == native_session.LED_HEADER
+    finally:
+        unblock.set()
+        writer.join()
+        if reader.ident is not None:
+            reader.join()
+
+
+def test_native_controller_creates_first_run_log_directory(tmp_path, monkeypatch):
+    import padcontroller
+
+    log = tmp_path / "logs" / "play" / "controller.log"
+    monkeypatch.setattr(padcontroller, "LOG", str(log))
+    padcontroller._log_write(["native test startup\n"])
+    assert log.read_text(encoding="utf-8") == "native test startup\n"
+
 
 def test_engine_inspects_unicode_card_with_logical_ext4(tmp_path):
     import subprocess
