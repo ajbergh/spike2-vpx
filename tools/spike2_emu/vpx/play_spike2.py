@@ -121,6 +121,21 @@ def _stage_media(source, dest):
         copytree(source, dest)
 
 
+def keep_table_settings(staged, ini):
+    """What, after VPX has closed, puts the table INI it saved beside a staged
+    table (the table's options and view) back as *ini*, beside the player's."""
+    before = staged.read_bytes() if staged.is_file() else None
+
+    def put_back():
+        try:
+            now = staged.read_bytes()
+        except FileNotFoundError:
+            return
+        if now != before:
+            ini.write_bytes(now)
+    return put_back
+
+
 def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache_dir=None):
     """Prepare the native display on a disposable copy with table-local assets."""
     if not native_lcd:
@@ -163,6 +178,8 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
                 copyfile(item, stage / (stage.name + item.suffix))
                 if item.suffix.casefold() == ".directb2s" and not table.with_suffix(".directb2s").is_file():
                     copyfile(item, staged_table.with_suffix(".directb2s"))
+    # Before the staging folder goes (callbacks run last first).
+    cleanup.callback(keep_table_settings(staged_table.with_suffix(".ini"), table.with_suffix(".ini")))
     if cached is not None:
         return staged_table, padmigrate.companion_in_place(staged_table, script)
     lines = prepare_in_place(staged_table, script, title, False)
@@ -268,11 +285,12 @@ def wait_for_game(launch, rig, deadline, player=None):
 
 
 def b2s_disabled_ini(exe, target):
+    """Copy the user's 10.8 INI to *target* with B2S off. Returns the INI the
+    copy stands in for: the user's, or the global one VPX would make."""
     from padvpx import vpx_ini_path, vpx_ini_set
 
-    choices = (Path(vpx_ini_path()), exe.parent / "VPinballX.ini",
-               exe.parent / "assets" / "Default_VPinballX.ini")
-    for source in choices:
+    users = (Path(vpx_ini_path()), exe.parent / "VPinballX.ini")
+    for source in (*users, exe.parent / "assets" / "Default_VPinballX.ini"):
         try:
             copyfile(source, target)
         except FileNotFoundError:
@@ -280,6 +298,7 @@ def b2s_disabled_ini(exe, target):
         break
     # ScriptGlobalTable.Setting reads Controller from VPX's global INI.
     vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
+    return next((path for path in users if path.is_file()), users[0])
 
 
 def bgfx_ini(exe):
@@ -309,6 +328,29 @@ def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
         vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
         vpx_ini_set({"Enable": 0}, section="Plugin.B2S", path=target)
     return target
+
+
+def keep_vpx_changes(copy, users):
+    """What, after VPX has closed, writes the changes it saved to *copy* (a
+    run's own INI) into *users*, the INI it stands in for: the player's VR
+    position, table offsets and options. Keys this app set in the copy are
+    the app's, so they stay out. Call it once the app has set its keys."""
+    from padvpx import vpx_ini_set, vpx_ini_values
+
+    launched = vpx_ini_values(copy)
+    users_then = vpx_ini_values(users)
+    ours = {key for key, (_, _, value) in launched.items()
+            if (users_then.get(key) or (None, None, None))[2] != value}
+
+    def write_back():
+        closed = vpx_ini_values(copy)
+        for key in (set(launched) | set(closed)) - ours:
+            now = closed.get(key)
+            if now == launched.get(key):
+                continue
+            section, name, value = now or launched[key][:2] + (None,)
+            vpx_ini_set({name: value}, section=section, path=str(users))
+    return write_back
 
 
 def require_native_lcd(exe, vr=False):
@@ -432,6 +474,7 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
         if bgfx:
             # BGFX uses borderless fullscreen and ignores the old minimize flag.
             ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=native_lcd, vr=vr)
+            users = bgfx_ini(exe)
         else:
             command.append("-ExtMinimized")
             if overlay:
@@ -439,11 +482,12 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
             if disable_b2s:
                 folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-b2s-"))
                 ini = Path(folder) / "VPinballX.ini"
-                b2s_disabled_ini(exe, ini)
+                users = b2s_disabled_ini(exe, ini)
             put_back = vr_ini(exe, vr, ini)
             if put_back:
                 cleanup.callback(put_back)      # after VPX has closed and saved its own
         if ini is not None:
+            cleanup.callback(keep_vpx_changes(ini, users))      # after VPX has closed
             command.extend(["-Ini", str(ini)])
         command.extend(["-play", str(table)])
         launch.windows_lcd = target

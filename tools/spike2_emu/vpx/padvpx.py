@@ -288,6 +288,25 @@ def vpx_ini_get(keys, section="Player", path=None):
     return got
 
 
+def vpx_ini_values(path):
+    """Every `Key = Value` line of an ini, as {(section, key) in lower case:
+    (section, key, value) as written}; {} when it can't be read."""
+    values, section = {}, ""
+    try:
+        with open(path, encoding="utf-8-sig", errors="surrogateescape") as file:
+            lines = file.read().split("\n")
+    except OSError:
+        return values
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1]
+        elif section and "=" in s:
+            k, v = (part.strip() for part in s.split("=", 1))
+            values[(section.lower(), k.lower())] = (section, k, v)
+    return values
+
+
 def vpx_ini_set(keys, section="Player", path=None):
     """Set `keys` in a section of Visual Pinball's ini (`Key = Value` lines
     under `[Section]`), keeping everything else as it is. A value of None

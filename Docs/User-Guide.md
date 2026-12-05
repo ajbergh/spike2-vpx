@@ -56,7 +56,10 @@ Configure your input bindings in VPX 10.9 after upgrading. For a latency
 baseline, try **Frame Pacing** with **Max. Prerendered Frames** set to **1**.
 HDR is available with BGFX's DirectX 11 backend on a compatible display.
 SPIKE 2 VPX uses a temporary settings copy when a session overrides VR,
-B2S, or the LCD plugin. Save persistent preferences from VPX itself.
+B2S, or the LCD plugin, and plays the Native Stern LCD on a temporary table
+copy. Settings you change in VPX during the game, such as the view, the VR
+table position or a table's options, are copied to your own preferences and
+the table's INI when VPX closes; the session's overrides are not.
 [VPX 10.9 upgrade notes](https://github.com/vpinball/vpinball/blob/0001745d2/docs/Upgrading%20Table%2010.9.0.md)
 · [Latency settings](https://github.com/vpinball/vpinball/blob/0001745d2/docs/Latency.md)
 · [BGFX build features](https://github.com/vpinball/vpinball/blob/0001745d2/docs/Build%20Differences.md)
