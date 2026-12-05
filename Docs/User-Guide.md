@@ -349,11 +349,12 @@ Start your VR runtime / headset connection, then:
   that VPX mirrors into the VR backbox. Do not cover or minimize that window
   while playing; your normal cabinet LCD layout is restored automatically when
   VPX exits.
-- **First-run VR backbox fit:** The first time you launch a table in VR, its
-  backbox DMD flasher is updated in place to 16:9 and made opaque and visible
-  (keeping its width and bottom edge, growing upwards—some backbox art may be
-  covered). Tables without a VR room or backbox DMD receive a `PadVrLcd`
-  backbox flasher shown only in VR.
+- **First-run VR backbox LCD:** The first time you launch a table in VR, it
+  gets its own 16:9 LCD, a `PadVrLcd` flasher shown only in VR, and the
+  table's own DMD flashers are hidden. The LCD stands where the table's
+  backbox DMD was, at its width on its bottom edge and growing upwards (some
+  backbox art may be covered), or where a backbox would stand on a table
+  without one. A table's map can place it more precisely.
 
 ### Native Stern LCD output for VPX 10.9
 
