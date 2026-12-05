@@ -68,6 +68,7 @@ class CoilspyTests(unittest.TestCase):
             {1: {"name": "OLD SWITCH", "node": 8, "bit": 1},
              2: {"name": "NEW SWITCH", "node": 8, "bit": 2},
              3: {"name": "ANOTHER SWITCH", "node": 8, "bit": 3}},
+            "device_xy.txt",
         )
         output = io.StringIO()
         csv_file = CaptureCSV()
