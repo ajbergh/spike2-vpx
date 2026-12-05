@@ -223,9 +223,11 @@ without B2S. Select a screen or **B2S default** to turn it back on.
 ## Cabinet light strips through DOF
 
 SPIKE 2 VPX sends the game's Expression Lighting blade colors to DirectOutput
-Framework (DOF). If the game has speaker lights in place of blades, both strips
-follow the speaker colors. DOF owns the strip controllers and controls their
-output from your cabinet configuration.
+Framework (DOF), supporting both legacy DirectOutput (`C:\DirectOutput` / COM)
+and clean VPX 10.9 `libdof` (`[Plugin.DOF]`) setups automatically. If the game
+has speaker lights in place of blades, both strips follow the speaker colors.
+DOF owns the strip controllers and controls their output from your cabinet
+configuration.
 
 **Automatic (recommended)** is enabled by default. When you open the **DOF**
 tab or launch a game, SPIKE 2 VPX inspects your `Cabinet.xml` and

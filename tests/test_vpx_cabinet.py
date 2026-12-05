@@ -277,6 +277,27 @@ def test_dof_init_falls_back_only_after_releasing_the_failed_com_object(monkeypa
         assert fallback.got == [("E", 190, 1)]
 
 
+def test_dof_host_falls_back_to_vpx109_libdof_when_legacy_com_absent(monkeypatch):
+    pc = pytest.importorskip("padcontroller")
+    monkeypatch.setitem(sys.modules, "win32com", SimpleNamespace(client=SimpleNamespace(Dispatch=Mock(side_effect=OSError("no COM")))))
+    monkeypatch.setitem(sys.modules, "win32com.client", sys.modules["win32com"].client)
+    monkeypatch.setattr(pc, "dof_dll_candidates", lambda: [])
+    fake_libdof = FakeDOF()
+    helper = Mock(return_value=fake_libdof)
+    monkeypatch.setattr(pc, "_LibDofProcess", helper)
+    monkeypatch.setattr(pc, "libdof_base_dir", lambda: r"C:\VPX109")
+    monkeypatch.setattr(pc, "_vpx_10_9_info", lambda: ([r"C:\VPX109"], "", "", "", ""))
+    host = pc.DofHost("test_rom", "x.vpx", libdof_dlls=[r"C:\VPX109\plugins\dof\dof64.dll"])
+    try:
+        assert host.up
+        assert "libdof" in host.how
+        helper.assert_called_once_with(r"C:\VPX109\plugins\dof\dof64.dll", r"C:\VPX109")
+        host.send("E", 200, 128)
+    finally:
+        host.finish()
+    assert fake_libdof.got == [("E", 200, 128)]
+
+
 class FakeB2S:
     def __init__(self):
         self.got = []

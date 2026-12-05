@@ -91,6 +91,9 @@ class NativeRig:
         self.dump = str(self.session / "volatile" / "dump")
         self.logfile = Path(record["log"])
         self.title = record["title"]
+        self.original_table = record.get("original_table", "")
+        strips = record.get("dof_strips")
+        self.dof_strips = tuple(strips) if strips is not None else None
         self.process = win32api.OpenProcess(0x101000, False, record["pid"])  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
         self.lock = threading.RLock()
         self.write_lock = threading.Lock()

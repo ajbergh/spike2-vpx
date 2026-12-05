@@ -229,6 +229,20 @@ def block_header(path, size, header):
         return False
 
 
+def dof_settings(session):
+    """Read the original table and DOF plan before COM attaches to the rig."""
+    if session:
+        folder = Path(session)
+        try:
+            record = json.loads((folder / SESSION_RECORD).read_text(encoding="utf-8"))
+            if Path(record["session"]) == folder:
+                strips = record.get("dof_strips")
+                return record.get("original_table", ""), tuple(strips) if strips is not None else None
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return "", None
+
+
 class NativeLaunch:
     def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None):
         self.title = title
@@ -239,6 +253,8 @@ class NativeLaunch:
         self.owner = owner
         self.direct = owner is not None
         self.display_rect = None
+        self.original_table = ""
+        self.dof_strips = None
         self.cancelled = threading.Event()
         self._cleanup = ExitStack()
         self._attempt = ExitStack()
@@ -305,8 +321,10 @@ class NativeLaunch:
                    PAD_AUDIO_CTL=str(self.data / "audio.json"))
         if self.display_rect:
             env.pop("PAD_NATIVE_LCD_HIDE", None)
+            env["PAD_NATIVE_LCD_NO_CAPTURE"] = "1"
         else:
             env["PAD_NATIVE_LCD_HIDE"] = "1"
+            env.pop("PAD_NATIVE_LCD_NO_CAPTURE", None)
         if profile.guarded_adjustments:
             adjustments = self.session / "guarded-adjustments.txt"
             adjustments.write_text(profile.guarded_adjustments, encoding="ascii")
@@ -320,7 +338,8 @@ class NativeLaunch:
         job, self.process, self.pid = start_engine(command, self.logfile, env)
         self._attempt.callback(self._close_engine, job, self.process)
         self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": profile.game,
-                       "session": str(self.session), "log": str(self.logfile)}
+                       "session": str(self.session), "log": str(self.logfile),
+                       "original_table": self.original_table, "dof_strips": self.dof_strips}
         self._write_record(self.session / SESSION_RECORD)
         if self.direct:
             self._publish(self._attempt)

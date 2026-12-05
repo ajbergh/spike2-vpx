@@ -180,9 +180,18 @@ def backglass_available():
     try:
         with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"B2S.Server\CLSID",
                             0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
-            return bool(winreg.QueryValueEx(key, "")[0])
+            if winreg.QueryValueEx(key, "")[0]:
+                return True
     except OSError:
-        return False
+        pass
+    try:
+        import padcontroller
+        vpx_dirs, ini_path, _en, _path, b2s_enable = padcontroller._vpx_10_9_info()
+        if b2s_enable == "1" and any(os.path.isfile(os.path.join(d, "plugins", "b2s", "plugin-b2s64.dll")) for d in vpx_dirs):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def backglass_warnings(table, roles):

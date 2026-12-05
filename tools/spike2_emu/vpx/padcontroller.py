@@ -1721,41 +1721,175 @@ def _dof_shells():
     return native, os.path.join(root, "SysWOW64", ps)
 
 
+def _has_dof_configs(folder):
+    for sub in ("", "Config", "directoutputconfig"):
+        base = os.path.join(folder, sub) if sub else folder
+        if not os.path.isdir(base):
+            continue
+        for name in ("GlobalConfig_B2SServer.xml", "Cabinet.xml"):
+            if os.path.isfile(os.path.join(base, name)):
+                return True
+        try:
+            for entry in os.listdir(base):
+                low = entry.lower()
+                if low.endswith(".ini") and low.startswith(("directoutputconfig", "ledcontrol")):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def _vpx_10_9_info():
+    """Return (vpx_dirs, ini_path, plugin_dof_enable, plugin_dof_path, plugin_b2s_enable)."""
+    vpx_dirs = []
+    seen = set()
+
+    def add_dir(folder):
+        if not folder:
+            return
+        norm = os.path.normpath(folder)
+        key = norm.lower()
+        if key not in seen and os.path.isdir(norm):
+            seen.add(key)
+            vpx_dirs.append(norm)
+
+    try:
+        setup_path = os.path.join(padlaunch.DATA_ROOT, "setup.json")
+        with open(setup_path, encoding="utf-8") as f:
+            setup_data = json.load(f)
+        if isinstance(setup_data, dict):
+            vpx_exe = setup_data.get("vpx_exe")
+            if vpx_exe:
+                add_dir(os.path.dirname(str(vpx_exe)))
+            add_dir(setup_data.get("vpx_dir"))
+    except (OSError, ValueError, TypeError):
+        pass
+    try:
+        add_dir(padlaunch.kit_load().get("vpx"))
+    except Exception:                                       # noqa: BLE001
+        pass
+    for candidate in (
+        r"C:\vPinball\VisualPinbal",
+        r"C:\Visual Pinball",
+        os.path.join(os.environ.get("ProgramFiles", ""), "Visual Pinball"),
+        os.path.join(os.path.expanduser("~"), "Visual Pinball"),
+    ):
+        add_dir(candidate)
+
+    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+    prefs_ini = os.path.join(appdata, "VPinballX", "10.9", "VPinballX.ini")
+    ini_path = prefs_ini if os.path.isfile(prefs_ini) else ""
+    if not ini_path:
+        for d in vpx_dirs:
+            portable = os.path.join(d, "VPinballX.ini")
+            if os.path.isfile(portable):
+                ini_path = portable
+                break
+
+    dof_enable, dof_path, b2s_enable = "", "", ""
+    if ini_path:
+        try:
+            import padvpx
+            dof_vals = padvpx.vpx_ini_get(("Enable", "DOFPath"), section="Plugin.DOF", path=ini_path)
+            dof_enable = (dof_vals.get("Enable") or "").strip()
+            dof_path = (dof_vals.get("DOFPath") or "").strip()
+            b2s_vals = padvpx.vpx_ini_get(("Enable",), section="Plugin.B2S", path=ini_path)
+            b2s_enable = (b2s_vals.get("Enable") or "").strip()
+        except Exception:                                   # noqa: BLE001
+            pass
+    return vpx_dirs, ini_path or prefs_ini, dof_enable, dof_path, b2s_enable
+
+
 def _dof_dirs():
-    """DOF's install folders, best first: the one its installer saved, the
-    one B2S.Server's DOF plugin points at, then the default C:\\DirectOutput."""
+    """DOF's install/config folders, best first: VPX 10.9 Plugin.DOF path (when
+    configured), legacy DirectOutput paths, and VPX 10.9's default config dir."""
     out = []
+    _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
+    if dof_path:
+        out.append(dof_path)
+    vpx_pref_dir = os.path.dirname(ini_path) if ini_path else ""
+    if dof_enable == "1" and vpx_pref_dir and _has_dof_configs(vpx_pref_dir):
+        out.append(vpx_pref_dir)
     try:
         import winreg
     except ImportError:
-        return out
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\DirectOutput\DirectOutput") as k:
-            out.append(winreg.QueryValueEx(k, "InstallPath")[0])
-    except OSError:
-        pass
-    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        winreg = None
+    if winreg is not None:
         try:
-            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"B2S.Server\CLSID") as k:
-                clsid = winreg.QueryValueEx(k, "")[0]
-            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"CLSID\%s\InprocServer32" % clsid,
-                                0, winreg.KEY_READ | view) as k:
-                code = winreg.QueryValueEx(k, "CodeBase")[0]
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\DirectOutput\DirectOutput") as k:
+                out.append(winreg.QueryValueEx(k, "InstallPath")[0])
         except OSError:
-            continue
-        b2s = os.path.dirname(code.replace("file:///", "").replace("/", "\\"))
-        for sub in ("Plugins64", "Plugins"):
-            d = os.path.join(b2s, sub, "DirectOutput")
-            if os.path.isdir(d):
-                out.append(d)
-            elif os.path.isfile(d + ".lnk"):
-                try:
-                    import win32com.client
-                    out.append(win32com.client.Dispatch("WScript.Shell").CreateShortcut(d + ".lnk").TargetPath)
-                except Exception:                           # noqa: BLE001
-                    pass
+            pass
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"B2S.Server\CLSID") as k:
+                    clsid = winreg.QueryValueEx(k, "")[0]
+                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"CLSID\%s\InprocServer32" % clsid,
+                                    0, winreg.KEY_READ | view) as k:
+                    code = winreg.QueryValueEx(k, "CodeBase")[0]
+            except OSError:
+                continue
+            b2s = os.path.dirname(code.replace("file:///", "").replace("/", "\\"))
+            for sub in ("Plugins64", "Plugins"):
+                d = os.path.join(b2s, sub, "DirectOutput")
+                if os.path.isdir(d):
+                    out.append(d)
+                elif os.path.isfile(d + ".lnk"):
+                    try:
+                        import win32com.client
+                        out.append(win32com.client.Dispatch("WScript.Shell").CreateShortcut(d + ".lnk").TargetPath)
+                    except Exception:                       # noqa: BLE001
+                        pass
     out.append(os.path.join(os.environ.get("SystemDrive", "C:") + "\\", "DirectOutput"))
+    if vpx_pref_dir and os.path.isdir(vpx_pref_dir):
+        out.append(vpx_pref_dir)
     return out
+
+
+def libdof_dll_candidates(dirs=None):
+    """VPX 10.9's bundled libdof (plugins/dof/dof64.dll) candidates."""
+    search = []
+    if dirs is not None:
+        search.extend(dirs)
+    vpx_dirs, _ini, _en, _path, _b2s = _vpx_10_9_info()
+    search.extend(vpx_dirs)
+    seen, out = set(), []
+    for d in search:
+        d = os.path.normpath(str(d)) if d else ""
+        if not d:
+            continue
+        for candidate in (
+            os.path.join(d, "plugins", "dof", "dof64.dll"),
+            os.path.join(d, "dof", "dof64.dll"),
+            os.path.join(d, "dof64.dll"),
+        ):
+            key = candidate.lower()
+            if key not in seen and os.path.isfile(candidate):
+                seen.add(key)
+                out.append(candidate)
+    return out
+
+
+def libdof_base_dir(dirs=None):
+    """BasePath for libdof (expects <BasePath>/directoutputconfig/)."""
+    _vpx_dirs, ini_path, _en, dof_path, _b2s = _vpx_10_9_info()
+    if dof_path and os.path.isdir(dof_path):
+        if os.path.basename(os.path.normpath(dof_path)).lower() == "directoutputconfig":
+            return os.path.dirname(os.path.normpath(dof_path))
+        return dof_path
+    for d in (dirs if dirs is not None else _dof_dirs()):
+        if not d:
+            continue
+        norm = os.path.normpath(str(d))
+        if os.path.basename(norm).lower() == "directoutputconfig" and os.path.isdir(norm):
+            return os.path.dirname(norm)
+        sub = os.path.join(norm, "directoutputconfig")
+        if os.path.isdir(sub):
+            return norm
+    pref_dir = os.path.dirname(ini_path) if ini_path else ""
+    if pref_dir and os.path.isdir(pref_dir):
+        return pref_dir
+    return ""
 
 
 def dof_dll_candidates(dirs=None):
@@ -1789,7 +1923,7 @@ DOF_PARENT_ROMS = {"seawitfp": ("seawitch",)}
 def dof_config_dirs(table_file="", dirs=None):
     """Where DOF reads its table configs (GlobalConfig.GetIniFilesDictionary):
     the global config's IniFilesPath, the table's folder, the global config's
-    folder (DOF's Config) and DOF's own folder."""
+    folder (DOF's Config or directoutputconfig) and DOF's own folder."""
     out = []
     for d in (dirs if dirs is not None else _dof_dirs()):
         d = os.path.normpath(d) if d else ""
@@ -1797,16 +1931,18 @@ def dof_config_dirs(table_file="", dirs=None):
             d = os.path.dirname(d)
         if not d:
             continue
-        cfg = os.path.join(d, "Config")
-        try:
-            xml = open(os.path.join(cfg, "GlobalConfig_B2SServer.xml"), encoding="utf-8",
-                       errors="replace").read()
-            hit = re.search(r"<IniFilesPath>([^<]*)</IniFilesPath>", xml)
-            if hit and hit.group(1).strip():
-                out.append(hit.group(1).strip())
-        except OSError:
-            pass
-        out.extend([cfg, d])
+        for sub in ("directoutputconfig", "Config"):
+            cfg = os.path.join(d, sub)
+            try:
+                xml = open(os.path.join(cfg, "GlobalConfig_B2SServer.xml"), encoding="utf-8",
+                           errors="replace").read()
+                hit = re.search(r"<IniFilesPath>([^<]*)</IniFilesPath>", xml)
+                if hit and hit.group(1).strip():
+                    out.append(hit.group(1).strip())
+            except OSError:
+                pass
+            out.append(cfg)
+        out.append(d)
     if table_file:
         out.insert(1 if out else 0, os.path.dirname(table_file))
     return out
@@ -1956,6 +2092,151 @@ class _DofProcess:
             raise RuntimeError("DOF helper did not respond in %g s" % timeout) from None
         if reply != expected:
             raise RuntimeError(reply or "DOF helper exited without replying")
+
+    def UpdateTableElement(self, kind, number, value):     # noqa: N802
+        self.proc.stdin.write(b"%s %d %d\n" % (kind.encode("ascii"), number, value))
+        self.proc.stdin.flush()
+        self._expect_reply("OK", self.UPDATE_WAIT_S)
+
+    def Finish(self):                                       # noqa: N802
+        try:
+            self.proc.stdin.write(b"END\n")
+            self.proc.stdin.close()
+            self.proc.wait(timeout=10)
+        except Exception:                                   # noqa: BLE001
+            self._kill()
+
+    def _kill(self):
+        try:
+            if self.proc is not None and self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+_LIBDOF_PY = r"""
+import ctypes, os, sys
+dll = os.environ["PAD_LIBDOF_DLL"]
+base = os.environ.get("PAD_LIBDOF_BASE", "")
+table_file = os.environ.get("PAD_DOF_TABLE", "")
+rom = os.environ.get("PAD_DOF_ROM", "")
+reply = sys.stdout
+sys.stdout = open(os.devnull, "w", encoding="utf-8")
+try:
+    if hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(os.path.dirname(dll))
+    lib = ctypes.CDLL(dll)
+    get_inst = lib["?GetInstance@Config@DOF@@SAPEAV12@XZ"]
+    get_inst.restype = ctypes.c_void_p
+    set_base = lib["?SetBasePath@Config@DOF@@QEAAXPEBD@Z"]
+    set_base.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    set_base.restype = None
+    ctor = lib["??0DOF@0@QEAA@XZ"]
+    ctor.argtypes = [ctypes.c_void_p]
+    ctor.restype = ctypes.c_void_p
+    dtor = lib["??1DOF@0@QEAA@XZ"]
+    dtor.argtypes = [ctypes.c_void_p]
+    dtor.restype = None
+    init_fn = lib["?Init@DOF@1@QEAAXPEBD0@Z"]
+    init_fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+    init_fn.restype = None
+    recv_fn = lib["?DataReceive@DOF@1@QEAAXDHH@Z"]
+    recv_fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_int]
+    recv_fn.restype = None
+    finish_fn = lib["?Finish@DOF@1@QEAAXXZ"]
+    finish_fn.argtypes = [ctypes.c_void_p]
+    finish_fn.restype = None
+    if base:
+        set_base(get_inst(), base.encode("mbcs", errors="replace"))
+    buf = ctypes.create_string_buffer(64)
+    ctor(buf)
+    init_fn(buf, table_file.encode("mbcs", errors="replace"), rom.encode("mbcs", errors="replace"))
+except Exception as exc:
+    reply.write("PADDOF ERR " + str(exc).replace("\r", " ").replace("\n", " ") + "\n")
+    reply.flush()
+    sys.exit(1)
+reply.write("PADDOF UP\n")
+reply.flush()
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line or line == "END":
+        break
+    parts = line.split()
+    try:
+        recv_fn(buf, parts[0].encode("ascii")[:1], int(parts[1]), int(parts[2]))
+        reply.write("PADDOF OK\n")
+    except Exception as exc:
+        reply.write("PADDOF ERR " + str(exc).replace("\r", " ").replace("\n", " ") + "\n")
+    reply.flush()
+try:
+    finish_fn(buf)
+finally:
+    dtor(buf)
+"""
+
+
+def _python_console_exe():
+    exe = sys.executable or "python.exe"
+    name = os.path.basename(exe).lower()
+    if name == "pythonw.exe":
+        console = os.path.join(os.path.dirname(exe), "python.exe")
+        if os.path.isfile(console):
+            return console
+    return exe
+
+
+class _LibDofProcess:
+    """Host VPX 10.9's libdof (dof64.dll) in a clean child Python process."""
+
+    INIT_WAIT_S = 15
+    UPDATE_WAIT_S = 2
+
+    def __init__(self, dll, base_dir=""):
+        self.dll = dll
+        self.base_dir = base_dir
+        self.proc = None
+        self._replies = queue.Queue()
+
+    def Init(self, _host, table_file, rom):                # noqa: N802
+        env = dict(os.environ, PAD_LIBDOF_DLL=self.dll, PAD_LIBDOF_BASE=self.base_dir or "",
+                   PAD_DOF_TABLE=table_file or "", PAD_DOF_ROM=rom or "")
+        cmd = [_python_console_exe(), "-I", "-c", _LIBDOF_PY]
+        cwd = os.path.dirname(self.dll)
+        if self.base_dir and os.path.isdir(self.base_dir):
+            sub = os.path.join(self.base_dir, "directoutputconfig")
+            if os.path.isdir(sub) and not os.path.isfile(os.path.join(sub, "GlobalConfig_B2SServer.xml")):
+                cwd = sub
+            else:
+                cwd = self.base_dir
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, env=env, cwd=cwd,
+                                     creationflags=_CREATE_NO_WINDOW)
+
+        def read():
+            try:
+                for raw in self.proc.stdout:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if line.startswith("PADDOF "):
+                        self._replies.put(line[7:])
+            finally:
+                self._replies.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            self._expect_reply("UP", self.INIT_WAIT_S)
+        except RuntimeError:
+            self._kill()
+            raise
+
+    def _expect_reply(self, expected, timeout):
+        try:
+            reply = self._replies.get(timeout=timeout)
+        except queue.Empty:
+            self._kill()
+            raise RuntimeError("libdof helper did not respond in %g s" % timeout) from None
+        if reply != expected:
+            raise RuntimeError(reply or "libdof helper exited without replying")
 
     def UpdateTableElement(self, kind, number, value):     # noqa: N802
         self.proc.stdin.write(b"%s %d %d\n" % (kind.encode("ascii"), number, value))
@@ -2154,7 +2435,7 @@ class DofHost:
     INIT_WAIT_S = 20
     FINISH_WAIT_S = 5
 
-    def __init__(self, rom, table_file, factory=None, dlls=None):
+    def __init__(self, rom, table_file, factory=None, dlls=None, libdof_dlls=None):
         self.rom = rom
         self.up = False
         self.why = ""
@@ -2167,6 +2448,7 @@ class DofHost:
         self.switch_source = None
         self.flashers = {}
         self._dlls = dlls
+        self._libdof_dlls = () if (dlls is not None and libdof_dlls is None) else libdof_dlls
         self._output = _DofOutput()
         self._start_lock = threading.Lock()
         self._startup_done = threading.Event()
@@ -2181,9 +2463,44 @@ class DofHost:
         log("DOF for %s: %s" % (rom, ("up" + (" (%s)" % self.how if self.how else ""))
                                 if self.up else "off - " + self.why))
 
+    def _prefer_libdof(self):
+        if self._dlls is not None:
+            return False
+        _vpx_dirs, ini_path, dof_enable, dof_path, _b2s = _vpx_10_9_info()
+        if dof_enable != "1" and not dof_path:
+            return False
+        base = dof_path or os.path.dirname(ini_path)
+        return bool(base and os.path.isdir(os.path.join(base, "directoutputconfig")))
+
+    def _open_libdof(self, table_file, rom, tried):
+        libdofs = self._libdof_dlls if self._libdof_dlls is not None else libdof_dll_candidates()
+        if not libdofs:
+            tried.append("no VPX 10.9 dof64.dll found")
+            return None
+        base_dir = libdof_base_dir()
+        for dll in libdofs:
+            if self._startup_done.is_set():
+                raise RuntimeError("DOF startup timed out")
+            try:
+                dof = _LibDofProcess(dll, base_dir)
+                dof.Init(self.HOST, table_file, rom)
+            except Exception as exc:                        # noqa: BLE001
+                tried.append("%s: %s" % (dll, exc))
+                continue
+            self.how = "VPX 10.9 libdof (%s, base %s)" % (dll, base_dir or "auto")
+            if tried:
+                self.how += " after " + "; ".join(tried)
+            return dof
+        return None
+
     def _open(self, table_file, rom):
-        """DOF's object, Init'ed: by ProgID, by class id, else DOF's own DLL."""
+        """DOF's object, Init'ed: legacy COM/DirectOutputComObject.dll or VPX 10.9 libdof."""
         tried = []
+        prefer_libdof = self._prefer_libdof()
+        if prefer_libdof:
+            dof = self._open_libdof(table_file, rom, tried)
+            if dof is not None:
+                return dof
         try:
             from win32com.client import Dispatch
         except ImportError as exc:
@@ -2227,6 +2544,10 @@ class DofHost:
                     tried.append("%s: %s" % (dll, exc))
                     continue
                 self.how = "DOF's own %s after %s" % (dll, "; ".join(tried))
+                return dof
+        if not prefer_libdof:
+            dof = self._open_libdof(table_file, rom, tried)
+            if dof is not None:
                 return dof
         raise RuntimeError("; ".join(tried))
 
@@ -2570,11 +2891,15 @@ class Bridge:
         """A fresh read of the run's output block says the game is up."""
         return bool(data) and coilmap.has_magic(data)
 
-    def dof_init(self, rom, table_file, factory=None):
+    def dof_init(self, rom, table_file, factory=None, *, native_run=""):
         """Start DOF for the table's ROM name (PADSPIKE2.vbs, before it
         starts B2S.Server). True when DOF is up; a second call for the same
         name keeps the one that is up (the table's Reset key). A clone ROM
         whose config DOF keys by its parent gets the parent's (PAD-948)."""
+        from native_session import dof_settings
+
+        original_table, prepared_strips = dof_settings(native_run)
+        table_file = original_table or table_file
         orig_rom = rom
         rom = dof_rom_for(rom, table_file)
         self._dof_rom = rom
@@ -2583,13 +2908,13 @@ class Bridge:
             loaded_kit = padlaunch.kit_load()
             if padcabinet.strip_mode(loaded_kit) == "auto":
                 try:
-                    roms = [rom] if not orig_rom or rom == orig_rom else [rom, orig_rom]
-                    plan = dof_config.auto_configure(_dof_dirs(), loaded_kit, table_file=table_file, roms=roms)
-                    self._auto_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
-                    self.cab["dof_strips"] = plan.base if plan.active else 0
-                    self.cab["strip_parts"] = plan.parts if plan.active else 1
-                    self._cab_summary_base = plan.summary_base if plan.active else 0
-                    log("DOF auto strips: %s" % plan.status)
+                    if prepared_strips is None:
+                        roms = [rom] if not orig_rom or rom == orig_rom else [rom, orig_rom]
+                        plan = dof_config.auto_configure(_dof_dirs(), loaded_kit, table_file=table_file, roms=roms)
+                        prepared_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
+                        log("DOF auto strips: %s" % plan.status)
+                    self._auto_strips = prepared_strips
+                    self.cab["dof_strips"], self.cab["strip_parts"], self._cab_summary_base = prepared_strips
                 except Exception as exc:                    # noqa: BLE001
                     log("DOF auto strips skipped: %s" % exc)
         with self._dof_lock:
@@ -2807,7 +3132,8 @@ class Bridge:
             return tuple(retired.values())
 
     def _tell_no_e_route(self):
-        if any(self.cab.get(key) for key in ("dof_start", "dof_lockdown", "dof_shaker", "dof_strips")):
+        if (any(self.cab.get(key) for key in ("dof_start", "dof_lockdown", "dof_shaker", "dof_strips"))
+                or getattr(self, "_cab_summary_base", 0)):
             log("DOF cabinet events have no active host. Check DirectOutput and B2S, "
                 "or prepare a new copy of an older scripted table.")
 
@@ -3241,13 +3567,17 @@ class Bridge:
         self._cab_summary_base = 0
         if (padcabinet.strip_mode(loaded_kit) == "auto" and self.cab_strips is not None
                 and (kit is None or dof_dirs is not None) and dof_config is not None):
+            prepared_strips = getattr(self.rig, "dof_strips", None)
+            if prepared_strips is not None:
+                self._auto_strips = prepared_strips
             if self._auto_strips is not None:
                 self.cab["dof_strips"], self.cab["strip_parts"], self._cab_summary_base = self._auto_strips
             else:
                 try:
                     dirs = _dof_dirs() if dof_dirs is None else dof_dirs
                     roms = [r for r in (self._dof_rom, getattr(self.map, "b2s_name", None), self.title) if r]
-                    plan = dof_config.auto_configure(dirs, loaded_kit, table_file=self._dof_table_file, roms=roms)
+                    table_file = getattr(self.rig, "original_table", "") or self._dof_table_file
+                    plan = dof_config.auto_configure(dirs, loaded_kit, table_file=table_file, roms=roms)
                     self._auto_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
                     self.cab["dof_strips"] = plan.base if plan.active else 0
                     self.cab["strip_parts"] = plan.parts if plan.active else 1
@@ -5110,7 +5440,8 @@ class PadController:
         # DOF (PAD-879): PADSPIKE2.vbs starts it before B2S.Server, sends the
         # script's own DOF calls through it, and finishes it with the table
         if key == "paddofinit":
-            return b.dof_init(str(args[0] or ""), str(args[1] or "") if len(args) > 1 else "")
+            return b.dof_init(str(args[0] or ""), str(args[1] or "") if len(args) > 1 else "",
+                              native_run=str(args[2] or "") if len(args) > 2 else "")
         if key == "paddof":
             b.dof_send(str(args[0] or "E")[:1], int(args[1] or 0), int(args[2] or 0))
             return None

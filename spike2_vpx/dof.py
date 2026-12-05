@@ -204,8 +204,16 @@ class DofPage:
         mode = self._current_mode()
         try:
             directories = padcontroller._dof_dirs()
-            dll_found = bool(padcontroller.dof_dll_candidates(directories))
-            dll_status = "DirectOutput COM DLL found" if dll_found else "DirectOutput COM DLL unavailable"
+            com_dlls = padcontroller.dof_dll_candidates(directories)
+            libdof_dlls = padcontroller.libdof_dll_candidates(directories)
+            if com_dlls and libdof_dlls:
+                dll_status = "DirectOutput COM & VPX 10.9 libdof ready"
+            elif com_dlls:
+                dll_status = "DirectOutput COM DLL found"
+            elif libdof_dlls:
+                dll_status = "VPX 10.9 DOF (libdof) found"
+            else:
+                dll_status = "DirectOutput runtime unavailable"
             plan = dof_config.auto_configure(
                 directories,
                 padlaunch.kit_load(),

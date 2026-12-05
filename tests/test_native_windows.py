@@ -74,6 +74,30 @@ def test_native_mechguard_restore_waits_for_guest_readiness(tmp_path, monkeypatc
     assert ready.is_file()
 
 
+@pytest.mark.parametrize("external_lcd", [False, True])
+def test_native_attempt_carries_original_dof_settings_and_skips_unused_lcd_capture(tmp_path, monkeypatch, external_lcd):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.upper = tmp_path / "upper"
+    launch.original_table = str(tmp_path / "Original Table.vpx")
+    launch.dof_strips = (240, 12, 432)
+    if external_lcd:
+        launch.display_rect = (0, 0, 640, 360)
+    profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla_le", "hash", {}, "", False)
+
+    def start_engine(_command, _log, env):
+        assert env["PAD_NATIVE_LCD"] == str(launch.native_lcd)
+        assert (env.get("PAD_NATIVE_LCD_NO_CAPTURE") == "1") is external_lcd
+        assert (env.get("PAD_NATIVE_LCD_HIDE") == "1") is not external_lcd
+        return None, None, 123
+
+    monkeypatch.setattr(native_session, "start_engine", start_engine)
+    monkeypatch.setattr(native_session, "process_stamp", lambda _: "stamp")
+    monkeypatch.setattr(launch, "_close_engine", lambda *_: None)
+    with launch._attempt:
+        launch._start_attempt(profile)
+        assert native_session.dof_settings(launch.session) == (launch.original_table, launch.dof_strips)
+
+
 @pytest.mark.parametrize("scenario", ["retry", "retry-crashes", "timeout", "unrelated-crash",
                                        "non-segv", "tested", "disabled", "no-identities", "cancelled", "ready"])
 def test_native_firmware_crash_retries_once_with_a_clean_session(tmp_path, monkeypatch, scenario):
@@ -432,6 +456,7 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     import padvpx
     import play_spike2 as play
     import vpxsetup
+    from spike2_vpx import dof_config
 
     prefs = tmp_path / "10.9" / "VPinballX.ini"
     prefs.parent.mkdir()
@@ -461,7 +486,17 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(play, "check_controller", lambda **_: False)
     monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: (0, 0, 1280, 720))
 
-    assert play.play_native(launch, exe, tmp_path / "Table.vpx", 10, vr=False) == 0
+    original = tmp_path / "original" / "Table.vpx"
+    scan = Mock(return_value=SimpleNamespace(active=True, base=240, parts=12, summary_base=432, status="ready"))
+    monkeypatch.setattr(play.padlaunch, "kit_load", lambda: {})
+    monkeypatch.setattr(play.padlaunch, "log", lambda _: None)
+    monkeypatch.setattr(play.padcontroller, "_dof_dirs", lambda: [])
+    monkeypatch.setattr(dof_config, "table_roms", lambda paths, **_: ["cabinet_rom"]
+                        if paths == [str(original)] else [])
+    monkeypatch.setattr(dof_config, "auto_configure", scan)
+    assert play.play_native(launch, exe, tmp_path / "staged" / "Table.vpx", 10, original_table=original) == 0
+    scan.assert_called_once_with([], {}, table_file=str(original), roms=["cabinet_rom"])
+    assert launch.dof_strips == (240, 12, 432)
     saved = {key: value for key, (_, _, value) in padvpx.vpx_ini_values(prefs).items()}
     assert saved == {
         ("player", "volume"): "80",

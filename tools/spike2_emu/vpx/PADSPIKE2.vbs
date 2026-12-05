@@ -323,11 +323,11 @@ End Function
 ' host for the table's ROM name. No DOF installed: no toys, and nothing else
 ' changes (the sounds all play).
 Private Sub PadStartDOF
-	Dim i, keys, sh, e
+	Dim i, keys, sh, e, nativeRun, dofTable
 	keys = Array("", "DOFContactors", "DOFKnocker", "DOFChimes", "DOFBell", "DOFGear", _
 		"DOFShaker", "DOFFlippers", "DOFTargets", "DOFDropTargets")
 	On Error Resume Next
-	If VPBuildVersion < 10704 Then Set sh = CreateObject("WScript.Shell")
+	Set sh = CreateObject("WScript.Shell")
 	For i = 1 To 9
 		Err.Clear
 		If VPBuildVersion >= 10704 Then
@@ -339,8 +339,14 @@ Private Sub PadStartDOF
 	Next
 	Err.Clear
 	If PadB2SDisabled Then PadLog "DOF: off (ForceDisableB2S or B2SOff)" : Exit Sub
-	PadDOFOn = CBool(Controller.PadDOFInit(PadB2SGameName, _
-		CreateObject("Scripting.FileSystemObject").GetAbsolutePathName(".") & "\" & PadB2SGameName & ".vpx"))
+	nativeRun = sh.ExpandEnvironmentStrings("%PAD_NATIVE_SESSION%")
+	dofTable = CreateObject("Scripting.FileSystemObject").GetAbsolutePathName(".") & "\" & PadB2SGameName & ".vpx"
+	Err.Clear
+	If Len(nativeRun) > 0 And nativeRun <> "%PAD_NATIVE_SESSION%" Then
+		PadDOFOn = CBool(Controller.PadDOFInit(PadB2SGameName, dofTable, nativeRun))
+	Else
+		PadDOFOn = CBool(Controller.PadDOFInit(PadB2SGameName, dofTable))
+	End If
 	e = Err.Number & " " & Err.Description
 	If Err Then PadDOFOn = False
 	Err.Clear

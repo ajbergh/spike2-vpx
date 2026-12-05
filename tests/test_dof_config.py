@@ -278,5 +278,90 @@ def test_auto_mode_ignores_stale_manual_event_and_handles_write_errors(tmp_path,
     assert "could not write DOF INI" in plan.status
 
 
+def test_clean_10_9_libdof_directoutputconfig_layout_and_dofpath(tmp_path, monkeypatch):
+    from spike2_vpx import cabinet
+
+    vpx_dir = tmp_path / "VPX109"
+    (vpx_dir / "plugins" / "dof").mkdir(parents=True)
+    (vpx_dir / "plugins" / "b2s").mkdir(parents=True)
+    (vpx_dir / "plugins" / "dof" / "dof64.dll").write_bytes(b"")
+    (vpx_dir / "plugins" / "b2s" / "plugin-b2s64.dll").write_bytes(b"")
+
+    appdata = tmp_path / "AppData"
+    ini_109 = appdata / "VPinballX" / "10.9" / "VPinballX.ini"
+    dof_base = tmp_path / "CustomDofBase"
+    dof_cfg = dof_base / "directoutputconfig"
+    dof_cfg.mkdir(parents=True)
+    ini_109.parent.mkdir(parents=True)
+    ini_109.write_text(
+        f"[Plugin.DOF]\nEnable = 1\nDOFPath = {dof_base}\n[Plugin.B2S]\nEnable = 1\n",
+        encoding="utf-8",
+    )
+    (dof_cfg / "GlobalConfig_B2SServer.xml").write_text(
+        "<GlobalConfig><CabinetConfigFilePattern>{GlobalConfigDir}\\Cabinet.xml</CabinetConfigFilePattern></GlobalConfig>",
+        encoding="utf-8",
+    )
+    (dof_cfg / "Cabinet.xml").write_text(
+        "<Cabinet>"
+        "<OutputControllers><TeensyStripController><Name>Teensy</Name></TeensyStripController></OutputControllers>"
+        "<Toys>"
+        "<LedStrip><Name>PF Left</Name><OutputControllerName>Teensy</OutputControllerName><Width>1</Width><Height>48</Height></LedStrip>"
+        "<LedStrip><Name>PF Right</Name><OutputControllerName>Teensy</OutputControllerName><Width>1</Width><Height>48</Height></LedStrip>"
+        "<LedWizEquivalent><Name>LWE 30</Name><LedWizNumber>30</LedWizNumber><Outputs>"
+        "<LedWizEquivalentOutput><OutputName>PF Left</OutputName><LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "<LedWizEquivalentOutput><OutputName>PF Right</OutputName><LedWizEquivalentOutputNumber>4</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "</Outputs></LedWizEquivalent></Toys></Cabinet>",
+        encoding="utf-8",
+    )
+    ini_file = dof_cfg / "directoutputconfig30.ini"
+    ini_file.write_text("[Config DOF]\nafm,S1,S2\n", encoding="utf-8")
+
+    local_data = tmp_path / "Spike2VpxData"
+    local_data.mkdir()
+    (local_data / "setup.json").write_text(
+        f'{{"vpx_exe": "{(vpx_dir / "VPinballX_BGFX64.exe").as_posix()}"}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(local_data))
+    monkeypatch.setattr(padcontroller.padlaunch, "kit_load", lambda: {})
+
+    dirs = padcontroller._dof_dirs()
+    assert str(dof_base) == dirs[0]
+    assert padcontroller.libdof_dll_candidates(dirs) == [str(vpx_dir / "plugins" / "dof" / "dof64.dll")]
+    assert padcontroller.libdof_base_dir(dirs) == str(dof_base)
+    assert cabinet.backglass_available() is True
+
+    plan = dof_config.auto_configure(dirs, {}, roms=["rush_le"])
+    assert plan.active is True and plan.base == 200 and plan.parts == 24
+    rows = {rom: cells for _idx, rom, cells in dof_config.parse_ini(ini_file).rows}
+    lines = padcabinet.strip_dof_lines(200, 24)
+    assert rows["rush_le"] == [lines["left"], lines["right"]]
+
+
+def test_libdof_live_if_vpx109_present(tmp_path):
+    real_dll = Path(r"D:\VPX 10.9\plugins\dof\dof64.dll")
+    if not real_dll.is_file():
+        import pytest
+        pytest.skip("VPX 10.9 dof64.dll not present on this machine")
+    base = tmp_path / "vpx109"
+    cfg = base / "directoutputconfig"
+    cfg.mkdir(parents=True)
+    log_file = tmp_path / "libdof-test.log"
+    (cfg / "GlobalConfig_B2SServer.xml").write_text(
+        f"<GlobalConfig><LogFilePattern>{log_file}</LogFilePattern><EnableLogging>true</EnableLogging></GlobalConfig>",
+        encoding="utf-8",
+    )
+    proc = padcontroller._LibDofProcess(str(real_dll), str(base))
+    proc.Init("B2SServer", "test.vpx", "godzilla")
+    try:
+        proc.UpdateTableElement("E", 200, 255)
+        proc.UpdateTableElement("E", 200, 0)
+    finally:
+        proc.Finish()
+    assert log_file.is_file() and "libdof" in log_file.read_text(encoding="utf-8", errors="replace")
+
+
+
 
 

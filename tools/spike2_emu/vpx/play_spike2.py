@@ -131,8 +131,25 @@ def keep_table_settings(staged, ini):
             now = staged.read_bytes()
         except FileNotFoundError:
             return
-        if now != before:
-            ini.write_bytes(now)
+        if now == before:
+            return
+        pending = None
+        try:
+            with NamedTemporaryFile(dir=ini.parent, prefix=ini.name + ".", suffix=".conflict", delete=False) as file:
+                pending = Path(file.name)
+                file.write(now)
+            try:
+                current = ini.read_bytes()
+            except FileNotFoundError:
+                current = None
+            if current == before:
+                pending.replace(ini)
+            elif current != now:
+                padlaunch.log(f"VPX settings changed during play: kept {ini} and saved the session edits to {pending}")
+                pending = None
+        finally:
+            if pending is not None:
+                pending.unlink(missing_ok=True)
     return put_back
 
 
@@ -333,7 +350,8 @@ def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
 
     source = bgfx_ini(exe)
     vr_mode = vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=source)["AskToTurnOn"]
-    if not native_lcd and not disable_b2s and vr_mode in (None, "2"):
+    dof_plugin = vpx_ini_get(("Enable",), section="Plugin.DOF", path=source)["Enable"]
+    if not native_lcd and not disable_b2s and vr_mode in (None, "2") and dof_plugin != "1":
         return None
     folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-bgfx-"))
     target = Path(folder) / "VPinballX.ini"
@@ -342,6 +360,9 @@ def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
     vpx_ini_set({"AskToTurnOn": 0 if vr else 2}, section="PlayerVR", path=target)
     if native_lcd:
         vpx_ini_set({"Enable": 1}, section="Plugin.Spike2LCD", path=target)
+    if dof_plugin == "1":
+        # Avoid hardware contention between VPX's built-in Plugin.DOF and PAD's DofHost.
+        vpx_ini_set({"Enable": 0}, section="Plugin.DOF", path=target)
     if disable_b2s:
         vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
         vpx_ini_set({"Enable": 0}, section="Plugin.B2S", path=target)
@@ -547,7 +568,7 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
 
 
 def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False, vr=False,
-                vpx_arguments=""):
+                vpx_arguments="", original_table=None):
     import win32event
     import win32process
 
@@ -563,6 +584,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         require_native_lcd_flasher(table)
     overlap = check_controller(native=True)
     vpx_args = split_vpx_arguments(vpx_arguments)
+    launch.original_table = str(Path(original_table or table).resolve())
     if not disable_b2s:
         try:
             app_root = str(Path(__file__).resolve().parents[3])
@@ -573,12 +595,15 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
 
             kit = padlaunch.kit_load()
             if padcabinet.strip_mode(kit) == "auto":
-                roms = dof_config.table_roms([table], resolve_parent=padcontroller.dof_rom_for)
+                roms = dof_config.table_roms([launch.original_table], resolve_parent=padcontroller.dof_rom_for)
                 if not roms and getattr(launch, "title", None):
                     roms = [launch.title]
-                dof_config.auto_configure(padcontroller._dof_dirs(), kit, table_file=str(table), roms=roms)
-        except Exception:  # noqa: BLE001
-            pass
+                plan = dof_config.auto_configure(padcontroller._dof_dirs(), kit,
+                                                table_file=launch.original_table, roms=roms)
+                launch.dof_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
+                padlaunch.log(f"DOF auto strips: {plan.status}")
+        except Exception as exc:  # noqa: BLE001
+            padlaunch.log(f"DOF auto strips skipped: {exc}")
     with ExitStack() as cleanup:
         ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=True, vr=vr)
         if not in_table:
@@ -706,6 +731,7 @@ def main():
         if native_lcd and not native:
             require_native_lcd(exe, args.vr)
         overlap = check_controller() if not native else False
+        original_table = table
         table, lines = prepare_launch_table(cleanup, table, script, title, args.vr, native_lcd,
                                             cache_dir=native_table_cache())
         for line in lines:
@@ -718,7 +744,7 @@ def main():
             launch = NativeLaunch(title, card, runtime=native)
             return play_native(launch, exe, table, args.startup_timeout, vr=args.vr,
                                progress=lambda message, _: print(message, flush=True),
-                               vpx_arguments=vpx_arguments or "")
+                               vpx_arguments=vpx_arguments or "", original_table=original_table)
         if not args.card and not args.game_dir:
             raise ValueError("Pass --card or --game-dir.")
         distro = args.distro or padlaunch.distro()

@@ -222,7 +222,10 @@ def find_cabinet(dof_dirs, table_file=""):
     default_files = []
     for directory in dict.fromkeys(Path(folder) for folder in dof_dirs if folder):
         root = directory.parent if directory.name.casefold() in ("x86", "x64") else directory
-        folders = [directory / "Config", root / "Config"]
+        folders = [
+            directory / "directoutputconfig", root / "directoutputconfig",
+            directory / "Config", root / "Config",
+        ]
         if table:
             folders.append(table.parent)
         folders.extend((directory, root))
@@ -262,7 +265,10 @@ def find_ini_dirs(dof_dirs, table_file=""):
     dirs = []
     for directory in dict.fromkeys(Path(folder) for folder in dof_dirs if folder):
         root = directory.parent if directory.name.casefold() in ("x86", "x64") else directory
-        folders = [directory / "Config", root / "Config", directory, root]
+        folders = [
+            directory / "directoutputconfig", root / "directoutputconfig",
+            directory / "Config", root / "Config", directory, root,
+        ]
         for folder in dict.fromkeys(folders):
             global_file = folder / "GlobalConfig_B2SServer.xml"
             if not global_file.is_file():
@@ -284,7 +290,10 @@ def find_ini_dirs(dof_dirs, table_file=""):
             break
         if table:
             dirs.append(table.parent)
-        dirs.extend((directory / "Config", root / "Config", directory, root))
+        dirs.extend((
+            directory / "directoutputconfig", root / "directoutputconfig",
+            directory / "Config", root / "Config", directory, root,
+        ))
     if table:
         dirs.append(table.parent)
     seen = set()

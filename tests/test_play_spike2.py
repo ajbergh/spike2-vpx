@@ -150,6 +150,24 @@ class PrepareInPlaceTest(unittest.TestCase):
             self.stage_and_play(table, lambda ini: table.with_suffix(".ini").write_bytes(b"edited meanwhile"))
             self.assertEqual(table.with_suffix(".ini").read_bytes(), b"edited meanwhile")
 
+    def test_staged_save_keeps_a_concurrent_portrait_profile_edit(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder) / "Avengers"
+            root.mkdir()
+            table = root / "Avengers LE.vpx"
+            table.write_bytes(b"table")
+            ini = root / "AvengersPortrait.ini"
+            ini.write_bytes(b"rotation = 90")
+            with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]), patch.object(play.padlaunch, "log"):
+                staged, _ = play.prepare_launch_table(cleanup, table, "script", "avengers_infinity_le", False, True)
+                staged_ini = staged.parent / (staged.parent.name + "Portrait.ini")
+                ini.write_bytes(b"rotation = 270")
+                staged_ini.write_bytes(b"rotation = 0")
+            self.assertEqual(ini.read_bytes(), b"rotation = 270")
+            saved, = root.glob("AvengersPortrait.ini.*.conflict")
+            self.assertEqual(saved.read_bytes(), b"rotation = 0")
+
     def run_prepare(self, vr, fail=None):
         import scoredisplay
         import vrfit
@@ -774,3 +792,24 @@ class PreparedLaunchTest(unittest.TestCase):
             play.play(launch, Path("VPinballX64.exe"), Path("table.vpx"), 30)
         popen.assert_not_called()
         launch.stop.assert_called_once_with()
+
+    def test_bgfx_launch_ini_suppresses_plugin_dof_during_session_and_restores_user_ini(self):
+        from contextlib import ExitStack
+        import padvpx
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            appdata = root / "AppData"
+            ini = appdata / "VPinballX" / "10.9" / "VPinballX.ini"
+            ini.parent.mkdir(parents=True)
+            ini.write_text("[PlayerVR]\nAskToTurnOn = 2\n[Plugin.DOF]\nEnable = 1\n", encoding="utf-8")
+            exe = root / "VPinballX_BGFX64.exe"
+            exe.touch()
+            with patch.object(padvpx, "vpx_ini_path", return_value=str(appdata / "VPinballX" / "VPinballX.ini")), \
+                    ExitStack() as cleanup:
+                launch_ini = play.bgfx_launch_ini(exe, cleanup, disable_b2s=False, native_lcd=False, vr=False)
+                self.assertIsNotNone(launch_ini)
+                self.assertEqual(padvpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=str(launch_ini))["Enable"], "0")
+                write_back = play.keep_vpx_changes(launch_ini, ini)
+                write_back()
+            self.assertEqual(padvpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=str(ini))["Enable"], "1")

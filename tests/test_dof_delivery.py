@@ -1,5 +1,6 @@
 """DOF delivery, ownership handoff and fast edges through the shared bridge."""
 
+import json
 from pathlib import Path
 import shutil
 import struct
@@ -7,6 +8,7 @@ import subprocess
 import sys
 from threading import Event, Thread
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -48,6 +50,27 @@ def cabinet_bridge():
     bridge.cab["dof_start"] = 190
     bridge.cab_leds["start"] = [(1, 2)]
     return bridge
+
+
+def test_native_dof_uses_original_table_and_reuses_launch_plan(tmp_path, monkeypatch):
+    session = tmp_path / "session"
+    session.mkdir()
+    original = str(tmp_path / "Original Table.vpx")
+    (session / "session.json").write_text(json.dumps({"session": str(session), "original_table": original,
+                                                     "dof_strips": [240, 12, 432]}), encoding="utf-8")
+    bridge = pc.Bridge()
+    host = Mock(return_value=SimpleNamespace(up=True, rom="cabinet_rom"))
+    resolve = Mock(return_value="cabinet_rom")
+    plan = Mock(side_effect=AssertionError("Native DOF settings were scanned again"))
+    monkeypatch.setattr(pc.padlaunch, "kit_load", lambda: {})
+    monkeypatch.setattr(pc, "DofHost", host)
+    monkeypatch.setattr(pc, "dof_rom_for", resolve)
+    monkeypatch.setattr(pc.dof_config, "auto_configure", plan)
+    assert bridge.dof_init("cabinet_rom", str(session / "Staged Table.vpx"), native_run=str(session))
+    resolve.assert_called_once_with("cabinet_rom", original)
+    host.assert_called_once_with("cabinet_rom", original, factory=None)
+    plan.assert_not_called()
+    assert (bridge.cab["dof_strips"], bridge.cab["strip_parts"], bridge._cab_summary_base) == (240, 12, 432)
 
 
 @pytest.mark.parametrize("native", [False, True])

@@ -265,7 +265,7 @@ index 4eda6b7..8e22a8a 100644
          logf("[display] %s / %s\n", reinterpret_cast<const char*>(gl.GetString(0x1F01)),
               reinterpret_cast<const char*>(gl.GetString(0x1F02)));
          fbo_screen = make_target(tex_screen);
-+        if (const auto path = _wgetenv(L"PAD_NATIVE_LCD"); path && *path) {
++        if (const auto path = _wgetenv(L"PAD_NATIVE_LCD"); path && *path && !_wgetenv(L"PAD_NATIVE_LCD_NO_CAPTURE")) {
 +            constexpr int w = PADLCD_FRAME_WIDTH, h = PADLCD_FRAME_HEIGHT;
 +            gl.GenTextures(1, &lcd_texture);
 +            gl.BindTexture(0x0DE1, lcd_texture);

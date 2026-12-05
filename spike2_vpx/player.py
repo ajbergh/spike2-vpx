@@ -21,8 +21,6 @@ from zipfile import BadZipFile, ZipFile
 from spike2_vpx_setup import APP, RIG
 
 # The setup module loads the VPX kit from the same location as the console launcher.
-import padcabinet
-import padcontroller
 import padisplay
 import padlaunch
 import padvpx
@@ -30,7 +28,7 @@ import play_spike2
 import native_card
 import native_session
 import vpxsetup
-from spike2_vpx import cabinet, dof_config, storage, support
+from spike2_vpx import cabinet, storage, support
 
 LAUNCH, BEGINS = "Launch", "begins"
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
@@ -717,15 +715,6 @@ class Player:
                 raise
         if target.with_suffix(".directb2s").is_file():
             padvpx.cabinet_res(str(target))
-        try:
-            kit = padlaunch.kit_load()
-            if padcabinet.strip_mode(kit) == "auto":
-                roms = dof_config.table_roms([target], resolve_parent=padcontroller.dof_rom_for)
-                if not roms:
-                    roms = [game.title]
-                dof_config.auto_configure(padcontroller._dof_dirs(), kit, table_file=str(target), roms=roms)
-        except Exception:
-            self.setup.log.exception("DOF auto-configuration skipped during table preparation")
         return replace(game, table=str(target),
                        table_release=info["table"].get("name") or prepared.stem)
 
@@ -787,6 +776,7 @@ class Player:
         self.compatible(game, table, script)
         title = play_spike2.read_title(table, script)
         progress("Preparing table", False)
+        original_table = table
         table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, True,
                                                        cache_dir=play_spike2.native_table_cache(self.setup.data))
         for line in lines:
@@ -802,20 +792,6 @@ class Player:
                           lcd_rect=layout.get(cabinet.LCD_RECT))
         else:
             cabinet.apply_lcd(board, roles.get("lcd"), monitors)
-        if not disable_b2s:
-            try:
-                kit = padlaunch.kit_load()
-                if padcabinet.strip_mode(kit) == "auto":
-                    target_table = game.table or str(table)
-                    roms = dof_config.table_roms([target_table], resolve_parent=padcontroller.dof_rom_for)
-                    if not roms and title:
-                        roms = [title]
-                    plan = dof_config.auto_configure(
-                        padcontroller._dof_dirs(), kit, table_file=str(game.table), roms=roms)
-                    if plan.status:
-                        self.setup.log.info("DOF: %s", plan.status)
-            except Exception:
-                self.setup.log.exception("DOF auto-configuration skipped")
         progress("Starting Stern", False)
         started = False
 
@@ -826,7 +802,8 @@ class Player:
 
         launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data)
         result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
-                                         disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments)
+                                         disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments,
+                                         original_table=original_table)
         if started:
             try:
                 self.record_played(game)
