@@ -9,6 +9,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <vector>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <Windows.h>
@@ -25,6 +27,12 @@ using Pixels = std::array<unsigned char, PADLCD_FRAME_BYTES>;
 constexpr auto filePollInterval = std::chrono::milliseconds(15);
 constexpr long filePollMicros = std::chrono::duration_cast<std::chrono::microseconds>(filePollInterval).count();
 
+struct ThreadSnapshot {
+    std::shared_ptr<const padlcd_frame> frame;
+    unsigned int id = 0;
+};
+
+const Pixels emptyFrame{};
 const MsgPluginAPI* messages;
 const LoggingPluginAPI* logging;
 uint32_t endpoint;
@@ -32,7 +40,8 @@ unsigned int getDisplays, displaysChanged, gameStart, gameEnd;
 std::atomic_bool active;
 std::jthread reader;
 std::mutex frameMutex;
-std::unique_ptr<padlcd_frame> currentFrame;
+std::shared_ptr<padlcd_frame> currentFrame;
+std::unordered_map<DWORD, ThreadSnapshot> threadSnapshots;
 unsigned int frameId;
 bool frameArrived, announced, pattern;
 
@@ -117,10 +126,25 @@ struct WinsockGuard {
     }
 };
 
+struct FramePool {
+    std::vector<std::shared_ptr<padlcd_frame>> buffers;
+
+    std::shared_ptr<padlcd_frame> acquire()
+    {
+        for (auto& buf : buffers) {
+            if (buf && buf.use_count() == 1)
+                return buf;
+        }
+        auto fresh = std::make_shared<padlcd_frame>();
+        buffers.push_back(fresh);
+        return fresh;
+    }
+};
+
 struct FileFrames {
     const std::wstring& path;
     uint64_t& last;
-    std::unique_ptr<padlcd_frame> frame;
+    FramePool& pool;
     std::chrono::steady_clock::time_point nextPoll = std::chrono::steady_clock::time_point::min();
 
     void poll();
@@ -178,7 +202,9 @@ SOCKET connectLoopback(uint16_t port, FileFrames& file, std::stop_token stop)
     }
 
     int one = 1;
+    int rcvbuf = 1024 * 1024;
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof(one));
+    setsockopt(sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvbuf), sizeof(rcvbuf));
     return sock;
 }
 
@@ -219,27 +245,26 @@ bool recvFrame(SOCKET sock, padlcd_frame& frame, FileFrames& file, bool received
     return received == bytes && frame.magic == PADLCD_FRAME_MAGIC;
 }
 
-void publishFrame(std::unique_ptr<padlcd_frame>& frame, uint64_t& last)
+void publishFrame(std::shared_ptr<padlcd_frame> frame, uint64_t& last)
 {
     // Both transports use the renderer's monotonic capture timestamp.
     if (frame->sequence <= last)
         return;
     last = frame->sequence;
     std::lock_guard lock(frameMutex);
-    // Reuse the previous packet as the reader's next buffer. Publishing
-    // only swaps ownership, so it does not copy pixels under the render lock.
-    currentFrame.swap(frame);
+    // Publishing only swaps a shared_ptr, so render threads keep their
+    // snapshots intact without copying 691 KB under the render lock.
+    currentFrame = std::move(frame);
     ++frameId;
     frameArrived = true;
 }
 
-void streamTcpFrames(SOCKET sock, std::unique_ptr<padlcd_frame>& frame, FileFrames& file,
+void streamTcpFrames(SOCKET sock, FramePool& pool, FileFrames& file,
                      bool& tcpAnnounced, std::stop_token stop)
 {
     bool receivedFrame = false;
     while (!stop.stop_requested()) {
-        if (!frame)
-            frame = std::make_unique<padlcd_frame>();
+        auto frame = pool.acquire();
         if (!recvFrame(sock, *frame, file, receivedFrame, stop))
             break;
         receivedFrame = true;
@@ -247,7 +272,7 @@ void streamTcpFrames(SOCKET sock, std::unique_ptr<padlcd_frame>& frame, FileFram
             logInfo("Streaming live Stern LCD frames over loopback TCP");
             tcpAnnounced = true;
         }
-        publishFrame(frame, file.last);
+        publishFrame(std::move(frame), file.last);
     }
 }
 
@@ -262,15 +287,14 @@ void FileFrames::poll()
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return;
-    if (!frame)
-        frame = std::make_unique<padlcd_frame>();
+    auto frame = pool.acquire();
     constexpr DWORD header = static_cast<DWORD>(PADLCD_FRAME_HEADER_BYTES);
     DWORD count = 0;
     if (ReadFile(file, frame.get(), header, &count, nullptr)
         && count == header && frame->magic == PADLCD_FRAME_MAGIC && frame->sequence > last
         && ReadFile(file, frame->rgb, PADLCD_FRAME_BYTES, &count, nullptr)
         && count == PADLCD_FRAME_BYTES) {
-        publishFrame(frame, last);
+        publishFrame(std::move(frame), last);
     }
     CloseHandle(file);
 }
@@ -278,8 +302,8 @@ void FileFrames::poll()
 void readFrames(std::stop_token stop, const std::wstring& path)
 {
     uint64_t last = 0;
-    FileFrames file{path, last};
-    std::unique_ptr<padlcd_frame> tcpFrame;
+    FramePool pool;
+    FileFrames file{path, last, pool};
     const std::wstring portPath = path + L".port";
     WinsockGuard winsock(tcpTransportAllowed());
     bool tcpAnnounced = false;
@@ -295,7 +319,7 @@ void readFrames(std::stop_token stop, const std::wstring& path)
             if (port != 0 && (port != lastPort || now >= nextTcpAttempt)) {
                 SOCKET sock = connectLoopback(port, file, stop);
                 if (sock != INVALID_SOCKET) {
-                    streamTcpFrames(sock, tcpFrame, file, tcpAnnounced, stop);
+                    streamTcpFrames(sock, pool, file, tcpAnnounced, stop);
                     closesocket(sock);
                 }
                 // Forwarding can become available after the port file appears.
@@ -323,16 +347,23 @@ void testPattern(padlcd_frame& frame)
 
 DisplayFrame MSGPIAPI renderFrame(void*)
 {
-    // VPX consumes this snapshot on the calling thread. The reader never
-    // writes to it and the next call on that thread only copies new frames.
-    thread_local Pixels snapshot;
-    thread_local unsigned int snapshotId = 0;
+    // VPX consumes this snapshot on the calling thread. Holding a per-thread
+    // shared_ptr avoids a 691 KB copy on VPX's render thread while keeping
+    // each thread's previous snapshot immutable and FreeLibrary-safe.
+    const DWORD tid = GetCurrentThreadId();
+    const unsigned char* rgb = emptyFrame.data();
+    unsigned int snapshotId = 0;
     const char* notice = nullptr;
     {
         std::lock_guard lock(frameMutex);
-        if (currentFrame && snapshotId != frameId) {
-            std::copy_n(currentFrame->rgb, snapshot.size(), snapshot.begin());
-            snapshotId = frameId;
+        auto& slot = threadSnapshots[tid];
+        if (currentFrame && slot.id != frameId) {
+            slot.frame = currentFrame;
+            slot.id = frameId;
+        }
+        if (slot.frame) {
+            rgb = slot.frame->rgb;
+            snapshotId = slot.id;
         }
         if (frameArrived && !announced) {
             announced = true;
@@ -341,7 +372,7 @@ DisplayFrame MSGPIAPI renderFrame(void*)
     }
     if (notice && logging && logging->version == 1)
         logging->Log("Spike2LCD", __func__, __LINE__, LPI_LVL_INFO, notice);
-    return {snapshotId, snapshot.data()};
+    return {snapshotId, rgb};
 }
 
 void MSGPIAPI describeDisplay(unsigned int, void*, void* data)
@@ -371,7 +402,8 @@ void MSGPIAPI start(unsigned int, void*, void*)
         return;
     {
         std::lock_guard lock(frameMutex);
-        currentFrame = std::make_unique<padlcd_frame>();
+        threadSnapshots.clear();
+        currentFrame = std::make_shared<padlcd_frame>();
         pattern = path == L"test";
         frameArrived = pattern;
         announced = false;
@@ -395,6 +427,9 @@ void MSGPIAPI stop(unsigned int, void*, void*)
         reader.request_stop();
         reader.join();
     }
+    std::lock_guard lock(frameMutex);
+    threadSnapshots.clear();
+    currentFrame.reset();
 }
 }
 

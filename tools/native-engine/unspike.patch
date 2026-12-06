@@ -233,12 +233,13 @@ index 4eda6b7..8e22a8a 100644
              return 0;
          }
          // the window's place, saved when a move or a resize ends, and on maximize / restore
-@@ -1577,11 +1636,11 @@ struct Renderer {
+@@ -1577,11 +1636,12 @@ struct Renderer {
          if (cw > maxw) { ch = ch * maxw / cw; cw = maxw; }
          if (ch > maxh) { cw = cw * maxh / ch; ch = maxh; }
          // always on top: the game's screen stays over the Visual Pinball table (or any other window)
 -        wnd = CreateWindowExW(kWndExStyle, wc.lpszClassName, UNSPIKE_WNAME L" - Screen (F1: stats, F2: guide)",
-+        wnd = CreateWindowExW(kWndExStyle, wc.lpszClassName, L"SPIKE 2 VPX - LCD",
++        wnd = CreateWindowExW(kWndExStyle | (g_display_noactivate ? WS_EX_NOACTIVATE : 0),
++                              wc.lpszClassName, L"SPIKE 2 VPX - LCD",
                                kWndStyle, CW_USEDEFAULT, CW_USEDEFAULT, cw, ch, nullptr, nullptr, wc.hInstance, nullptr);
          if (!wnd) { why = "CreateWindow failed"; return false; }
          // where it was last time, for this machine (screen.ini)
@@ -247,7 +248,7 @@ index 4eda6b7..8e22a8a 100644
          if (!g_display_shot.empty() || !g_display_ctl.empty()) {  // screenshots: stats panel on from the start, so its numbers are settled
              g_guide_on = false;
              g_hud_on = true;
-@@ -1592,10 +1651,11 @@ struct Renderer {
+@@ -1592,10 +1652,11 @@ struct Renderer {
          // the launcher starts unspike hidden (it has no console to show).
          // --no-activate (a run Visual Pinball started): shown without taking the
          // keyboard from the table
@@ -261,7 +262,7 @@ index 4eda6b7..8e22a8a 100644
              // no way to show a window maximized without activating it: mark it
              // maximized and give it its monitor's work area, without activation
              // (a double-click restores it to its saved rectangle as usual)
-@@ -1634,6 +1694,29 @@ struct Renderer {
+@@ -1634,6 +1695,29 @@ struct Renderer {
          logf("[display] %s / %s\n", reinterpret_cast<const char*>(gl.GetString(0x1F01)),
               reinterpret_cast<const char*>(gl.GetString(0x1F02)));
          fbo_screen = make_target(tex_screen);
@@ -649,7 +650,7 @@ new file mode 100644
 index 0000000..488b322
 --- /dev/null
 +++ b/src/spike2_lcd.cpp
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,142 @@
 +﻿// Sends the latest complete frame to a local VPX plugin. This worker owns
 +// network and file I/O so a slow plugin never stalls the render thread.
 +#include <winsock2.h>
@@ -669,6 +670,7 @@ index 0000000..488b322
 +std::mutex lcd_lock;
 +std::condition_variable lcd_ready;
 +std::unique_ptr<padlcd_frame> latest;
++std::unique_ptr<padlcd_frame> spare;
 +
 +void write_atomic(const std::wstring& file, const void* bytes, DWORD size) {
 +    const auto temp = file + L".tmp";
@@ -735,10 +737,11 @@ index 0000000..488b322
 +        if (!file_only && server == INVALID_SOCKET)
 +            logf("[lcd] loopback failed, using atomic frame files\n");
 +        SOCKET viewer = INVALID_SOCKET;
++        std::unique_ptr<padlcd_frame> frame;
 +        for (;;) {
-+            std::unique_ptr<padlcd_frame> frame;
 +            {
 +                std::unique_lock lk(lcd_lock);
++                if (frame && !spare) spare = std::move(frame);
 +                lcd_ready.wait(lk, [] { return bool(latest); });
 +                frame = std::move(latest);
 +            }
@@ -748,10 +751,17 @@ index 0000000..488b322
 +            }
 +            if (viewer == INVALID_SOCKET) {
 +                viewer = accept(server, nullptr, nullptr);
-+                u_long enabled = 1;
-+                if (viewer != INVALID_SOCKET && ioctlsocket(viewer, FIONBIO, &enabled)) {
-+                    closesocket(viewer);
-+                    viewer = INVALID_SOCKET;
++                if (viewer != INVALID_SOCKET) {
++                    u_long enabled = 1;
++                    int nodelay = 1;
++                    int sndbuf = 1024 * 1024;
++                    if (ioctlsocket(viewer, FIONBIO, &enabled)) {
++                        closesocket(viewer);
++                        viewer = INVALID_SOCKET;
++                    } else {
++                        setsockopt(viewer, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof nodelay);
++                        setsockopt(viewer, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sndbuf), sizeof sndbuf);
++                    }
 +                }
 +            }
 +            if (viewer != INVALID_SOCKET && !send_frame(viewer, *frame)) {
@@ -763,16 +773,22 @@ index 0000000..488b322
 +}
 +
 +void publish_lcd(const u8* rgba) {
-+    auto packet = std::make_unique<padlcd_frame>();
-+    packet->magic = PADLCD_FRAME_MAGIC;
++    static std::unique_ptr<padlcd_frame> staging;
++    if (!staging) {
++        std::unique_lock lk(lcd_lock, std::try_to_lock);
++        if (lk.owns_lock() && spare) staging = std::move(spare);
++        if (!staging) staging = std::make_unique<padlcd_frame>();
++    }
++    staging->magic = PADLCD_FRAME_MAGIC;
 +    LARGE_INTEGER capture{};
 +    QueryPerformanceCounter(&capture);
-+    packet->sequence = u64(capture.QuadPart);
++    staging->sequence = u64(capture.QuadPart);
 +    for (size_t pixel = 0; pixel < PADLCD_FRAME_WIDTH * PADLCD_FRAME_HEIGHT; ++pixel)
-+        memcpy(packet->rgb + pixel * 3, rgba + pixel * 4, 3);
++        memcpy(staging->rgb + pixel * 3, rgba + pixel * 4, 3);
 +    std::unique_lock lk(lcd_lock, std::try_to_lock);
 +    if (lk.owns_lock()) {
-+        latest = std::move(packet);
++        latest.swap(staging);
++        if (!staging && spare) staging = std::move(spare);
 +        lcd_ready.notify_one();
 +    }
 +}

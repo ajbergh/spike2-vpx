@@ -158,20 +158,21 @@ def guest_ms(m):
     return ((time.monotonic_ns() // 1000000) - t0) & 0xFFFFFFFF
 
 
-def bump(m):
+def bump(m, *, flush=True):
     struct.pack_into("<I", m, OFF_SCR_SRC, _src)   # before the gen, so the
     struct.pack_into("<I", m, OFF_SCR_GEN,         # shim's read order works
                      struct.unpack_from("<I", m, OFF_SCR_GEN)[0] + 1)
-    m.flush()
+    if flush:
+        m.flush()
 
 
-def set_held(m, sw, val):
+def set_held(m, sw, val, *, flush=True):
     """Drive one switch from the script side and publish it."""
     m[OFF_SCR_HELD + sw] = 1 if val else 0
-    bump(m)
+    bump(m, flush=flush)
 
 
-def take(m, ids):
+def take(m, ids, *, flush=True):
     """Take ownership of `ids` at their CURRENT merged value, silently.
 
     Only needed for switches padglhost also holds - the coin door and the
@@ -185,7 +186,7 @@ def take(m, ids):
             m[OFF_SCR_HELD + sw] = want
             changed = True
     if changed:
-        bump(m)
+        bump(m, flush=flush)
 
 
 #: HOW LONG A HELPER WAITS FOR THE GAME TO ACTUALLY BE TOLD, and how long one
@@ -393,12 +394,13 @@ class Confirmer:
     the re-asserts it took to get the rest; `on_lost(sw, level)` is told of
     each loss so the helper can say so."""
 
-    def __init__(self, m, confirm_s=None, retry_s=None, clock=time.monotonic, on_lost=None):
+    def __init__(self, m, confirm_s=None, retry_s=None, clock=time.monotonic, on_lost=None, *, flush=True):
         self.m = m
         self.confirm_s = CONFIRM_S if confirm_s is None else confirm_s
         self.retry_s = RETRY_S if retry_s is None else retry_s
         self.clock = clock
         self.on_lost = on_lost
+        self.flush = flush
         self.held = {}          # sw -> the level this helper means
         self.wait = {}          # sw -> [deadline or None, next look, flipped]
         self.lost = 0
@@ -410,8 +412,8 @@ class Confirmer:
 
     def set(self, sw, val):
         want = 1 if val else 0
-        take(self.m, (sw,))
-        set_held(self.m, sw, want)
+        take(self.m, (sw,), flush=self.flush)
+        set_held(self.m, sw, want, flush=self.flush)
         self.held[sw] = want
         now = self.clock()
         self.wait[sw] = [now + self.confirm_s if self._guest() else None,
@@ -437,7 +439,7 @@ class Confirmer:
             # any flip in flight is put back to the level meant first.
             for sw, st in self.wait.items():
                 if st[2]:
-                    set_held(self.m, sw, self.held[sw])
+                    set_held(self.m, sw, self.held[sw], flush=self.flush)
                 st[0], st[2] = None, False
             return
         for sw, st in list(self.wait.items()):
@@ -446,7 +448,7 @@ class Confirmer:
                 st[0], st[1] = now + self.confirm_s, now
             if st[2]:                       # the opposite level had its pass
                 if now >= st[1]:
-                    set_held(self.m, sw, want)
+                    set_held(self.m, sw, want, flush=self.flush)
                     st[1], st[2] = now + self.retry_s, False
                 continue
             if adopted(self.m, sw, want):
@@ -460,7 +462,7 @@ class Confirmer:
                 continue
             if now >= st[1]:
                 # what the merge already shows, so the game sees nothing move
-                set_held(self.m, sw, 1 - want)
+                set_held(self.m, sw, 1 - want, flush=self.flush)
                 self.again += 1
                 st[1], st[2] = now + self.retry_s, True
 
@@ -468,6 +470,6 @@ class Confirmer:
         """Open everything still held closed (the helper's EOF)."""
         for sw, val in self.held.items():
             if val:
-                set_held(self.m, sw, 0)
+                set_held(self.m, sw, 0, flush=self.flush)
         self.held.clear()
         self.wait.clear()

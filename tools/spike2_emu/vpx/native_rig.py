@@ -55,6 +55,7 @@ class NativeRig:
     prepared_launch = True
     label = "native engine"
     share = True
+    poll_s = 0.002
 
     @staticmethod
     def discover(title, window=0):
@@ -99,6 +100,7 @@ class NativeRig:
         self.write_lock = threading.Lock()
         self.held = {}
         self.led = self.sw = None
+        self._confirmer = None
         self._lost = False
         try:
             if native_session.process_stamp(self.process) != record["created"] or not self.alive():
@@ -173,9 +175,27 @@ class NativeRig:
                     return
                 self.held[sid] = level
                 view = self.sw.view
-            # The guest can take up to CONFIRM_S to adopt an input. Keep the
-            # mapping open without blocking output reads during that wait.
-            padsw.set_confirmed(view, sid, level)
+                confirmer = getattr(self, "_confirmer", None)
+                if confirmer is None or confirmer.m is not view:
+                    # Windows MapViewOfFile shares RAM coherently across processes;
+                    # skip NTFS FlushViewOfFile and confirm asynchronously via tick_inputs().
+                    confirmer = padsw.Confirmer(view, flush=False)
+                    self._confirmer = confirmer
+            confirmer.set(sid, level)
+
+    def tick_inputs(self):
+        """Advance non-blocking switch confirmation retries without stalling new inputs."""
+        confirmer = getattr(self, "_confirmer", None)
+        if confirmer is None or not confirmer.pending():
+            return
+        with self.write_lock:
+            with self.lock:
+                if self.sw is None or not self.alive():
+                    return
+                confirmer = getattr(self, "_confirmer", None)
+                if confirmer is None or confirmer.m is not self.sw.view:
+                    return
+            confirmer.tick()
 
     @property
     def pause_status(self):
@@ -198,9 +218,10 @@ class NativeRig:
                         and self._switch_present()):
                     for sid in self.held:
                         self.sw.view[padsw.OFF_SCR_HELD + sid] = 0
-                    padsw.bump(self.sw.view)
+                    padsw.bump(self.sw.view, flush=False)
                 self.sw.close()
                 self.sw = None
+            self._confirmer = None
             if self.led is not None:
                 self.led.close()
                 self.led = None

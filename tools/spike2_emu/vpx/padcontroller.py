@@ -2301,6 +2301,23 @@ for raw in sys.stdin:
     line = raw.strip()
     if not line or line == "END":
         break
+    if line.startswith("BATCH "):
+        try:
+            count = int(line.split()[1])
+            items = []
+            for _ in range(count):
+                sub = sys.stdin.readline().strip()
+                if not sub:
+                    raise EOFError("truncated batch")
+                parts = sub.split()
+                items.append((parts[0].encode("ascii")[:1], int(parts[1]), int(parts[2])))
+            for kind, num, val in items:
+                recv_fn(buf, kind, num, val)
+            reply.write("PADDOF OK\n")
+        except Exception as exc:
+            reply.write("PADDOF ERR " + str(exc).replace("\r", " ").replace("\n", " ") + "\n")
+        reply.flush()
+        continue
     parts = line.split()
     try:
         recv_fn(buf, parts[0].encode("ascii")[:1], int(parts[1]), int(parts[2]))
@@ -2379,6 +2396,15 @@ class _LibDofProcess:
 
     def UpdateTableElement(self, kind, number, value):     # noqa: N802
         self.proc.stdin.write(b"%s %d %d\n" % (kind.encode("ascii"), number, value))
+        self.proc.stdin.flush()
+        self._expect_reply("OK", self.UPDATE_WAIT_S)
+
+    def UpdateTableElements(self, batch):                  # noqa: N802
+        if len(batch) == 1:
+            return self.UpdateTableElement(*batch[0])
+        payload = [b"BATCH %d\n" % len(batch)]
+        payload.extend(b"%s %d %d\n" % (kind.encode("ascii"), number, value) for kind, number, value in batch)
+        self.proc.stdin.write(b"".join(payload))
         self.proc.stdin.flush()
         self._expect_reply("OK", self.UPDATE_WAIT_S)
 
@@ -2499,6 +2525,20 @@ class _DofOutput:
                     active.add(number)
             return active
 
+    def _pop_pending_locked(self):
+        if self._ordered:
+            # Always prioritize tactile/control events ahead of unrelated brightness
+            # updates while preserving strict FIFO order on the same output key.
+            priority = next(iter(self._ordered))
+            event = next(queued for queued in self._pending if queued.key == priority.key)
+            del self._pending[event]
+        else:
+            event, _ = self._pending.popitem(last=False)
+        self._ordered.pop(event, None)
+        if self._brightness.get(event.key) is event:
+            del self._brightness[event.key]
+        return event
+
     def take(self):
         with self._ready:
             while True:
@@ -2516,20 +2556,23 @@ class _DofOutput:
                         event.final_retry = self._closing
                         return event
                 if self._pending:
-                    if self._ordered and len(self._pending) >= self.BRIGHTNESS_BACKLOG:
-                        # Skip unrelated brightness traffic while preserving order on the same output.
-                        priority = next(iter(self._ordered))
-                        event = next(queued for queued in self._pending if queued.key == priority.key)
-                        del self._pending[event]
-                    else:
-                        event, _ = self._pending.popitem(last=False)
-                    self._ordered.pop(event, None)
-                    if self._brightness.get(event.key) is event:
-                        del self._brightness[event.key]
-                    return event
+                    return self._pop_pending_locked()
                 if self._closing:
                     return None
                 self._ready.wait(delay)
+
+    def take_batch(self, max_items=64):
+        """Block for the first event, then drain up to max_items ready events."""
+        first = self.take()
+        if first is None:
+            return []
+        batch = [first]
+        if max_items <= 1:
+            return batch
+        with self._ready:
+            while len(batch) < max_items and self._pending:
+                batch.append(self._pop_pending_locked())
+        return batch
 
     def failed(self, event):
         with self._ready:
@@ -2749,7 +2792,25 @@ class DofHost:
             serve = self.up = not self._startup_done.is_set()
             self._startup_done.set()
         failed = set()
+        batch_fn = getattr(dof, "UpdateTableElements", None)
         while serve:
+            if batch_fn is not None:
+                events = self._output.take_batch(64)
+                if not events:
+                    break
+                try:
+                    batch_fn([event.args for event in events])
+                    for event in events:
+                        event.delivered = True
+                        self.sent += 1
+                        failed.discard(event.key)
+                except Exception as exc:                    # noqa: BLE001
+                    for event in events:
+                        if event.key not in failed:
+                            log("DOF UpdateTableElement%r failed: %s" % (event.args, exc))
+                        failed.add(event.key)
+                        self._output.failed(event)
+                continue
             event = self._output.take()
             if event is None:
                 break
@@ -2989,6 +3050,7 @@ class Bridge:
         self.link_polls = 0             # polls served by the pushed copy (PAD-1306)
         self.link_idle = 0              # ...and those with nothing new to decode
         self._link_mark, self._link_t = None, 0.0
+        self._native_poll_mark = None
         self._lamp_block = None
         self._coil_block = None
         self._mech_block = None
@@ -3444,6 +3506,7 @@ class Bridge:
         self.attached = False
         self._lamp_block = self._coil_block = self._mech_block = None
         self._coil_generation = None
+        self._native_poll_mark = None
         self._output_missing_since = None
         self._outputs_cleared = False
         self._coil_seen.clear()
@@ -4315,18 +4378,34 @@ class Bridge:
 
     def _send_inputs(self, pending):
         while True:
-            edge = pending.get()
+            first = pending.get()
+            batch = [first]
+            if first is not None:
+                while True:
+                    try:
+                        nxt = pending.get_nowait()
+                    except queue.Empty:
+                        break
+                    batch.append(nxt)
+                    if nxt is None:
+                        break
             try:
-                if edge is None or self._input_queue is not pending:
-                    return
+                stop = False
                 with self._input_lock:
                     if self._input_queue is not pending:
                         return
-                    self._deliver_switch(*edge)
+                    for edge in batch:
+                        if edge is None:
+                            stop = True
+                            break
+                        self._deliver_switch(*edge)
+                if stop:
+                    return
             except Exception as exc:                            # noqa: BLE001
                 log("switch writer: %s" % exc)
             finally:
-                pending.task_done()
+                for _ in batch:
+                    pending.task_done()
 
     def _deliver_switch(self, sid, level):
         # The caller owns the transport lock. Startup and reconnect replay
@@ -4474,14 +4553,60 @@ class Bridge:
         return got
 
     # -- the poll
+    @staticmethod
+    def _timer_period_1ms(enable):
+        if sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+            fn = ctypes.windll.winmm.timeBeginPeriod if enable else ctypes.windll.winmm.timeEndPeriod
+            return fn(1) == 0
+        except Exception:                                   # noqa: BLE001
+            return False
+
+    @staticmethod
+    def _elevate_process_priority():
+        """Match VPX's ABOVE_NORMAL priority during native play to avoid COM priority inversion."""
+        if sys.platform != "win32":
+            return None
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            proc = kernel32.GetCurrentProcess()
+            current = kernel32.GetPriorityClass(proc)
+            above_normal = 0x00008000
+            if current in (0x00000040, 0x00004000, 0x00000020):  # IDLE, BELOW_NORMAL, NORMAL
+                if kernel32.SetPriorityClass(proc, above_normal):
+                    return current
+        except Exception:                                   # noqa: BLE001
+            pass
+        return None
+
+    @staticmethod
+    def _restore_process_priority(previous):
+        if sys.platform != "win32" or previous is None:
+            return
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), previous)
+        except Exception:                                   # noqa: BLE001
+            pass
+
     def _poll_loop(self):
         from native_rig import NativeRig
         from native_session import NativeLaunch
 
         direct = self.launch if isinstance(self.launch, NativeLaunch) else None
+        is_native = bool(direct or isinstance(self.rig, NativeRig))
+        high_res_timer = self._timer_period_1ms(True) if is_native else False
+        prev_priority = self._elevate_process_priority() if is_native else None
         try:
             self._poll_running(direct)
         finally:
+            self._restore_process_priority(prev_priority)
+            if high_res_timer:
+                self._timer_period_1ms(False)
             if direct or isinstance(self.rig, NativeRig):
                 try:
                     if self.running:
@@ -4511,8 +4636,8 @@ class Bridge:
                         and not self.lcd_placed):
                     self._place_lcd()
                 self._keep_player_front()
-            if not self.player_placed and now - self.start_t < FRONT_WATCH_S:
-                self._place_player()
+                if not self.player_placed:
+                    self._place_player()
             if not self.attached:
                 if isinstance(self.rig, NativeRig) and not self.rig.alive():
                     return
@@ -4537,11 +4662,12 @@ class Bridge:
     LINK_MIN_S = 0.003
 
     def _poll_wait(self):
-        """Sleep to the next poll: POLL_S, or on the link until it sends a
-        change (it pushes within ~2 ms of the game), at least LINK_MIN_S on."""
+        """Sleep to the next poll: NativeRig's fast poll_s (2 ms), POLL_S for
+        shared-file WSL reads, or on RigLink until it pushes a change."""
         news = getattr(self.pipe, "news", None)
         if news is None or getattr(self.pipe, "state", "") != "up":
-            time.sleep(POLL_S)
+            interval = getattr(self.pipe, "poll_s", None)
+            time.sleep(POLL_S if interval is None else interval)
             return
         time.sleep(self.LINK_MIN_S)
         news.wait(max(0.0, POLL_S - self.LINK_MIN_S))
@@ -4681,13 +4807,13 @@ class Bridge:
         cannot drag it, and 10.8 ignores WindowPosX/Y in its ini. Moved
         once per Run, for any run (not only one this bridge started); its
         size stays Visual Pinball's own unless the kit gives one."""
-        hwnd = getattr(self, "player_hwnd", 0)
-        setting = padlaunch.kit_load().get("player")
         if sys.platform != "win32":
             self.player_placed = True
             return
+        hwnd = getattr(self, "player_hwnd", 0)
         if not hwnd:
             return
+        setting = padlaunch.kit_load().get("player")
         try:
             import ctypes
             # A minimized player has an icon rectangle (often at -32000),
@@ -4965,6 +5091,7 @@ class Bridge:
             pushed = link.blocks(with_switch_edges=True)
             self._link_mark, self._link_t = mark, now0
         if native:
+            self.rig.tick_inputs()
             data, mrg = self.rig.blocks(READ_N)
         elif pushed:
             data, mrg, *extra = pushed
@@ -4976,10 +5103,21 @@ class Bridge:
             mrg = None
         if not data or len(data) < coilmap.DRIVE_READ or not coilmap.has_magic(data):
             self.poll_fail += 1
+            self._native_poll_mark = None
             self._output_loss(immediate=native)
             return
         self.polls += 1
         now = time.monotonic()
+        if native:
+            native_mark = (data, mrg, self._input_revision, self.dof, self.b2s, self.map)
+            if (native_mark == self._native_poll_mark and self.sw_ids
+                    and not self._outputs_cleared
+                    and self._output_missing_since is None
+                    and not self._switch_echoes
+                    and not self._coil_due(now)
+                    and not any(st.get("moving") for st in self._fake.values())):
+                return
+            self._native_poll_mark = native_mark
         if not self.sw_ids and now >= self._next_table_read:
             self._read_tables(data)
             self._coil_block = None

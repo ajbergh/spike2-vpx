@@ -344,6 +344,7 @@ def test_launcher_publishes_player_before_resume_and_defers_attach(tmp_path, mon
     bridge = Bridge()
     try:
         with launch.player([sys.executable, "-c", player_code, str(active)], dict(os.environ)) as player:
+            assert win32process.GetPriorityClass(player) == subprocess.ABOVE_NORMAL_PRIORITY_CLASS
             assert win32event.WaitForSingleObject(player, 5000) == win32event.WAIT_OBJECT_0
             assert win32process.GetExitCodeProcess(player) == 0
             record = json.loads(active.read_text())
@@ -508,22 +509,25 @@ def test_native_poll_continues_during_switch_confirmation(monkeypatch):
     rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
     rig.lock, rig.write_lock = Lock(), Lock()
     rig._lost = False
+    rig._confirmer = None
     rig.held = {}
     rig.alive = lambda: True
     rig.led = SimpleNamespace(view=native_session.LED_HEADER)
-    rig.sw = SimpleNamespace(view=bytes(4096))
+    rig.sw = SimpleNamespace(view=bytearray(4096))
     confirming, unblock, polled = Event(), Event(), Event()
     snapshots = []
 
-    def confirm(*_):
-        confirming.set()
-        unblock.wait(3)
+    class SlowConfirmer(native_session.padsw.Confirmer):
+        def set(self, sw, val):
+            confirming.set()
+            unblock.wait(3)
+            super().set(sw, val)
 
     def poll():
         snapshots.append(rig.blocks(128))
         polled.set()
 
-    monkeypatch.setattr(native_session.padsw, "set_confirmed", confirm)
+    monkeypatch.setattr(native_session.padsw, "Confirmer", SlowConfirmer)
     writer = Thread(target=rig.set, args=(61, 1))
     reader = Thread(target=poll)
     writer.start()

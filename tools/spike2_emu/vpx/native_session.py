@@ -368,9 +368,13 @@ class NativeLaunch:
             # an independent lifetime and must stay outside this job.
             job = _kill_on_close_job(release_children=True)
             handles.callback(job.Close)
+            # VPX owns the playfield input, physics and render loop. Give it
+            # scheduling preference when it shares CPU time with the emulator.
+            flags = (win32con.CREATE_SUSPENDED | subprocess.CREATE_NEW_PROCESS_GROUP
+                     | subprocess.ABOVE_NORMAL_PRIORITY_CLASS)
             process, thread, pid, _ = win32process.CreateProcess(
                 command[0], subprocess.list2cmdline(command), None, None, False,
-                win32con.CREATE_SUSPENDED | subprocess.CREATE_NEW_PROCESS_GROUP, env,
+                flags, env,
                 str(Path(command[0]).parent), win32process.STARTUPINFO(),
             )
             handles.callback(process.Close)
