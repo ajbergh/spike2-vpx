@@ -92,17 +92,23 @@ def test_failed_settings_commit_leaves_original_cache_and_can_retry(tmp_path, mo
 
 def test_padcontroller_register_sets_argv0_to_padcontroller_dir_from_other_module(monkeypatch):
     import sys
+    import types
     import padcontroller
 
     seen = {}
+    fake_register = types.SimpleNamespace(
+        UseCommandLine=staticmethod(lambda cls, **kwargs: seen.update(
+            argv0=sys.argv[0], argv=list(sys.argv), addnPath=kwargs.get("addnPath")))
+    )
+    fake_win32com = types.ModuleType("win32com")
+    fake_server = types.ModuleType("win32com.server")
+    fake_server.register = fake_register
+    fake_win32com.server = fake_server
 
-    def fake_use_command_line(cls, **kwargs):
-        seen["argv0"] = sys.argv[0]
-        seen["argv"] = list(sys.argv)
-        seen["addnPath"] = kwargs.get("addnPath")
-
+    monkeypatch.setitem(sys.modules, "win32com", fake_win32com)
+    monkeypatch.setitem(sys.modules, "win32com.server", fake_server)
+    monkeypatch.setitem(sys.modules, "win32com.server.register", fake_register)
     monkeypatch.setattr(sys, "argv", [r"C:\Relocated\spike2_vpx\native_cache.py", "sel.txt", "rep.txt"])
-    monkeypatch.setattr(padcontroller, "_reg", type("R", (), {"UseCommandLine": staticmethod(fake_use_command_line)})())
     monkeypatch.setattr(padcontroller, "quote_local_server", lambda: None)
 
     assert padcontroller.main(["--register"]) == 0

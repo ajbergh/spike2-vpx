@@ -5907,7 +5907,8 @@ def main(argv):
         # such as spike2_vpx.native_cache during installer relocation.
         sys.argv = [os.path.abspath(__file__)] + list(argv) + ["--unattended"]
         try:
-            _reg.UseCommandLine(PadController, addnPath=HERE)
+            from win32com.server import register as reg
+            reg.UseCommandLine(PadController, addnPath=HERE)
         finally:
             sys.argv = saved
         if "--register" in argv:

@@ -184,7 +184,15 @@ try {
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$uninstallLog`""
         ) -Wait -PassThru -WindowStyle Hidden
         $player.Refresh()
-        if ($removed.ExitCode -ne 0 -or !$player.HasExited -or (Test-Path -LiteralPath $python) -or
+        $pythonGone = $false
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            if (!(Test-Path -LiteralPath $python)) {
+                $pythonGone = $true
+                break
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        if ($removed.ExitCode -ne 0 -or !$player.HasExited -or !$pythonGone -or
             (Test-Path -LiteralPath $controllerKey) -or (Test-Path -LiteralPath $uninstallKey) -or
             (Test-Path -LiteralPath $save) -or (Test-Path -LiteralPath $preferences) -or
             (Test-Path -LiteralPath $library) -or (Test-Path -LiteralPath $table) -or
