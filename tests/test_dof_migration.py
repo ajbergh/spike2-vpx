@@ -775,3 +775,166 @@ def test_dof_page_backend_persistence_and_optional_setup_readiness(tmp_path, mon
     finally:
         root.destroy()
 
+
+def test_review_regressions_xml_encodings_repair_rollback_deps_and_portable_runtime(tmp_path, monkeypatch):
+    vpx_dir = tmp_path / "VPX109Portable"
+    exe = _write_fake_vpx_10_9(vpx_dir)
+    appdata = tmp_path / "AppData"
+    data = tmp_path / "Spike2Data"
+    data.mkdir()
+
+    # Portable INI beside exe, no %APPDATA%\VPinballX\10.9\VPinballX.ini yet
+    portable_ini = vpx_dir / "VPinballX.ini"
+    portable_ini.write_text("[Player]\r\nFullScreen = 1\r\n", encoding="utf-8")
+
+    # 1. UTF-16 GlobalConfig + relative subdirectory shape path + Windows-1252 Cabinet name
+    legacy_root = tmp_path / "LegacyUTF16"
+    cfg, ini_dir = _write_legacy_dof(legacy_root, cabinet_filename="CaféCab.xml", with_shapes=False)
+    shapes_sub = ini_dir / "Shapes"
+    shapes_sub.mkdir()
+    (shapes_sub / "Custom.png").write_bytes(b"\x89PNG\r\n\x1a\nSUB")
+    (ini_dir / "DirectOutputShapes.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<DirectOutputShapes><BitmapFilePattern>Shapes\\Custom.png</BitmapFilePattern></DirectOutputShapes>",
+        encoding="utf-8",
+    )
+    utf16_global = (
+        '<?xml version="1.0" encoding="utf-16"?>\r\n'
+        "<GlobalConfig>\r\n"
+        f"  <IniFilesPath>{ini_dir}</IniFilesPath>\r\n"
+        "  <CabinetConfigFilePattern>{GlobalConfigDir}\\CaféCab.xml</CabinetConfigFilePattern>\r\n"
+        "</GlobalConfig>\r\n"
+    ).encode("utf-16")
+    (cfg / "GlobalConfig_B2SServer.xml").write_bytes(utf16_global)
+
+    ctx = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
+    assert ctx.ini_source == "portable"
+    src = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
+    res = dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx, mode="import"))
+    assert res.success
+    sroot = dof_migration.safe_xml_parse(res.dest_config_dir / "DirectOutputShapes.xml")
+    assert sroot.findtext("BitmapFilePattern") == r"{GlobalConfigDir}\Custom.png"
+
+    # 2. Portable INI runtime alignment: padcontroller finds migrated AppData\VPinballX\10.9
+    (data / "setup.json").write_text(
+        json.dumps({"vpx_exe": str(exe), "vpx_dir": str(vpx_dir)}), encoding="utf-8"
+    )
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
+    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
+    use_native, base = padcontroller._native_dof_eligible("auto")
+    assert use_native is True
+    assert Path(base) == appdata / "VPinballX" / "10.9"
+    assert Path(padcontroller.libdof_base_dir()) == appdata / "VPinballX" / "10.9"
+
+    # 3. _isolated_dof_dirs() in legacy mode excludes VPX 10.9 native base dir
+    (data / "setup.json").write_text(
+        json.dumps({"vpx_exe": str(exe), "vpx_dir": str(vpx_dir), "dof_backend": "legacy"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(padcontroller, "_dof_dirs", lambda: [str(appdata / "VPinballX" / "10.9"), str(legacy_root)])
+    legacy_dirs, write_root, sync_ok = padcontroller._isolated_dof_dirs()
+    assert legacy_dirs == [str(legacy_root)]
+    assert write_root is None and sync_ok is False
+
+    # 4. _inspect_native_config_dir expands {GlobalConfigDir} in IniFilesPath
+    gxml = res.dest_config_dir / "GlobalConfig_B2SServer.xml"
+    gxml.write_text(
+        '<?xml version="1.0" encoding="utf-8"?><GlobalConfig>'
+        "<IniFilesPath>{GlobalConfigDir}</IniFilesPath>"
+        "<CabinetConfigFilePattern>{GlobalConfigDir}\\CaféCab.xml</CabinetConfigFilePattern>"
+        "</GlobalConfig>",
+        encoding="utf-8",
+    )
+    state, issues, _, _ = dof_migration._inspect_native_config_dir(res.dest_config_dir)
+    assert state == "valid", issues
+
+    # 5. Repair mode repairs GlobalConfig pointing to a missing cabinet file
+    gxml.write_text(
+        '<?xml version="1.0" encoding="utf-8"?><GlobalConfig>'
+        "<IniFilesPath></IniFilesPath>"
+        "<CabinetConfigFilePattern>{GlobalConfigDir}\\MissingOldCab.xml</CabinetConfigFilePattern>"
+        "</GlobalConfig>",
+        encoding="utf-8",
+    )
+    ctx_broken = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
+    assert ctx_broken.native_config_state == "incomplete"
+    repair_res = dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx_broken, mode="repair"))
+    assert repair_res.success
+    assert dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata).native_config_state == "valid"
+
+    # 6. Missing libdof dependency reports Repair required, not Native configuration missing
+    (vpx_dir / "plugins" / "dof" / "hidapi64.dll").unlink()
+    assessment = dof_migration.assess_dof_setup(
+        {"vpx_exe": str(exe), "vpx_dir": str(vpx_dir)},
+        vpx_exe=exe,
+        appdata=appdata,
+        include_system_probes=False,
+    )
+    assert assessment.state == "Repair required"
+    assert "hidapi64.dll" in assessment.detail
+
+
+def test_rollback_removes_created_vpx_ini_after_refresh_and_dof_page_never_writes_legacy_when_unavailable(
+    tmp_path, monkeypatch
+):
+    import tkinter as tk
+    from tkinter import ttk
+    from spike2_vpx import dof
+
+    vpx_dir = tmp_path / "VPX109"
+    exe = _write_fake_vpx_10_9(vpx_dir)
+    appdata = tmp_path / "AppData"
+    data = tmp_path / "Spike2Data"
+    legacy_root = tmp_path / "Legacy108"
+    _cfg, legacy_ini_dir = _write_legacy_dof(legacy_root)
+    legacy_ini_file = legacy_ini_dir / "directoutputconfig30.ini"
+    legacy_before = legacy_ini_file.read_bytes()
+
+    # Rollback removes migration-created VPinballX.ini even after a refresh pass
+    ini_109 = appdata / "VPinballX" / "10.9" / "VPinballX.ini"
+    assert not ini_109.exists()
+    ctx = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
+    src = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
+    dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx, mode="import"))
+    assert ini_109.is_file()
+
+    # Modify legacy INI slightly and run refresh
+    legacy_ini_file.write_bytes(legacy_before + b"metallica,S1,S2\r\n")
+    ctx2 = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
+    src2 = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
+    dof_migration.execute_migration(dof_migration.build_migration_plan(src2, ctx2, mode="refresh"))
+
+    rb = dof_migration.rollback_migration(appdata / "VPinballX" / "10.9" / "directoutputconfig")
+    assert rb.success and rb.ini_restored is True
+    assert not ini_109.exists()
+
+    # DofPage.scan() with native backend before migration (unavailable) must NEVER write to legacy INI
+    legacy_after_edit = legacy_ini_file.read_bytes()
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
+    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
+    monkeypatch.setattr(padcontroller, "_dof_dirs", lambda: [str(legacy_root)])
+    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
+    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
+
+    app = setup_mod.Setup(data, log_to_file=False)
+    app.settings["vpx_exe"] = str(exe)
+    app.settings["vpx_dir"] = str(vpx_dir)
+    app.set_dof_backend("native")
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tcl/Tk unavailable")
+    try:
+        root.withdraw()
+        page = dof.DofPage(root, ttk.Frame(root), setup=app)
+        page.scan("")  # assessment is None -> must stay read-only
+        assert legacy_ini_file.read_bytes() == legacy_after_edit
+        page.refresh(scan=True)  # assessment.runtime.effective_backend == "unavailable" -> must not write legacy
+        assert page.assessment.runtime.effective_backend == "unavailable"
+        assert legacy_ini_file.read_bytes() == legacy_after_edit
+    finally:
+        root.destroy()
+
+

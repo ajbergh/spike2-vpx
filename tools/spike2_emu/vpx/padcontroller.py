@@ -1852,6 +1852,54 @@ def _normalize_dof_base(raw_path):
     return norm
 
 
+def _vpx_10_9_pref_dir():
+    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.normpath(os.path.join(appdata, "VPinballX", "10.9"))
+
+
+def _native_dof_base_dir(ini_path, dof_path):
+    """Resolve the effective VPX 10.9 libdof base directory (parent of directoutputconfig\\).
+
+    Matches VPX 10.9 DOFPlugin.cpp: explicit DOFPath overrides prefPath; empty DOFPath
+    resolves to %APPDATA%\\VPinballX\\10.9 (falling back to dirname(ini_path) only if
+    directoutputconfig exists there and not in prefPath).
+    """
+    if dof_path:
+        return _normalize_dof_base(dof_path)
+    pref_dir = _vpx_10_9_pref_dir()
+    if os.path.isdir(os.path.join(pref_dir, "directoutputconfig")):
+        return pref_dir
+    ini_dir = os.path.dirname(ini_path) if ini_path else ""
+    if ini_dir and os.path.isdir(os.path.join(ini_dir, "directoutputconfig")):
+        return ini_dir
+    return pref_dir if os.path.isdir(pref_dir) else ini_dir
+
+
+def _native_dof_eligible(backend=None):
+    """Return (use_native, native_base) shared by DofHost and Expression Lighting isolation."""
+    pref = backend if backend is not None else _dof_backend_preference()
+    if pref in ("disabled", "legacy"):
+        return False, ""
+    _vpx_dirs, ini_path, dof_enable, dof_path, _b2s = _vpx_10_9_info()
+    base = _native_dof_base_dir(ini_path, dof_path)
+    if pref == "native":
+        return True, base
+    if dof_enable != "1" and not dof_path:
+        return False, base
+    if not (base and os.path.isdir(os.path.join(base, "directoutputconfig"))):
+        return False, base
+    if dof_migration is not None and dof_config is not None:
+        try:
+            cab = dof_config.find_cabinet([base])
+            if cab is not None:
+                compat = dof_migration.analyze_cabinet_compatibility(cab)
+                if compat.has_unsupported:
+                    return False, base
+        except Exception:                                   # noqa: BLE001
+            pass
+    return True, base
+
+
 def _dof_dirs():
     """DOF's install/config folders, best first: VPX 10.9 Plugin.DOF path (when
     configured), legacy DirectOutput paths, and VPX 10.9's default config dir."""
@@ -1859,9 +1907,10 @@ def _dof_dirs():
     _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
     if dof_path:
         out.append(_normalize_dof_base(dof_path))
-    vpx_pref_dir = os.path.dirname(ini_path) if ini_path else ""
-    if dof_enable == "1" and vpx_pref_dir and _has_dof_configs(vpx_pref_dir):
-        out.append(vpx_pref_dir)
+    vpx_base = _native_dof_base_dir(ini_path, dof_path)
+    if dof_enable == "1" and vpx_base and _has_dof_configs(vpx_base):
+        if vpx_base not in out:
+            out.append(vpx_base)
     try:
         import winreg
     except ImportError:
@@ -1893,8 +1942,8 @@ def _dof_dirs():
                     except Exception:                       # noqa: BLE001
                         pass
     out.append(os.path.join(os.environ.get("SystemDrive", "C:") + "\\", "DirectOutput"))
-    if vpx_pref_dir and os.path.isdir(vpx_pref_dir):
-        out.append(vpx_pref_dir)
+    if vpx_base and os.path.isdir(vpx_base) and vpx_base not in out:
+        out.append(vpx_base)
     return out
 
 
@@ -1903,18 +1952,30 @@ def _isolated_dof_dirs():
 
     When VPX 10.9 native DOF is active, config discovery and Expression Lighting
     writes stay strictly inside the isolated VPX 10.9 base directory and never
-    fall back to or modify a legacy VPX 10.8 DirectOutput folder.
+    fall back to or modify a legacy VPX 10.8 DirectOutput folder. When legacy
+    DirectOutput is active, VPX 10.9 native directories are excluded so
+    Expression Lighting targets the same legacy config that DofHost runs.
     """
     backend = _dof_backend_preference()
     if backend == "disabled":
         return [], None, False
-    _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
-    native_base = _normalize_dof_base(dof_path) if dof_path else (os.path.dirname(ini_path) if ini_path else "")
-    native_cfg = os.path.join(native_base, "directoutputconfig") if native_base else ""
-    native_present = bool(native_cfg and os.path.isdir(native_cfg))
-    if backend == "native" or (backend == "auto" and native_present and (dof_enable == "1" or bool(dof_path))):
+    use_native, native_base = _native_dof_eligible(backend)
+    if use_native and (backend == "native" or bool(libdof_dll_candidates())):
         return ([native_base] if native_base else []), (native_base or None), True
-    return _dof_dirs(), None, _dof_allow_legacy_writes()
+    all_dirs = _dof_dirs()
+    exclude = set()
+    _vpx_dirs, ini_path, _en, dof_path, _b2s = _vpx_10_9_info()
+    for candidate in (native_base, _vpx_10_9_pref_dir(), os.path.dirname(ini_path) if ini_path else "",
+                      _normalize_dof_base(dof_path) if dof_path else ""):
+        if candidate:
+            exclude.add(os.path.normcase(os.path.abspath(candidate)))
+    legacy_dirs = [
+        d for d in all_dirs
+        if d and os.path.normcase(os.path.abspath(str(d))) not in exclude
+    ]
+    if not legacy_dirs:
+        return [], None, True
+    return legacy_dirs, None, _dof_allow_legacy_writes()
 
 
 def libdof_dll_candidates(dirs=None):
@@ -1924,6 +1985,9 @@ def libdof_dll_candidates(dirs=None):
         search.extend(dirs)
     vpx_dirs, ini_path, _en, _path, _b2s = _vpx_10_9_info()
     search.extend(vpx_dirs)
+    pref_dir = _vpx_10_9_pref_dir()
+    if os.path.isdir(pref_dir):
+        search.append(pref_dir)
     if ini_path:
         search.append(os.path.dirname(ini_path))
     seen, out = set(), []
@@ -1950,6 +2014,9 @@ def libdof_base_dir(dirs=None):
         normalized = _normalize_dof_base(dof_path)
         if os.path.isdir(normalized):
             return normalized
+    base = _native_dof_base_dir(ini_path, dof_path)
+    if base and os.path.isdir(os.path.join(base, "directoutputconfig")):
+        return base
     for d in (dirs if dirs is not None else _dof_dirs()):
         if not d:
             continue
@@ -1959,9 +2026,8 @@ def libdof_base_dir(dirs=None):
         sub = os.path.join(norm, "directoutputconfig")
         if os.path.isdir(sub):
             return norm
-    pref_dir = os.path.dirname(ini_path) if ini_path else ""
-    if pref_dir and os.path.isdir(pref_dir):
-        return pref_dir
+    if base and os.path.isdir(base):
+        return base
     return ""
 
 
@@ -2546,27 +2612,10 @@ class DofHost:
                                 if self.up else "off - " + self.why))
 
     def _prefer_libdof(self):
-        if self._backend == "native":
-            return True
-        if self._backend == "legacy" or self._dlls is not None:
+        if self._dlls is not None:
             return False
-        _vpx_dirs, ini_path, dof_enable, dof_path, _b2s = _vpx_10_9_info()
-        if dof_enable != "1" and not dof_path:
-            return False
-        base = _normalize_dof_base(dof_path) if dof_path else os.path.dirname(ini_path)
-        if not (base and os.path.isdir(os.path.join(base, "directoutputconfig"))):
-            return False
-        if dof_migration is not None and dof_config is not None:
-            try:
-                cab = dof_config.find_cabinet([base])
-                if cab is not None:
-                    compat = dof_migration.analyze_cabinet_compatibility(cab)
-                    if compat.has_unsupported:
-                        log("DOF: Cabinet.xml uses controller(s) unsupported by libdof; preferring legacy DirectOutput")
-                        return False
-            except Exception:                               # noqa: BLE001
-                pass
-        return True
+        use_native, _base = _native_dof_eligible(self._backend)
+        return use_native
 
     def _open_libdof(self, table_file, rom, tried):
         libdofs = self._libdof_dlls if self._libdof_dlls is not None else libdof_dll_candidates()

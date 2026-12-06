@@ -320,6 +320,23 @@ class Setup:
         self.settings["native_lcd"] = bool(on)
         self.save()
 
+    def _update_local_kit(self, **updates):
+        """Mirror DOF settings into this Setup instance's own vpx.json."""
+        kit_path = self.data / "vpx.json"
+        try:
+            loaded = json.loads(kit_path.read_text(encoding="utf-8"))
+            kit = loaded if isinstance(loaded, dict) else {}
+        except (OSError, ValueError):
+            kit = {}
+        kit.update(updates)
+        try:
+            self.data.mkdir(parents=True, exist_ok=True)
+            tmp = kit_path.with_name(kit_path.name + ".tmp")
+            tmp.write_text(json.dumps(kit, indent=2, sort_keys=True), encoding="utf-8")
+            tmp.replace(kit_path)
+        except OSError:
+            pass
+
     def dof_backend(self):
         return dof_migration.normalize_backend(self.settings.get("dof_backend"))
 
@@ -327,12 +344,7 @@ class Setup:
         normalized = dof_migration.normalize_backend(backend)
         self.settings["dof_backend"] = normalized
         self.save()
-        try:
-            kit = padlaunch.kit_load()
-            kit["dof_backend"] = normalized
-            padlaunch.kit_save(kit)
-        except OSError:
-            pass
+        self._update_local_kit(dof_backend=normalized)
         return normalized
 
     def dof_legacy_source(self):
@@ -353,12 +365,7 @@ class Setup:
     def set_dof_allow_legacy_writes(self, allowed):
         self.settings["dof_allow_legacy_writes"] = bool(allowed)
         self.save()
-        try:
-            kit = padlaunch.kit_load()
-            kit["dof_allow_legacy_writes"] = bool(allowed)
-            padlaunch.kit_save(kit)
-        except OSError:
-            pass
+        self._update_local_kit(dof_allow_legacy_writes=bool(allowed))
 
     def check_dof(self):
         vpx_args = self.settings.get("vpx_arguments", "")

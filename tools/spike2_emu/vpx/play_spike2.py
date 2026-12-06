@@ -360,23 +360,25 @@ def _strip_ini_args(args):
     return out
 
 
-def bgfx_ini(exe, *, vpx_arguments=""):
-    """Locate the 10.9 preferences, honoring an explicit -Ini override and VPX's portable INI."""
+def bgfx_ini(exe):
+    """Locate the 10.9 preferences, including VPX's portable INI fallback."""
     from padvpx import vpx_ini_path
 
-    override = _cli_ini_path(vpx_arguments)
-    if override is not None:
-        return override
     preferences = Path(vpx_ini_path()).parent / "10.9" / "VPinballX.ini"
     portable = exe.parent / "VPinballX.ini"
     return portable if not preferences.is_file() and portable.is_file() else preferences
+
+
+def _effective_bgfx_ini(exe, vpx_arguments=""):
+    override = _cli_ini_path(vpx_arguments)
+    return override if override is not None else bgfx_ini(exe)
 
 
 def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False,
                     vpx_arguments="", dof_backend="auto"):
     from padvpx import vpx_ini_get, vpx_ini_set
 
-    source = bgfx_ini(exe, vpx_arguments=vpx_arguments)
+    source = _effective_bgfx_ini(exe, vpx_arguments)
     vr_mode = vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=source)["AskToTurnOn"]
     dof_plugin = vpx_ini_get(("Enable",), section="Plugin.DOF", path=source)["Enable"]
     b2s_legacy = vpx_ini_get(("Enable",), section="Plugin.B2SLegacy", path=source)["Enable"]
@@ -633,9 +635,13 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
                 roms = dof_config.table_roms([launch.original_table], resolve_parent=padcontroller.dof_rom_for)
                 if not roms and getattr(launch, "title", None):
                     roms = [launch.title]
+                extra_kwargs = {}
+                if write_root is not None:
+                    extra_kwargs["allowed_write_root"] = write_root
+                if not sync_allowed:
+                    extra_kwargs["sync"] = False
                 plan = dof_config.auto_configure(
-                    dirs, kit, table_file=launch.original_table, roms=roms,
-                    sync=sync_allowed, allowed_write_root=write_root,
+                    dirs, kit, table_file=launch.original_table, roms=roms, **extra_kwargs,
                 )
                 launch.dof_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
                 padlaunch.log(f"DOF auto strips: {plan.status}")
@@ -649,7 +655,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
 
             vpx_ini_set({"Enable": 0}, section="Plugin.Spike2LCD", path=ini)
         if ini is not None:
-            cleanup.callback(keep_vpx_changes(ini, bgfx_ini(exe, vpx_arguments=vpx_arguments)))  # after VPX has closed
+            cleanup.callback(keep_vpx_changes(ini, _effective_bgfx_ini(exe, vpx_arguments)))  # after VPX has closed
         cleanup.callback(launch.stop)
         if progress:
             progress("Starting native Stern runtime", False)

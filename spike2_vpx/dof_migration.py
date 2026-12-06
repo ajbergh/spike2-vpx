@@ -639,7 +639,7 @@ def _inspect_native_config_dir(config_dir: Path) -> tuple[str, tuple[str, ...], 
                     )
                 ini_path_raw = (root.findtext("IniFilesPath") or "").strip()
                 if ini_path_raw:
-                    ini_target = Path(os.path.expandvars(ini_path_raw.replace("\\", os.sep)))
+                    ini_target = _expand_dof_pattern(ini_path_raw, config_dir, variables)
                     if not ini_target.is_dir():
                         issues.append(f"Configured IniFilesPath does not exist: {ini_path_raw}")
                     elif not _paths_overlap(ini_target, config_dir):
@@ -1258,6 +1258,16 @@ def _upsert_xml_child(parent: ElementTree.Element, tag: str, text: str) -> None:
     child.text = text
 
 
+def _detect_xml_format(raw: bytes) -> tuple[str, str]:
+    """Return (output_encoding, newline) for rewritten UTF-8 XML preserving BOM and CRLF."""
+    out_encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        newline = "\r\n" if (b"\r\x00\n\x00" in raw or b"\x00\r\x00\n" in raw) else "\n"
+    else:
+        newline = "\r\n" if b"\r\n" in raw else "\n"
+    return out_encoding, newline
+
+
 def _build_native_global_config_xml(
     source_global: Path | None,
     *,
@@ -1271,10 +1281,11 @@ def _build_native_global_config_xml(
     newline = "\r\n"
 
     if source_global is not None and source_global.is_file():
-        text, encoding, newline = _read_text_preserving_format(source_global)
-        # Parse via safe_xml_parse for DTD/size enforcement, then re-parse preserving namespaces
+        # Enforce DTD/entity and size checks first, then let Expat decode native XML encoding (UTF-8/UTF-16/cp1252).
         safe_xml_parse(source_global)
-        raw_root = ElementTree.fromstring(text.encode("utf-8"))
+        raw_bytes = source_global.read_bytes()
+        encoding, newline = _detect_xml_format(raw_bytes)
+        raw_root = ElementTree.fromstring(raw_bytes)
         # Preserve default namespace if present
         ns_prefix = ""
         if raw_root.tag.startswith("{") and "}" in raw_root.tag:
@@ -1373,12 +1384,13 @@ def _build_native_global_config_xml(
 
 
 def _rewrite_shapes_xml_bytes(shapes_xml: Path, copied_asset_names: dict[str, str]) -> tuple[bytes, list[str]]:
-    """Rewrite absolute asset paths inside DirectOutputShapes.xml to destination-relative names."""
-    text, encoding, newline = _read_text_preserving_format(shapes_xml)
+    """Rewrite external or subdirectory asset paths inside DirectOutputShapes.xml to destination paths."""
     safe_xml_parse(shapes_xml)
+    raw_bytes = shapes_xml.read_bytes()
     if not copied_asset_names:
-        return shapes_xml.read_bytes(), []
-    root = ElementTree.fromstring(text.encode("utf-8"))
+        return raw_bytes, []
+    encoding, newline = _detect_xml_format(raw_bytes)
+    root = ElementTree.fromstring(raw_bytes)
     if root.tag.startswith("{") and "}" in root.tag:
         ElementTree.register_namespace("", root.tag[1:].split("}", 1)[0])
     changed = False
@@ -1392,14 +1404,20 @@ def _rewrite_shapes_xml_bytes(shapes_xml: Path, copied_asset_names: dict[str, st
             continue
         base = os.path.basename(raw.replace("\\", "/"))
         mapped = copied_asset_names.get(base.casefold())
-        if mapped and (Path(raw.replace("\\", os.sep)).is_absolute() or "{" in raw):
+        needs_rewrite = (
+            Path(raw.replace("\\", os.sep)).is_absolute()
+            or "{" in raw
+            or "\\" in raw
+            or "/" in raw
+        )
+        if mapped and needs_rewrite:
             new_val = f"{{GlobalConfigDir}}\\{mapped}"
             if raw != new_val:
                 node.text = new_val
                 changed = True
                 notes.append(f"Rewrote shape asset path '{raw}' to '{new_val}'.")
     if not changed:
-        return shapes_xml.read_bytes(), []
+        return raw_bytes, []
     xml_body = ElementTree.tostring(root, encoding="unicode")
     full_text = f'<?xml version="1.0" encoding="utf-8"?>\n{xml_body}\n'
     if newline == "\r\n":
@@ -1673,10 +1691,20 @@ def _is_valid_dest_file(path: Path) -> bool:
                     return False
                 if (root.findtext("IniFilesPath") or "").strip():
                     return False
-                if root.findall("./CabinetConfigFilePatterns/FilePattern") and not (
-                    root.findtext("CabinetConfigFilePattern") or ""
-                ).strip():
+                cab_pattern = (root.findtext("CabinetConfigFilePattern") or "").strip()
+                if root.findall("./CabinetConfigFilePatterns/FilePattern") and not cab_pattern:
                     return False
+                if cab_pattern:
+                    variables = {
+                        "globalconfigdir": str(path.parent),
+                        "globalconfigdirectory": str(path.parent),
+                        "dlldir": str(path.parent.parent),
+                        "dlldirectory": str(path.parent.parent),
+                        "bindir": str(path.parent.parent),
+                    }
+                    candidate = _expand_dof_pattern(cab_pattern, path.parent, variables)
+                    if not candidate.is_file() and not [p for p in glob(str(candidate)) if Path(p).is_file()]:
+                        return False
             elif path.name.casefold().startswith("cabinet"):
                 return root.tag == "Cabinet"
             return True
@@ -1781,8 +1809,12 @@ def execute_migration(
         )
 
     dest_config.mkdir(parents=True, exist_ok=True)
-    backup_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     backup_dir = dest_config / BACKUP_ROOT_NAME / backup_id
+    suffix_n = 1
+    while backup_dir.exists():
+        backup_dir = dest_config / BACKUP_ROOT_NAME / f"{backup_id}_{suffix_n}"
+        suffix_n += 1
 
     created_files: list[Path] = []
     updated_files: list[Path] = []
@@ -1838,9 +1870,9 @@ def execute_migration(
         # Apply VPX 10.9 VPinballX.ini updates (preserving unrelated sections/comments/encoding/line endings).
         if plan.configure_vpx_ini and plan.ini_changes:
             ini_path.parent.mkdir(parents=True, exist_ok=True)
+            ini_mutated = True
             for section, values in plan.ini_changes.items():
                 padvpx.vpx_ini_set(values, section=section, path=str(ini_path))
-                ini_mutated = True
 
         # Post-migration validation
         state, issues, _, _ = _inspect_native_config_dir(dest_config)
@@ -1860,6 +1892,12 @@ def execute_migration(
             if rel not in prior_created and rel not in prior_backups:
                 prior_backups[rel] = bak
 
+        prior_vpx_ini = (
+            existing_manifest["vpx_ini"]
+            if existing_manifest and isinstance(existing_manifest.get("vpx_ini"), dict)
+            else {}
+        )
+        merged_ini_changes = plan.ini_changes or prior_vpx_ini.get("applied_changes") or {}
         manifest_data = {
             "version": 1,
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1874,16 +1912,12 @@ def execute_migration(
             "vpx_ini": {
                 "path": str(ini_path),
                 "existed_before": (
-                    existing_manifest["vpx_ini"]["existed_before"]
-                    if existing_manifest and isinstance(existing_manifest.get("vpx_ini"), dict)
+                    prior_vpx_ini["existed_before"]
+                    if "existed_before" in prior_vpx_ini
                     else ini_existed_before
                 ),
-                "backup_rel": (
-                    existing_manifest["vpx_ini"].get("backup_rel", "")
-                    if existing_manifest and isinstance(existing_manifest.get("vpx_ini"), dict) and existing_manifest["vpx_ini"].get("backup_rel")
-                    else ini_backup_rel
-                ),
-                "applied_changes": plan.ini_changes,
+                "backup_rel": prior_vpx_ini.get("backup_rel") or ini_backup_rel,
+                "applied_changes": merged_ini_changes,
             },
             "file_hashes": {
                 op.relative_name: _file_sha256(op.destination)
@@ -2274,6 +2308,42 @@ def assess_dof_setup(
                 f"VPX 10.9 native DOF config ready at {ctx.effective_config_dir} "
                 f"(owner: {runtime.hardware_owner}).{qual_note} "
                 "Note: configuration validated; physical hardware is tested on launch."
+            ),
+            action="configure_dof",
+            action_label="Configure DOF…",
+            vpx_context=ctx,
+            legacy_sources=legacy_sources,
+            runtime=runtime,
+            native_compatibility=native_compat,
+            warnings=runtime.warnings,
+        )
+
+    if ctx.native_config_state == "valid" and not ctx.libdof_available:
+        if backend_pref == "legacy" and runtime.effective_backend == "legacy_directoutput":
+            return DofSetupAssessment(
+                state="Ready — legacy DOF",
+                detail=(
+                    f"Using legacy DirectOutput ({legacy_sources[0].config_dir if legacy_sources else 'COM'}). "
+                    "Native VPX 10.9 config exists, but VPX 10.9 libdof DLLs are incomplete."
+                ),
+                action="configure_dof",
+                action_label="Configure DOF…",
+                vpx_context=ctx,
+                legacy_sources=legacy_sources,
+                runtime=runtime,
+                native_compatibility=native_compat,
+                warnings=runtime.warnings,
+            )
+        missing_msg = (
+            f"Missing libdof dependency DLL(s): {', '.join(ctx.missing_libdof_deps)}."
+            if ctx.missing_libdof_deps
+            else "VPX 10.9 plugins\\dof\\dof64.dll was not found beside the selected VPX executable."
+        )
+        return DofSetupAssessment(
+            state="Repair required",
+            detail=(
+                f"VPX 10.9 native DOF config is valid at {ctx.effective_config_dir}, "
+                f"but the native libdof runtime is unavailable. {missing_msg}"
             ),
             action="configure_dof",
             action_label="Configure DOF…",

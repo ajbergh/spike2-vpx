@@ -872,13 +872,22 @@ class DofPage:
                 elif rt.effective_backend == "disabled":
                     directories = []
                     allow_sync = False
+                elif rt.effective_backend == "unavailable":
+                    # Never fall back to legacy VPX 10.8 directories or write when DOF is unavailable.
+                    directories = list(rt.active_config_dirs)
+                    allow_sync = False
                 elif rt.is_shared_legacy:
                     directories = list(rt.active_config_dirs) or padcontroller._dof_dirs()
                     if not self._allow_legacy_writes():
                         allow_sync = False
                         needs_legacy_approval = True
                 else:
-                    directories = padcontroller._dof_dirs()
+                    directories = list(rt.active_config_dirs)
+                    allow_sync = False
+            elif self.setup is not None and not path:
+                # Read-only preview until assessment completes so shared legacy INIs are never modified silently.
+                directories = []
+                allow_sync = False
             else:
                 directories = padcontroller._dof_dirs()
 
