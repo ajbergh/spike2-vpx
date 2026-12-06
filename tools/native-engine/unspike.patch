@@ -810,3 +810,132 @@ index cf17bae..ecbfb7f 100644
 -101 RCDATA "../assets/logo.png"
 +// Resource 1 supplies the SPIKE 2 VPX icon for the executable and LCD window.
 +1 ICON "../assets/spike2_vpx.ico"
+diff --git a/src/video.cpp b/src/video.cpp
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -32,6 +32,7 @@
+ #include <winioctl.h>
+ 
+ #include <atomic>
++#include <memory>
+ #include <thread>
+ 
+ namespace unspike {
+@@ -76,7 +77,7 @@
+ // A clip, decoded frame by frame as I420 at its visible size.
+ class Clip {
+ public:
+-    bool open(const std::string& guest_path, u32 start_ms) {
++    bool open(const std::string& guest_path) {
+         FilePtr f = g_open(guest_path);
+         if (!f) { why_ = "cannot open"; return false; }
+         Stat st;
+@@ -139,13 +140,16 @@
+             nframes_ = u32((dur.uhVal.QuadPart * num + u64(den) * 5000000) / (u64(den) * 10000000));
+         PropVariantClear(&dur);
+ 
+-        if (start_ms) {  // to the keyframe before; frames before the time are skipped
+-            PROPVARIANT pos;
+-            InitPropVariantFromInt64(s64(start_ms) * 10000, &pos);
+-            rd_->SetCurrentPosition(GUID_NULL, pos);
+-            PropVariantClear(&pos);
+-            skip_until_ = s64(start_ms) * 10000 - 5000;
+-        }
++        return true;
++    }
++    // The reader seeks to the preceding keyframe. Skip samples before the requested time.
++    bool seek(u32 start_ms) {
++        PROPVARIANT pos;
++        InitPropVariantFromInt64(s64(start_ms) * 10000, &pos);
++        const HRESULT hr = rd_->SetCurrentPosition(GUID_NULL, pos);
++        PropVariantClear(&pos);
++        if (FAILED(hr)) { why_ = "cannot seek"; return false; }
++        skip_until_ = s64(start_ms) * 10000 - 5000;
+         return true;
+     }
+     // the next frame into dst (w*h*3/2 bytes); false at the end of the clip
+@@ -209,7 +213,8 @@
+ };
+ 
+ // Serves one request until the guest stops, asks again, or the clip ends.
+-void serve(u32 c, u32 gen, u32 old_read) {
++void serve(u32 c, u32 gen, u32 old_read, std::unique_ptr<Clip>& reader,
++           std::string& reader_path) {
+     Chan& ch = shm()->ch[c];
+     char path[PATH_MAX_ + 1];
+     memcpy(path, const_cast<const char*>(ch.path), PATH_MAX_);
+@@ -219,13 +224,21 @@
+     put(ch.read_idx, 0);
+     put(ch.eos, 0);
+     const u64 t0 = mono_ns();
+-    Clip clip;
+-    if (!clip.open(path, start_ms)) {
+-        logf("[video] ch%u %s: %s\n", c, path, clip.why_);
+-        put(ch.status, ERR);
+-        put(ch.ack_gen, gen);
+-        return;
+-    }
++    // A seek of the current clip needs a new ring generation, but it does not
++    // need another full read of the MP4 or another Media Foundation decoder.
++    const bool reused = reader && reader_path == path && reader->seek(start_ms);
++    if (!reused) {
++        reader = std::make_unique<Clip>();
++        if (!reader->open(path) || (start_ms && !reader->seek(start_ms))) {
++            logf("[video] ch%u %s: %s\n", c, path, reader->why_);
++            reader.reset();
++            put(ch.status, ERR);
++            put(ch.ack_gen, gen);
++            return;
++        }
++        reader_path = path;
++    }
++    Clip& clip = *reader;
+     const u32 fb = clip.w_ * clip.h_ * 3 / 2;
+     put(ch.width, clip.w_);
+     put(ch.height, clip.h_);
+@@ -237,7 +250,7 @@
+     put(ch.ack_gen, gen);
+     if (g_verbose_vid)
+         logf("[video] ch%u %ux%u %u frames %.2f fps (ready in %.0f ms) %s%s\n", c, clip.w_, clip.h_, clip.nframes_,
+-             double(clip.num_) / clip.den_, (mono_ns() - t0) / 1e6, path, start_ms ? " (seek)" : "");
++             double(clip.num_) / clip.den_, (mono_ns() - t0) / 1e6, path, reused ? " (reused decoder)" : start_ms ? " (seek)" : "");
+ 
+     u8* ring0 = g_base + HDR + size_t(c) * SLOTS * SLOT_BYTES;
+     // The slot the game was showing before this request: not overwritten for
+@@ -254,7 +267,9 @@
+     std::vector<u8> frame(fb);
+     for (u32 produced = 0;;) {
+         if (gone()) return;
+-        if (!clip.next(frame.data())) { put(ch.eos, 1); return; }
++        const bool has_frame = clip.next(frame.data());
++        if (gone()) return;
++        if (!has_frame) { put(ch.eos, 1); return; }
+         while (must_wait(produced)) {
+             if (gone()) return;
+             sleep_ns(2000000);
+@@ -272,15 +287,22 @@
+ void chan_loop(u32 c) {
+     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+     Chan& ch = shm()->ch[c];
++    std::unique_ptr<Clip> reader;
++    std::string reader_path;
+     u64 hot_until = 0;
++    u64 reader_until = 0;
+     for (;;) {
++        const u64 now = mono_ns();
+         const u32 req = get(ch.req_gen);
+         if (req == get(ch.ack_gen)) {
+-            sleep_ns(mono_ns() < hot_until ? 1000000 : 10000000);
++            if (reader && now >= reader_until) reader.reset();
++            sleep_ns(now < hot_until ? 1000000 : 10000000);
+             continue;
+         }
+-        hot_until = mono_ns() + 250000000ULL;
+-        serve(c, req, get(ch.read_idx));
++        hot_until = now + 250000000ULL;
++        serve(c, req, get(ch.read_idx), reader, reader_path);
++        // Keep the reader through a loop or seek, then release large idle clips.
++        reader_until = mono_ns() + 1000000000ULL;
+     }
+ }
+ 

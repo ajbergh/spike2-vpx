@@ -1,5 +1,6 @@
 """Golden checks of native card profiles against UnSpike's pinned roms.ini."""
-from dataclasses import replace
+from dataclasses import asdict, replace
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -106,6 +107,33 @@ def test_engine_command_uses_derived_firmware_identity_for_avengers_1_12_0(
                                       tmp_path / "upper", tmp_path / "volatile")
     env = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--env")
     assert env.get("PAD_NB_HEXREG") == expected
+
+
+@pytest.mark.parametrize(("game", "elf_sha256", "expected"), [
+    ("metallica_spike", native_card.METALLICA_1_05_0_ELF_SHA256, ("0x06fd6628", "0x07011650")),
+    ("metallica_spike", "a" * 64, (None, None)),
+    ("batman66", native_card.METALLICA_1_05_0_ELF_SHA256, (None, None)),
+])
+def test_engine_command_configures_live_metallica_switch_table(game, elf_sha256, expected, tmp_path):
+    profile = native_card.CardProfile(game, 2, 1, 3, f"/{game}", elf_sha256, {}, "", False)
+    args = native_card.engine_command(tmp_path, tmp_path / "card.raw", profile,
+                                      tmp_path / "upper", tmp_path / "volatile")
+    env = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--env")
+    assert (env.get("PAD_SW_STRUCT"), env.get("PAD_SW_COUNT")) == expected
+    assert "PAD_SW_TABLE" not in env
+
+
+def test_metallica_cached_profile_discards_static_switch_wiring(tmp_path):
+    game = "metallica_spike"
+    profile = native_card.CardProfile(game, 2, 1, 3, f"/{game}",
+                                      native_card.METALLICA_1_05_0_ELF_SHA256, {}, "", False)
+    card = tmp_path / "card.raw"
+    card.touch()
+    identity = native_card._card_identity(card.resolve())
+    key = sha256(json.dumps([8, identity, game]).encode()).hexdigest()
+    cached = dict(asdict(profile), switch_table="34 0 0 19 LOCKDOWN BUTTON\n")
+    (tmp_path / f"{key}.json").write_text(json.dumps(cached), encoding="utf-8")
+    assert native_card.derive_profile(tmp_path, card, game, cache=tmp_path) == profile
 
 
 def test_comparison_reports_each_disagreement(tmp_path):
