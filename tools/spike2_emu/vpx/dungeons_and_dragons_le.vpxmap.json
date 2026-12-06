@@ -177,5 +177,16 @@
     "_": "GetMech(n) answers a node board's stepper target, steps from home",
     "0": {"stepper": [10, 0], "name": "DRAGON LEFT/RIGHT (home LR HOME 96, far LR AWAY 95)"},
     "1": {"stepper": [10, 1], "name": "DRAGON UP/DOWN (home UD HOME 97)"}
+  },
+  "vr_backbox": {
+    "_": [
+      "VR: the table's VR cabinet (PinCab_*) stands nearer the player than usual and has no backbox",
+      "DMD flasher, so the LCD added at the default spot (depth 170) is hidden inside the backbox.",
+      "Remove this entry if the table gets a backbox DMD flasher: the LCD then stands on that flasher",
+      "and PadVrLcd isn't added."
+    ],
+    "PadVrLcd": {
+      "depth": 280
+    }
   }
 }
