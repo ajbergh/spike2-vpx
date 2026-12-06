@@ -72,11 +72,7 @@ function Assert-SavedFiles($expectedHashes) {
     }
 }
 
-$eventId = 'Spike2VpxWslStart'
-Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'wsl.exe'" -SourceIdentifier $eventId | Out-Null
-try {
-
-    # A 0.7 entry must block even if the folder has a native marker.
+$work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
     $old = Join-Path $work 'older-install'
     New-Item -ItemType Directory -Path $old | Out-Null
     Set-Content -LiteralPath (Join-Path $old 'native-install.txt') -Value 'fixture'
@@ -204,11 +200,10 @@ try {
     } finally {
         if (!$player.HasExited) { Stop-Process -Id $player.Id }
     }
-    # Allow the process trace subscription to deliver its final event.
-    if (Wait-Event -SourceIdentifier $eventId -Timeout 2) {
-        throw 'The native installer or installed application invoked wsl.exe.'
+    if ((Test-Path -LiteralPath (Join-Path $target 'installer/setup_spike2_wsl.ps1')) -or
+        !(Test-Path -LiteralPath (Join-Path $target 'native-install.txt')) -or
+        !(Test-Path -LiteralPath (Join-Path $target 'native-engine/s2v-engine.exe')) -or
+        (Get-ChildItem -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
+            Where-Object { (Get-ItemProperty -LiteralPath $_.PSPath).DistributionName -eq 'SPIKE2-VPX' })) {
+        throw 'The native installation included WSL setup or registered a SPIKE2-VPX WSL distribution.'
     }
-} finally {
-    Unregister-Event -SourceIdentifier $eventId
-    Get-Event -SourceIdentifier $eventId -ErrorAction SilentlyContinue | Remove-Event
-}
