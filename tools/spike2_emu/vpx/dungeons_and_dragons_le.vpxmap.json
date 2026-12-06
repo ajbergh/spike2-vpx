@@ -9,12 +9,13 @@
   "title": "dungeons_and_dragons_le",
   "table": {"name": "Dungeons & Dragons: The Tyrant’s Eye (LE)"},
   "game_on": {
-    "_": "a synthetic solenoid for core.vbs's GameOnSolenoid (UseSolenoids=2): ON while the main flippers' board rules are armed",
+    "_": "a synthetic solenoid for core.vbs's GameOnSolenoid (UseSolenoids=2): ON while the main flippers' board rules are armed. The upper flipper [8,7] is not listed (as Godzilla's third flipper); it is armed together with the others.",
     "number": 40,
     "coils": [[8, 5], [8, 0]]
   },
   "cabinet": {
     "start": 1036,
+    "tournament_start": 1037,
     "launch": 1034,
     "tilt": 1038,
     "slam": 1045,
@@ -22,10 +23,23 @@
     "right_flipper": 1058,
     "up_right_flipper": 1060,
     "coin_door_interlock": 1033,
+    "coin_left": 1039,
+    "coin_center": 1040,
+    "coin_right": 1041,
+    "coin_4": 1042,
+    "coin_5": 1043,
+    "coin_6": 1044,
     "service_select": 1025,
     "service_plus": 1026,
     "service_minus": 1027,
     "service_back": 1028
+  },
+  "switch_holds": {
+    "_": "Ball-holding switches, EXIT FIRST (core.vbs order). The trough is read at native boot to seat the balls; the LE has 8 balls, 6 fit the trough.",
+    "trough": [71, 70, 69, 68, 67, 66],
+    "trough_jam": 72,
+    "trough_eject_solenoid": 1,
+    "balls": 6
   },
   "solenoid_max": 68,
   "solenoids": {
@@ -160,8 +174,8 @@
     "955": [9, 55]
   },
   "mechs": {
-    "_": "GetMech(n) answers a node board's stepper target, steps from home (PAD-1228)",
-    "0": {"stepper": [10, 0], "name": "DRAGON LEFT/RIGHT"},
-    "1": {"stepper": [10, 1], "name": "DRAGON UP/DOWN"}
+    "_": "GetMech(n) answers a node board's stepper target, steps from home",
+    "0": {"stepper": [10, 0], "name": "DRAGON LEFT/RIGHT (home LR HOME 96, far LR AWAY 95)"},
+    "1": {"stepper": [10, 1], "name": "DRAGON UP/DOWN (home UD HOME 97)"}
   }
 }

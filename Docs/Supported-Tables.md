@@ -50,8 +50,8 @@ v4.0. [Prepare The Mandalorian LE](User-Guide.md#prepare-the-mandalorian-le)
 The Dungeons & Dragons LE map is a work in progress. It targets a fan table that
 loads the kit's controller itself, so the table needs no script patch and the map
 has no patcher; it is not listed in the app's Tables tab. The map covers the
-coils, lamps and the dragon stepper positions (`GetMech`). It is bundled so such
-a table can run, not as a supported public release.
+coils, lamps, trough switches and stepper positions (`GetMech`). It is bundled
+so such a table can run, not as a supported public release.
 
 ## SPIKE 2 games with no known public VPX table
 

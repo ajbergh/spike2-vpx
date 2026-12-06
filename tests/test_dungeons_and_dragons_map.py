@@ -30,3 +30,18 @@ def test_map_loads_with_coils_lamps_and_mechs():
 def test_map_is_not_offered_for_patching():
     info = padvpx.maps()["dungeons_and_dragons_le"]
     assert info["detect"] == [] and not padvpx.fitting("x.vpx", "LoadVPM Dungeons Dragons")
+
+
+def test_native_boot_seats_the_trough_from_the_map():
+    import native_card
+    from types import SimpleNamespace
+
+    boot = native_card.boot_switches_for(SimpleNamespace(boot_switches=""), "dungeons_and_dragons_le")
+    assert dict(item.split("=") for item in boot.split(","))["trough"] == "71+70+69+68+67+66"
+    assert "interlock=33" in boot
+
+
+def test_self_loading_table_script_counts_as_prepared():
+    import play_spike2
+
+    assert play_spike2.patched_script('Const cGameName="dungeons_and_dragons_le"\nExecuteGlobal GetTextFile("PADSPIKE2.vbs")')
