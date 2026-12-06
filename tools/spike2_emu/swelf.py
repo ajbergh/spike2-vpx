@@ -200,17 +200,24 @@ class Elf:
         phentsize = struct.unpack_from("<H", d, 0x2a)[0]
         phnum = struct.unpack_from("<H", d, 0x2c)[0]
         self.segs = []
+        self.rw = []  # (va, size) of the writable PT_LOADs
         for i in range(phnum):
             o = phoff + i * phentsize
-            typ, off, va, _pa, filesz = struct.unpack_from("<IIIII", d, o)
+            typ, off, va, _pa, filesz, _memsz, flags = struct.unpack_from("<IIIIIII", d, o)
             if typ == 1 and filesz:
                 self.segs.append((va, off, filesz))
+                if flags & 2:
+                    self.rw.append((va, filesz))
 
     def off(self, va):
         for base, off, size in self.segs:
             if base <= va < base + size:
                 return off + (va - base)
         return None
+
+    def in_data(self, va):
+        """Is `va` inside a writable (data) segment?"""
+        return any(b <= va < b + n for b, n in self.rw)
 
     def u32(self, va):
         o = self.off(va)
@@ -516,10 +523,13 @@ def _gen2_find_board(e, idx, slots, nodes):
     Two candidates means the evidence does not pick one, and this file's
     standing rule is that an honestly missing table beats a plausible wrong
     one - see ROOTS's docstring.
+
+    The table is word-aligned data, so an unaligned address or one in the
+    code segment is a coincidental match on stray bytes and not a candidate.
     """
     hit = None
     for va in idx:
-        if e.off(va) is None:
+        if va % 4 or not e.in_data(va):
             continue
         got = {}
         for s in slots:

@@ -24,14 +24,22 @@ SWITCHES = [  # (name, slot, bit)
 SLOT_NODE = {2: 8, 3: 9, 5: 4, 6: 7}
 
 
-def build_elf(tmp_path, with_switch_table=True):
+CODE_BASE = 0x100000
+
+
+def build_elf(tmp_path, with_switch_table=True, extra_board=None):
     """One PT_LOAD at BASE holding: strings, a decoy coil table, the switch
     table (48-byte records, direct name pointers), a board table and the one
-    pointer that references the board table."""
-    img = bytearray(0x34 + 32)
+    pointer that references the board table.
+
+    `extra_board` adds a second table that also maps every slot to a node and is
+    referenced too: "unaligned" puts it at an odd address in the data segment,
+    "code" in a separate read-only segment.
+    """
+    img = bytearray(0x34 + 64)
     img[0:4] = b"\x7fELF"
     struct.pack_into("<I", img, 0x1c, 0x34)            # e_phoff
-    struct.pack_into("<HH", img, 0x2a, 32, 1)          # phentsize, phnum
+    struct.pack_into("<HH", img, 0x2a, 32, 2 if extra_board == "code" else 1)  # phentsize, phnum
 
     def add(raw, align=4):
         while len(img) % align:
@@ -66,7 +74,18 @@ def build_elf(tmp_path, with_switch_table=True):
             struct.pack_into("<H", board, 16 * s + 14, 14)
     bva = add(bytes(board))
     add(struct.pack("<I", bva) + b"\x00" * 16)
-    struct.pack_into("<IIIIIIII", img, 0x34, 1, 0, BASE, BASE, len(img), len(img), 5, 4)
+    if extra_board == "unaligned":
+        dva = add(b"\0" + bytes(board)) + 1
+        add(struct.pack("<I", dva) + b"\0" * 16)
+    if extra_board == "code":
+        add(struct.pack("<I", CODE_BASE) + b"\0" * 16)
+    size = len(img)
+    struct.pack_into("<IIIIIIII", img, 0x34, 1, 0, BASE, BASE, size, size, 6, 4)  # RW
+    if extra_board == "code":
+        img.extend(b"\0" * (-len(img) % 4096))
+        off = len(img)
+        img.extend(board)
+        struct.pack_into("<IIIIIIII", img, 0x54, 1, off, CODE_BASE, CODE_BASE, len(board), len(board), 5, 4)
     path = tmp_path / "game"
     path.write_bytes(bytes(img))
     return path
@@ -97,3 +116,11 @@ def test_cell_indirect_layouts_are_unchanged():
     direct = [lay for lay in swelf.DERIVED_LAYOUTS if lay.get("direct")]
     assert len(direct) == 1 and swelf.DERIVED_LAYOUTS[-1] is direct[0]
     assert all("direct" not in lay for lay in swelf.DERIVED_LAYOUTS[:-1])
+
+
+@pytest.mark.parametrize("extra_board", ["unaligned", "code"])
+def test_spurious_board_candidate_is_ignored(tmp_path, extra_board):
+    """A second table that maps the slots to nodes by chance is not a rival."""
+    rows = swelf.rows(build_elf(tmp_path, extra_board=extra_board), "some_new_2025_title")
+    assert len(rows) == len(SWITCHES)
+    assert rows[3] == (4, 0, 9, 0, "TROUGH 1")
