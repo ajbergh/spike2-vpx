@@ -336,22 +336,52 @@ def b2s_disabled_ini(exe, target):
     return next((path for path in users if path.is_file()), users[0])
 
 
-def bgfx_ini(exe):
-    """Locate the 10.9 preferences, including VPX's portable INI fallback."""
+def _cli_ini_path(vpx_arguments):
+    if not vpx_arguments:
+        return None
+    tokens = split_vpx_arguments(vpx_arguments) if isinstance(vpx_arguments, str) else list(vpx_arguments)
+    for idx, token in enumerate(tokens):
+        if token.casefold() in ("-ini", "/ini") and idx + 1 < len(tokens) and tokens[idx + 1].strip():
+            return Path(tokens[idx + 1].strip())
+    return None
+
+
+def _strip_ini_args(args):
+    out = []
+    skip = False
+    for token in args:
+        if skip:
+            skip = False
+            continue
+        if token.casefold() in ("-ini", "/ini"):
+            skip = True
+            continue
+        out.append(token)
+    return out
+
+
+def bgfx_ini(exe, *, vpx_arguments=""):
+    """Locate the 10.9 preferences, honoring an explicit -Ini override and VPX's portable INI."""
     from padvpx import vpx_ini_path
 
+    override = _cli_ini_path(vpx_arguments)
+    if override is not None:
+        return override
     preferences = Path(vpx_ini_path()).parent / "10.9" / "VPinballX.ini"
     portable = exe.parent / "VPinballX.ini"
     return portable if not preferences.is_file() and portable.is_file() else preferences
 
 
-def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
+def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False,
+                    vpx_arguments="", dof_backend="auto"):
     from padvpx import vpx_ini_get, vpx_ini_set
 
-    source = bgfx_ini(exe)
+    source = bgfx_ini(exe, vpx_arguments=vpx_arguments)
     vr_mode = vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=source)["AskToTurnOn"]
     dof_plugin = vpx_ini_get(("Enable",), section="Plugin.DOF", path=source)["Enable"]
-    if not native_lcd and not disable_b2s and vr_mode in (None, "2") and dof_plugin != "1":
+    b2s_legacy = vpx_ini_get(("Enable",), section="Plugin.B2SLegacy", path=source)["Enable"]
+    need_dof_override = dof_plugin == "1" or dof_backend == "disabled"
+    if not native_lcd and not disable_b2s and vr_mode in (None, "2") and not need_dof_override:
         return None
     folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-bgfx-"))
     target = Path(folder) / "VPinballX.ini"
@@ -360,12 +390,15 @@ def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False):
     vpx_ini_set({"AskToTurnOn": 0 if vr else 2}, section="PlayerVR", path=target)
     if native_lcd:
         vpx_ini_set({"Enable": 1}, section="Plugin.Spike2LCD", path=target)
-    if dof_plugin == "1":
-        # Avoid hardware contention between VPX's built-in Plugin.DOF and PAD's DofHost.
+    if need_dof_override:
+        # Keep Spike2Vpx.Controller as the sole DOF hardware owner during SPIKE 2 play
+        # without disabling Plugin.DOF in the user's permanent VPinballX.ini.
         vpx_ini_set({"Enable": 0}, section="Plugin.DOF", path=target)
     if disable_b2s:
         vpx_ini_set({"ForceDisableB2S": 1}, section="Controller", path=target)
         vpx_ini_set({"Enable": 0}, section="Plugin.B2S", path=target)
+        if b2s_legacy == "1":
+            vpx_ini_set({"Enable": 0}, section="Plugin.B2SLegacy", path=target)
     return target
 
 
@@ -584,8 +617,9 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         require_native_lcd_flasher(table)
     overlap = check_controller(native=True)
     vpx_args = split_vpx_arguments(vpx_arguments)
+    dof_backend = padcontroller._dof_backend_preference()
     launch.original_table = str(Path(original_table or table).resolve())
-    if not disable_b2s:
+    if not disable_b2s and dof_backend != "disabled":
         try:
             app_root = str(Path(__file__).resolve().parents[3])
             if app_root not in sys.path:
@@ -595,23 +629,27 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
 
             kit = padlaunch.kit_load()
             if padcabinet.strip_mode(kit) == "auto":
+                dirs, write_root, sync_allowed = padcontroller._isolated_dof_dirs()
                 roms = dof_config.table_roms([launch.original_table], resolve_parent=padcontroller.dof_rom_for)
                 if not roms and getattr(launch, "title", None):
                     roms = [launch.title]
-                plan = dof_config.auto_configure(padcontroller._dof_dirs(), kit,
-                                                table_file=launch.original_table, roms=roms)
+                plan = dof_config.auto_configure(
+                    dirs, kit, table_file=launch.original_table, roms=roms,
+                    sync=sync_allowed, allowed_write_root=write_root,
+                )
                 launch.dof_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
                 padlaunch.log(f"DOF auto strips: {plan.status}")
         except Exception as exc:  # noqa: BLE001
             padlaunch.log(f"DOF auto strips skipped: {exc}")
     with ExitStack() as cleanup:
-        ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=True, vr=vr)
+        ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=True, vr=vr,
+                              vpx_arguments=vpx_arguments, dof_backend=dof_backend)
         if not in_table:
             from padvpx import vpx_ini_set
 
             vpx_ini_set({"Enable": 0}, section="Plugin.Spike2LCD", path=ini)
         if ini is not None:
-            cleanup.callback(keep_vpx_changes(ini, bgfx_ini(exe)))      # after VPX has closed
+            cleanup.callback(keep_vpx_changes(ini, bgfx_ini(exe, vpx_arguments=vpx_arguments)))  # after VPX has closed
         cleanup.callback(launch.stop)
         if progress:
             progress("Starting native Stern runtime", False)
@@ -627,7 +665,8 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         env = dict(os.environ, PAD_NATIVE_LCD=str(launch.native_lcd), PAD_NATIVE_SESSION=str(launch.session))
         for key in ("PAD_WSL_DISTRO", "PAD_ROOT_WSL", "PAD_SLOT"):
             env.pop(key, None)
-        args = [str(exe), *vpx_args, "-Ini", str(ini), "-play", str(table)]
+        launch_vpx_args = _strip_ini_args(vpx_args) if ini is not None else vpx_args
+        args = [str(exe), *launch_vpx_args, "-Ini", str(ini), "-play", str(table)]
         if progress:
             progress("Opening VPX", False)
         with launch.player(args, env) as vpx:

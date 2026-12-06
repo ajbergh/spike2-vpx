@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 _VPX_DIR = Path(__file__).resolve().parents[1] / "tools" / "spike2_emu" / "vpx"
 if str(_VPX_DIR) not in sys.path:
@@ -156,6 +157,17 @@ def xml_root(path):
         data = stream.read(4_000_001)
     if len(data) > 4_000_000:
         raise ValueError("The DOF XML file is too large.")
+
+    def _reject_doctype(*_args):
+        raise ValueError("DOF XML files do not allow DOCTYPE declarations.")
+
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = _reject_doctype
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError as exc:
+        raise ElementTree.ParseError(str(exc)) from exc
+
     root = ElementTree.fromstring(data)
     for node in root.iter():
         node.tag = node.tag.rsplit("}", 1)[-1]
@@ -590,8 +602,10 @@ def _column_rule_text(col, base, parts, summary_base):
     return ""
 
 
-def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_existing=False, parsed_inis=None):
+def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_existing=False,
+                     parsed_inis=None, allowed_write_root=None):
     """Write Spike 2 lighting rules across matching columns in one or more INI files."""
+    write_root = Path(allowed_write_root).resolve() if allowed_write_root else None
     unique_roms = []
     seen = set()
     for rom in roms:
@@ -606,6 +620,12 @@ def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_exis
 
     results = []
     for ini_path, ini_cols in by_ini.items():
+        if write_root is not None:
+            resolved_ini = Path(ini_path).resolve()
+            if not resolved_ini.is_relative_to(write_root):
+                raise PermissionError(
+                    f"Refusing to modify {ini_path.name} outside isolated DOF folder {write_root}."
+                )
         doc = parsed_inis.get(ini_path) if parsed_inis is not None else None
         if doc is None:
             doc = parse_ini(ini_path)
@@ -712,7 +732,8 @@ def table_roms(tables, *, resolve_parent=None):
     return roms
 
 
-def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="", replace_existing=False, sync=True):
+def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
+                   replace_existing=False, sync=True, allowed_write_root=None):
     """Inspect DOF cabinet/INI config, pick safe strip settings, and sync INI rows when unambiguous."""
     mode = padcabinet.strip_mode(kit)
     cab_settings = padcabinet.settings(kit)
@@ -748,6 +769,7 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="", re
                 sync_results = sync_ini_columns(
                     [c for c in columns if c.ini_path == target.ini_path and c.role in ("left", "right")],
                     roms, base, parts, 0, replace_existing=replace_existing, parsed_inis=parsed_inis,
+                    allowed_write_root=allowed_write_root,
                 )
             except OSError as exc:
                 write_error = exc
@@ -794,6 +816,7 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="", re
                 sync_results = sync_ini_columns(
                     columns, roms, base, parts, summary_base,
                     replace_existing=replace_existing, parsed_inis=parsed_inis,
+                    allowed_write_root=allowed_write_root,
                 )
             except OSError as exc:
                 write_error = exc

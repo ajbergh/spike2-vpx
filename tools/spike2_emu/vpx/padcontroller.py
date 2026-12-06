@@ -93,9 +93,10 @@ import bootprog   # noqa: E402  how far a Spike 2 boot is, off the run's own log
 import padlaunch  # noqa: E402  starts a run for a table when none is up
 import padcabinet  # noqa: E402
 try:
-    from spike2_vpx import dof_config  # noqa: E402
+    from spike2_vpx import dof_config, dof_migration  # noqa: E402
 except ImportError:
     dof_config = None
+    dof_migration = None
 
 try:
     import pythoncom
@@ -1739,6 +1740,38 @@ def _has_dof_configs(folder):
     return False
 
 
+def _setup_settings():
+    setup_path = os.path.join(padlaunch.DATA_ROOT, "setup.json")
+    try:
+        with open(setup_path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _dof_backend_preference():
+    settings = _setup_settings()
+    val = settings.get("dof_backend")
+    if not val:
+        try:
+            val = padlaunch.kit_load().get("dof_backend")
+        except Exception:                                   # noqa: BLE001
+            val = None
+    clean = str(val or "").strip().lower()
+    return clean if clean in ("auto", "native", "legacy", "disabled") else "auto"
+
+
+def _dof_allow_legacy_writes():
+    settings = _setup_settings()
+    if "dof_allow_legacy_writes" in settings:
+        return bool(settings["dof_allow_legacy_writes"])
+    try:
+        return bool(padlaunch.kit_load().get("dof_allow_legacy_writes", False))
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def _vpx_10_9_info():
     """Return (vpx_dirs, ini_path, plugin_dof_enable, plugin_dof_path, plugin_b2s_enable)."""
     vpx_dirs = []
@@ -1753,32 +1786,42 @@ def _vpx_10_9_info():
             seen.add(key)
             vpx_dirs.append(norm)
 
-    try:
-        setup_path = os.path.join(padlaunch.DATA_ROOT, "setup.json")
-        with open(setup_path, encoding="utf-8") as f:
-            setup_data = json.load(f)
-        if isinstance(setup_data, dict):
-            vpx_exe = setup_data.get("vpx_exe")
-            if vpx_exe:
-                add_dir(os.path.dirname(str(vpx_exe)))
-            add_dir(setup_data.get("vpx_dir"))
-    except (OSError, ValueError, TypeError):
-        pass
-    try:
-        add_dir(padlaunch.kit_load().get("vpx"))
-    except Exception:                                       # noqa: BLE001
-        pass
-    for candidate in (
-        r"C:\vPinball\VisualPinbal",
-        r"C:\Visual Pinball",
-        os.path.join(os.environ.get("ProgramFiles", ""), "Visual Pinball"),
-        os.path.join(os.path.expanduser("~"), "Visual Pinball"),
-    ):
-        add_dir(candidate)
+    setup_data = _setup_settings()
+    explicit_selected = False
+    vpx_exe = setup_data.get("vpx_exe")
+    if vpx_exe:
+        add_dir(os.path.dirname(str(vpx_exe)))
+        explicit_selected = True
+    if setup_data.get("vpx_dir"):
+        add_dir(setup_data.get("vpx_dir"))
+        explicit_selected = True
+    if not explicit_selected:
+        try:
+            kit_vpx = padlaunch.kit_load().get("vpx")
+            if kit_vpx:
+                add_dir(kit_vpx)
+                explicit_selected = True
+        except Exception:                                   # noqa: BLE001
+            pass
+    if not explicit_selected:
+        for candidate in (
+            r"C:\vPinball\VisualPinbal",
+            r"C:\Visual Pinball",
+            os.path.join(os.environ.get("ProgramFiles", ""), "Visual Pinball"),
+            os.path.join(os.path.expanduser("~"), "Visual Pinball"),
+        ):
+            add_dir(candidate)
 
     appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
     prefs_ini = os.path.join(appdata, "VPinballX", "10.9", "VPinballX.ini")
-    ini_path = prefs_ini if os.path.isfile(prefs_ini) else ""
+    ini_path = ""
+    vpx_args = setup_data.get("vpx_arguments")
+    if isinstance(vpx_args, str) and vpx_args.strip() and dof_migration is not None:
+        cli_ini = dof_migration.extract_cli_ini_override(vpx_args)
+        if cli_ini is not None:
+            ini_path = str(cli_ini)
+    if not ini_path:
+        ini_path = prefs_ini if os.path.isfile(prefs_ini) else ""
     if not ini_path:
         for d in vpx_dirs:
             portable = os.path.join(d, "VPinballX.ini")
@@ -1787,7 +1830,7 @@ def _vpx_10_9_info():
                 break
 
     dof_enable, dof_path, b2s_enable = "", "", ""
-    if ini_path:
+    if ini_path and os.path.isfile(ini_path):
         try:
             import padvpx
             dof_vals = padvpx.vpx_ini_get(("Enable", "DOFPath"), section="Plugin.DOF", path=ini_path)
@@ -1800,13 +1843,22 @@ def _vpx_10_9_info():
     return vpx_dirs, ini_path or prefs_ini, dof_enable, dof_path, b2s_enable
 
 
+def _normalize_dof_base(raw_path):
+    if not raw_path:
+        return ""
+    norm = os.path.normpath(os.path.expandvars(str(raw_path)))
+    if os.path.basename(norm).lower() == "directoutputconfig":
+        return os.path.dirname(norm)
+    return norm
+
+
 def _dof_dirs():
     """DOF's install/config folders, best first: VPX 10.9 Plugin.DOF path (when
     configured), legacy DirectOutput paths, and VPX 10.9's default config dir."""
     out = []
     _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
     if dof_path:
-        out.append(dof_path)
+        out.append(_normalize_dof_base(dof_path))
     vpx_pref_dir = os.path.dirname(ini_path) if ini_path else ""
     if dof_enable == "1" and vpx_pref_dir and _has_dof_configs(vpx_pref_dir):
         out.append(vpx_pref_dir)
@@ -1846,13 +1898,34 @@ def _dof_dirs():
     return out
 
 
+def _isolated_dof_dirs():
+    """Return (dirs, allowed_write_root, sync_allowed) respecting the active DOF backend.
+
+    When VPX 10.9 native DOF is active, config discovery and Expression Lighting
+    writes stay strictly inside the isolated VPX 10.9 base directory and never
+    fall back to or modify a legacy VPX 10.8 DirectOutput folder.
+    """
+    backend = _dof_backend_preference()
+    if backend == "disabled":
+        return [], None, False
+    _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
+    native_base = _normalize_dof_base(dof_path) if dof_path else (os.path.dirname(ini_path) if ini_path else "")
+    native_cfg = os.path.join(native_base, "directoutputconfig") if native_base else ""
+    native_present = bool(native_cfg and os.path.isdir(native_cfg))
+    if backend == "native" or (backend == "auto" and native_present and (dof_enable == "1" or bool(dof_path))):
+        return ([native_base] if native_base else []), (native_base or None), True
+    return _dof_dirs(), None, _dof_allow_legacy_writes()
+
+
 def libdof_dll_candidates(dirs=None):
     """VPX 10.9's bundled libdof (plugins/dof/dof64.dll) candidates."""
     search = []
     if dirs is not None:
         search.extend(dirs)
-    vpx_dirs, _ini, _en, _path, _b2s = _vpx_10_9_info()
+    vpx_dirs, ini_path, _en, _path, _b2s = _vpx_10_9_info()
     search.extend(vpx_dirs)
+    if ini_path:
+        search.append(os.path.dirname(ini_path))
     seen, out = set(), []
     for d in search:
         d = os.path.normpath(str(d)) if d else ""
@@ -1873,10 +1946,10 @@ def libdof_dll_candidates(dirs=None):
 def libdof_base_dir(dirs=None):
     """BasePath for libdof (expects <BasePath>/directoutputconfig/)."""
     _vpx_dirs, ini_path, _en, dof_path, _b2s = _vpx_10_9_info()
-    if dof_path and os.path.isdir(dof_path):
-        if os.path.basename(os.path.normpath(dof_path)).lower() == "directoutputconfig":
-            return os.path.dirname(os.path.normpath(dof_path))
-        return dof_path
+    if dof_path:
+        normalized = _normalize_dof_base(dof_path)
+        if os.path.isdir(normalized):
+            return normalized
     for d in (dirs if dirs is not None else _dof_dirs()):
         if not d:
             continue
@@ -2410,22 +2483,20 @@ class _DofOutput:
             self._ready.notify()
 
 
+class _DofInitAttemptError(RuntimeError):
+    """Raised when a DOF backend attempted hardware Init() and failed; forbids silent fallback."""
+
+
 class DofHost:
     """DOF for a table PAD drives (PAD-879). Under VPinMAME a table's DOF is
     B2S.Server's DOF plugin hearing every solenoid, lamp and switch the ROM
     reports (S/L/W); here B2S.Server runs BESIDE PAD.Controller (PAD-852) and
     a released one passes another controller only the script's own `DOF n`
-    calls (E). So this hosts DOF itself, through the COM object DOF ships for
-    exactly that (DirectOutput.ComObject), under B2S's host name - the same
-    GlobalConfig_B2SServer.xml, cabinet and table configs the plugin reads -
-    and is started before B2S.Server, so it opens the cabinet's devices first.
-
-    DOF's installer registers that object per user, and the registration can
-    go missing while DOF itself still works through B2S.Server's plugin
-    (PAD-909: one install lost its ProgID between two runs). So the object is
-    found by ProgID, then by its class id, then by loading DOF's own
-    DirectOutputComObject.dll from DOF's folder in a PowerShell helper
-    (_DofProcess), which needs no registration at all.
+    calls (E). So this hosts DOF itself, through VPX 10.9's libdof helper
+    (_LibDofProcess) or legacy DirectOutput (DirectOutput.ComObject /
+    _DofProcess), under B2S's host name - the same GlobalConfig_B2SServer.xml,
+    cabinet and table configs - and is started before B2S.Server, so it is the
+    single DOF hardware owner for SPIKE 2 sessions.
 
     One thread owns the object (its own apartment); send() only queues."""
 
@@ -2435,7 +2506,7 @@ class DofHost:
     INIT_WAIT_S = 20
     FINISH_WAIT_S = 5
 
-    def __init__(self, rom, table_file, factory=None, dlls=None, libdof_dlls=None):
+    def __init__(self, rom, table_file, factory=None, dlls=None, libdof_dlls=None, backend=None):
         self.rom = rom
         self.up = False
         self.why = ""
@@ -2449,10 +2520,21 @@ class DofHost:
         self.flashers = {}
         self._dlls = dlls
         self._libdof_dlls = () if (dlls is not None and libdof_dlls is None) else libdof_dlls
+        self._backend = (
+            backend if backend is not None
+            else ("auto" if (factory is not None or dlls is not None or libdof_dlls is not None)
+                  else _dof_backend_preference())
+        )
         self._output = _DofOutput()
         self._start_lock = threading.Lock()
         self._startup_done = threading.Event()
         self._factory = factory
+        if self._backend == "disabled" and self._factory is None:
+            self.why = "DOF disabled by user preference"
+            self._startup_done.set()
+            self._thread = None
+            log("DOF for %s: off - %s" % (rom, self.why))
+            return
         self._thread = threading.Thread(target=self._run, args=(rom, table_file), daemon=True)
         self._thread.start()
         if not self._startup_done.wait(self.INIT_WAIT_S):
@@ -2464,13 +2546,27 @@ class DofHost:
                                 if self.up else "off - " + self.why))
 
     def _prefer_libdof(self):
-        if self._dlls is not None:
+        if self._backend == "native":
+            return True
+        if self._backend == "legacy" or self._dlls is not None:
             return False
         _vpx_dirs, ini_path, dof_enable, dof_path, _b2s = _vpx_10_9_info()
         if dof_enable != "1" and not dof_path:
             return False
-        base = dof_path or os.path.dirname(ini_path)
-        return bool(base and os.path.isdir(os.path.join(base, "directoutputconfig")))
+        base = _normalize_dof_base(dof_path) if dof_path else os.path.dirname(ini_path)
+        if not (base and os.path.isdir(os.path.join(base, "directoutputconfig"))):
+            return False
+        if dof_migration is not None and dof_config is not None:
+            try:
+                cab = dof_config.find_cabinet([base])
+                if cab is not None:
+                    compat = dof_migration.analyze_cabinet_compatibility(cab)
+                    if compat.has_unsupported:
+                        log("DOF: Cabinet.xml uses controller(s) unsupported by libdof; preferring legacy DirectOutput")
+                        return False
+            except Exception:                               # noqa: BLE001
+                pass
+        return True
 
     def _open_libdof(self, table_file, rom, tried):
         libdofs = self._libdof_dlls if self._libdof_dlls is not None else libdof_dll_candidates()
@@ -2486,21 +2582,16 @@ class DofHost:
                 dof.Init(self.HOST, table_file, rom)
             except Exception as exc:                        # noqa: BLE001
                 tried.append("%s: %s" % (dll, exc))
-                continue
+                # Init() was attempted inside the libdof helper; never silently fall back
+                # to a second hardware owner after a backend may have touched physical devices.
+                raise _DofInitAttemptError("; ".join(tried)) from exc
             self.how = "VPX 10.9 libdof (%s, base %s)" % (dll, base_dir or "auto")
             if tried:
                 self.how += " after " + "; ".join(tried)
             return dof
         return None
 
-    def _open(self, table_file, rom):
-        """DOF's object, Init'ed: legacy COM/DirectOutputComObject.dll or VPX 10.9 libdof."""
-        tried = []
-        prefer_libdof = self._prefer_libdof()
-        if prefer_libdof:
-            dof = self._open_libdof(table_file, rom, tried)
-            if dof is not None:
-                return dof
+    def _open_legacy(self, table_file, rom, tried):
         try:
             from win32com.client import Dispatch
         except ImportError as exc:
@@ -2524,7 +2615,7 @@ class DofHost:
                         dof.Finish()
                     except Exception as cleanup:            # noqa: BLE001
                         tried.append("cleanup of %s failed: %s" % (name, cleanup))
-                        raise RuntimeError("; ".join(tried)) from cleanup
+                        raise _DofInitAttemptError("; ".join(tried)) from cleanup
                     del dof
                     continue
                 if tried:
@@ -2542,9 +2633,37 @@ class DofHost:
                     dof.Init(self.HOST, table_file, rom)
                 except Exception as exc:                    # noqa: BLE001
                     tried.append("%s: %s" % (dll, exc))
-                    continue
+                    raise _DofInitAttemptError("; ".join(tried)) from exc
                 self.how = "DOF's own %s after %s" % (dll, "; ".join(tried))
                 return dof
+        return None
+
+    def _open(self, table_file, rom):
+        """DOF's object, Init'ed: VPX 10.9 libdof or legacy COM/DirectOutputComObject.dll.
+
+        Never silently falls back to a second hardware owner after Init() was
+        attempted and failed on the first backend.
+        """
+        tried = []
+        if self._backend == "native":
+            dof = self._open_libdof(table_file, rom, tried)
+            if dof is not None:
+                return dof
+            raise RuntimeError("; ".join(tried))
+        if self._backend == "legacy":
+            dof = self._open_legacy(table_file, rom, tried)
+            if dof is not None:
+                return dof
+            raise RuntimeError("; ".join(tried))
+
+        prefer_libdof = self._prefer_libdof()
+        if prefer_libdof:
+            dof = self._open_libdof(table_file, rom, tried)
+            if dof is not None:
+                return dof
+        dof = self._open_legacy(table_file, rom, tried)
+        if dof is not None:
+            return dof
         if not prefer_libdof:
             dof = self._open_libdof(table_file, rom, tried)
             if dof is not None:
@@ -2618,12 +2737,13 @@ class DofHost:
         if self.up:
             self.up = False
             self._output.close()
-            self._thread.join(timeout=self.FINISH_WAIT_S)
+            if self._thread is not None:
+                self._thread.join(timeout=self.FINISH_WAIT_S)
         return self.closed
 
     @property
     def closed(self):
-        return not self._thread.is_alive()
+        return self._thread is None or not self._thread.is_alive()
 
 
 class B2SHost:
@@ -2898,6 +3018,16 @@ class Bridge:
         whose config DOF keys by its parent gets the parent's (PAD-948)."""
         from native_session import dof_settings
 
+        if factory is None and _dof_backend_preference() == "disabled":
+            log("DOF disabled by user preference; skipping DOF initialization for %s" % rom)
+            return False
+        if factory is None and not native_run:
+            _vpx_dirs, _ini, dof_enable, _dof_path, b2s_enable = _vpx_10_9_info()
+            if dof_enable == "1" and b2s_enable == "1":
+                log("DOF ownership warning: direct VPX launch with both [Plugin.DOF] and [Plugin.B2S] enabled "
+                    "may cause VPX's native DOF plugin to contend for cabinet hardware. Launch via SPIKE 2 VPX "
+                    "or an exported launch script for session-scoped Plugin.DOF isolation.")
+
         original_table, prepared_strips = dof_settings(native_run)
         table_file = original_table or table_file
         orig_rom = rom
@@ -2909,8 +3039,12 @@ class Bridge:
             if padcabinet.strip_mode(loaded_kit) == "auto":
                 try:
                     if prepared_strips is None:
+                        dirs, write_root, sync_allowed = _isolated_dof_dirs()
                         roms = [rom] if not orig_rom or rom == orig_rom else [rom, orig_rom]
-                        plan = dof_config.auto_configure(_dof_dirs(), loaded_kit, table_file=table_file, roms=roms)
+                        plan = dof_config.auto_configure(
+                            dirs, loaded_kit, table_file=table_file, roms=roms,
+                            sync=sync_allowed, allowed_write_root=write_root,
+                        )
                         prepared_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
                         log("DOF auto strips: %s" % plan.status)
                     self._auto_strips = prepared_strips
@@ -3574,10 +3708,16 @@ class Bridge:
                 self.cab["dof_strips"], self.cab["strip_parts"], self._cab_summary_base = self._auto_strips
             else:
                 try:
-                    dirs = _dof_dirs() if dof_dirs is None else dof_dirs
+                    if dof_dirs is None:
+                        dirs, write_root, sync_allowed = _isolated_dof_dirs()
+                    else:
+                        dirs, write_root, sync_allowed = dof_dirs, None, True
                     roms = [r for r in (self._dof_rom, getattr(self.map, "b2s_name", None), self.title) if r]
                     table_file = getattr(self.rig, "original_table", "") or self._dof_table_file
-                    plan = dof_config.auto_configure(dirs, loaded_kit, table_file=table_file, roms=roms)
+                    plan = dof_config.auto_configure(
+                        dirs, loaded_kit, table_file=table_file, roms=roms,
+                        sync=sync_allowed, allowed_write_root=write_root,
+                    )
                     self._auto_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
                     self.cab["dof_strips"] = plan.base if plan.active else 0
                     self.cab["strip_parts"] = plan.parts if plan.active else 1
