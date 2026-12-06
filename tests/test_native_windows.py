@@ -344,7 +344,7 @@ def test_launcher_publishes_player_before_resume_and_defers_attach(tmp_path, mon
     bridge = Bridge()
     try:
         with launch.player([sys.executable, "-c", player_code, str(active)], dict(os.environ)) as player:
-            assert win32process.GetPriorityClass(player) == subprocess.NORMAL_PRIORITY_CLASS
+            assert win32process.GetPriorityClass(player) == win32process.GetPriorityClass(engine)
             assert win32event.WaitForSingleObject(player, 5000) == win32event.WAIT_OBJECT_0
             assert win32process.GetExitCodeProcess(player) == 0
             record = json.loads(active.read_text())
