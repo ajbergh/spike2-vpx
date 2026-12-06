@@ -303,9 +303,30 @@ def b2s_window(title):
     return title.startswith(B2S_TITLES)
 
 
+#: Visual Pinball's player window by its title: on the desktop, and VPX 10.9's
+#: in VR, where the headset shows the playfield and this window mirrors it.
+#: Without the VR one, the LCD window keeps the focus it takes there and
+#: NativeRig discovery cannot match tables without GetPlayerHWnd.
+PLAYER_TITLES = ("Visual Pinball Player", "Visual Pinball Desktop Display")
+VR_PLAYER_TITLE = "Visual Pinball Desktop Display"
+NATIVE_LCD_TITLE = "SPIKE 2 VPX - LCD"
+
+
+def is_player_title(title):
+    return title.startswith(PLAYER_TITLES)
+
+
+def is_vr_player_title(title):
+    return title.startswith(VR_PLAYER_TITLE)
+
+
+def is_lcd_window(title):
+    return padlaunch.LABEL in title or title.startswith(NATIVE_LCD_TITLE)
+
+
 def find_player_window(*, unique=False):
-    """Visual Pinball's playfield: the visible top-level "Visual Pinball
-    Player" window, as B2S.Server finds it - for a table that ran the
+    """Visual Pinball's playfield: the visible top-level player window
+    (PLAYER_TITLES), as B2S.Server finds it - for a table that ran the
     controller without GetPlayerHWnd."""
     import ctypes
     u = ctypes.windll.user32
@@ -316,7 +337,7 @@ def find_player_window(*, unique=False):
         if u.IsWindowVisible(h):
             buf = ctypes.create_unicode_buffer(256)
             u.GetWindowTextW(h, buf, 256)
-            if buf.value.startswith("Visual Pinball Player"):
+            if is_player_title(buf.value):
                 found.append(h)
         return True
     u.EnumWindows(proc(cb), 0)
@@ -335,7 +356,7 @@ def kit_window_in_front():
             return False
         buf = ctypes.create_unicode_buffer(256)
         u.GetWindowTextW(fg, buf, 256)
-        return padlaunch.LABEL in buf.value
+        return is_lcd_window(buf.value)
     except Exception:                                       # noqa: BLE001
         return False
 
@@ -4735,7 +4756,7 @@ class Bridge:
             u = ctypes.windll.user32
             buf = ctypes.create_unicode_buffer(256)
             u.GetWindowTextW(u.GetForegroundWindow(), buf, 256)
-            front = buf.value.startswith("Visual Pinball Player")
+            front = is_player_title(buf.value)
         except Exception:                                   # noqa: BLE001
             return
         if getattr(self, "_player_front", True) and not front:
@@ -4850,9 +4871,16 @@ class Bridge:
         setting = padlaunch.kit_load().get("player")
         try:
             import ctypes
+            u = ctypes.windll.user32
+            # Do not move or reframe VPX 10.9's VR Desktop Display mirror.
+            title_buf = ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(ctypes.c_void_p(hwnd), title_buf, 256)
+            if is_vr_player_title(title_buf.value):
+                self.player_placed = True
+                return
             # A minimized player has an icon rectangle (often at -32000),
             # not its playfield's proportions. Wait until it is restored.
-            if ctypes.windll.user32.IsIconic(ctypes.c_void_p(hwnd)):
+            if u.IsIconic(ctypes.c_void_p(hwnd)):
                 return
             dpi_aware()
             # THE TABLE'S OWN PROPORTIONS (PAD-811): Visual Pinball scales its
@@ -5072,13 +5100,14 @@ class Bridge:
         if b2s_window(title):
             return fg not in self.b2s_handed
         if self.external_start:
-            return (self.external_start + "]") in title and (self._starting() or not self.front_done)
+            is_ours = (self.external_start + "]") in title or title.startswith(NATIVE_LCD_TITLE)
+            return is_ours and (self._starting() or not self.front_done)
         if self.launch is None:
             return False
         loading = getattr(self, "_loading", None)
-        if self._starting() and (padlaunch.LABEL in title or (pid and loading and pid == loading.pid)):
+        if self._starting() and (is_lcd_window(title) or (pid and loading and pid == loading.pid)):
             return True
-        return not self.front_done and padlaunch.LABEL in title
+        return not self.front_done and is_lcd_window(title)
 
     def _handed_back(self, fg, title, ok):
         """Marks a hand-back: a refused one is tried again next second, a
@@ -5089,7 +5118,7 @@ class Bridge:
         self.front_tries.pop(fg, None)
         if b2s_window(title):
             self.b2s_handed.add(fg)
-        elif padlaunch.LABEL in title:
+        elif is_lcd_window(title):
             self.front_done = True       # after the start, a click on the LCD window is the user's own
 
     def _poll_once(self):

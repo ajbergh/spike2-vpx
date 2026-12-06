@@ -443,7 +443,7 @@ def require_native_lcd(exe, vr=False):
         raise ValueError("Select the headset's active OpenXR runtime before launching VPX 10.9 in VR.")
 
 
-def require_native_lcd_flasher(table):
+def require_native_lcd_flasher(table, vr=False):
     import vpxfile
 
     uri = b"ctrl://spike2lcd/display"
@@ -454,8 +454,10 @@ def require_native_lcd_flasher(table):
                 continue
             fields = {tag: data for tag, data, _ in vpxfile.item_records(item)}
             link = fields.get("LINK", b"")[4:].lower()
+            bgls = int.from_bytes(fields.get("BGLS", b""), "little")
             if int.from_bytes(fields.get("RDMD", b""), "little") == 2 and link in (uri, uri + b"?id=0"):
-                return
+                if not vr or bgls == 0:
+                    return
     finally:
         source.ole.close()
     raise ValueError("Set the backbox flasher to Display with source ctrl://spike2lcd/display in the 10.9 table copy.")
@@ -616,7 +618,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     launch.display_rect = None if vr else vpx_lcd.placement_target()
     in_table = not launch.display_rect
     if in_table:
-        require_native_lcd_flasher(table)
+        require_native_lcd_flasher(table, vr)
     overlap = check_controller(native=True)
     vpx_args = split_vpx_arguments(vpx_arguments)
     dof_backend = padcontroller._dof_backend_preference()
@@ -696,7 +698,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
             return win32process.GetExitCodeProcess(vpx)
 
 
-def play_app_game(title, card, table, timeout, vpx_arguments=None):
+def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     from spike2_vpx.player import Game, Player
     from spike2_vpx_setup import Setup
@@ -708,7 +710,7 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None):
         for warning in player.preflight(game):
             print(warning, file=sys.stderr, flush=True)
         return player.play(game, lambda message, _: print(message, flush=True), timeout,
-                           vpx_arguments=vpx_arguments)
+                           vpx_arguments=vpx_arguments, vr=vr)
     finally:
         for handler in setup.log.handlers:
             handler.close()
@@ -751,7 +753,8 @@ def main():
                 raise ValueError("An exported game requires a card image.")
             if args.native_lcd:
                 raise ValueError("Use -NativeLcd with -Card and -Table without -AppGame.")
-            return play_app_game(args.app_game, args.card, args.table, args.startup_timeout, vpx_arguments)
+            return play_app_game(args.app_game, args.card, args.table, args.startup_timeout,
+                                 vpx_arguments, vr=True if args.vr else None)
         table = args.table.resolve(strict=True)
         if not table.is_file() or table.suffix.lower() != ".vpx":
             raise ValueError("Pass a PAD-patched .vpx table.")

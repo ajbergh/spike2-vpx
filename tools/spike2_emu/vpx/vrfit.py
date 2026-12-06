@@ -261,6 +261,21 @@ def desktop_lcd():
     return native_flasher(item, desktop=True)
 
 
+def _has_native_lcd(items, *, vr=True):
+    """True when *items* already has a native LCD flasher in the requested mode (3D VR or 2D desktop)."""
+    want_bgls = 0 if vr else 1
+    for item in items:
+        if vpxfile.ITEM_TYPES.get(int.from_bytes(item[:4], "little")) != "Flasher":
+            continue
+        fields = {tag: data for tag, data, _ in vpxfile.item_records(item)}
+        link = fields.get("LINK", b"")[4:].lower()
+        rdmd = int.from_bytes(fields.get("RDMD", b""), "little")
+        bgls = int.from_bytes(fields.get("BGLS", b""), "little")
+        if rdmd == 2 and link in (NATIVE_LCD_URI, NATIVE_LCD_URI + b"?id=0") and bgls == want_bgls:
+            return True
+    return False
+
+
 def backbox_in_place(path, mapping=None, *, native=False, vr=True):
     """Give the table at *path*, where it is, the LCD: for VR, ADDED_NAME,
     with the table's own DMD flashers hidden; for 10.9's desktop (*native*,
@@ -271,7 +286,7 @@ def backbox_in_place(path, mapping=None, *, native=False, vr=True):
     wants = placements(mapping)
     table = vpxfile.VpxTable(path)
     try:
-        if native and any(NATIVE_LCD_URI in item.lower() for item in table.items):
+        if native and _has_native_lcd(table.items, vr=vr):
             return []
         streams, rep, new_items, script = {}, [], [], None
         if native and not vr:
@@ -303,7 +318,7 @@ def backbox_in_place(path, mapping=None, *, native=False, vr=True):
                 item, line = done
                 rep.append(line)
             if native:
-                item = native_flasher(item)
+                item = native_flasher(vpxfile.set_fields(item, {"FVIS": struct.pack("<i", 1)}))
             if item != own[1]:
                 streams["GameItem%d" % i] = item
         elif vr:

@@ -718,7 +718,7 @@ class Player:
         return replace(game, table=str(target),
                        table_release=info["table"].get("name") or prepared.stem)
 
-    def play(self, game, progress, timeout=180, *, vpx_arguments=None):
+    def play(self, game, progress, timeout=180, *, vpx_arguments=None, vr=None):
         if vpx_arguments is None:
             vpx_arguments = self.vpx_arguments()
         begun = monotonic()
@@ -741,18 +741,18 @@ class Player:
                             Path(game.table).name, game.image_version or "of unknown version")
         try:
             with ExitStack() as cleanup:
-                result = self._play(cleanup, game, report, timeout, vpx_arguments)
+                result = self._play(cleanup, game, report, timeout, vpx_arguments, vr=vr)
         except BaseException as exc:
             ended(str(exc) or type(exc).__name__)
             raise
         ended(f"VPX exit code {result}")
         return result
 
-    def _play(self, cleanup, game, progress, timeout, vpx_arguments):
+    def _play(self, cleanup, game, progress, timeout, vpx_arguments, *, vr=None):
         native = native_session.configured_runtime()
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
-        vr = self.setup.vr_wanted()
+        vr = self.setup.vr_wanted() if vr is None else bool(vr)
         if self.setup.check_vpx().state != "Ready":
             raise ValueError("Choose Visual Pinball X 10.9 BGFX x64 in Setup.")
         exe = self.setup.vpx_executable(vr=vr)

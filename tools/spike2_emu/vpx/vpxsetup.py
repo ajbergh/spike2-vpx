@@ -145,13 +145,21 @@ def vr_runtime(folder):
 
 def openxr_runtime():
     """The active OpenXR runtime's name (its manifest's, else its file's), or
-    "" when Windows names none or the manifest is gone."""
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Khronos\OpenXR\1") as key:
-            manifest = winreg.QueryValueEx(key, "ActiveRuntime")[0]
-    except (ImportError, OSError):
-        return ""
+    "" when Windows names none or the manifest is gone. Checks XR_RUNTIME_JSON
+    first per the Khronos OpenXR loader specification, then HKLM 64-bit."""
+    manifest = os.environ.get("XR_RUNTIME_JSON") or ""
+    if not manifest:
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Khronos\OpenXR\1",
+                0,
+                winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+            ) as key:
+                manifest = winreg.QueryValueEx(key, "ActiveRuntime")[0]
+        except (ImportError, OSError):
+            return ""
     if not manifest or not os.path.isfile(manifest):
         return ""
     try:

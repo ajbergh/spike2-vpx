@@ -783,6 +783,30 @@ class PreparedLaunchTest(unittest.TestCase):
             bridge._poll_starting()
         attach.assert_called_once_with(block)
 
+    def test_the_player_window_is_found_on_the_desktop_and_in_10_9_vr(self):
+        pc = play.padcontroller
+        # VPX's own titles: its desktop player, 10.9's VR mirror, and its editor (not the player).
+        self.assertTrue(pc.is_player_title("Visual Pinball Player"))
+        self.assertTrue(pc.is_player_title("Visual Pinball Desktop Display"))
+        self.assertFalse(pc.is_player_title("Visual Pinball X - [Bond 60th (PAD)]"))
+        self.assertFalse(pc.is_player_title("[rig 1: PAD-VPX-1] james_bond_le - Stern Spike 2 emulator"))
+        self.assertTrue(pc.is_vr_player_title("Visual Pinball Desktop Display"))
+        self.assertFalse(pc.is_vr_player_title("Visual Pinball Player"))
+        # Native LCD window is recognized for focus hand-back and pause gating.
+        self.assertTrue(pc.is_lcd_window("SPIKE 2 VPX - LCD"))
+        bridge = pc.Bridge()
+        bridge.external_start = "native engine"
+        self.assertTrue(bridge._hand_back_from(99, "SPIKE 2 VPX - LCD"))
+
+    def test_openxr_runtime_honors_xr_runtime_json_env(self):
+        import vpxsetup
+
+        with TemporaryDirectory() as folder:
+            manifest = Path(folder) / "openxr.json"
+            manifest.write_text('{"runtime": {"name": "VirtualDesktopXR"}}', encoding="utf-8")
+            with patch.dict(play.os.environ, {"XR_RUNTIME_JSON": str(manifest)}, clear=False):
+                self.assertEqual(vpxsetup.openxr_runtime(), "VirtualDesktopXR")
+
     def test_failed_game_start_never_opens_vpx_and_cleans_up(self):
         launch = Mock(title="godzilla_le")
         launch.start.side_effect = RuntimeError("game died")

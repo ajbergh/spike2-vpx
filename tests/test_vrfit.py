@@ -231,7 +231,26 @@ class InPlaceTest(unittest.TestCase):
         self.assertEqual(field(lcd, "LINK")[4:], vrfit.NATIVE_LCD_URI)
         self.assertEqual(field(lcd, "RSTL"), struct.pack("<i", vrfit.SMOOTHED))
         self.assertEqual(field(lcd, "FVIS"), struct.pack("<i", 1))
+        self.assertEqual(field(lcd, "BGLS"), struct.pack("<i", 0))
         self.assertEqual(field(written["streams"]["GameItem0"], "FALP"), struct.pack("<i", 0))
+
+    def test_upgrading_existing_hidden_vr_lcd_to_native_10_9_sets_visible(self):
+        existing_vr_lcd = vrfit.added_flasher(0.0, 952.0, 0.0)
+        self.assertEqual(field(existing_vr_lcd, "FVIS"), struct.pack("<i", 0))
+        _, written = self.run_fit([existing_vr_lcd], native=True)
+        upgraded = written["streams"]["GameItem0"]
+        self.assertEqual(field(upgraded, "LINK")[4:], vrfit.NATIVE_LCD_URI)
+        self.assertEqual(field(upgraded, "FVIS"), struct.pack("<i", 1))
+        self.assertEqual(field(upgraded, "BGLS"), struct.pack("<i", 0))
+
+    def test_desktop_native_lcd_does_not_skip_adding_vr_backbox_lcd(self):
+        desktop_item = vrfit.desktop_lcd()
+        _, written = self.run_fit([desktop_item, flasher(WIDE, name="DMD")], native=True)
+        self.assertIsNotNone(written)
+        (added,) = written["new_items"]
+        self.assertEqual(field(added, "BGLS"), struct.pack("<i", 0))
+        self.assertEqual(field(added, "FVIS"), struct.pack("<i", 1))
+        self.assertEqual(field(written["streams"]["GameItem1"], "FALP"), struct.pack("<i", 0))
 
     def test_a_table_that_does_not_verify_is_reported(self):
         with self.assertRaises(OSError):
