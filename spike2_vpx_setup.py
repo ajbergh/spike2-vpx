@@ -11,21 +11,24 @@ import sys
 from tempfile import NamedTemporaryFile
 from time import sleep
 
-from spike2_vpx import payloads
+from spike2_vpx import dof_migration, payloads
 
 APP = Path(__file__).resolve().parent
 RIG = APP / "tools" / "spike2_emu"
 KIT = RIG / "vpx"
 sys.path.insert(0, str(KIT))
 import native_session  # noqa: E402
+import padlaunch  # noqa: E402
 import vpxsetup  # noqa: E402
 
 VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinbal")
 VPX_NATIVE_RELEASES = "https://github.com/vpinball/vpinball/releases"
+REQUIRED_ROWS = ("runtime", "vpx", "controller")
 ROWS = {
     "runtime": "SPIKE 2 runtime",
     "vpx": "Visual Pinball X",
     "controller": "Table controller",
+    "dof": "DirectOutput (DOF)",
 }
 
 
@@ -77,6 +80,7 @@ class Setup:
             self.log.addHandler(handler)
         self.settings = self._read_settings()
         self.vr = "", "Setup has not checked Visual Pinball X yet."
+        self.dof_assessment = None
 
     def _read_settings(self):
         try:
@@ -89,6 +93,7 @@ class Setup:
     def _settings_lock(self):
         """Serialize settings read-modify-write operations across app instances."""
         # Lock a stable file because writing setup.json replaces its directory entry.
+        self.data.mkdir(parents=True, exist_ok=True)
         with self.settings_lock_path.open("a+b") as file:
             file.seek(0)
             if os.name == "nt":
@@ -315,6 +320,56 @@ class Setup:
         self.settings["native_lcd"] = bool(on)
         self.save()
 
+    def dof_backend(self):
+        return dof_migration.normalize_backend(self.settings.get("dof_backend"))
+
+    def set_dof_backend(self, backend):
+        normalized = dof_migration.normalize_backend(backend)
+        self.settings["dof_backend"] = normalized
+        self.save()
+        try:
+            kit = padlaunch.kit_load()
+            kit["dof_backend"] = normalized
+            padlaunch.kit_save(kit)
+        except OSError:
+            pass
+        return normalized
+
+    def dof_legacy_source(self):
+        saved = self.settings.get("dof_legacy_source")
+        return saved.strip() if isinstance(saved, str) and saved.strip() else ""
+
+    def set_dof_legacy_source(self, path):
+        clean = str(path or "").strip()
+        if clean:
+            self.settings["dof_legacy_source"] = clean
+        else:
+            self.settings.pop("dof_legacy_source", None)
+        self.save()
+
+    def dof_allow_legacy_writes(self):
+        return self.settings.get("dof_allow_legacy_writes") is True
+
+    def set_dof_allow_legacy_writes(self, allowed):
+        self.settings["dof_allow_legacy_writes"] = bool(allowed)
+        self.save()
+        try:
+            kit = padlaunch.kit_load()
+            kit["dof_allow_legacy_writes"] = bool(allowed)
+            padlaunch.kit_save(kit)
+        except OSError:
+            pass
+
+    def check_dof(self):
+        vpx_args = self.settings.get("vpx_arguments", "")
+        assessment = dof_migration.assess_dof_setup(
+            self.settings,
+            vpx_exe=self.vpx_executable(),
+            vpx_arguments=vpx_args if isinstance(vpx_args, str) else "",
+        )
+        self.dof_assessment = assessment
+        return Check(assessment.state, assessment.detail, assessment.action)
+
     def check_controller(self):
         return self.controller("check")
 
@@ -359,6 +414,7 @@ class Setup:
             "runtime": self.probe("runtime", self.check_native_runtime),
             "vpx": self.probe("vpx", self.check_vpx),
             "controller": self.probe("controller", self.check_controller),
+            "dof": self.probe("dof", self.check_dof),
         }
 
     def repair(self, key, action, *, progress=None):

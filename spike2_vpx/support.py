@@ -282,6 +282,7 @@ def settings_lines(setup):
     version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe)) if exe else ""
     lines = [f"VPX: {Path(exe).name + ' ' + (version or 'of unknown version') if exe else 'none chosen'}",
              f"VR: {'on' if vr else 'off'}", f"Native Stern LCD: {'on' if setup.native_lcd_wanted() else 'off'}",
+             f"DOF backend: {settings.get('dof_backend', 'auto')}",
              f"Display profile: {settings.get('display_profile', 'Desktop')}",
              f"Display layout: {json.dumps(settings.get('cabinet_layout'))}",
              f"Volume: {settings.get('volume', 100)}",
@@ -339,6 +340,19 @@ def report(setup, checks):
         lines.extend(settings_lines(setup))
     except (OSError, ValueError) as exc:
         lines.append(f"Could not read settings: {redact_log_paths(str(exc))}")
+    try:
+        from spike2_vpx import dof_migration
+        assessment = getattr(setup, "dof_assessment", None)
+        if assessment is None:
+            vpx_args = setup.settings.get("vpx_arguments", "")
+            assessment = dof_migration.assess_dof_setup(
+                setup.settings,
+                vpx_exe=setup.vpx_executable(),
+                vpx_arguments=vpx_args if isinstance(vpx_args, str) else "",
+            )
+        lines.extend(("", dof_migration.build_dof_diagnostics(assessment, redact_paths=True)))
+    except Exception as exc:  # noqa: BLE001
+        lines.extend(("", f"== DOF Diagnostics\nUnavailable: {redact_log_paths(str(exc))}"))
     try:
         recent_launches = launches(setup.log_path)
     except OSError:

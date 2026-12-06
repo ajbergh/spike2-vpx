@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version, supported_tables
-from spike2_vpx_setup import ROWS, VPX_NATIVE_RELEASES, Setup
+from spike2_vpx_setup import REQUIRED_ROWS, ROWS, VPX_NATIVE_RELEASES, Setup
 from native_card import card_label, hash_image
 from spike2_vpx import backglass, cabinet, dof, support
 import padisplay
@@ -203,6 +203,8 @@ class PlayerWindow:
             self.dof_page,
             lambda: getattr(self.game, "table", ""),
             lambda: [game.table for game in getattr(self, "saved", ()) if game.table],
+            setup=self.setup,
+            on_changed=self.check_again,
         )
         self.build_settings()
         self.build_cabinet_mode()
@@ -967,7 +969,7 @@ class PlayerWindow:
             (self.remove_button, self.game is not None and self.game in self.saved),
             (self.play_button, True),
             (self.backglass_button, has_table and not Path(self.game.table).with_suffix(".directb2s").is_file()),
-            (self.export_button, has_table and self.ready(*ROWS) and Path(self.game.image).is_file()),
+            (self.export_button, has_table and self.ready(*REQUIRED_ROWS) and Path(self.game.image).is_file()),
             (self.primary, self.next_step(self.checks)), (self.refresh, True),
             (self.browse, True), (self.save_options, True), (self.save_cabinet, True),
             (self.load_profile_button, True), (self.tone_button, True), (self.cabinet_play, True),
@@ -1026,7 +1028,7 @@ class PlayerWindow:
             hint = ("The saved VPX table is missing. Choose it again." if self.game.table else
                     "Use Supported Tables to find a compatible release for this edition.")
             return ("Locate table…" if self.game.table else "Choose table…"), self.choose_table, hint
-        if not self.ready(*ROWS):
+        if not self.ready(*REQUIRED_ROWS):
             return "Open Setup", lambda: self.open_tab(self.setup_page), "Complete the remaining setup checks."
         try:
             warnings = self.player.preflight(self.game)
@@ -1058,7 +1060,7 @@ class PlayerWindow:
         if self.tabs.select() == str(self.cabinet_page):
             self.refresh_screens()
         if self.tabs.select() == str(self.dof_page):
-            self.dof.refresh()
+            self.dof.refresh_async(scan=True)
         self.update_buttons()
 
     def reload_library(self, select=None):
@@ -1090,7 +1092,7 @@ class PlayerWindow:
             return "Needs attention"
         if not game.table or not Path(game.table).is_file():
             return "Needs table"
-        return "Ready" if self.ready(*ROWS) else "Needs setup"
+        return "Ready" if self.ready(*REQUIRED_ROWS) else "Needs setup"
 
     def scroll_library(self, event):
         self.library_canvas.yview_scroll(-int(event.delta / 120), "units")
@@ -1324,31 +1326,43 @@ class PlayerWindow:
     def show_checks(self, checks, *, prompt_vpx=True, stay_on_setup=False):
         self.checks = checks
         self.refresh_vpx_choices()
+        dof_action_labels = {
+            "import_dof": "Import existing configuration…",
+            "repair_dof": "Repair configuration…",
+            "configure_dof": "Configure DOF…",
+        }
         for key, check in checks.items():
             if key not in self.labels:
                 continue
             status, detail, fix = self.labels[key]
             status.configure(text=check.state)
             detail.configure(text=check.detail)
+            if key == "dof":
+                if check.action:
+                    fix.configure(text=dof_action_labels.get(check.action, "Configure DOF…"))
+                    fix.grid()
+                else:
+                    fix.grid_remove()
+                continue
             fix.configure(text="Click to fix")
             if check.state in ("Missing", "Repair needed") and (check.action or key == "vpx"):
                 fix.grid()
             else:
                 fix.grid_remove()
-        states = {check.state for check in checks.values()}
-        if self.ready(*ROWS):
+        required_states = {checks[k].state for k in REQUIRED_ROWS if k in checks}
+        if self.ready(*REQUIRED_ROWS):
             summary = "Setup complete."
             if not stay_on_setup and (self.first_check or self.tabs.select() == str(self.setup_page)):
                 self.tabs.select(self.games_page)
-        elif states & {"Setup failed", "Check failed"}:
+        elif required_states & {"Setup failed", "Check failed"}:
             summary = "Review the setup logs, then retry or check again."
         else:
             summary = "Follow the instructions beside each item that needs attention."
         self.first_check = False
         self.reload_library(self.game)
         self.summary.configure(text=summary)
-        self.primary.configure(text="Retry setup" if "Setup failed" in states else
-                               "Repair" if "Repair needed" in states else "Set up")
+        self.primary.configure(text="Retry setup" if "Setup failed" in required_states else
+                               "Repair" if "Repair needed" in required_states else "Set up")
         if prompt_vpx and not self.vpx_prompted and checks["vpx"].state == "Missing" and not self.vpx_choices:
             self.root.after_idle(self.prompt_for_vpx)
 
@@ -1359,7 +1373,7 @@ class PlayerWindow:
 
     @staticmethod
     def next_step(checks):
-        steps = {key: check for key, check in checks.items() if check.action}
+        steps = {key: check for key, check in checks.items() if key in REQUIRED_ROWS and check.action}
         for key, check in steps.items():
             if check.state == "Setup failed":
                 return key, check.action
@@ -1385,6 +1399,12 @@ class PlayerWindow:
         check = self.checks[key]
         if key == "vpx":
             self.choose_vpx()
+        elif key == "dof":
+            self.open_tab(self.dof_page)
+            if check.action == "import_dof":
+                self.dof.open_migration_dialog(mode="import")
+            elif check.action == "repair_dof":
+                self.dof.open_migration_dialog(mode="repair")
         elif check.action:
             self.start(lambda: self.setup.repair(key, check.action, progress=self.report_activity),
                        self.show_checks, f"Setting up {ROWS[key]}…")
@@ -1408,10 +1428,14 @@ class PlayerWindow:
     def save_vpx_selection(self, path):
         def work():
             self.setup.choose_vpx(path)
-            return {**self.checks, "vpx": self.setup.check_vpx()}
+            return {
+                **self.checks,
+                "vpx": self.setup.check_vpx(),
+                "dof": self.setup.probe("dof", self.setup.check_dof),
+            }
 
         self.start(work, lambda checks: self.show_checks(checks, stay_on_setup=True),
-                   "Checking the selected VPX installation…")
+                   "Checking the selected VPX installation and DOF configuration…")
 
     def choose_image(self, expected=None):
         path = filedialog.askopenfilename(parent=self.root, title="Choose a SPIKE 2 image",
