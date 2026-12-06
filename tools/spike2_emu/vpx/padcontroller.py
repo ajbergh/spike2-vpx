@@ -5902,7 +5902,10 @@ def main(argv):
         # --unattended: an access-denied raises here rather than pywin32
         # opening a second elevation of its own the caller cannot see.
         saved = sys.argv
-        sys.argv = [saved[0] if saved else "padcontroller.py"] + list(argv) + ["--unattended"]
+        # pywin32's RegisterClasses derives PythonCOMPath from sys.argv[0], not addnPath,
+        # so always pass padcontroller.py's own path even when invoked from another module
+        # such as spike2_vpx.native_cache during installer relocation.
+        sys.argv = [os.path.abspath(__file__)] + list(argv) + ["--unattended"]
         try:
             _reg.UseCommandLine(PadController, addnPath=HERE)
         finally:

@@ -88,3 +88,24 @@ def test_failed_settings_commit_leaves_original_cache_and_can_retry(tmp_path, mo
     assert migrate(setup, str(selection)) == []
     assert not original.exists()
     assert (selection / NATIVE_CACHE_NAME / original.name).read_bytes() == b"original"
+
+
+def test_padcontroller_register_sets_argv0_to_padcontroller_dir_from_other_module(monkeypatch):
+    import sys
+    import padcontroller
+
+    seen = {}
+
+    def fake_use_command_line(cls, **kwargs):
+        seen["argv0"] = sys.argv[0]
+        seen["argv"] = list(sys.argv)
+        seen["addnPath"] = kwargs.get("addnPath")
+
+    monkeypatch.setattr(sys, "argv", [r"C:\Relocated\spike2_vpx\native_cache.py", "sel.txt", "rep.txt"])
+    monkeypatch.setattr(padcontroller, "_reg", type("R", (), {"UseCommandLine": staticmethod(fake_use_command_line)})())
+    monkeypatch.setattr(padcontroller, "quote_local_server", lambda: None)
+
+    assert padcontroller.main(["--register"]) == 0
+    assert Path(seen["argv0"]).resolve() == Path(padcontroller.__file__).resolve()
+    assert Path(seen["argv0"]).parent.resolve() == Path(padcontroller.HERE).resolve()
+    assert seen["argv"][1:] == ["--register", "--unattended"]
