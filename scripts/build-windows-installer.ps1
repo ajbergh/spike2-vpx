@@ -9,7 +9,9 @@ Builds installer\Output\SPIKE2-VPX-Setup.exe from the local checkout.
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = ""
+    [string]$AppVersion = "",
+    # Bundle the pinned runtime for offline installs (larger installer).
+    [switch]$Offline
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,6 +24,10 @@ if ($AppVersion) {
 if ($InnoSetupPath) {
     $options.InnoSetupPath = $InnoSetupPath
 }
+if ($Offline) {
+    $options.Offline = $true
+}
 
 & (Join-Path $installer "build_spike2_vpx.ps1") @options
-Write-Host "Installer: $(Join-Path $installer 'Output\SPIKE2-VPX-Setup.exe')"
+$name = if ($Offline) { 'SPIKE2-VPX-Offline-Setup.exe' } else { 'SPIKE2-VPX-Setup.exe' }
+Write-Host "Installer: $(Join-Path $installer "Output\$name")"

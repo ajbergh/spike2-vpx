@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       installer: ${{ steps.version.outputs.installer }}
+      offline-installer: ${{ steps.version.outputs.offline-installer }}
       artifact: ${{ steps.version.outputs.artifact }}
     steps:
       - uses: actions/checkout@v6
@@ -49,6 +50,7 @@ jobs:
           }
           Add-Content $env:GITHUB_OUTPUT "version=$version"
           Add-Content $env:GITHUB_OUTPUT "installer=SPIKE2-VPX-Setup-$version-x64.exe"
+          Add-Content $env:GITHUB_OUTPUT "offline-installer=SPIKE2-VPX-Offline-Setup-$version-x64.exe"
           Add-Content $env:GITHUB_OUTPUT "artifact=SPIKE2-VPX-$version-Windows-x64"
 
       - uses: actions/setup-python@v6
@@ -62,11 +64,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not install test dependencies.' }
           python -m pytest -q
 
-      - name: Compile installer
+      - name: Compile installers
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          .\scripts\build-windows-installer.ps1 -AppVersion $env:APP_VERSION
+          # -Offline stages once and compiles both the online and offline installers.
+          .\scripts\build-windows-installer.ps1 -AppVersion $env:APP_VERSION -Offline
 
       - name: Smoke test the installed application
         env:
@@ -151,15 +154,61 @@ jobs:
               if (!$player.HasExited) { Stop-Process -Id $player.Id }
           }
 
-      - name: Stage the installer and checksum
+          $offlinePackage = Get-Item -LiteralPath 'installer/Output/SPIKE2-VPX-Offline-Setup.exe'
+          if ($offlinePackage.VersionInfo.ProductVersion.Trim() -cne $env:APP_VERSION) {
+              throw "Unexpected offline installer product version: $($offlinePackage.VersionInfo.ProductVersion)"
+          }
+          $offlineTarget = Join-Path $env:RUNNER_TEMP 'SPIKE2 VPX offline installer smoke test'
+          $offlineLog = Join-Path $env:RUNNER_TEMP 'SPIKE2-VPX-offline-install.log'
+          $offlineSetupArgs = @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+              "/DIR=`"$offlineTarget`"", "/LOG=`"$offlineLog`""
+          )
+          $offlineSetup = Start-Process -FilePath $offlinePackage.FullName -ArgumentList $offlineSetupArgs -Wait -PassThru -WindowStyle Hidden
+          if ($offlineSetup.ExitCode -ne 0) {
+              if (Test-Path -LiteralPath $offlineLog) { Get-Content -LiteralPath $offlineLog -Tail 60 }
+              throw "Offline setup exited with code $($offlineSetup.ExitCode)."
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $offlineTarget 'THIRD-PARTY-NOTICE.md') -PathType Leaf)) {
+              throw 'The offline installer did not include third-party notices.'
+          }
+          Push-Location -LiteralPath $offlineTarget
+          try {
+              $offlineData = Join-Path $env:RUNNER_TEMP 'SPIKE2-VPX offline runtime smoke data'
+              $offlineRuntimeCheck = @'
+              import sys
+              from pathlib import Path
+              import spike2_vpx_setup
+              from spike2_vpx import runtime, payloads
+
+              bundled = Path(spike2_vpx_setup.APP) / runtime.BUNDLED_RUNTIME / runtime.IMAGE.filename
+              assert bundled.is_file(), f"bundled runtime is missing: {bundled}"
+              payloads.download = lambda *args, **kwargs: (_ for _ in ()).throw(
+                  AssertionError("offline setup attempted a runtime download"))
+              app = spike2_vpx_setup.Setup(sys.argv[1], log_to_file=False)
+              archive = app.runtime_archive()
+              assert Path(archive).resolve() == bundled.resolve(), archive
+          '@
+              & '.\python\python.exe' -c $offlineRuntimeCheck $offlineData
+              if ($LASTEXITCODE -ne 0) { throw 'The offline installer failed its bundled-runtime/no-download smoke test.' }
+          } finally {
+              Pop-Location
+          }
+
+      - name: Stage the installers and checksums
         env:
           INSTALLER_NAME: ${{ steps.version.outputs.installer }}
+          OFFLINE_INSTALLER_NAME: ${{ steps.version.outputs.offline-installer }}
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          $installer = Join-Path dist $env:INSTALLER_NAME
-          Copy-Item -LiteralPath 'installer/Output/SPIKE2-VPX-Setup.exe' -Destination $installer
-          $sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -LiteralPath "$installer.sha256" -Value "$sha256  $env:INSTALLER_NAME`n" -Encoding ascii -NoNewline
+          foreach ($name in @($env:INSTALLER_NAME, $env:OFFLINE_INSTALLER_NAME)) {
+              $source = if ($name -eq $env:INSTALLER_NAME) { 'installer/Output/SPIKE2-VPX-Setup.exe' }
+                        else { 'installer/Output/SPIKE2-VPX-Offline-Setup.exe' }
+              $installer = Join-Path dist $name
+              Copy-Item -LiteralPath $source -Destination $installer
+              $sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+              Set-Content -LiteralPath "$installer.sha256" -Value "$sha256  $name`n" -Encoding ascii -NoNewline
+          }
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v6
@@ -182,15 +231,21 @@ jobs:
           name: ${{ needs.build.outputs.artifact }}
           path: dist
 
-      - name: Attach the tested build to a draft release
+      - name: Attach the tested builds to a draft release
         shell: bash
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           INSTALLER_NAME: ${{ needs.build.outputs.installer }}
+          OFFLINE_INSTALLER_NAME: ${{ needs.build.outputs.offline-installer }}
         run: |
-          checksum="$INSTALLER_NAME.sha256"
-          sha256sum --check --strict "$checksum"
+          names=("$INSTALLER_NAME" "$OFFLINE_INSTALLER_NAME")
+          files=()
+          for name in "${names[@]}"; do
+            checksum="$name.sha256"
+            sha256sum --check --strict "$checksum"
+            files+=("$name" "$checksum")
+          done
           args=(--repo "$GITHUB_REPOSITORY")
           if release=$(gh release view "$GITHUB_REF_NAME" "${args[@]}" --json isDraft,assets); then
             if [[ $(jq -r '.isDraft' <<< "$release") != true ]]; then
@@ -199,7 +254,7 @@ jobs:
             fi
             # Resume a partial upload only when the draft's existing bytes match.
             missing=()
-            for file in "$INSTALLER_NAME" "$checksum"; do
+            for file in "${files[@]}"; do
               digest=$(jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest // "unknown"' <<< "$release")
               if [[ -z "$digest" ]]; then
                 missing+=("$file")
@@ -215,6 +270,6 @@ jobs:
             if [[ "$GITHUB_REF_NAME" == *-beta ]]; then
               args+=(--prerelease)
             fi
-            gh release create "$GITHUB_REF_NAME" "$INSTALLER_NAME" "$checksum" "${args[@]}" \
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" "${args[@]}" \
               --draft --verify-tag --generate-notes --title "SPIKE 2 VPX $GITHUB_REF_NAME"
           fi

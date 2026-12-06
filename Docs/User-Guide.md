@@ -29,12 +29,23 @@ after making a change.
 
 ![Completed Setup checklist with VPX 10.9 BGFX selected](../assets/screenshots/setup.png)
 
+### Install the runtime without internet
+
+The standard installer downloads the app's Linux runtime on first setup. Use
+the larger **offline installer**
+(`SPIKE2-VPX-Offline-Setup-<version>-x64.exe`) from the same
+[download page](../README.md#download-for-windows). It bundles the pinned
+runtime, so setup imports that runtime without downloading it. Both installers
+install the same app; the offline build is larger because it carries the
+runtime. This does not make every prerequisite offline: WSL must be installed
+and usable, and installing or updating WSL may require internet access. Hardware
+virtualization must also be enabled.
+
 ### Upgrade an existing installation
 
 Close SPIKE 2 VPX and Visual Pinball X before running the new installer over
 your existing installation. Setup keeps the registered `SPIKE2-VPX` runtime
-in place. After installing 0.7.1, the Setup wizard and app title show
-**SPIKE 2 VPX 0.7.1**. [Release notes](Release-Notes-0.7.1.md)
+in place. The Setup wizard and app title show the installed app version.
 
 ### Choose your VPX version
 

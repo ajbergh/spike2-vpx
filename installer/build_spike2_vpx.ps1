@@ -3,7 +3,10 @@ param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
     [string]$AppVersion = "",
-    [string]$VpxPluginSdk = ""
+    [string]$VpxPluginSdk = "",
+    # Bundle the pinned SPIKE 2 runtime and build both installers (online +
+    # offline) from one staged payload.
+    [switch]$Offline
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,6 +79,36 @@ if ($LASTEXITCODE -ne 0) { throw "The standalone Python bundle failed its import
 $output = Join-Path $PSScriptRoot "Output"
 $appVersionFile = Join-Path $stage "VERSION"
 Set-Content -LiteralPath $appVersionFile -Value $AppVersion -Encoding ASCII
-& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" `
-    "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
-if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }
+
+# Both installers share one staged payload; only the ISCC defines differ, so
+# compile the small online build first, then reuse the stage for the offline one.
+function Invoke-Iscc {
+    param([string[]]$Defines)
+    $isccArgs = @(
+        "/DProjectDir=$project", "/DPythonDir=$pythonDir", "/DPluginDir=$pluginStage",
+        "/DAppVersion=$AppVersion", "/DAppVersionFile=$appVersionFile", "/O$output"
+    ) + $Defines
+    & $InnoSetupPath @isccArgs (Join-Path $PSScriptRoot "spike2_vpx.iss")
+    if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }
+}
+
+Invoke-Iscc @()
+if ($Offline) {
+    # Fetch the pinned runtime into the same stage and verify it exactly as the
+    # app does (payloads.download verifies size + SHA-256), so the bundled bytes
+    # are the ones runtime.py pins. The staged Python/plugin are reused.
+    $runtimeDir = Join-Path $stage "runtime"
+    New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null
+    $fetch = @'
+import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from spike2_vpx import payloads, runtime
+dest = Path(sys.argv[2]) / runtime.IMAGE.filename
+payloads.download(runtime.IMAGE, str(dest))
+print(dest)
+'@
+    $runtimeFile = & $Python -I -c $fetch $project $runtimeDir
+    if ($LASTEXITCODE -ne 0) { throw "The SPIKE 2 runtime could not be fetched for the offline installer." }
+    Invoke-Iscc @("/DOutputBaseName=SPIKE2-VPX-Offline-Setup", "/DOfflineRuntimeSource=$runtimeFile")
+}

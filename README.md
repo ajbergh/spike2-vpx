@@ -24,13 +24,16 @@ Requires Windows 10 build 19044 or later (x64), WSL 2, and Visual Pinball X
 10.8 or later (x64). Bring your own Stern SPIKE 2 SD-card image and compatible
 VPX table.
 
-### [Download SPIKE 2 VPX 0.7.4](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.4)
+### [Download SPIKE 2 VPX 0.7.5](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.5)
 
-**Windows x64 installer:** [SPIKE2-VPX-Setup-0.7.4-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.7.4/SPIKE2-VPX-Setup-0.7.4-x64.exe)
+**Windows x64 installer:** [SPIKE2-VPX-Setup-0.7.5-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.7.5/SPIKE2-VPX-Setup-0.7.5-x64.exe)
 
-**0.7.4** fixes VPX losing the focus to the Stern LCD window when playing
-VPX 10.9 in VR. It also retains 0.7.3's support report, saved from Settings.
-[0.7.4 release notes](Docs/Release-Notes-0.7.4.md)
+**Offline installer (bundles the runtime):**
+[SPIKE2-VPX-Offline-Setup-0.7.5-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.7.5/SPIKE2-VPX-Offline-Setup-0.7.5-x64.exe)
+
+**0.7.5** adds an offline installer containing the pinned Linux runtime. WSL
+installation or updates may still require an internet connection.
+[0.7.5 release notes](Docs/Release-Notes-0.7.5.md)
 
 ## Set up
 

@@ -12,7 +12,12 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.19044
-OutputBaseFilename=SPIKE2-VPX-Setup
+; OutputBaseFilename is overridable so the offline build (which includes this
+; file) can emit a distinct package name without duplicating [Setup].
+#ifndef OutputBaseName
+#define OutputBaseName "SPIKE2-VPX-Setup"
+#endif
+OutputBaseFilename={#OutputBaseName}
 Compression=lzma2
 SolidCompression=yes
 SetupIconFile={#ProjectDir}\assets\spike2_vpx.ico
@@ -28,6 +33,7 @@ Source: "{#ProjectDir}\spike2_vpx_setup.py"; DestDir: "{app}"; Flags: ignorevers
 Source: "{#ProjectDir}\spike2_vpx_uninstall.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Play-Spike2Vpx.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectDir}\THIRD-PARTY-NOTICE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\installer\setup_spike2_wsl.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc"
 Source: "{#ProjectDir}\spike2_vpx\*.py"; DestDir: "{app}\spike2_vpx"; Flags: ignoreversion
@@ -35,6 +41,13 @@ Source: "{#PluginDir}\spike2lcd\*"; DestDir: "{app}\plugins\spike2lcd"; Flags: i
 Source: "{#ProjectDir}\assets\spike2_vpx.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#ProjectDir}\assets\backglasses\*.png"; DestDir: "{app}\assets\backglasses"; Flags: ignoreversion
 Source: "{#ProjectDir}\tools\spike2_emu\*"; DestDir: "{app}\tools\spike2_emu"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc,games\*,shots\*,*.log,*.raw"
+
+; The offline build defines OfflineRuntimeSource, so this adds the pinned
+; runtime to [Files]. The online build never defines it, so the small
+; installer is unchanged.
+#ifdef OfflineRuntimeSource
+#include "spike2_vpx_offline.iss"
+#endif
 
 [Icons]
 Name: "{group}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"

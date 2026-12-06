@@ -602,16 +602,25 @@ class Setup:
         cache = self.data / "downloads" / f"{stamp}-{image.filename}"
         cache.parent.mkdir(parents=True, exist_ok=True)
         if progress:
-            progress("Checking for a verified SPIKE 2 runtime download…")
-        if not payloads.verify(str(cache), image)[0]:
-            runtime._need_room(str(cache.parent), image.size + runtime.DOWNLOAD_SLACK,
-                               "download the SPIKE 2 runtime")
+            progress("Checking for a verified SPIKE 2 runtime archive…")
+        if payloads.verify(str(cache), image)[0]:
+            return cache
+        # Import directly from the offline installer after verifying the
+        # bundled bytes. Avoid duplicating a 434 MB archive on the system drive.
+        bundled = runtime.bundled_archive_path(str(APP))
+        if bundled and payloads.verify(bundled, image)[0]:
             if progress:
-                progress("Downloading the SPIKE 2 runtime…", 0, image.size)
-            payloads.download(image, str(cache), log=self.log.info,
-                              progress=(lambda done, total: progress("Downloading the SPIKE 2 runtime…", done, total))
-                              if progress else None,
-                              verifying=(lambda: progress("Verifying the runtime download…")) if progress else None)
+                progress("Using the bundled SPIKE 2 runtime…")
+            self.log.info("Using the verified SPIKE 2 runtime bundled with the app.")
+            return Path(bundled)
+        runtime._need_room(str(cache.parent), image.size + runtime.DOWNLOAD_SLACK,
+                           "download the SPIKE 2 runtime")
+        if progress:
+            progress("Downloading the SPIKE 2 runtime…", 0, image.size)
+        payloads.download(image, str(cache), log=self.log.info,
+                          progress=(lambda done, total: progress("Downloading the SPIKE 2 runtime…", done, total))
+                          if progress else None,
+                          verifying=(lambda: progress("Verifying the runtime download…")) if progress else None)
         return cache
 
     def import_runtime(self, target, archive, progress):

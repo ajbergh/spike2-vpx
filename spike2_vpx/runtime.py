@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import Optional
 
 from .payloads import Payload
@@ -20,6 +21,26 @@ IMAGE = Payload(
     version="PAD Runtime 6 (full)",
     what="the pinned upstream Linux image for the emulator",
 )
+
+#: Where the offline installer drops the runtime so setup never needs a network.
+#: Kept beside the application (Spike2Vpx.pyw's folder), which is read-only per
+#: install but always present; an env override lets a portable copy point at it.
+BUNDLED_RUNTIME = "runtime"
+
+
+def bundled_archive_path(app=None) -> Optional[str]:
+    """The offline installer's runtime tarball, or ``None`` when not bundled.
+
+    The small online installer ships without it; the large offline installer
+    unpacks the pinned image here so a machine with no DNS can still set up.
+    ``PAD_RUNTIME_FILE`` overrides the location for a portable/USB copy."""
+    override = os.environ.get("PAD_RUNTIME_FILE")
+    if override:
+        return override
+    base = Path(app) if app is not None else Path(sys.executable).resolve().parent
+    candidate = base / BUNDLED_RUNTIME / IMAGE.filename
+    return str(candidate) if candidate.is_file() else None
+
 
 _CREATE_FLAGS = (subprocess.CREATE_NO_WINDOW
                  if sys.platform == "win32" else 0)

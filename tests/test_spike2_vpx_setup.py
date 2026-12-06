@@ -273,12 +273,38 @@ class StandaloneSetupTest(unittest.TestCase):
 
         size = setup.runtime.IMAGE.size
         self.assertEqual(events, [
-            ("Checking for a verified SPIKE 2 runtime download…",),
+            ("Checking for a verified SPIKE 2 runtime archive…",),
             ("Downloading the SPIKE 2 runtime…", 0, size),
             ("Downloading the SPIKE 2 runtime…", size, size),
             ("Verifying the runtime download…",),
             ("Installing the SPIKE 2 runtime in WSL…",),
         ])
+
+    def test_offline_installer_imports_bundled_runtime_without_copy_or_download(self):
+        events = []
+        bundled = self.app.data / "App" / setup.runtime.BUNDLED_RUNTIME / setup.runtime.IMAGE.filename
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(b"bundled runtime tarball")
+
+        # verify() is true only for the bundled file, so the cache miss uses
+        # that file directly and never reaches payloads.download.
+        def verify(path, image):
+            return (True, "") if Path(path) == bundled else (False, "missing")
+
+        with patch.object(setup, "APP", self.app.data / "App"), \
+                patch.object(setup, "distro_registration", return_value=None), \
+                patch.object(setup.payloads, "verify", side_effect=verify), \
+                patch.object(setup.runtime, "_need_room") as need_room, \
+                patch.object(setup.runtime, "import_image") as import_image, \
+                patch.object(setup.payloads, "download") as download:
+            self.app.install_runtime(lambda *event: events.append(event))
+
+        download.assert_not_called()
+        need_room.assert_not_called()
+        archive = Path(import_image.call_args.args[2])
+        self.assertEqual(archive, bundled)
+        self.assertEqual(archive.read_bytes(), b"bundled runtime tarball")
+        self.assertIn(("Using the bundled SPIKE 2 runtime…",), events)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows installer paths")
     def test_installer_runtime_folder_is_used_for_import_and_remembered(self):

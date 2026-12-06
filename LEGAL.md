@@ -10,7 +10,9 @@ their respective owners and identify compatible software, hardware, or games.
 
 The [MIT License](LICENSE) covers this project's code and documentation.
 Visual Pinball X and other third-party components are subject to their own
-license terms.
+license terms. The [third-party notices](THIRD-PARTY-NOTICE.md) list the
+bundled components, including the SPIKE 2 runtime image carried by the offline
+installer and the source-offer pointers for its GPL components.
 [Visual Pinball license](https://github.com/vpinball/vpinball/blob/master/LICENSE)
 
 ## Game images and tables
