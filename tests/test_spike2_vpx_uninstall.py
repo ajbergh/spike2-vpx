@@ -55,3 +55,39 @@ def test_uninstall_does_not_invoke_wsl(tmp_path):
     controller.change_user.assert_called_once_with("unregister")
     assert not cache.exists()
     assert user_file.exists()
+
+
+def test_stop_bundled_processes_matches_unresolved_short_or_relative_paths(tmp_path):
+    app = tmp_path / "Relocated SPIKE2 VPX"
+    py = app / "python" / "python.exe"
+    py.parent.mkdir(parents=True)
+    py.touch()
+    # Simulate an un-normalized path (e.g. 8.3 short name or dot segment) returned by GetModuleFileNameEx.
+    raw_path = str(app / "python" / "." / "python.exe")
+    terminated = []
+    handle = Mock()
+    fake_pywintypes = SimpleNamespace(error=OSError)
+    fake_win32con = SimpleNamespace(
+        PROCESS_QUERY_INFORMATION=1, PROCESS_VM_READ=2, PROCESS_TERMINATE=4, SYNCHRONIZE=8,
+    )
+    fake_win32event = SimpleNamespace(
+        WAIT_TIMEOUT=258,
+        WaitForSingleObject=Mock(side_effect=[258, 0]),
+    )
+    fake_win32api = SimpleNamespace(
+        OpenProcess=lambda *_: handle,
+        TerminateProcess=lambda proc, code: terminated.append((proc, code)),
+    )
+    fake_win32process = SimpleNamespace(
+        EnumProcesses=lambda: [999999],
+        GetModuleFileNameEx=lambda *_: raw_path,
+    )
+    with patch.object(uninstall, "APP", app.resolve()), \
+            patch.dict(sys.modules, {
+                "pywintypes": fake_pywintypes, "win32api": fake_win32api,
+                "win32con": fake_win32con, "win32event": fake_win32event,
+                "win32process": fake_win32process,
+            }):
+        uninstall.stop_bundled_processes()
+    assert terminated == [(handle, 0)]
+    handle.Close.assert_called_once()

@@ -19,7 +19,11 @@ def stop_bundled_processes():
     import win32event
     import win32process
 
-    executables = {APP / "python" / name for name in ("python.exe", "pythonw.exe")}
+    executables = {
+        (APP / rel).resolve()
+        for rel in (Path("python") / "python.exe", Path("python") / "pythonw.exe",
+                    Path("native-engine") / "s2v-engine.exe")
+    }
     access = (win32con.PROCESS_QUERY_INFORMATION | win32con.PROCESS_VM_READ
               | win32con.PROCESS_TERMINATE | win32con.SYNCHRONIZE)
     for pid in win32process.EnumProcesses():
@@ -31,8 +35,8 @@ def stop_bundled_processes():
             continue  # System processes and processes that have already exited.
         try:
             try:
-                exe = Path(win32process.GetModuleFileNameEx(process, 0))
-            except pywintypes.error:
+                exe = Path(win32process.GetModuleFileNameEx(process, 0)).resolve()
+            except (pywintypes.error, OSError):
                 continue
             if exe in executables and win32event.WaitForSingleObject(process, 0) == win32event.WAIT_TIMEOUT:
                 win32api.TerminateProcess(process, 0)
