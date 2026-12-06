@@ -269,3 +269,30 @@ def test_switch_writer_drains_burst_under_single_lock_pass():
     assert q.unfinished_tasks == 0
 
 
+def test_player_grips_hides_over_borderless_fullscreen_and_shows_when_windowed(monkeypatch):
+    grips = pc.PlayerGrips.__new__(pc.PlayerGrips)
+    grips.player = 1234
+    grips.hwnd = 5678
+    grips.placed = None
+    shown = []
+    positioned = []
+    grips.u = SimpleNamespace(
+        IsZoomed=lambda _h: 0,  # VPX 10.9 BGFX borderless fullscreen is not WS_MAXIMIZE
+        ShowWindow=lambda h, cmd: shown.append(cmd),
+        SetWindowPos=lambda h, _after, x, y, w, hgt, flags: positioned.append((x, y, w, hgt, flags)),
+    )
+
+    # Full-monitor borderless playfield -> hidden to preserve DXGI Independent Flip
+    monkeypatch.setattr(pc.Bridge, "_client_on_screen", staticmethod(lambda _h: (0, 0, 3840, 2160)))
+    monkeypatch.setattr(pc.PlayerGrips, "_covers_monitor", staticmethod(lambda _h, rect: rect == (0, 0, 3840, 2160)))
+    grips._follow()
+    assert shown == [0]
+    assert positioned == []
+
+    # Smaller windowed playfield -> grips shown and positioned normally
+    monkeypatch.setattr(pc.Bridge, "_client_on_screen", staticmethod(lambda _h: (100, 100, 1280, 720)))
+    grips._follow()
+    assert positioned == [(100, 100, 1280, 720, 0x0010 | 0x0040)]
+
+
+

@@ -1627,15 +1627,49 @@ class PlayerGrips:
             self.u.ShowWindow(ctypes.c_void_p(self.hwnd), 0)            # SW_HIDE
             log("player grips aside: Visual Pinball is paused, its menu takes the mouse")
 
+    @staticmethod
+    def _covers_monitor(hwnd, client):
+        """True when *client* (x, y, w, h) fills its monitor (VPX 10.9 BGFX borderless fullscreen)."""
+        import ctypes
+        from ctypes import wintypes
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        u = ctypes.windll.user32
+        u.MonitorFromWindow.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        u.MonitorFromWindow.restype = ctypes.c_void_p
+        u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MONITORINFO)]
+        u.GetMonitorInfoW.restype = wintypes.BOOL
+        hmon = u.MonitorFromWindow(ctypes.c_void_p(hwnd), 2)  # MONITOR_DEFAULTTONEAREST
+        if not hmon:
+            return False
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not u.GetMonitorInfoW(ctypes.c_void_p(hmon), ctypes.byref(info)):
+            return False
+        x, y, w, h = client
+        rc = info.rcMonitor
+        return x <= rc.left and y <= rc.top and x + w >= rc.right and y + h >= rc.bottom
+
     def _follow(self):
-        """Over the whole picture, wherever the player is."""
+        """Over the whole picture, wherever the player is (windowed only)."""
         import ctypes
         u = self.u
         c = Bridge._client_on_screen(self.player)
         if c == self.placed:
             return
         self.placed = c
-        if u.IsZoomed(ctypes.c_void_p(self.player)) or c[2] < 2 * GRIP_EDGE or c[3] < 2 * GRIP_EDGE:
+        # Hide over maximized or borderless-fullscreen playfields: a visible
+        # WS_EX_LAYERED overlay over a DXGI flip-model swapchain forces DWM
+        # composition (+1-2 frames display latency) and breaks Independent Flip.
+        if (u.IsZoomed(ctypes.c_void_p(self.player)) or c[2] < 2 * GRIP_EDGE or c[3] < 2 * GRIP_EDGE
+                or self._covers_monitor(self.player, c)):
             u.ShowWindow(ctypes.c_void_p(self.hwnd), 0)
             return
         # SWP_NOACTIVATE | SWP_SHOWWINDOW; an owned window stays over its owner
