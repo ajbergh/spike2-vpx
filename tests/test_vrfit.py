@@ -250,7 +250,34 @@ class InPlaceTest(unittest.TestCase):
         (added,) = written["new_items"]
         self.assertEqual(field(added, "BGLS"), struct.pack("<i", 0))
         self.assertEqual(field(added, "FVIS"), struct.pack("<i", 1))
+        self.assertEqual(sorted(written["streams"]), ["GameItem1"])
         self.assertEqual(field(written["streams"]["GameItem1"], "FALP"), struct.pack("<i", 0))
+
+    def test_hidden_native_vr_lcd_is_made_visible_without_duplicating(self):
+        hidden_native_vr = vrfit.native_flasher(vrfit.added_flasher(0.0, 952.0, 0.0), desktop=False)
+        self.assertEqual(field(hidden_native_vr, "FVIS"), struct.pack("<i", 0))
+        _, written = self.run_fit([hidden_native_vr], native=True)
+        self.assertIsNotNone(written)
+        self.assertEqual(written["new_items"], [])
+        upgraded = written["streams"]["GameItem0"]
+        self.assertEqual(field(upgraded, "FVIS"), struct.pack("<i", 1))
+        self.assertEqual(field(upgraded, "BGLS"), struct.pack("<i", 0))
+
+    def test_vpx_10_9_display_mode_backbox_dmd_is_placed_and_hidden(self):
+        rec = vpxfile.biff_record
+        dmd_10_9 = flasher(WIDE, rot_x=-80.0, dmd=0, name="BackboxDisplay")
+        dmd_10_9 = dmd_10_9[:-8] + rec("RDMD", struct.pack("<i", 2)) + rec("LINK", struct.pack("<i", 6) + b"dmd://") \
+            + rec("BGLS", struct.pack("<i", 0)) + rec("ENDB", b"")
+        ext_bg = flasher(WIDE, rot_x=-90.0, dmd=0, name="VRBackglass")
+        ext_bg = ext_bg[:-8] + rec("RDMD", struct.pack("<i", 4)) + rec("ENDB", b"")
+        _, written = self.run_fit([dmd_10_9, ext_bg], native=True)
+        self.assertIsNotNone(written)
+        self.assertEqual(sorted(written["streams"]), ["GameItem0"])
+        self.assertEqual(field(written["streams"]["GameItem0"], "FALP"), struct.pack("<i", 0))
+        (added,) = written["new_items"]
+        self.assertEqual(struct.unpack("<f", field(added, "FROX"))[0], -80.0)
+        self.assertEqual(field(added, "FVIS"), struct.pack("<i", 1))
+        self.assertEqual(field(added, "BGLS"), struct.pack("<i", 0))
 
     def test_a_table_that_does_not_verify_is_reported(self):
         with self.assertRaises(OSError):

@@ -383,7 +383,7 @@ def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False,
     dof_plugin = vpx_ini_get(("Enable",), section="Plugin.DOF", path=source)["Enable"]
     b2s_legacy = vpx_ini_get(("Enable",), section="Plugin.B2SLegacy", path=source)["Enable"]
     need_dof_override = dof_plugin == "1" or dof_backend == "disabled"
-    if not native_lcd and not disable_b2s and vr_mode in (None, "2") and not need_dof_override:
+    if not native_lcd and not disable_b2s and not vr and vr_mode in (None, "2") and not need_dof_override:
         return None
     folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-bgfx-"))
     target = Path(folder) / "VPinballX.ini"
@@ -523,7 +523,7 @@ def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b
     if native_lcd:
         require_native_lcd(exe, vr)
         if vr:
-            require_native_lcd_flasher(table)
+            require_native_lcd_flasher(table, vr)
     elif bgfx and vr:
         raise ValueError("SPIKE 2 VR requires VPX 10.8 OpenGL for Stern LCD capture.")
     # COM can discover the run from the board independently of VPX's environment.

@@ -70,7 +70,7 @@ def dmd_flasher(data):
         elif not depth:
             fields.setdefault(tag, payload)
     if "RDMD" in fields:
-        dmd = int.from_bytes(fields["RDMD"], "little") == 1
+        dmd = int.from_bytes(fields["RDMD"], "little") in (1, 2)
     else:
         dmd = bool(int.from_bytes(fields.get("IDMD", b""), "little"))
     if not dmd:
@@ -262,7 +262,7 @@ def desktop_lcd():
 
 
 def _has_native_lcd(items, *, vr=True):
-    """True when *items* already has a native LCD flasher in the requested mode (3D VR or 2D desktop)."""
+    """True when *items* already has a visible native LCD flasher in the requested mode (3D VR or 2D desktop)."""
     want_bgls = 0 if vr else 1
     for item in items:
         if vpxfile.ITEM_TYPES.get(int.from_bytes(item[:4], "little")) != "Flasher":
@@ -271,7 +271,8 @@ def _has_native_lcd(items, *, vr=True):
         link = fields.get("LINK", b"")[4:].lower()
         rdmd = int.from_bytes(fields.get("RDMD", b""), "little")
         bgls = int.from_bytes(fields.get("BGLS", b""), "little")
-        if rdmd == 2 and link in (NATIVE_LCD_URI, NATIVE_LCD_URI + b"?id=0") and bgls == want_bgls:
+        fvis = int.from_bytes(fields.get("FVIS", b"\x01\x00\x00\x00"), "little")
+        if rdmd == 2 and link in (NATIVE_LCD_URI, NATIVE_LCD_URI + b"?id=0") and bgls == want_bgls and fvis:
             return True
     return False
 
@@ -298,16 +299,20 @@ def backbox_in_place(path, mapping=None, *, native=False, vr=True):
             found = dmd_flasher(data)
             if not found:
                 continue
-            if found[0].lower() == ADDED_NAME.lower():
+            name, fields, _points = found
+            if name.lower() == ADDED_NAME.lower():
                 own = i, data
                 continue
-            if found[0].lower() not in tiles \
-                    and not int.from_bytes(found[1].get("BGLS", b""), "little"):
+            bgls = int.from_bytes(fields.get("BGLS", b""), "little")
+            link = fields.get("LINK", b"")[4:].lower()
+            if bgls and link in (NATIVE_LCD_URI, NATIVE_LCD_URI + b"?id=0"):
+                continue
+            if name.lower() not in tiles and not bgls:
                 hints.append(found)
             hidden = scoredisplay.faded(data)
             if hidden:
                 streams["GameItem%d" % i] = hidden
-                rep.append("VR backbox: %s hidden, the LCD replaces it" % found[0])
+                rep.append("VR backbox: %s hidden, the LCD replaces it" % name)
         # The DMD the map places the LCD by, else the table's first.
         hint = next((h for h in hints if h[0].lower() in wants), hints[0] if hints else None)
         want = wants.get((hint[0] if hint else ADDED_NAME).lower())

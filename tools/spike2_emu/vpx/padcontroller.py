@@ -1612,6 +1612,12 @@ class PlayerGrips:
             if player and not (u.IsWindow(ctypes.c_void_p(player)) and u.IsWindowVisible(ctypes.c_void_p(player))
                                and not u.IsIconic(ctypes.c_void_p(player))):
                 player = 0
+            if player:
+                # Never attach borderless drag/resize grips over VPX 10.9's VR Desktop Display mirror.
+                title_buf = ctypes.create_unicode_buffer(256)
+                u.GetWindowTextW(ctypes.c_void_p(player), title_buf, 256)
+                if is_vr_player_title(title_buf.value):
+                    player = 0
             if player != self.player:
                 if self.hwnd:
                     win32gui.DestroyWindow(self.hwnd)
@@ -3582,6 +3588,8 @@ class Bridge:
         self.lcd_tries = 0
         self.lcd_stable = 0
         self.player_placed = False
+        self.player_aspect = None
+        self._player_seen = self._player_settled = None
         self._player_client = self._player_unfill = self._player_filled = None
         if direct:
             self.launch = direct_launch
@@ -5099,13 +5107,15 @@ class Bridge:
             return False
         if b2s_window(title):
             return fg not in self.b2s_handed
+        loading = getattr(self, "_loading", None)
+        if self._starting() and pid and loading and pid == loading.pid:
+            return True
         if self.external_start:
             is_ours = (self.external_start + "]") in title or title.startswith(NATIVE_LCD_TITLE)
             return is_ours and (self._starting() or not self.front_done)
         if self.launch is None:
             return False
-        loading = getattr(self, "_loading", None)
-        if self._starting() and (is_lcd_window(title) or (pid and loading and pid == loading.pid)):
+        if self._starting() and is_lcd_window(title):
             return True
         return not self.front_done and is_lcd_window(title)
 

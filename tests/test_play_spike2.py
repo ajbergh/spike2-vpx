@@ -796,7 +796,80 @@ class PreparedLaunchTest(unittest.TestCase):
         self.assertTrue(pc.is_lcd_window("SPIKE 2 VPX - LCD"))
         bridge = pc.Bridge()
         bridge.external_start = "native engine"
+        bridge._loading = SimpleNamespace(pid=4242)
         self.assertTrue(bridge._hand_back_from(99, "SPIKE 2 VPX - LCD"))
+        self.assertTrue(bridge._hand_back_from(100, "", pid=4242))
+
+    def test_vr_mirror_skips_player_grips_and_clears_stale_aspect(self):
+        import types
+
+        pc = play.padcontroller
+        bridge = pc.Bridge()
+        bridge.running = True
+        bridge.player_hwnd = 777
+        grips = pc.PlayerGrips.__new__(pc.PlayerGrips)
+        grips.bridge = bridge
+        grips.hwnd = 0
+        grips.player = 0
+        grips.placed = None
+        grips.drag = None
+        grips.aside = False
+        grips.hinst = 1
+
+        def fake_get_text(_hwnd, buf, _n):
+            buf.value = "Visual Pinball Desktop Display"
+            return len(buf.value)
+
+        grips.u = SimpleNamespace(
+            IsWindow=lambda _: True,
+            IsWindowVisible=lambda _: True,
+            IsIconic=lambda _: False,
+            GetWindowTextW=fake_get_text,
+        )
+        fake_win32gui = types.SimpleNamespace(
+            CreateWindowEx=Mock(side_effect=AssertionError("grips must not attach to VR mirror")),
+            DestroyWindow=Mock(),
+        )
+        with patch.dict(sys.modules, {"win32gui": fake_win32gui}):
+            grips._tick()
+        self.assertEqual(grips.player, 0)
+        self.assertEqual(grips.hwnd, 0)
+
+        # Bridge.run resets stale desktop player_aspect so _watch_player cannot touch a later VR mirror.
+        bridge.player_aspect = 1.77
+        bridge.set_game("godzilla_le")
+        record = {"slot": 1, "game": bridge.native_title, "label": "PAD-VPX-321", "distro": "SPIKE2-VPX",
+                  "root": "/slots/1/root"}
+        with patch.dict(pc.os.environ, {"PAD_ROOT_WSL": ""}), \
+                patch("native_rig.NativeRig.discover", return_value=None), \
+                patch("native_session.configured_runtime", return_value=None), \
+                patch.object(pc.Rig, "board_run", return_value=record), \
+                patch.object(pc, "read_block", return_value=None), \
+                patch.object(pc, "PlayerGrips"), \
+                patch.object(pc.threading, "Thread"):
+            bridge.run()
+        self.assertIsNone(bridge.player_aspect)
+
+    def test_bgfx_launch_ini_writes_vr_ask_to_turn_on_even_without_native_lcd(self):
+        from contextlib import ExitStack
+        import padvpx
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            appdata = root / "AppData"
+            ini = appdata / "VPinballX" / "10.9" / "VPinballX.ini"
+            ini.parent.mkdir(parents=True)
+            ini.write_text("[PlayerVR]\nAskToTurnOn = 2\n", encoding="utf-8")
+            exe = root / "VPinballX_BGFX64.exe"
+            exe.touch()
+            with patch.object(padvpx, "vpx_ini_path", return_value=str(appdata / "VPinballX" / "VPinballX.ini")), \
+                    ExitStack() as cleanup:
+                launch_ini = play.bgfx_launch_ini(exe, cleanup, disable_b2s=False, native_lcd=False, vr=True)
+                self.assertIsNotNone(launch_ini)
+                self.assertEqual(
+                    padvpx.vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=str(launch_ini))["AskToTurnOn"],
+                    "0",
+                )
 
     def test_openxr_runtime_honors_xr_runtime_json_env(self):
         import vpxsetup
