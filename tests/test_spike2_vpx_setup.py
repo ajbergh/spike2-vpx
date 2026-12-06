@@ -326,7 +326,12 @@ class UnsavedChangesTest(unittest.TestCase):
 
     def test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode(self):
         tk = self.desktop["tk"]
-        root = tk.Tk()
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            if "init.tcl" in str(exc) or "Tcl wasn't installed properly" in str(exc):
+                self.skipTest(f"Tcl/Tk is unavailable on this runner: {exc}")
+            raise
         root.withdraw()
         self.addCleanup(root.destroy)
         with TemporaryDirectory() as folder:
