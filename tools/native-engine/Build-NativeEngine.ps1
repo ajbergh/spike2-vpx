@@ -56,7 +56,7 @@ foreach ($header in @('padlcdframe.h', 'padsw.h')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../spike2_emu/$header") -Destination (Join-Path $source "src/$header")
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "../../assets/spike2_vpx.ico") -Destination (Join-Path $source 'assets')
-cmake -S $source -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DS2_DYNARMIC_DIR=$dynarmic" "-DBoost_INCLUDE_DIR=$boost" -DS2_ENGINE_ONLY=ON
+cmake -S $source -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DS2_DYNARMIC_DIR=$dynarmic" "-DBoost_INCLUDE_DIR=$boost" -DS2_ENGINE_ONLY=ON -DS2_EXE_NAME=s2v-engine
 Assert-Exit 'Configuring UnSpike'
 cmake --build $build --target unspike
 Assert-Exit 'Building UnSpike'
@@ -84,7 +84,7 @@ if (-not $crt) { throw 'Install the x64 VC++ redistributable files with Visual S
 foreach ($dll in $crtDlls) {
     Copy-Item -LiteralPath (Join-Path $crt $dll) -Destination $output
 }
-Copy-Item -LiteralPath (Join-Path $build 'unspike.exe') -Destination $output
+Copy-Item -LiteralPath (Join-Path $build 's2v-engine.exe') -Destination $output
 $entries = [ordered]@{}
 Get-ChildItem -LiteralPath $output -Recurse -File | Sort-Object FullName | ForEach-Object {
     $relative = $_.FullName.Substring($output.Length).TrimStart('\').Replace('\', '/')

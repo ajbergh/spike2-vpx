@@ -223,7 +223,7 @@ class Setup:
                          "Install SPIKE 2 VPX or configure native-engine.")
         folder = folder.resolve()
         required = (
-            "unspike.exe", "libEGL.dll", "libGLESv2.dll", "runtime/guest/lib/hwshim.so",
+            "s2v-engine.exe", "libEGL.dll", "libGLESv2.dll", "runtime/guest/lib/hwshim.so",
             "runtime/guest/gl/libEGL.so.1", "runtime/guest/gl/libGLESv2.so.2",
         )
         missing = next((filename for filename in required if not (folder / filename).is_file()), None)

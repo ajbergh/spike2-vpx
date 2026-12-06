@@ -158,13 +158,16 @@ def engine_environment(profile):
     return env
 
 
+ENGINE_EXE = "s2v-engine.exe"
+
+
 def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
     if mains_hz not in (50, 60):
         raise ValueError("Mains frequency must be 50 or 60 Hz.")
     guest_game = f"/games/{profile.game}"
     env = engine_environment(profile)
     return [
-        str(runtime / "unspike.exe"), "--card", str(card),
+        str(runtime / ENGINE_EXE), "--card", str(card),
         "--root-part", str(profile.root_part), "--boot-part", str(profile.boot_part),
         "--part", f"{profile.games_part}:{profile.game_path}:{guest_game}",
         "--overlay", f"{runtime / 'runtime' / 'guest'}:/opt/unspike",
@@ -179,7 +182,7 @@ def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
 
 class CardReader:
     def __init__(self, runtime, card):
-        self.engine = runtime / "unspike.exe"
+        self.engine = runtime / ENGINE_EXE
         self.card = card
 
     def _inspect(self, partition, action, path, output=subprocess.PIPE):

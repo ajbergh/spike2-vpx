@@ -215,20 +215,20 @@ def test_native_poll_idle_fast_path_skips_redundant_decodes_and_wakes_on_change(
     assert bridge.polls == 3
 
 
-def test_controller_elevates_and_restores_process_priority_for_native_loop(monkeypatch):
-    if sys.platform != "win32":
-        pytest.skip("Windows process priority API")
-    import ctypes
-    kernel32 = ctypes.windll.kernel32
-    original = kernel32.GetPriorityClass(kernel32.GetCurrentProcess())
-    previous = pc.Bridge._elevate_process_priority()
-    try:
-        if original in (0x00000040, 0x00004000, 0x00000020):
-            assert previous == original
-            assert kernel32.GetPriorityClass(kernel32.GetCurrentProcess()) == 0x00008000
-    finally:
-        pc.Bridge._restore_process_priority(previous)
-    assert kernel32.GetPriorityClass(kernel32.GetCurrentProcess()) == original
+def test_runtime_exit_message_identifies_stern_watchdog_exit_5(tmp_path):
+    import native_session
+
+    normal_log = tmp_path / "normal.log"
+    normal_log.write_text("[eglshim] 740 frames\n", encoding="utf-8")
+    assert "The native Stern runtime exited." in native_session.runtime_exit_message(normal_log, 1)
+
+    watchdog_by_code = native_session.runtime_exit_message(normal_log, 5)
+    assert "watchdog" in watchdog_by_code and "exit 5" in watchdog_by_code
+
+    watchdog_log = tmp_path / "watchdog.log"
+    watchdog_log.write_text("[exit] status=5 from 0x1c354 tid=1000\n", encoding="utf-8")
+    watchdog_by_log = native_session.runtime_exit_message(watchdog_log, None)
+    assert "watchdog" in watchdog_by_log and "exit 5" in watchdog_by_log
 
 
 def test_switch_writer_drains_burst_under_single_lock_pass():

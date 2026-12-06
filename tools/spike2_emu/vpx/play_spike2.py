@@ -609,7 +609,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     import win32event
     import win32process
 
-    from native_session import process_alive
+    from native_session import process_alive, runtime_exit_message
     from vpxsetup import native_player_supported
 
     if not native_player_supported(exe):
@@ -686,7 +686,8 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
                         launch.raise_boot_error()
                     # Let the controller observe engine death and release its outputs.
                     win32event.WaitForSingleObject(vpx, 1000)
-                    raise RuntimeError(f"The native Stern runtime exited. See {launch.logfile}.")
+                    code = launch.exit_code() if hasattr(launch, "exit_code") else None
+                    raise RuntimeError(runtime_exit_message(launch.logfile, code))
                 if not launch.ready:
                     if time.monotonic() >= deadline:
                         launch.raise_boot_error()

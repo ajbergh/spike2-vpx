@@ -48,7 +48,7 @@ def test_command_keeps_unicode_windows_paths_and_partition_mounts(tmp_path):
     profile = native_card.CardProfile("godzilla_le", 2, 1, 5, "/img2/godzilla_le", "hash",
                                       {"PAD_GAME": "godzilla_le", "PAD_NB_OBJS": "0x007bceb0"}, "", False)
     args = native_card.engine_command(runtime, card, profile, tmp_path / "save", tmp_path / "tmp", 50)
-    assert args[0] == str(runtime / "unspike.exe")
+    assert args[0] == str(runtime / "s2v-engine.exe")
     assert args[args.index("--card") + 1] == str(card)
     assert args[args.index("--part") + 1] == "5:/img2/godzilla_le:/games/godzilla_le"
     assert args[args.index("--mains-hz") + 1] == "50"
@@ -344,7 +344,7 @@ def test_launcher_publishes_player_before_resume_and_defers_attach(tmp_path, mon
     bridge = Bridge()
     try:
         with launch.player([sys.executable, "-c", player_code, str(active)], dict(os.environ)) as player:
-            assert win32process.GetPriorityClass(player) == subprocess.ABOVE_NORMAL_PRIORITY_CLASS
+            assert win32process.GetPriorityClass(player) == subprocess.NORMAL_PRIORITY_CLASS
             assert win32event.WaitForSingleObject(player, 5000) == win32event.WAIT_OBJECT_0
             assert win32process.GetExitCodeProcess(player) == 0
             record = json.loads(active.read_text())
@@ -558,7 +558,7 @@ def test_engine_inspects_unicode_card_with_logical_ext4(tmp_path):
     runtime = os.environ.get("SPIKE2_NATIVE_TEST_RUNTIME")
     if not runtime:
         pytest.skip("Set SPIKE2_NATIVE_TEST_RUNTIME to a built UnSpike runtime")
-    engine = Path(runtime) / "unspike.exe"
+    engine = Path(runtime) / "s2v-engine.exe"
     image = bytearray(32 * 1024)
 
     def partition_entry(sector, slot, kind, start, count):

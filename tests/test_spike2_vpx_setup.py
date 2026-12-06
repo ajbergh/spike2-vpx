@@ -57,7 +57,7 @@ class StandaloneSetupTest(unittest.TestCase):
     def test_native_runtime_verifies_manifest_and_hashes(self):
         runtime = Path(self.app.data) / "native-engine"
         required = (
-            "unspike.exe", "libEGL.dll", "libGLESv2.dll", "runtime/guest/lib/hwshim.so",
+            "s2v-engine.exe", "libEGL.dll", "libGLESv2.dll", "runtime/guest/lib/hwshim.so",
             "runtime/guest/gl/libEGL.so.1", "runtime/guest/gl/libGLESv2.so.2",
         )
         files = {}
@@ -73,11 +73,11 @@ class StandaloneSetupTest(unittest.TestCase):
         }), encoding="utf-8")
         with patch.object(setup.native_session, "configured_runtime", return_value=runtime):
             self.assertEqual(self.app.check_native_runtime().state, "Ready")
-            (runtime / "unspike.exe").write_bytes(b"modified")
+            (runtime / "s2v-engine.exe").write_bytes(b"modified")
             check = self.app.check_native_runtime()
             self.assertEqual(check.state, "Repair needed")
             self.assertNotIn("unspike", check.detail.lower())
-            (runtime / "unspike.exe").unlink()
+            (runtime / "s2v-engine.exe").unlink()
             check = self.app.check_native_runtime()
             self.assertEqual(check.state, "Missing")
             self.assertNotIn("unspike", check.detail.lower())

@@ -4627,35 +4627,6 @@ class Bridge:
         except Exception:                                   # noqa: BLE001
             return False
 
-    @staticmethod
-    def _elevate_process_priority():
-        """Match VPX's ABOVE_NORMAL priority during native play to avoid COM priority inversion."""
-        if sys.platform != "win32":
-            return None
-        try:
-            import ctypes
-            kernel32 = ctypes.windll.kernel32
-            proc = kernel32.GetCurrentProcess()
-            current = kernel32.GetPriorityClass(proc)
-            above_normal = 0x00008000
-            if current in (0x00000040, 0x00004000, 0x00000020):  # IDLE, BELOW_NORMAL, NORMAL
-                if kernel32.SetPriorityClass(proc, above_normal):
-                    return current
-        except Exception:                                   # noqa: BLE001
-            pass
-        return None
-
-    @staticmethod
-    def _restore_process_priority(previous):
-        if sys.platform != "win32" or previous is None:
-            return
-        try:
-            import ctypes
-            kernel32 = ctypes.windll.kernel32
-            kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), previous)
-        except Exception:                                   # noqa: BLE001
-            pass
-
     def _poll_loop(self):
         from native_rig import NativeRig
         from native_session import NativeLaunch
@@ -4663,11 +4634,9 @@ class Bridge:
         direct = self.launch if isinstance(self.launch, NativeLaunch) else None
         is_native = bool(direct or isinstance(self.rig, NativeRig))
         high_res_timer = self._timer_period_1ms(True) if is_native else False
-        prev_priority = self._elevate_process_priority() if is_native else None
         try:
             self._poll_running(direct)
         finally:
-            self._restore_process_priority(prev_priority)
             if high_res_timer:
                 self._timer_period_1ms(False)
             if direct or isinstance(self.rig, NativeRig):

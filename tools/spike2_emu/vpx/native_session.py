@@ -229,6 +229,26 @@ def block_header(path, size, header):
         return False
 
 
+def runtime_exit_message(logfile, exit_code=None):
+    """Describe why the native Stern runtime exited after startup."""
+    watchdog = exit_code == 5
+    if not watchdog and logfile:
+        try:
+            with Path(logfile).open("rb") as stream:
+                size = stream.seek(0, 2)
+                stream.seek(max(0, size - 65536))
+                tail = stream.read()
+            watchdog = bool(re.search(rb"(?m)^\[exit\] status=5\b", tail))
+        except OSError:
+            pass
+    if watchdog:
+        return (
+            "The game stopped responding for 10 s and Stern's watchdog ended it "
+            f"(exit 5: dispatch timeout). See {logfile}."
+        )
+    return f"The native Stern runtime exited. See {logfile}."
+
+
 def dof_settings(session):
     """Read the original table and DOF plan before COM attaches to the rig."""
     if session:
@@ -368,10 +388,10 @@ class NativeLaunch:
             # an independent lifetime and must stay outside this job.
             job = _kill_on_close_job(release_children=True)
             handles.callback(job.Close)
-            # VPX owns the playfield input, physics and render loop. Give it
-            # scheduling preference when it shares CPU time with the emulator.
-            flags = (win32con.CREATE_SUSPENDED | subprocess.CREATE_NEW_PROCESS_GROUP
-                     | subprocess.ABOVE_NORMAL_PRIORITY_CLASS)
+            # Keep VPX at NORMAL priority alongside s2v-engine.exe so VPX cannot
+            # starve the emulator's dynarmic JIT/scene loads past Stern's 10 s
+            # dispatch watchdog (exit 5).
+            flags = win32con.CREATE_SUSPENDED | subprocess.CREATE_NEW_PROCESS_GROUP
             process, thread, pid, _ = win32process.CreateProcess(
                 command[0], subprocess.list2cmdline(command), None, None, False,
                 flags, env,
@@ -412,6 +432,19 @@ class NativeLaunch:
 
     def alive(self):
         return process_alive(self.process)
+
+    def exit_code(self):
+        if self.process is None or self.alive():
+            return None
+        try:
+            import win32process
+
+            return win32process.GetExitCodeProcess(self.process)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def exit_message(self):
+        return runtime_exit_message(self.logfile, self.exit_code())
 
     def _retry_firmware_crash(self):
         if (not self.firmware_retry_available or self.ready or self.cancelled.is_set()
