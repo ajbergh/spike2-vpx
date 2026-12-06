@@ -105,6 +105,11 @@ $work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
         throw 'Fresh native installation failed.'
     }
     Test-InstalledApplication $initialVersion
+    if ((Test-Path -LiteralPath (Join-Path $target 'installer/setup_spike2_wsl.ps1')) -or
+        !(Test-Path -LiteralPath (Join-Path $target 'native-install.txt')) -or
+        !(Test-Path -LiteralPath (Join-Path $target 'native-engine/s2v-engine.exe'))) {
+        throw 'The native installation included WSL setup or was missing native payload files.'
+    }
 
     $save = Join-Path $data 'native/saves/smoke/settings.bin'
     $preferences = Join-Path $data 'vpx.json'
@@ -199,9 +204,4 @@ $work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
         }
     } finally {
         if (!$player.HasExited) { Stop-Process -Id $player.Id }
-    }
-    if ((Test-Path -LiteralPath (Join-Path $target 'installer/setup_spike2_wsl.ps1')) -or
-        !(Test-Path -LiteralPath (Join-Path $target 'native-install.txt')) -or
-        !(Test-Path -LiteralPath (Join-Path $target 'native-engine/s2v-engine.exe'))) {
-        throw 'The native installation included WSL setup or was missing native payload files.'
     }
