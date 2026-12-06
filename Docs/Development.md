@@ -92,6 +92,19 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
+To run the DOF discovery, migration, ownership, and Expression Lighting suites
+directly:
+
+```powershell
+python -m pytest tests/test_dof_migration.py tests/test_dof_config.py tests/test_dof_delivery.py tests/test_vpx_cabinet.py
+```
+
+When a local VPX 10.9 BGFX x64 installation (build 7092+) is present at
+`D:\VPX 10.9\plugins\dof\dof64.dll`, the suite also exercises live `libdof`
+initialization against a virtual `NullOutputController` without touching
+physical hardware. See [DOF-Migration-Guide.md](DOF-Migration-Guide.md) for
+upstream build verification and physical PinCab qualification notes.
+
 ## Monitor coil and switch activity in the previous WSL release
 
 Run Coilspy inside `SPIKE2-VPX` while a game is running. From PowerShell, use

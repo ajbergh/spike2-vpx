@@ -44,12 +44,14 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(saved["volume"], 75)
 
     def test_setup_checks_exclude_wsl_and_report_missing_native_runtime(self):
-        self.assertEqual(list(setup.ROWS), ["runtime", "vpx", "controller"])
+        self.assertEqual(list(setup.ROWS), ["runtime", "vpx", "controller", "dof"])
+        self.assertEqual(setup.REQUIRED_ROWS, ("runtime", "vpx", "controller"))
         with patch.object(setup.native_session, "configured_runtime", return_value=None), \
                 patch.object(self.app, "check_vpx", return_value=setup.Check("Missing", "Choose VPX")), \
-                patch.object(self.app, "check_controller", return_value=setup.Check("Ready", "OK")):
+                patch.object(self.app, "check_controller", return_value=setup.Check("Ready", "OK")), \
+                patch.object(self.app, "check_dof", return_value=setup.Check("Not configured", "Optional")):
             checks = self.app.checks()
-        self.assertEqual(set(checks), {"runtime", "vpx", "controller"})
+        self.assertEqual(set(checks), {"runtime", "vpx", "controller", "dof"})
         self.assertEqual(checks["runtime"].state, "Missing")
 
     def test_native_runtime_verifies_manifest_and_hashes(self):
@@ -332,7 +334,7 @@ class UnsavedChangesTest(unittest.TestCase):
             with patch.object(self.desktop["PlayerWindow"], "check_again"):
                 window = self.desktop["PlayerWindow"](root, app)
             self.addCleanup(window.preview_executor.shutdown, wait=False)
-            self.assertEqual(list(window.labels), ["runtime", "vpx", "controller"])
+            self.assertEqual(list(window.labels), ["runtime", "vpx", "controller", "dof"])
             self.assertFalse(hasattr(window, "cache"))
             self.assertFalse(hasattr(window, "native_lcd_check"))
             window.lcd_mode.set(self.desktop["LCD_IN_TABLE_MODE"])

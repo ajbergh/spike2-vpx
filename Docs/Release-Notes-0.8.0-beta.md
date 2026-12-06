@@ -32,3 +32,28 @@ as compact **sparse** `.raw` files on NTFS, so unused and all-zero blocks take
 no disk space. Clean-system installation, additional card builds, cabinet
 hardware, and headset qualification remain open.
 [Implementation and verification status](Windows-Native-Implementation-Plan.md)
+
+## Automated VPX 10.9 Native DOF Setup & Migration
+
+- **Read-only discovery & Setup checklist integration:** Selecting a VPX 10.9
+  BGFX x64 executable automatically inspects VPX 10.9's native DOF plugin
+  (`plugin-dof64.dll` / `dof64.dll`), effective INI/preference paths, and
+  existing legacy DirectOutput installations without modifying VPX 10.8. DOF
+  remains optional for desktop users.
+- **Guided migration, repair, refresh, and rollback:** Import an existing VPX
+  10.8 DirectOutput cabinet configuration into an isolated
+  `%APPDATA%\VPinballX\10.9\directoutputconfig\` directory with staged atomic
+  writes, automatic backups, `libdof` XML normalization, SPIKE 2 Expression
+  Lighting row preservation on refresh, and one-click rollback. Uninstall
+  preserves user-owned DOF configurations.
+- **Single DOF hardware owner & backend selector:** Choose **Automatic**,
+  **Native libdof (VPX 10.9)**, **Legacy DirectOutput**, or **Disabled** on the
+  **DOF** tab. Session-scoped VPX INI overrides keep `Spike2Vpx.Controller` as
+  the sole DOF owner during SPIKE 2 play without disabling `[Plugin.DOF]` for
+  conventional VPX 10.9 tables, and unsafe fallback after partial hardware
+  initialization is blocked.
+- **Controller compatibility & diagnostics:** Static `Cabinet.xml` analysis
+  identifies `libdof`-supported, qualification-needed, and unsupported
+  controllers (such as Philips Hue and DOF-controlled SSF) and integrates
+  redacted DOF diagnostics into the **DOF** tab and support reports.
+  [VPX 10.9 DOF Migration Guide](DOF-Migration-Guide.md)

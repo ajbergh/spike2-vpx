@@ -8,7 +8,8 @@ installer from the [download page](../README.md#download-for-windows).
 - [Prepare and play](#prepare-and-play)
 - [Supported VPX tables](Supported-Tables.md)
 - [Cabinet displays](#cabinet-displays)
-- [Cabinet light strips through DOF](#cabinet-light-strips-through-dof)
+- [DirectOutput (DOF) & VPX 10.9 migration](#cabinet-light-strips-through-dof)
+- [VPX 10.9 DOF migration & architecture guide](DOF-Migration-Guide.md)
 - [Play in VR](#play-in-vr)
 - [Library, settings, and support](#library-settings-and-support)
 - [Export a front-end launch script](#export-a-front-end-launch-script)
@@ -222,10 +223,41 @@ without B2S. Select a screen or **B2S default** to turn it back on.
 
 ## Cabinet light strips through DOF
 
+### Automated VPX 10.9 DOF setup and legacy cabinet migration
+
+DOF is optional for desktop users. On a virtual pinball cabinet running VPX
+10.8 with an existing legacy DirectOutput R3/R3++ setup:
+
+1. Extract VPX 10.9 BGFX x64 (build 7092 or later) into its own folder.
+2. Install SPIKE 2 VPX and open **Setup**.
+3. Select **Choose VPX…** and pick `VPinballX_BGFX64.exe` from the VPX 10.9
+   folder.
+4. When **DirectOutput (DOF)** reports **Legacy DOF detected**, click
+   **Import existing configuration…** (or open the **DOF** tab).
+5. Review the migration plan and click **Apply migration**.
+6. Verify **Ready — native DOF**, then launch a prepared SPIKE 2 table.
+
+SPIKE 2 VPX copies your cabinet XML, controller INI files, table mappings, and
+shape assets into an isolated `%APPDATA%\VPinballX\10.9\directoutputconfig\`
+directory, configures `[Plugin.DOF]` in VPX 10.9's INI for conventional VPX
+10.9 tables, and keeps your VPX 10.8 installation and legacy DirectOutput files
+unchanged. During SPIKE 2 play, SPIKE 2 VPX uses a session-only VPX INI copy
+with `[Plugin.DOF] Enable = 0` so `Spike2Vpx.Controller` (`libdof` helper or
+legacy DirectOutput) is the sole DOF hardware owner.
+
+Use the **DOF** tab to switch backends (**Automatic**, **Native libdof**,
+**Legacy DirectOutput**, or **Disabled**), **Repair / Refresh…** after updating
+legacy DOF Config Tool files (preserving SPIKE 2 Expression Lighting rows),
+**Roll back migration…**, or **View diagnostics…**. See the
+[VPX 10.9 DOF Migration & Architecture Guide](DOF-Migration-Guide.md) for
+controller compatibility details, rollback, and troubleshooting.
+
+### Expression lighting
+
 SPIKE 2 VPX sends the game's Expression Lighting blade colors to DirectOutput
-Framework (DOF), supporting both legacy DirectOutput (`C:\DirectOutput` / COM)
-and clean VPX 10.9 `libdof` (`[Plugin.DOF]`) setups automatically. If the game
-has speaker lights in place of blades, both strips follow the speaker colors.
+Framework (DOF), supporting both isolated VPX 10.9 `libdof` (`[Plugin.DOF]`)
+and legacy DirectOutput (`C:\DirectOutput` / COM) setups. If the game has
+speaker lights in place of blades, both strips follow the speaker colors.
 DOF owns the strip controllers and controls their output from your cabinet
 configuration.
 
@@ -235,8 +267,11 @@ tab or launch a game, SPIKE 2 VPX inspects your `Cabinet.xml` and
 addressable side strips (or a single-segment color channel for static RGB
 strips, undercab, backboard, speaker, or topper toys) and a conflict-free block
 of `E` events, and fills the matching columns for your prepared games (creating
-a `.spike2vpx.bak` backup first). Existing non-strip rules in your DOF config
-are preserved unless you click **Replace existing strip rules**.
+a `.spike2vpx.bak` backup first). For isolated VPX 10.9 configs, writes stay
+strictly inside the VPX 10.9 destination; for shared legacy VPX 10.8 configs,
+explicit approval is required before modifying legacy INI files. Existing
+non-strip rules in your DOF config are preserved unless you click **Replace
+existing strip rules**.
 
 The **DOF** tab's cabinet preview shows the DirectOutput DLL, configuration
 path, and configured toys it found. Select a toy to highlight its position

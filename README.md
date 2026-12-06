@@ -56,6 +56,9 @@ page; uninstall it before installing 0.8.0-beta.
 
 - [User guide](Docs/User-Guide.md) for setup, game preparation, cabinet
   displays, DOF, VR, settings, and front-end exports.
+- [VPX 10.9 native DOF setup & migration guide](Docs/DOF-Migration-Guide.md)
+  for migrating an existing VPX 10.8 DirectOutput cabinet configuration into
+  VPX 10.9 without modifying VPX 10.8.
 - [VPX 10.9 BGFX download steps](Docs/User-Guide.md#download-vpx-109-bgfx-for-windows-x64).
 - [Supported VPX tables](Docs/Supported-Tables.md) for compatible releases by
   Stern game and edition.
