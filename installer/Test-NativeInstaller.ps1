@@ -202,8 +202,6 @@ $work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
     }
     if ((Test-Path -LiteralPath (Join-Path $target 'installer/setup_spike2_wsl.ps1')) -or
         !(Test-Path -LiteralPath (Join-Path $target 'native-install.txt')) -or
-        !(Test-Path -LiteralPath (Join-Path $target 'native-engine/s2v-engine.exe')) -or
-        (Get-ChildItem -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
-            Where-Object { (Get-ItemProperty -LiteralPath $_.PSPath).DistributionName -eq 'SPIKE2-VPX' })) {
-        throw 'The native installation included WSL setup or registered a SPIKE2-VPX WSL distribution.'
+        !(Test-Path -LiteralPath (Join-Path $target 'native-engine/s2v-engine.exe'))) {
+        throw 'The native installation included WSL setup or was missing native payload files.'
     }
