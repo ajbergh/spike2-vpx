@@ -1,59 +1,64 @@
-﻿# SPIKE 2 VPX 0.8.0-beta development notes
+# SPIKE 2 VPX 0.8.0-beta release notes
 
-This branch builds the Windows-native preview. It runs the patched UnSpike
-engine directly on Windows x64. Play requires **VPX 10.9 BGFX x64**, build
-**7092** or later in the 10.9 family. Use **Choose VPX** in Setup to select
-`VPinballX_BGFX64.exe`. For VR, select your headset's OpenXR runtime.
-[VPX download instructions](User-Guide.md#download-vpx-109-bgfx-for-windows-x64)
+SPIKE 2 VPX `0.8.0-beta` is the first **Windows-native** public pre-release. It
+runs SPIKE 2 directly on Windows x64 with **no WSL required**, adds automated
+VPX 10.9 native DOF setup and cabinet migration, and brings lower input and
+display latency along with VPX 10.9 OpenXR VR support.
 
-## Upgrade from the WSL release
+## Before you install (important)
 
-1. Keep a copy of each source SD card outside the app's storage.
-2. Keep WSL enabled until the old release is uninstalled. Native Setup checks
-   for the previous installer, distro registration, and controller before
-   continuing. Run Setup from the Windows account that owns the WSL distro.
-   If prompted for administrator approval, use that same account. The old
-   uninstall removes its private distro, local saves, app-managed card copies,
-   temporary tables, and app settings.
-3. Install the native preview, select VPX 10.9 BGFX, and import your cards
-   and prepare your tables again. Generate new front-end commands for the
-   pairings. [Native setup](User-Guide.md#windows-native-development-preview)
+- **Working VPX 10.9 BGFX x64 setup required first:** This release requires
+  **Visual Pinball X 10.9 BGFX x64 (build 7092 or later)**. You must have a
+  working VPX 10.9 BGFX installation set up **before** installing `0.8.0-beta`
+  (VPX 10.8 is no longer supported, though an existing VPX 10.8 installation can
+  stay side-by-side untouched).
+- **Uninstalls 0.7.x and earlier — table re-setup required:** Installing
+  `0.8.0-beta` **will uninstall your existing 0.7.x or earlier SPIKE 2 VPX
+  release**, removing its WSL runtime, local saves, app-managed card copies,
+  and settings. After installing `0.8.0-beta`, **you will need to re-import
+  your SD-card images, re-setup your tables, and re-export any front-end launch
+  commands.**
+  - Keep a copy of each source SD-card image outside the app's storage before
+    upgrading.
+  - Keep WSL enabled until Setup finishes uninstalling the previous release,
+    and run Setup from the same Windows account that owned the previous
+    installation.
 
-## Installer and qualification
+## Highlights
 
-The preview installer is unsigned. Verify its SHA-256 with the sidecar
-provided by the build. If SmartScreen warns about the verified installer,
-choose **More info**, then **Run anyway**.
+- **Windows-native runtime (no WSL):** Runs directly on Windows x64
+  (`s2v-engine.exe`, based on UnSpike) with per-user installation, faster
+  startup, lower gameplay and display latency, and compact sparse NTFS caching
+  for ZIP-imported SD-card images.
+- **Automated VPX 10.9 Native DOF setup and cabinet migration:** Automatically
+  detects existing VPX 10.8 DirectOutput cabinet configurations and imports
+  them into an isolated VPX 10.9 native DOF setup without modifying VPX 10.8,
+  with repair, refresh, rollback, controller compatibility checks, and
+  single-owner hardware safety. DOF remains optional for desktop users.
+  [VPX 10.9 DOF Migration Guide](https://github.com/ajbergh/spike2-vpx/blob/v0.8.0-beta/Docs/DOF-Migration-Guide.md)
+- **Native Stern LCD & OpenXR VR for VPX 10.9:** Bundles the VPX 10.9
+  `plugin-spike2lcd64.dll` display plugin for in-table desktop and 3D VR
+  backbox LCD rendering, with OpenXR runtime detection and VPX 10.9 VR focus
+  and backbox improvements.
 
-Godzilla LE 1.16.0 on Godzilla 2.6 has desktop bench coverage in VPX
-10.9 BGFX build 7122. Other card builds can be imported and are labeled
-**Untested card build** until recorded in the catalog. ZIP imports are cached
-as compact **sparse** `.raw` files on NTFS, so unused and all-zero blocks take
-no disk space. Clean-system installation, additional card builds, cabinet
-hardware, and headset qualification remain open.
-[Implementation and verification status](Windows-Native-Implementation-Plan.md)
+## Install and verification
 
-## Automated VPX 10.9 Native DOF Setup & Migration
+- Download `SPIKE2-VPX-Setup-0.8.0-beta-x64.exe` and its matching `.sha256`
+  file from the release assets.
+- **Unsigned pre-release:** Verify the installer's SHA-256 checksum against the
+  `.sha256` sidecar. If Windows SmartScreen warns on the verified installer,
+  choose **More info**, then **Run anyway**.
+- Open **Setup**, choose your **VPX 10.9 BGFX x64** executable
+  (`VPinballX_BGFX64.exe`), optionally import an existing DOF configuration on
+  a cabinet, and re-add your games and tables.
+  [User Guide](https://github.com/ajbergh/spike2-vpx/blob/v0.8.0-beta/Docs/User-Guide.md) ·
+  [Supported Tables](https://github.com/ajbergh/spike2-vpx/blob/v0.8.0-beta/Docs/Supported-Tables.md) ·
+  [Implementation & Qualification Status](https://github.com/ajbergh/spike2-vpx/blob/v0.8.0-beta/Docs/Windows-Native-Implementation-Plan.md)
 
-- **Read-only discovery & Setup checklist integration:** Selecting a VPX 10.9
-  BGFX x64 executable automatically inspects VPX 10.9's native DOF plugin
-  (`plugin-dof64.dll` / `dof64.dll`), effective INI/preference paths, and
-  existing legacy DirectOutput installations without modifying VPX 10.8. DOF
-  remains optional for desktop users.
-- **Guided migration, repair, refresh, and rollback:** Import an existing VPX
-  10.8 DirectOutput cabinet configuration into an isolated
-  `%APPDATA%\VPinballX\10.9\directoutputconfig\` directory with staged atomic
-  writes, automatic backups, `libdof` XML normalization, SPIKE 2 Expression
-  Lighting row preservation on refresh, and one-click rollback. Uninstall
-  preserves user-owned DOF configurations.
-- **Single DOF hardware owner & backend selector:** Choose **Automatic**,
-  **Native libdof (VPX 10.9)**, **Legacy DirectOutput**, or **Disabled** on the
-  **DOF** tab. Session-scoped VPX INI overrides keep `Spike2Vpx.Controller` as
-  the sole DOF owner during SPIKE 2 play without disabling `[Plugin.DOF]` for
-  conventional VPX 10.9 tables, and unsafe fallback after partial hardware
-  initialization is blocked.
-- **Controller compatibility & diagnostics:** Static `Cabinet.xml` analysis
-  identifies `libdof`-supported, qualification-needed, and unsupported
-  controllers (such as Philips Hue and DOF-controlled SSF) and integrates
-  redacted DOF diagnostics into the **DOF** tab and support reports.
-  [VPX 10.9 DOF Migration Guide](DOF-Migration-Guide.md)
+## Known pre-release status
+
+- This is a **beta pre-release**. Additional card builds can be imported (and
+  are labeled **Untested card build** until cataloged), and physical PinCab DOF
+  and VR headset qualification are ongoing—please report issues with a support
+  report ZIP from **Settings**.
+
