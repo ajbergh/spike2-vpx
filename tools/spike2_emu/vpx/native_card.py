@@ -28,6 +28,7 @@ TESTED_BUILDS = Path(__file__).with_name("native-tested-builds.json")
 AVENGERS_1_12_0_ELF_SHA256 = "60b34adb52bad5589ff6c4e3578df7dd59060f085a476b055048041c2ad9f053"
 METALLICA_1_05_0_ELF_SHA256 = "164b7f3f45e9e2a7a5e36e7a7f84c2e53da1c9d366f92c21eb5b1f8ceedb7550"
 UNTESTED_CARD_BUILD = "Untested card build"
+PROFILE_SCHEMA = 9
 
 
 COMMON_ENV = {
@@ -375,6 +376,10 @@ def _card_identity(card):
     return [str(card), info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino]
 
 
+def _profile_key(identity, game):
+    return sha256(json.dumps([PROFILE_SCHEMA, nbdir.HEADER, identity, game], ensure_ascii=True).encode()).hexdigest()
+
+
 def derive_profile(runtime, card, title, cache=None, *, cancelled=None):
     runtime = Path(runtime).resolve()
     card = Path(card).resolve(strict=True)
@@ -385,14 +390,15 @@ def derive_profile(runtime, card, title, cache=None, *, cancelled=None):
     saved = None
     if cache is not None:
         cache = Path(cache)
-        schema = 8 if game == "metallica_spike" else 7
-        key = sha256(json.dumps([schema, identity, game], ensure_ascii=True).encode()).hexdigest()
-        saved = cache / (key + ".json")
+        saved = cache / (_profile_key(identity, game) + ".json")
         try:
             cached = json.loads(saved.read_text(encoding="utf-8"))
             if isinstance(cached, dict):
                 cached.pop("switch_table", None)  # Discard the old static wiring.
-                return CardProfile(**cached)
+                profile = CardProfile(**cached)
+                if (isinstance(profile.node_identities, str) and profile.node_identities
+                        and isinstance(profile.env, dict) and profile.env.get("PAD_NB_IDENT")):
+                    return profile
         except (OSError, ValueError, TypeError):
             pass
     _check_cancelled(cancelled)
@@ -434,6 +440,7 @@ def derive_profile(runtime, card, title, cache=None, *, cancelled=None):
     profile = CardProfile(game, root, boot, games, path, digest, env, nodes,
                           parts.images_conf_testcard(config.decode("utf-8", "replace")), boot_switches,
                           guarded_adjustments, fallback_switch_table)
-    if saved is not None:
+    # A failed identity derivation should be retried on the next launch.
+    if saved is not None and nodes:
         _write_json(saved, asdict(profile))
     return profile

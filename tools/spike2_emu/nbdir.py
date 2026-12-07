@@ -79,7 +79,7 @@ this file chooses, per node:
 Output (default $PAD_TABLES-style tables dir is the caller's business; this
 writes wherever --out points):
 
-    # nbdir v3 elf=<basename> nodes=<n> src=<what it was built from>
+    # nbdir v4 elf=<basename> nodes=<n> src=<what it was built from>
     node=1 type=pinnode code=2 part=0x00020023 class=1 variant=0x01 fw=0x011d00 hexver=1.29.0 hex=... group=5 name=CABINET
     ...
     # skipped node=5 type=magsensornode reason=no-usable-class
@@ -100,7 +100,7 @@ import struct
 import sys
 
 #: v3 adds LPC812 Mag Sensor identities, which were skipped in earlier tables.
-HEADER = "# nbdir v3"
+HEADER = "# nbdir v4"
 
 # Known type-name strings (the game's own 43-entry type table carries these;
 # search anchors, not an exhaustive claim about what exists).
@@ -303,6 +303,18 @@ def cstr(elf, off, cap=64):
         return None
 
 
+def _aligned_matches(pattern, data):
+    """Find matches at word offsets without consuming overlapping candidates."""
+    start = 0
+    while match := pattern.search(data, start):
+        offset = match.start()
+        if offset % 4 == 0:
+            yield offset
+        # An unaligned hit can contain the first bytes of an aligned word.
+        # Resume at the next word boundary even if it lies inside the hit.
+        start = offset - offset % 4 + 4
+
+
 def find_catalog(elf, rx, rw):
     """The board-model catalog: 0x14-stride records whose word0 points at a
     type-name string. Returns (base_file_off, entries) where entries[i] is the
@@ -327,14 +339,12 @@ def find_catalog(elf, rx, rw):
     best = None
     data_lo, data_n = rw[0], rw[1]
     anchor_pat = re.compile(b"|".join(re.escape(struct.pack("<I", va)) for va in anchors))
-    mv = memoryview(elf)[data_lo:data_lo + max(0, data_n - 0x14)]
+    mv = memoryview(elf)[data_lo:data_lo + data_n]
     skip_until = data_lo
-    for m in anchor_pat.finditer(mv):
-        if m.start() & 3:
-            continue
-        off = data_lo + m.start()
-        if best and off > best[0] + best[1] * 0x14:
+    for offset in _aligned_matches(anchor_pat, mv):
+        if offset >= data_n - 0x14:
             break
+        off = data_lo + offset
         if off < skip_until:
             continue
         # walk backwards to the run's start
@@ -356,6 +366,8 @@ def find_catalog(elf, rx, rw):
         n = (end - base) // 0x14 + 1
         if n >= 8 and (not best or n > best[1]):
             best = (base, n)
+        if best and off > best[0] + best[1] * 0x14:
+            break
         skip_until = end + 0x14
     if not best:
         raise SystemExit("no board-model catalog found")
@@ -407,10 +419,8 @@ def find_node_directory(elf, rx, rw, full=None):
     nd_pat = re.compile(rb"[\x01-\xff]\x00[\x00-\x3f].", re.DOTALL)
     mv = memoryview(elf)[data_lo:data_lo + data_n]
     next_o = data_lo
-    for m in nd_pat.finditer(mv):
-        if m.start() & 3:
-            continue
-        off = data_lo + m.start() - 12
+    for offset in _aligned_matches(nd_pat, mv):
+        off = data_lo + offset - 12
         if off < next_o or off > end_off:
             continue
         rec = []

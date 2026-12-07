@@ -1,6 +1,5 @@
 """Golden checks of native card profiles against UnSpike's pinned roms.ini."""
 from dataclasses import asdict, replace
-from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -126,11 +125,13 @@ def test_engine_command_configures_live_metallica_switch_table(game, elf_sha256,
 def test_metallica_cached_profile_discards_static_switch_wiring(tmp_path):
     game = "metallica_spike"
     profile = native_card.CardProfile(game, 2, 1, 3, f"/{game}",
-                                      native_card.METALLICA_1_05_0_ELF_SHA256, {}, "", False)
+                                      native_card.METALLICA_1_05_0_ELF_SHA256,
+                                      {"PAD_NB_IDENT": "/unspike/node_ident.txt"},
+                                      "node=1 type=pinnode\n", False)
     card = tmp_path / "card.raw"
     card.touch()
     identity = native_card._card_identity(card.resolve())
-    key = sha256(json.dumps([8, identity, game]).encode()).hexdigest()
+    key = native_card._profile_key(identity, game)
     cached = dict(asdict(profile), switch_table="34 0 0 19 LOCKDOWN BUTTON\n")
     (tmp_path / f"{key}.json").write_text(json.dumps(cached), encoding="utf-8")
     assert native_card.derive_profile(tmp_path, card, game, cache=tmp_path) == profile

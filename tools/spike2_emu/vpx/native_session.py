@@ -346,8 +346,11 @@ class NativeLaunch:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         self.logfile = logs / f"{stamp}-{profile.game}-{self.session.name}.log"
         retry_note = f"Retrying with SD-card node identities after a startup crash. First attempt: {previous_log}\n" if previous_log else ""
+        node_count = sum(line.startswith("node=") for line in profile.node_identities.splitlines())
+        identities = (f"Node identities: {node_count} derived from the card"
+                      if node_count else "Node identities: no rows derived, using the guest's built-in table")
         self.logfile.write_text(f"Card {self.card}\n{profile.build_label}\n"
-                                f"ELF SHA-256 {profile.elf_sha256}\n{retry_note}", encoding="utf-8")
+                                f"ELF SHA-256 {profile.elf_sha256}\n{identities}\n{retry_note}", encoding="utf-8")
         command = native_card.engine_command(self.runtime, self.card, profile, self.upper,
                                              self.scratch, self.mains_hz)
         env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),

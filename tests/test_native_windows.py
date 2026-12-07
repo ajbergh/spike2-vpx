@@ -959,7 +959,8 @@ def test_raise_boot_error_reports_closed_lcd_window(tmp_path, monkeypatch):
         launch.raise_boot_error()
 
 
-def test_derive_profile_ignores_stale_schema_6_cache_for_non_metallica(tmp_path):
+@pytest.mark.parametrize("schema", [6, 7, 8, None])
+def test_derive_profile_ignores_old_or_incomplete_node_cache(tmp_path, schema):
     from dataclasses import asdict
     from hashlib import sha256
 
@@ -967,11 +968,16 @@ def test_derive_profile_ignores_stale_schema_6_cache_for_non_metallica(tmp_path)
     card = tmp_path / "card.raw"
     card.touch()
     identity = native_card._card_identity(card.resolve())
-    stale_key = sha256(json.dumps([6, identity, game], ensure_ascii=True).encode()).hexdigest()
-    stale = native_card.CardProfile(game, 2, 1, 3, f"/{game}", "elf", {"PAD_GAME": game}, "", False)
+    if schema is None:
+        stale_key = native_card._profile_key(identity, game)
+        nodes, env = "", {}
+    else:
+        stale_key = sha256(json.dumps([schema, identity, game], ensure_ascii=True).encode()).hexdigest()
+        nodes, env = "node=1 type=pinnode\n", {"PAD_NB_IDENT": "/unspike/node_ident.txt"}
+    stale = native_card.CardProfile(game, 2, 1, 3, f"/{game}", "elf", env, nodes, False)
     (tmp_path / f"{stale_key}.json").write_text(json.dumps(asdict(stale)), encoding="utf-8")
 
-    # Card is empty (not a real MBR), so schema miss reaches card parsing instead of returning stale schema 6.
+    # Reaching card parsing rejects the empty fixture rather than returning the cached profile.
     with pytest.raises((ValueError, SystemExit)):
         native_card.derive_profile(tmp_path, card, game, cache=tmp_path)
 
