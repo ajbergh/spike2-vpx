@@ -505,6 +505,84 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
         ("playervr", "roomoffsetz"): "-50",
     }
 
+@pytest.mark.parametrize(("name", "disable_b2s", "override"), [
+    ("VPinballX64.exe", False, False),
+    ("VPinballX64.exe", True, True),
+    ("VPinballX_GL64.exe", False, False),
+])
+def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypatch, name, disable_b2s, override):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    pytest.importorskip("win32event")
+    import win32process
+    import padvpx
+    import play_spike2 as play
+    import vpxsetup
+
+    exe = tmp_path / name
+    headers = bytearray(80)
+    headers[:2] = b"MZ"
+    struct.pack_into("<I4sH", headers, 60, 64, b"PE\0\0", 0x8664)
+    exe.write_bytes(headers)
+    prefs = tmp_path / "VPinballX.ini"
+    custom = tmp_path / "custom.ini"
+    bgfx = tmp_path / "10.9" / "VPinballX.ini"
+    bgfx.parent.mkdir()
+    for path, volume in ((prefs, 80), (custom, 70), (bgfx, 90)):
+        path.write_text(f"[Player]\nVolume={volume}\n[PlayerVR]\nAskToTurnOn=0\n", encoding="utf-8")
+
+    launch = Mock(data=tmp_path, session=tmp_path, native_lcd=tmp_path / "lcd.rgb")
+    plugin = Mock(side_effect=AssertionError("10.8 should never use the LCD plugin"))
+    monkeypatch.setattr(play, "require_native_lcd", plugin)
+    monkeypatch.setattr(play, "require_native_lcd_flasher", plugin)
+    monkeypatch.setattr(play, "bgfx_launch_ini", plugin)
+    monkeypatch.setattr(play, "check_controller", lambda **_: False)
+    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda _: None)
+    monkeypatch.setattr(play.vpx_lcd.padisplay, "monitors", lambda: [
+        {"n": 1, "x": 0, "y": 0, "w": 1920, "h": 1080}
+    ])
+    monkeypatch.setattr(play.padlaunch, "kit_load", dict)
+    monkeypatch.setattr(padvpx, "vpx_ini_path", lambda: str(prefs))
+    monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 0, 2051))
+    monkeypatch.setattr(native_session, "process_alive", lambda _: False)
+    monkeypatch.setattr(win32process, "GetExitCodeProcess", lambda _: 0)
+
+    @contextmanager
+    def player(args, env):
+        assert "-ExtMinimized" in args and "-DisableTrueFullscreen" in args
+        assert env["PAD_NATIVE_SESSION"] == str(tmp_path)
+        assert args[-2:] == ["-play", str(tmp_path / "Table.vpx")]
+        if disable_b2s or name == "VPinballX_GL64.exe":
+            assert args.count("-Ini") == 1
+            ini = Path(args[args.index("-Ini") + 1])
+            assert ini not in (prefs, custom, bgfx)
+            assert padvpx.vpx_ini_get(("Volume",), "Player", ini)["Volume"] == ("70" if override else "80")
+            if disable_b2s:
+                assert padvpx.vpx_ini_get(("ForceDisableB2S",), "Controller", ini)["ForceDisableB2S"] == "1"
+            if name == "VPinballX_GL64.exe":
+                assert padvpx.vpx_ini_get(("AskToTurnOn",), "PlayerVR", ini)["AskToTurnOn"] == "2"
+            padvpx.vpx_ini_set({"Volume": 65}, "Player", ini)
+        else:
+            assert "-Ini" not in args
+        yield object()
+
+    launch.player.side_effect = player
+    assert play.play_native(launch, exe, tmp_path / "Table.vpx", 10, disable_b2s=disable_b2s,
+                            vpx_arguments="-Ini custom.ini" if override else "") == 0
+    assert launch.display_rect == (1424, 16, 1904, 286)
+    launch.place_display.assert_called_once()
+    plugin.assert_not_called()
+    assert "Volume=90" in bgfx.read_text(encoding="utf-8")
+    assert padvpx.vpx_ini_get(("Volume",), "Player", custom)["Volume"] == ("65" if override else "70")
+    assert padvpx.vpx_ini_get(("Volume",), "Player", prefs)["Volume"] == (
+        "65" if name == "VPinballX_GL64.exe" else "80"
+    )
+    assert "AskToTurnOn=0" in prefs.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="VR requires VPX 10.9"):
+        play.native_lcd_for_player(exe, vr=True)
+
+
 def test_native_poll_continues_during_switch_confirmation(monkeypatch):
     rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
     rig.lock, rig.write_lock = Lock(), Lock()

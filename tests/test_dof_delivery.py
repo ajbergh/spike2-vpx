@@ -73,6 +73,28 @@ def test_native_dof_uses_original_table_and_reuses_launch_plan(tmp_path, monkeyp
     assert (bridge.cab["dof_strips"], bridge.cab["strip_parts"], bridge._cab_summary_base) == (240, 12, 432)
 
 
+def test_native_10_8_dof_uses_legacy_backend_and_does_not_sync_configs(tmp_path, monkeypatch):
+    bridge = pc.Bridge()
+    host = Mock(return_value=SimpleNamespace(up=True))
+    legacy_dirs = [str(tmp_path / "legacy")]
+    dirs = Mock(return_value=legacy_dirs)
+    dlls = Mock(return_value=[])
+    plan = Mock(return_value=SimpleNamespace(active=False, status="missing config"))
+    monkeypatch.setattr(pc, "_dof_backend_preference", lambda: "native")
+    monkeypatch.setattr(pc, "_dof_dirs", dirs)
+    monkeypatch.setattr(pc, "dof_dll_candidates", dlls)
+    monkeypatch.setattr(pc, "DofHost", host)
+    monkeypatch.setattr(pc.padlaunch, "kit_load", dict)
+    monkeypatch.setattr(pc.dof_config, "auto_configure", plan)
+    monkeypatch.setattr(pc, "_vpx_10_9_info", Mock(side_effect=AssertionError("10.9 preferences accessed")))
+    assert bridge.dof_init("cabinet_rom", "Table.vpx", native_run=str(tmp_path), legacy_vpx=True)
+    dirs.assert_called_once_with(legacy_only=True)
+    dlls.assert_called_once_with(legacy_dirs)
+    host.assert_called_once_with("cabinet_rom", "Table.vpx", factory=None, backend="legacy", dlls=[])
+    plan.assert_called_once_with(legacy_dirs, {}, table_file="Table.vpx", roms=["cabinet_rom"],
+                                 sync=False, allowed_write_root=None)
+
+
 @pytest.mark.parametrize("native", [False, True])
 def test_failed_cabinet_off_retries_without_a_new_poll(native):
     released, rejected = Event(), Event()

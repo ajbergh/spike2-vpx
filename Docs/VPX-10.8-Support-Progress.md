@@ -1,0 +1,49 @@
+# VPX 10.8 support progress
+
+## Branch and review
+
+- Created `feature/vpx-10.8-native` from `develop/0.8.x` at `1072191c3`.
+- Reviewed the [research note](VPX-10.8-Support-Research.md) against the branch.
+  Reused the Windows-native engine and its LCD window, the existing legacy
+  launch flags and INI helpers, and the existing player discovery order.
+
+## Implemented
+
+- Setup and native launches accept x64 VPX 10.8 DirectX 9 and OpenGL. Setup
+  prefers a supported 10.9 BGFX player when choosing a shared folder and
+  honors an explicitly selected executable. The 10.9 build floor stays at 7092.
+- VPX 10.8 launches the Windows-native runtime and displays the Stern LCD in
+  its own topmost window. An assigned cabinet LCD display or region takes
+  precedence. Desktop play defaults to the upper-right of the playfield or
+  primary monitor and uses the existing VPX flag to disable exclusive fullscreen.
+- Native launches prepare a disposable table copy for each player family.
+  VPX 10.8 uses a legacy INI copy when applying B2S or OpenGL desktop overrides
+  and writes VPX changes back to that session's source INI.
+- VPX 10.8 uses registered 64-bit B2S Server and legacy DirectOutput. The
+  controller can use existing expression-lighting assignments with read-only
+  discovery. The 10.9 player retains the LCD plugin, native DOF, migration, and
+  OpenXR support. Selecting 10.8 uses desktop mode and keeps the saved VR
+  preference available when switching back to 10.9.
+
+## Verification
+
+- Checked executable detection against installed VPX 10.8.0.2051 DirectX 9
+  and VPX 10.9.0.7092 BGFX.
+- Added automated coverage for side-by-side Setup selection, native 10.8
+  launch arguments and INI write-back, table cache isolation, and legacy DOF
+  routing.
+- The full Windows suite passed 540 tests and 98 subtests with the packaged
+  engine and Windows Script Host available. Eight tests were skipped because
+  they require Linux, a C compiler in the test environment, or a specific
+  local backglass fixture.
+- Booted a local Avengers Infinity Quest LE card with temporary saves and
+  muted audio. Confirmed the engine reached readiness and its visible
+  `unspike-display` window matched the computed desktop bounds.
+- Launched a prepared Godzilla 70th Anniversary table in VPX 10.8.0.2051
+  DirectX 9 with the packaged Windows-native engine and registered controller.
+  Confirmed the playfield opened, the controller attached to the native engine,
+  and the LCD remained visible at the expected desktop bounds. The run used
+  temporary VPX settings and saves, muted audio, and disabled backglass.
+- Live OpenGL play, cabinet display placement, audio, B2S, and physical DOF
+  remain unverified. Automated checks cover the OpenGL launch arguments and
+  legacy DOF routing.

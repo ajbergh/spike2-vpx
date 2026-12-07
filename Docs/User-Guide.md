@@ -17,10 +17,10 @@ installer from the [download page](../README.md#download-for-windows).
 
 ## Windows-native development preview
 
-The native preview built from this branch requires Windows x64 and **VPX 10.9 BGFX
-x64** from build **7092** onward in the 10.9 family. Choose `VPinballX_BGFX64.exe`
-in Setup. To use VR, select your headset's OpenXR runtime and play with a table
-that includes the Stern LCD flasher.
+On Windows x64, the 0.8.x source supports **VPX 10.8 DirectX 9 or OpenGL x64**
+for desktop and cabinet play, and **VPX 10.9 BGFX x64** from build **7092**
+onward in the 10.9 family. For VR, select VPX 10.9 BGFX, select your headset's
+OpenXR runtime, and play with a table that includes the Stern LCD flasher.
 
 Before installing a native package over a WSL-based release, keep your own card
 files outside the app's storage and uninstall the old release with WSL enabled.
@@ -34,7 +34,7 @@ against the accompanying SHA-256 file. If Windows SmartScreen displays a warning
 for that verified installer, choose **More info**, then **Run anyway**. Keep Defender
 enabled during installation and play.
 
-1. Open SPIKE 2 VPX. In **Setup**, choose your VPX 10.9 BGFX x64 installation
+1. Open SPIKE 2 VPX. In **Setup**, choose your supported VPX x64 installation
    and complete the controller check.
 2. In **Games**, select **Import image** and choose a local `.raw` card or a ZIP
    containing one `.raw` card. The app reads raw images in place and extracts
@@ -56,8 +56,8 @@ outside app-managed storage, VPX, and B2S and DOF installations are kept.
 
 Open **SPIKE 2 VPX** from the Start menu.
 
-**Windows 10 build 19044 or later (x64) and Visual Pinball X 10.9 BGFX x64
-(build 7092 or later) are required.** No WSL or virtualization features are
+**Windows 10 build 19044 or later (x64) and a supported Visual Pinball X
+player are required.** No WSL or virtualization features are
 needed. When the installer opens the app, setup checks the Windows-native
 **SPIKE 2 runtime**, **Visual Pinball X**, and the per-user **Table controller**
 registration. Select **Set up** to register the controller if needed, or
@@ -74,12 +74,25 @@ VPX launch arguments, and native saves.
 
 ### Choose your VPX version
 
-The app checks `C:\vPinball\VisualPinbal` by default. If VPX lives elsewhere,
-use **Choose VPX…** and select `VPinballX_BGFX64.exe` (build **7092** or later
-in the 10.9 family). Setup installs and verifies the bundled `spike2lcd` plugin
-for the current Windows user and checks whether an active OpenXR runtime is
-available for [VR](#play-in-vr). Settings and setup logs are stored under
-`%LOCALAPPDATA%\Spike2Vpx`.
+The app checks `C:\vPinball\VisualPinbal` by default. Use **Choose VPX…** to pick
+your executable. If the folder contains several supported players, use the
+**VPX version** picker to switch between them. Settings and setup logs are
+stored under `%LOCALAPPDATA%\Spike2Vpx`.
+
+- For VPX 10.8, choose `VPinballX64.exe` (DirectX 9) or `VPinballX_GL64.exe`
+  (OpenGL). The Stern LCD opens on the assigned cabinet LCD display or region.
+  With neither assigned, it opens in the upper-right of the playfield monitor
+  or primary display. App launches use borderless or windowed VPX so the LCD
+  stays visible. A VPX table must be compatible with 10.8. Backglasses use
+  registered 64-bit B2S Server and cabinet outputs use legacy DirectOutput
+  when configured. VR and the DOF migration tools require VPX 10.9 BGFX.
+  [VPX 10.8.0 download](https://github.com/vpinball/vpinball/releases/tag/v10.8.0-2051-28dd6c3)
+- For VPX 10.9, choose `VPinballX_BGFX64.exe` (build **7092** or later in the
+  10.9 family). Setup installs and verifies the bundled `spike2lcd` plugin and
+  checks for an active OpenXR runtime for [VR](#play-in-vr).
+
+VPX 10.8 normally uses `%APPDATA%\VPinballX\VPinballX.ini`. The app uses a
+session copy when it needs to disable B2S or set OpenGL to desktop mode.
 
 VPX 10.9 has its own preferences under `%APPDATA%\VPinballX\10.9`.
 Configure your input bindings in VPX 10.9 after upgrading. For a latency

@@ -410,7 +410,7 @@ class Player:
             raise ValueError("The VPX table was moved or is missing. Use Choose table to locate it again.")
         monitors = padisplay.monitors()
         roles = cabinet.resolve(self.layout(monitors), monitors)
-        return cabinet.backglass_warnings(game.table, roles)
+        return cabinet.backglass_warnings(game.table, roles, legacy_vpx=self.setup.legacy_vpx_selected())
 
     def attach_backglass(self, game, path):
         table = file_of_type(game.table, ".vpx")
@@ -754,19 +754,21 @@ class Player:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
         vr = self.setup.vr_wanted() if vr is None else bool(vr)
         if self.setup.check_vpx().state != "Ready":
-            raise ValueError("Choose Visual Pinball X 10.9 BGFX x64 in Setup.")
+            raise ValueError(f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT} in Setup.")
         exe = self.setup.vpx_executable(vr=vr)
         if vr and not exe:
             _, why = self.setup.vr_status()
             raise ValueError(f"Enable VR is on, but VR is unavailable. {why} "
                              "Turn off Enable VR to play on the desktop.")
         if not exe:
-            raise ValueError("Choose Visual Pinball X 10.9 BGFX x64 in Setup.")
+            raise ValueError(f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT} in Setup.")
         version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe))
-        self.setup.log.info("%s with %s %s, VR %s, native LCD on, VPX arguments: %s",
+        plugin = vpxsetup.vpx_is_bgfx(exe)
+        self.setup.log.info("%s with %s %s, VR %s, LCD %s, VPX arguments: %s",
                             LAUNCH, exe.name, version or "of unknown version",
-                            "on" if vr else "off", vpx_arguments or "none")
-        play_spike2.require_native_lcd(exe, vr)
+                            "on" if vr else "off", "plugin" if plugin else "window", vpx_arguments or "none")
+        if plugin:
+            play_spike2.require_native_lcd(exe, vr)
         progress("Checking files", False)
         inspected = self.inspect_image(game.image, game)
         if inspected.title != game.title:
@@ -777,8 +779,9 @@ class Player:
         title = play_spike2.read_title(table, script)
         progress("Preparing table", False)
         original_table = table
-        table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, True,
-                                                       cache_dir=play_spike2.native_table_cache(self.setup.data))
+        table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, plugin,
+                                                       cache_dir=play_spike2.native_table_cache(self.setup.data),
+                                                       stage_table=True)
         for line in lines:
             self.setup.log.info("%s", line)
         monitors = padisplay.monitors()

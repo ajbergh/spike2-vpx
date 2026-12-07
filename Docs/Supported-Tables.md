@@ -5,6 +5,10 @@ pages default to a newer release, so check their version history. The app's
 **Supported Tables** tab lists the releases targeted by the
 [bundled VPX maps](../tools/spike2_emu/vpx).
 
+For VPX 10.8, use a table copy that opens in 10.8. Table copies made for the
+`spike2lcd` flasher require VPX 10.9 BGFX for in-table LCD output. VPX 10.8
+shows the Stern LCD in a separate window.
+
 The **Expression lighting** column shows outputs documented in at least one
 build of that title. Support can vary by SD-card edition and software version.
 **Unverified** means the project has no confirmed lighting result for that

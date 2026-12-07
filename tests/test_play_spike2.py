@@ -29,6 +29,29 @@ class ResolveVpxTest(unittest.TestCase):
 
 
 class PrepareInPlaceTest(unittest.TestCase):
+    def test_native_10_8_does_not_reuse_the_plugin_table(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "Table.vpx"
+            table.write_bytes(b"original")
+            cache = root / "cache"
+
+            def fit(path, *_args, **_kwargs):
+                Path(path).write_bytes(b"with plugin flasher")
+                return []
+
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", side_effect=fit) as configure:
+                for plugin, expected in ((True, b"with plugin flasher"), (False, b"original")):
+                    with ExitStack() as cleanup:
+                        staged, _ = play.prepare_launch_table(
+                            cleanup, table, "script", "godzilla_le", False, plugin,
+                            cache_dir=cache, stage_table=True)
+                        self.assertNotEqual(staged, table)
+                        self.assertEqual(staged.read_bytes(), expected)
+                configure.assert_called_once()
+            self.assertEqual(table.read_bytes(), b"original")
+
     def test_native_lcd_reuses_prepared_table_and_original_media(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

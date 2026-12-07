@@ -476,7 +476,7 @@ class PlayerWindow:
     def build_setup(self):
         requirements = ttk.Frame(self.setup_page)
         requirements.pack(fill="x", pady=(0, 8))
-        ttk.Label(requirements, text="Windows x64 and Visual Pinball X 10.9 BGFX x64 (build 7092 or later) are required.",
+        ttk.Label(requirements, text=f"Windows x64 with {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.",
                   style="Hint.TLabel", wraplength=660, justify="left").pack(side="left")
         checklist = ttk.LabelFrame(self.setup_page, text="Setup checklist", padding=(12, 4, 12, 10))
         checklist.pack(fill="both", expand=True)
@@ -1011,7 +1011,7 @@ class PlayerWindow:
         # off is always allowed, so a broken VR setup never blocks play
         self.vr_check.state(["!disabled"] if (runtime or self.vr_var.get()) and not self.busy else ["disabled"])
         lines = [vpx.detail.split(" · ", 1)[0] if vpx and vpx.state == "Ready"
-                 else "Requires Visual Pinball X 10.9 BGFX x64 (build 7092+)"]
+                 else f"Requires {vpxsetup.NATIVE_PLAYER_REQUIREMENT}"]
         if self.vr_var.get() or (has_vr_player and not runtime):
             lines.append(f"VR: {runtime}" if runtime else f"VR unavailable. {why}")
         self.vpx_hint.configure(text="\n".join(lines))
@@ -1326,6 +1326,8 @@ class PlayerWindow:
     def show_checks(self, checks, *, prompt_vpx=True, stay_on_setup=False):
         self.checks = checks
         self.refresh_vpx_choices()
+        self.vr_var.set(self.setup.vr_wanted())
+        self.tabs.tab(self.dof_page, state="disabled" if self.setup.legacy_vpx_selected() else "normal")
         dof_action_labels = {
             "import_dof": "Import existing configuration…",
             "repair_dof": "Repair configuration…",
@@ -1412,9 +1414,8 @@ class PlayerWindow:
     def choose_vpx(self):
         self.vpx_prompted = True
         # A file dialog, so the players show: picking any file picks its folder.
-        path = filedialog.askopenfilename(parent=self.root, title="Choose Visual Pinball X 10.9 BGFX in its folder",
-                                          filetypes=[("Visual Pinball X 10.9 BGFX", "VPinballX_BGFX64.exe"),
-                                                     ("Visual Pinball X", "VPinballX*.exe"),
+        path = filedialog.askopenfilename(parent=self.root, title="Choose a Visual Pinball X player",
+                                          filetypes=[("Visual Pinball X", "VPinballX*.exe"),
                                                      ("All files", "*.*")])
         if not path:
             return

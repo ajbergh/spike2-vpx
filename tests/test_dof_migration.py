@@ -694,6 +694,29 @@ def test_support_report_includes_redacted_dof_diagnostics(tmp_path, monkeypatch)
     assert str(appdata) not in report
 
 
+def test_support_report_for_10_8_uses_legacy_preferences(tmp_path, monkeypatch):
+    appdata = tmp_path / "AppData"
+    prefs = appdata / "VPinballX"
+    (prefs / "10.9").mkdir(parents=True)
+    (prefs / "VPinballX.ini").write_text("[Player]\nDisplay=2\n", encoding="utf-8")
+    (prefs / "10.9" / "VPinballX.ini").write_text("[Player]\nDisplay=3\n", encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setattr(dof_migration, "assess_dof_setup",
+                        lambda *_args, **_kwargs: pytest.fail("10.9 DOF assessment ran for a 10.8 player"))
+    app = setup_mod.Setup(tmp_path / "Spike2Data", log_to_file=False)
+    exe = tmp_path / "VPinballX64.exe"
+    monkeypatch.setattr(app, "vpx_executable", lambda vr=False: exe)
+    monkeypatch.setattr(setup_mod.vpxsetup, "legacy_native_player_supported", lambda _: True)
+    app.settings["dof_backend"] = "native"
+
+    report = support.report(app, {})
+    assert "Stern LCD: separate Windows window" in report
+    assert "DOF backend: legacy" in report
+    assert "[Player] Display = 2" in report
+    assert "[Player] Display = 3" not in report
+    assert "DOF migration requires VPX 10.9 BGFX" in report
+
+
 def test_migrated_config_boots_real_vpx109_libdof_and_logs_only_in_destination(tmp_path):
     real_dll = Path(r"D:\VPX 10.9\plugins\dof\dof64.dll")
     if not real_dll.is_file():

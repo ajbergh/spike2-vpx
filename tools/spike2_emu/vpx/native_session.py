@@ -276,6 +276,7 @@ class NativeLaunch:
         self.owner = owner
         self.direct = owner is not None
         self.display_rect = None
+        self.legacy_vpx = False
         self.original_table = ""
         self.dof_strips = None
         self.cancelled = threading.Event()
@@ -372,7 +373,8 @@ class NativeLaunch:
         self._attempt.callback(self._close_engine, job, self.process)
         self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": profile.game,
                        "session": str(self.session), "log": str(self.logfile),
-                       "original_table": self.original_table, "dof_strips": self.dof_strips}
+                       "original_table": self.original_table, "dof_strips": self.dof_strips,
+                       "legacy_vpx": self.legacy_vpx}
         self._write_record(self.session / SESSION_RECORD)
         if self.direct:
             self._publish(self._attempt)

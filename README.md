@@ -20,20 +20,19 @@ No Stern or game code is shipped in this repo.
 
 ## Windows-native development preview
 
-The 0.8.1-beta development branch runs the Stern runtime directly on Windows x64
-with Visual Pinball X **10.9 BGFX x64**, starting at build **7092** (no WSL
-required). Install the preview, choose VPX 10.9 BGFX in Setup, import your own
-card image, and prepare a matching table. The preview installer is unsigned. The
-release notes cover the required uninstall of older WSL editions and the tests
-still open.
+The 0.8.x source runs the Stern runtime directly on Windows x64 without WSL.
+Choose VPX 10.8 x64 for desktop or cabinet play, or VPX 10.9 BGFX x64 for
+those modes and OpenXR VR. Import your own card image and prepare a matching
+table. The 0.8.1-beta release notes cover the unsigned preview installer and
+the upgrade from older WSL editions.
 [Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview) ·
 [0.8.1-beta development notes](Docs/Release-Notes-0.8.1-beta.md)
 
 ## Requirements
 
-Requires Windows 10 build 19044 or later (x64) and Visual Pinball X **10.9 BGFX
-x64** (build 7092 or later). Bring your own Stern SPIKE 2 SD-card image and
-compatible VPX table.
+Requires Windows 10 build 19044 or later (x64) and Visual Pinball X
+**10.8 DirectX 9 or OpenGL x64** or **10.9 BGFX x64 (build 7092 or later)**.
+Bring your own Stern SPIKE 2 SD-card image and compatible VPX table.
 
 The previous WSL-based release ([0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2),
 [release notes](Docs/Release-Notes-0.7.2.md)) remains available on the releases
@@ -44,8 +43,8 @@ page; uninstall it before installing 0.8.1-beta.
 1. Install SPIKE 2 VPX and open it from the Start menu. Complete the **Setup**
    checklist to verify the Windows-native runtime and register the table
    controller.
-2. In **Setup**, select **Choose VPX…** and pick `VPinballX_BGFX64.exe` from
-   your VPX 10.9 BGFX x64 folder (build 7092 or later).
+2. In **Setup**, select **Choose VPX…** and pick `VPinballX64.exe` or
+   `VPinballX_GL64.exe` for VPX 10.8, or `VPinballX_BGFX64.exe` for VPX 10.9.
 3. Check **Supported Tables** for the VPX table version that matches your
    Stern game and edition.
 4. In **Games**, select **Import image…**, choose your Stern ZIP or `.raw`

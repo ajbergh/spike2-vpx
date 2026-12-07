@@ -153,20 +153,30 @@ class StandaloneSetupTest(unittest.TestCase):
             self.assertEqual(self.app.check_vpx().state, "Ready")
         self.assertEqual(self.app.settings["vpx_dir"], str(path.parent.resolve()))
 
-    def test_vpx_rejects_10_8_players_and_picks_bgfx_sibling_from_folder(self):
+    def test_vpx_switches_between_supported_players_without_installing_a_plugin_for_10_8(self):
         folder = Path(self.app.data).resolve()
         dx9, gl, bgfx = [folder / name for name in
                          ("VPinballX64.exe", "VPinballX_GL64.exe", setup.vpxsetup.VPX_BGFX)]
         for exe in (dx9, gl, bgfx):
             write_x64_exe(exe)
-        with patch.object(setup.vpxsetup, "vpx_file_version", return_value=(10, 9, 0, 7122)):
-            with self.assertRaisesRegex(ValueError, "VPX 10.9 BGFX"):
-                self.app.choose_vpx(dx9)
-            with self.assertRaisesRegex(ValueError, "VPX 10.9 BGFX"):
-                self.app.choose_vpx(gl)
+        builds = {dx9: (10, 8, 0, 2051), gl: (10, 8, 1, 0), bgfx: (10, 9, 0, 7122)}
+        with patch.object(setup.vpxsetup, "vpx_file_version", side_effect=builds.get), \
+                patch.object(setup.vpxsetup, "install_native_lcd") as install:
             self.app.choose_vpx(folder)
-        self.assertEqual(self.app.vpx_executable(), bgfx)
-        self.assertEqual(self.app.vpx_choices(), [bgfx])
+            self.assertEqual(self.app.vpx_executable(), bgfx)
+            self.assertEqual(self.app.vpx_choices(), [bgfx, dx9, gl])
+            self.app.set_vr(True)
+            for exe in (dx9, gl):
+                self.app.choose_vpx(exe)
+                self.assertEqual(self.app.vpx_executable(), exe)
+                self.assertEqual(self.app.check_vpx().state, "Ready")
+                self.assertEqual(self.app.check_dof().state, "Optional")
+                self.assertFalse(self.app.native_lcd_available())
+                self.assertFalse(self.app.vr_wanted())
+                self.assertIsNone(self.app.vpx_executable(vr=True))
+            install.assert_not_called()
+            self.app.choose_vpx(bgfx)
+            self.assertTrue(self.app.vr_wanted())
 
     def test_setup_installs_the_bundled_plugin_and_selects_openxr_for_a_newer_build(self):
         root = Path(self.app.data).resolve()

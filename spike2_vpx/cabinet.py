@@ -173,7 +173,7 @@ def saved_layout(settings, monitors):
     return {}
 
 
-def backglass_available():
+def backglass_available(*, legacy_vpx=False):
     if sys.platform != "win32":
         return False
     import winreg
@@ -184,6 +184,8 @@ def backglass_available():
                 return True
     except OSError:
         pass
+    if legacy_vpx:
+        return False
     try:
         import padcontroller
         vpx_dirs, ini_path, _en, _path, b2s_enable = padcontroller._vpx_10_9_info()
@@ -194,14 +196,14 @@ def backglass_available():
     return False
 
 
-def backglass_warnings(table, roles):
+def backglass_warnings(table, roles, *, legacy_vpx=False):
     if "backglass" not in roles or not table or not Path(table).is_file():
         return []
     table = Path(table)
     issues = []
     if not table.with_suffix(".directb2s").is_file():
         issues.append("Attach a .directb2s file to use the assigned backglass screen.")
-    if not backglass_available():
+    if not backglass_available(legacy_vpx=legacy_vpx):
         issues.append("Register B2S Server for 64-bit VPX to display a backglass.")
     res = table.with_suffix(".res")
     if res.is_file() and padcabinet._lines(res)[:1] != [padcabinet.RES_MARK]:

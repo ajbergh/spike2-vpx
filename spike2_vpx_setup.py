@@ -159,7 +159,7 @@ class Setup:
             temporary.unlink(missing_ok=True)
 
     def choose_vpx(self, path):
-        """Save the chosen VPX 10.9 BGFX executable or find it inside a chosen folder.
+        """Save the chosen VPX executable or find it inside a chosen folder.
         Any non-player file stands for the folder it is in."""
         chosen = Path(path).resolve()
         if chosen.is_file() and (vpxsetup.vpx_player(chosen)
@@ -168,13 +168,12 @@ class Setup:
             folder, exe = chosen.parent, chosen
         else:
             folder = chosen.parent if chosen.is_file() else chosen
-            bgfx = folder / vpxsetup.VPX_BGFX
-            exe = bgfx if bgfx.is_file() else None
+            exe = self._folder_vpx_executable(folder)
         if not exe:
-            raise ValueError(f"That folder has no {vpxsetup.VPX_BGFX}. "
-                             "Choose the folder Visual Pinball X 10.9 BGFX x64 is installed in.")
-        if not vpxsetup.native_player_supported(exe):
-            raise ValueError("Choose VPX 10.9 BGFX x64 build 7092 or later in the 10.9 family.")
+            raise ValueError(f"That folder has no supported Visual Pinball X player. "
+                             f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.")
+        if not self._supported_vpx(exe):
+            raise ValueError(f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.")
         self.settings["vpx_dir"] = str(folder)
         self.settings["vpx_exe"] = str(exe)
         self.save()
@@ -187,30 +186,37 @@ class Setup:
             return Path(saved)
         if isinstance(legacy, str) and legacy:
             return Path(legacy).parent
-        return VPX_DEFAULT_DIR if (VPX_DEFAULT_DIR / vpxsetup.VPX_BGFX).is_file() else None
+        return VPX_DEFAULT_DIR if vpxsetup.vpx_exe_for(VPX_DEFAULT_DIR) else None
 
     def _saved_vpx_executable(self, folder):
         saved = self.settings.get("vpx_exe")
-        if isinstance(saved, str) and vpxsetup.vpx_is_bgfx(saved):
+        if isinstance(saved, str) and vpxsetup.vpx_player(saved):
             path = Path(saved)
             if path.parent == folder:
                 return path
         return None
 
+    @staticmethod
+    def _supported_vpx(exe):
+        return vpxsetup.native_player_supported(exe) or vpxsetup.legacy_native_player_supported(exe)
+
     def vpx_choices(self):
-        folder = self.vpx_folder()
-        if folder is None:
-            return []
-        bgfx = folder / vpxsetup.VPX_BGFX
-        return [bgfx] if bgfx.is_file() else []
+        return vpxsetup.native_players(self.vpx_folder())
+
+    def _folder_vpx_executable(self, folder):
+        choices = vpxsetup.native_players(folder)
+        if choices:
+            return choices[0]
+        found = vpxsetup.vpx_exe_for(folder)
+        return Path(found) if found else None
 
     def vpx_executable(self, vr=False):
-        """Return the configured VPX 10.9 BGFX executable."""
+        """Return the configured player, preserving the explicit selection."""
         folder = self.vpx_folder()
         if not folder:
             return None
-        exe = self._saved_vpx_executable(folder) or (folder / vpxsetup.VPX_BGFX)
-        if not exe.is_file() or not vpxsetup.vpx_is_bgfx(exe):
+        exe = self._saved_vpx_executable(folder) or self._folder_vpx_executable(folder)
+        if not exe or not exe.is_file():
             return None
         if vr and not self.native_lcd_selected():
             return None
@@ -250,15 +256,17 @@ class Setup:
 
     def check_vpx(self):
         # Kept for the UI, which shows it without the file and registry reads behind it.
-        folder = self.vpx_folder()
-        saved = self._saved_vpx_executable(folder) if folder else None
-        exe = saved or (folder / vpxsetup.VPX_BGFX if folder else None)
-        if exe is None or not exe.is_file():
+        exe = self.vpx_executable()
+        if exe is None:
             self.vr = "", "Choose VPX 10.9 BGFX x64 in Setup."
-            return Check("Missing", "Choose your Visual Pinball X 10.9 BGFX x64 folder (build 7092 or newer).")
+            return Check("Missing", f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.")
+        if vpxsetup.legacy_native_player_supported(exe):
+            self.vr = self.vr_status()
+            version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe))
+            return Check("Ready", f"VPX {version} · {exe.parent} · Separate Stern LCD window · VR unavailable")
         if not vpxsetup.native_player_supported(exe):
-            self.vr = "", "Choose VPX 10.9 BGFX x64 build 7092 or later in the 10.9 family."
-            return Check("Needs attention", "Choose VPX 10.9 BGFX x64 build 7092 or later in the 10.9 family.")
+            self.vr = "", "Choose VPX 10.9 BGFX x64 (build 7092+) for VR."
+            return Check("Needs attention", f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.")
         native_status = ""
         try:
             vpxsetup.install_native_lcd(exe)
@@ -284,9 +292,8 @@ class Setup:
 
     def vr_status(self):
         """("<what drives the headset>", "") when OpenXR VR can be played, else ("", why not)."""
-        folder = self.vpx_folder()
-        exe = (self._saved_vpx_executable(folder) or (folder / vpxsetup.VPX_BGFX)) if folder else None
-        if not exe or not exe.is_file() or not vpxsetup.vpx_is_bgfx(exe):
+        exe = self.vpx_executable()
+        if not vpxsetup.vpx_is_bgfx(exe):
             return "", "Choose VPX 10.9 BGFX x64 in Setup."
         if not vpxsetup.native_lcd_build_supported(exe):
             minimum = vpxsetup.dotted(vpxsetup.NATIVE_LCD_MIN_BUILD)
@@ -297,16 +304,18 @@ class Setup:
         return (runtime, "") if runtime else ("", "Select an active OpenXR runtime for your headset.")
 
     def vr_wanted(self):
-        return self.settings.get("vr") is True
+        return self.settings.get("vr") is True and not self.legacy_vpx_selected()
+
+    def legacy_vpx_selected(self):
+        return vpxsetup.legacy_native_player_supported(self.vpx_executable())
 
     def set_vr(self, on):
         self.settings["vr"] = bool(on)
         self.save()
 
     def native_lcd_available(self):
-        folder = self.vpx_folder()
-        exe = (self._saved_vpx_executable(folder) or (folder / vpxsetup.VPX_BGFX)) if folder else None
-        return (exe is not None and exe.is_file()
+        exe = self.vpx_executable()
+        return (vpxsetup.vpx_is_bgfx(exe)
                 and vpxsetup.native_lcd_installed(exe)
                 and vpxsetup.native_lcd_build_supported(exe))
 
@@ -368,6 +377,11 @@ class Setup:
         self._update_local_kit(dof_allow_legacy_writes=bool(allowed))
 
     def check_dof(self):
+        if self.legacy_vpx_selected():
+            self.dof_assessment = None
+            detail = ("SPIKE 2 cabinet output is disabled." if self.dof_backend() == "disabled"
+                      else "SPIKE 2 uses legacy DirectOutput when installed.")
+            return Check("Optional", f"{detail} DOF migration requires VPX 10.9 BGFX.")
         vpx_args = self.settings.get("vpx_arguments", "")
         assessment = dof_migration.assess_dof_setup(
             self.settings,

@@ -777,7 +777,7 @@ def test_cabinet_uses_device_identity_and_preflights_backglass(player, tmp_path,
     monkeypatch.setattr(module.padlaunch, "kit_save", kit_save)
     monkeypatch.setattr(module.padlaunch, "kit_load", lambda: {})
     monkeypatch.setattr(module.padisplay, "monitors", lambda: screens)
-    monkeypatch.setattr(cabinet, "backglass_available", lambda: True)
+    monkeypatch.setattr(cabinet, "backglass_available", lambda **_: True)
     layout = {"playfield": "play", "backglass": "glass", "lcd": "lcd"}
     player.save_layout(layout, screens)
     assert kit_save.call_args.args[0]["player"] == {"monitor": 1}

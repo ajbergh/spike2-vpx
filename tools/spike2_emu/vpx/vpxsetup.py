@@ -201,6 +201,30 @@ def native_player_supported(exe):
     version = vpx_file_version(exe)
     if not version or version[:2] != (10, 9) or version < NATIVE_LCD_MIN_BUILD:
         return False
+    return _is_amd64_pe(exe)
+
+
+def legacy_native_player_supported(exe):
+    """Whether this is an x64 VPX 10.8 DirectX 9 or OpenGL player."""
+    if not vpx_player(exe) or vpx_is_bgfx(exe):
+        return False
+    version = vpx_file_version(exe)
+    return bool(version and version[:2] == VPX_MIN[:2] and _is_amd64_pe(exe))
+
+
+NATIVE_PLAYER_REQUIREMENT = "VPX 10.9 BGFX x64 (build 7092+) or VPX 10.8 DirectX 9 or OpenGL x64"
+
+
+def native_players(folder):
+    """Supported players in an installation, in desktop preference order."""
+    if not folder:
+        return []
+    return [exe for player in VPX_EXES
+            if (exe := Path(folder) / player["name"]).is_file()
+            and (native_player_supported(exe) or legacy_native_player_supported(exe))]
+
+
+def _is_amd64_pe(exe):
     try:
         with open(exe, "rb") as player:
             if player.read(2) != b"MZ":

@@ -1961,16 +1961,17 @@ def _native_dof_eligible(backend=None):
     return True, base
 
 
-def _dof_dirs():
+def _dof_dirs(*, legacy_only=False):
     """DOF's install/config folders, best first: VPX 10.9 Plugin.DOF path (when
     configured), legacy DirectOutput paths, and VPX 10.9's default config dir."""
     out = []
-    _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
-    if dof_path:
-        out.append(_normalize_dof_base(dof_path))
-    vpx_base = _native_dof_base_dir(ini_path, dof_path)
-    if dof_enable == "1" and vpx_base and _has_dof_configs(vpx_base):
-        if vpx_base not in out:
+    vpx_base = ""
+    if not legacy_only:
+        _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
+        if dof_path:
+            out.append(_normalize_dof_base(dof_path))
+        vpx_base = _native_dof_base_dir(ini_path, dof_path)
+        if dof_enable == "1" and vpx_base and _has_dof_configs(vpx_base) and vpx_base not in out:
             out.append(vpx_base)
     try:
         import winreg
@@ -3183,17 +3184,19 @@ class Bridge:
         """A fresh read of the run's output block says the game is up."""
         return bool(data) and coilmap.has_magic(data)
 
-    def dof_init(self, rom, table_file, factory=None, *, native_run=""):
+    def dof_init(self, rom, table_file, factory=None, *, native_run="", legacy_vpx=False):
         """Start DOF for the table's ROM name (PADSPIKE2.vbs, before it
         starts B2S.Server). True when DOF is up; a second call for the same
         name keeps the one that is up (the table's Reset key). A clone ROM
         whose config DOF keys by its parent gets the parent's (PAD-948)."""
-        from native_session import dof_settings
+        from native_session import configured_runtime, dof_settings
+
+        legacy_vpx = legacy_vpx and bool(native_run or configured_runtime())
 
         if factory is None and _dof_backend_preference() == "disabled":
             log("DOF disabled by user preference; skipping DOF initialization for %s" % rom)
             return False
-        if factory is None and not native_run:
+        if factory is None and not native_run and not legacy_vpx:
             _vpx_dirs, _ini, dof_enable, _dof_path, b2s_enable = _vpx_10_9_info()
             if dof_enable == "1" and b2s_enable == "1":
                 log("DOF ownership warning: direct VPX launch with both [Plugin.DOF] and [Plugin.B2S] enabled "
@@ -3203,7 +3206,8 @@ class Bridge:
         original_table, prepared_strips = dof_settings(native_run)
         table_file = original_table or table_file
         orig_rom = rom
-        rom = dof_rom_for(rom, table_file)
+        legacy_dirs = _dof_dirs(legacy_only=True) if legacy_vpx else None
+        rom = dof_rom_for(rom, table_file, dirs=legacy_dirs) if legacy_vpx else dof_rom_for(rom, table_file)
         self._dof_rom = rom
         self._dof_table_file = table_file
         if factory is None and dof_config is not None:
@@ -3211,7 +3215,9 @@ class Bridge:
             if padcabinet.strip_mode(loaded_kit) == "auto":
                 try:
                     if prepared_strips is None:
-                        dirs, write_root, sync_allowed = _isolated_dof_dirs()
+                        dirs, write_root, sync_allowed = (
+                            (legacy_dirs, None, False) if legacy_vpx else _isolated_dof_dirs()
+                        )
                         roms = [rom] if not orig_rom or rom == orig_rom else [rom, orig_rom]
                         plan = dof_config.auto_configure(
                             dirs, loaded_kit, table_file=table_file, roms=roms,
@@ -3232,7 +3238,11 @@ class Bridge:
             if self._retiring_b2s is not None and not self._retiring_b2s.closed:
                 log("DOF for %s is waiting for the previous B2S output worker" % rom)
                 return False
-            self.dof = DofHost(rom, table_file, factory=factory)
+            if legacy_vpx:
+                self.dof = DofHost(rom, table_file, factory=factory, backend="legacy",
+                                   dlls=dof_dll_candidates(legacy_dirs))
+            else:
+                self.dof = DofHost(rom, table_file, factory=factory)
             return self.dof.up
 
     def dof_send(self, kind, number, value):
@@ -3546,12 +3556,20 @@ class Bridge:
                 raise RuntimeError("Could not identify Visual Pinball X. Open the table through SPIKE 2 VPX.")
             player, owner = open_player(self.player_hwnd)
             try:
-                if not vpxsetup.native_player_supported(player) or not vpxsetup.native_lcd_installed(player):
-                    raise RuntimeError("Use VPX 10.9 BGFX x64 build 7092 or newer with the SPIKE 2 LCD plugin.")
+                legacy_player = vpxsetup.legacy_native_player_supported(player)
+                if not legacy_player and not (vpxsetup.native_player_supported(player)
+                                              and vpxsetup.native_lcd_installed(player)):
+                    raise RuntimeError(f"Use {vpxsetup.NATIVE_PLAYER_REQUIREMENT}. "
+                                       "VPX 10.9 also requires the SPIKE 2 LCD plugin.")
                 card = registered_card(self.title)
                 if not card:
                     raise RuntimeError(f"Import a Windows-local SPIKE 2 card for {self.native_title} first.")
                 direct_launch = NativeLaunch(self.title, card, runtime=native, owner=owner)
+                direct_launch.legacy_vpx = legacy_player
+                if legacy_player:
+                    import vpx_lcd
+
+                    direct_launch.display_rect = vpx_lcd.legacy_native_target()
             except BaseException:
                 owner.Close()
                 raise
@@ -3884,7 +3902,10 @@ class Bridge:
             else:
                 try:
                     if dof_dirs is None:
-                        dirs, write_root, sync_allowed = _isolated_dof_dirs()
+                        dirs, write_root, sync_allowed = (
+                            (_dof_dirs(legacy_only=True), None, False)
+                            if getattr(self.rig, "legacy_vpx", False) else _isolated_dof_dirs()
+                        )
                     else:
                         dirs, write_root, sync_allowed = dof_dirs, None, True
                     roms = [r for r in (self._dof_rom, getattr(self.map, "b2s_name", None), self.title) if r]
@@ -4114,6 +4135,8 @@ class Bridge:
                 launch.stop()
                 return
             if launch.poll_ready():
+                if launch.display_rect:
+                    launch.place_display()
                 self.rig = NativeRig(launch.record)
                 self._attach_native()
                 self._loading_end("up", time.monotonic() - self.start_t)
@@ -5810,7 +5833,8 @@ class PadController:
         # script's own DOF calls through it, and finishes it with the table
         if key == "paddofinit":
             return b.dof_init(str(args[0] or ""), str(args[1] or "") if len(args) > 1 else "",
-                              native_run=str(args[2] or "") if len(args) > 2 else "")
+                              native_run=str(args[2] or "") if len(args) > 2 else "",
+                              legacy_vpx=bool(args[3]) if len(args) > 3 else False)
         if key == "paddof":
             b.dof_send(str(args[0] or "E")[:1], int(args[1] or 0), int(args[2] or 0))
             return None
