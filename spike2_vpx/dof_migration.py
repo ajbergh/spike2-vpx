@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from glob import glob
 import hashlib
@@ -295,6 +295,7 @@ class DofSetupAssessment:
     runtime: DofRuntimeDecision
     native_compatibility: CabinetCompatibility | None
     warnings: tuple[str, ...] = ()
+    legacy_player: Path | None = None
 
 
 # ------------------------------------------------------------------ safety --
@@ -678,7 +679,8 @@ def resolve_vpx_10_9_context(
     kit: dict | None = None,
 ) -> Vpx109Context:
     """Deterministically resolve VPX 10.9 paths, INI settings, plugins, and native DOF state."""
-    exe = _selected_vpx_executable(vpx_exe, setup_settings=setup_settings, kit=kit)
+    selected = _selected_vpx_executable(vpx_exe, setup_settings=setup_settings, kit=kit)
+    exe, vpx_arguments = vpxsetup.dof_bgfx_selection(selected, setup_settings or {}, vpx_arguments)
     vpx_dir = exe.parent if exe is not None else None
     version = vpxsetup.vpx_file_version(str(exe)) if exe is not None and exe.is_file() else None
 
@@ -2203,6 +2205,7 @@ def assess_dof_setup(
     """Perform a read-only DOF readiness assessment for Setup and the DOF tab."""
     settings = setup_settings if isinstance(setup_settings, dict) else {}
     backend_pref = normalize_backend(settings.get("dof_backend"))
+    selected = _selected_vpx_executable(vpx_exe, setup_settings=settings)
     ctx = resolve_vpx_10_9_context(
         vpx_exe=vpx_exe,
         vpx_arguments=vpx_arguments,
@@ -2231,6 +2234,20 @@ def assess_dof_setup(
         legacy_sources=legacy_sources,
         native_compat=native_compat,
     )
+
+    if vpxsetup.vpx_player(selected) and not vpxsetup.vpx_is_bgfx(selected):
+        runtime = replace(runtime, vpx_plugin_override=False, direct_vpx_conflict=False)
+        status = {
+            "native_libdof": ("Ready — native DOF",
+                              "VPX 10.8 uses standalone libdof with the same cabinet configuration as VPX 10.9."),
+            "legacy_directoutput": ("Ready — legacy DOF", "VPX 10.8 uses the legacy DirectOutput installation."),
+            "disabled": ("Disabled / not required", "DOF is disabled for SPIKE 2 VPX."),
+            "unavailable": ("Not configured", runtime.reason),
+        }
+        state, detail = status[runtime.effective_backend]
+        return DofSetupAssessment(state, detail, "configure_dof", "Configure DOF…", ctx,
+                                  legacy_sources, runtime, native_compat, runtime.warnings,
+                                  legacy_player=selected)
 
     if backend_pref == "disabled":
         return DofSetupAssessment(
@@ -2468,7 +2485,8 @@ def build_dof_diagnostics(
         f"Configuration readiness: {assessment.state}",
         "Runtime readiness note: Static configuration checks do not verify physical USB/HID/serial communication; hardware is initialized during table play.",
         f"Upstream baseline: VPX {UPSTREAM_VPX_BUILD} ({UPSTREAM_VPX_COMMIT[:9]}), libdof ({UPSTREAM_LIBDOF_COMMIT[:9]})",
-        f"Selected VPX executable: {fmt(str(ctx.vpx_exe)) if ctx.vpx_exe else 'none'} (version {version})",
+        f"{'VPX source for standalone libdof' if assessment.legacy_player else 'Selected VPX executable'}: "
+        f"{fmt(str(ctx.vpx_exe)) if ctx.vpx_exe else 'none'} (version {version})",
         f"Effective VPX INI: {fmt(str(ctx.ini_path))} ({ctx.ini_source}, {'present' if ctx.ini_exists else 'not yet created'})",
         f"Native DOF plugin: {fmt(str(ctx.plugin_dof_dll)) if ctx.plugin_dof_dll else 'not found'}",
         f"Native libdof DLL: {fmt(str(ctx.libdof_dll)) if ctx.libdof_dll else 'not found'}",
@@ -2485,6 +2503,8 @@ def build_dof_diagnostics(
         f"Direct VPX launch conflict risk: {'YES (both Plugin.DOF and Plugin.B2S enabled globally; launch via SPIKE 2 VPX or exported script)' if rt.direct_vpx_conflict else 'no'}",
         f"Last runtime initialization: {fmt(last_init_result if last_init_result is not None else last_dof_init_from_log())}",
     ]
+    if assessment.legacy_player:
+        lines.insert(3, f"Selected 10.8 player: {fmt(str(assessment.legacy_player))}")
 
     if ctx.native_config_issues:
         lines.append("Native config validation issues:")

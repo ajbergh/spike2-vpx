@@ -642,7 +642,6 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     from vpxsetup import vpx_player
 
     plugin = native_lcd_for_player(exe, vr)
-    launch.legacy_vpx = not plugin
     if plugin:
         require_native_lcd(exe, vr)
         launch.display_rect = None if vr else vpx_lcd.placement_target()
@@ -655,7 +654,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     vpx_args = split_vpx_arguments(vpx_arguments)
     dof_backend = padcontroller._dof_backend_preference()
     launch.original_table = str(Path(original_table or table).resolve())
-    if plugin and not disable_b2s and dof_backend != "disabled":
+    if not disable_b2s and dof_backend != "disabled":
         try:
             app_root = str(Path(__file__).resolve().parents[3])
             if app_root not in sys.path:

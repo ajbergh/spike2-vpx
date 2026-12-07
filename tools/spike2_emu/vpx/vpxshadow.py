@@ -2082,7 +2082,7 @@ def patch(script, m):
                      if re.match(r"\s*Sub\s+Table1_Init\b", ln, re.I)), len(lines))
         lines.insert(init, 'ExecuteGlobal GetTextFile("core.vbs")   \' PAD: the bridge needs core.vbs (vpxshadow.py)')
     text = "\n".join(lines) + gen(m, had, quiet, dof) + stub
-    return padmigrate.batch_table_script(text), rep
+    return padmigrate.batch_table_script(padmigrate.shadow_dof_script(text)), rep
 
 
 def retrofit_items(table, m):

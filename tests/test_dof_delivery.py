@@ -73,26 +73,30 @@ def test_native_dof_uses_original_table_and_reuses_launch_plan(tmp_path, monkeyp
     assert (bridge.cab["dof_strips"], bridge.cab["strip_parts"], bridge._cab_summary_base) == (240, 12, 432)
 
 
-def test_native_10_8_dof_uses_legacy_backend_and_does_not_sync_configs(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("legacy_player", "use_b2s"), [(True, False), (False, False), (True, True)])
+def test_native_shadow_routes_dof_through_one_host(legacy_player, use_b2s, tmp_path, monkeypatch):
     bridge = pc.Bridge()
-    host = Mock(return_value=SimpleNamespace(up=True))
-    legacy_dirs = [str(tmp_path / "legacy")]
-    dirs = Mock(return_value=legacy_dirs)
-    dlls = Mock(return_value=[])
-    plan = Mock(return_value=SimpleNamespace(active=False, status="missing config"))
+    bridge.title = "cabinet_rom"
+    bridge.b2s = Mock(up=True) if use_b2s else None
+    init = Mock(return_value=True)
+    send = Mock()
+    monkeypatch.setattr(bridge, "dof_init", init)
+    monkeypatch.setattr(bridge, "dof_send", send)
     monkeypatch.setattr(pc, "_dof_backend_preference", lambda: "native")
-    monkeypatch.setattr(pc, "_dof_dirs", dirs)
-    monkeypatch.setattr(pc, "dof_dll_candidates", dlls)
-    monkeypatch.setattr(pc, "DofHost", host)
-    monkeypatch.setattr(pc.padlaunch, "kit_load", dict)
-    monkeypatch.setattr(pc.dof_config, "auto_configure", plan)
-    monkeypatch.setattr(pc, "_vpx_10_9_info", Mock(side_effect=AssertionError("10.9 preferences accessed")))
-    assert bridge.dof_init("cabinet_rom", "Table.vpx", native_run=str(tmp_path), legacy_vpx=True)
-    dirs.assert_called_once_with(legacy_only=True)
-    dlls.assert_called_once_with(legacy_dirs)
-    host.assert_called_once_with("cabinet_rom", "Table.vpx", factory=None, backend="legacy", dlls=[])
-    plan.assert_called_once_with(legacy_dirs, {}, table_file="Table.vpx", roms=["cabinet_rom"],
-                                 sync=False, allowed_write_root=None)
+    monkeypatch.setattr(pc, "_dof_dirs", lambda **_: [tmp_path])
+    if use_b2s:
+        (tmp_path / "DirectOutput.dll").touch()
+    assert bridge.shadow_dof_init("session", legacy_player=legacy_player) is not use_b2s
+    if use_b2s:
+        init.assert_not_called()
+        monkeypatch.setattr(bridge, "_cabinet_route_ready", lambda _: True)
+        bridge.b2s_dof(126, 1)
+        bridge.b2s.data.assert_called_once_with(126, 1, repeat=True)
+        send.assert_not_called()
+    else:
+        init.assert_called_once_with("cabinet_rom", "", native_run="session")
+        bridge.b2s_dof(126, 1)
+        send.assert_called_once_with("E", 126, 1)
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -509,6 +513,10 @@ ExecuteGlobal PadB2SText("Sub DOF(DOFevent, State)" & vbCrLf & _
 PadManagedB2SDOF = True
 PadB2SAttached = False
 PadShaker True
+PadShadowDOFOn = True
+PadShaker True
+PadShaker False
+PadShadowDOFOn = False
 PadB2SAttached = True
 PadShaker True
 PadShaker False
@@ -520,7 +528,8 @@ PadShaker False
     fixture = tmp_path / "foo-shaker.vbs"
     fixture.write_text("\n".join((harness, wiring, shaker)), encoding="ascii")
     output = subprocess.check_output([cscript, "//NoLogo", str(fixture)], text=True, timeout=10)
-    assert output.splitlines() == ["Managed 126 1", "Managed 126 0", "Direct 5 67",
+    assert output.splitlines() == ["Managed 126 1", "Managed 126 0",
+                                   "Managed 126 1", "Managed 126 0", "Direct 5 67",
                                    "Direct 126 1", "Direct 126 0"]
 
 

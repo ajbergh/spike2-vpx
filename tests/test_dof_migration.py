@@ -701,8 +701,7 @@ def test_support_report_for_10_8_uses_legacy_preferences(tmp_path, monkeypatch):
     (prefs / "VPinballX.ini").write_text("[Player]\nDisplay=2\n", encoding="utf-8")
     (prefs / "10.9" / "VPinballX.ini").write_text("[Player]\nDisplay=3\n", encoding="utf-8")
     monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(dof_migration, "assess_dof_setup",
-                        lambda *_args, **_kwargs: pytest.fail("10.9 DOF assessment ran for a 10.8 player"))
+    monkeypatch.setattr(dof_migration, "discover_legacy_dof", lambda **_kwargs: ())
     app = setup_mod.Setup(tmp_path / "Spike2Data", log_to_file=False)
     exe = tmp_path / "VPinballX64.exe"
     monkeypatch.setattr(app, "vpx_executable", lambda vr=False: exe)
@@ -711,13 +710,44 @@ def test_support_report_for_10_8_uses_legacy_preferences(tmp_path, monkeypatch):
 
     report = support.report(app, {})
     assert "Stern LCD: separate Windows window" in report
-    assert "DOF backend: legacy" in report
+    assert "DOF backend: native" in report
     assert "[Player] Display = 2" in report
     assert "[Player] Display = 3" not in report
-    assert "DOF migration requires VPX 10.9 BGFX" in report
+    assert "Selected 10.8 player:" in report
 
 
-def test_migrated_config_boots_real_vpx109_libdof_and_logs_only_in_destination(tmp_path):
+def test_switching_both_players_keeps_legacy_directoutput(tmp_path, monkeypatch):
+    native = _write_fake_vpx_10_9(tmp_path / "VPX109", with_dof_plugin=False)
+    legacy_player = tmp_path / "VPinballX64.exe"
+    legacy_player.write_bytes(native.read_bytes())
+    legacy_root = tmp_path / "DirectOutput"
+    _write_legacy_dof(legacy_root)
+    data = tmp_path / "Spike2Data"
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
+    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
+    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
+    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([(legacy_root, "DirectOutput")], True))
+    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
+    monkeypatch.setattr(setup_mod.vpxsetup, "vpx_file_version",
+                        lambda path: (10, 8, 0, 2051) if Path(path) == legacy_player else (10, 9, 0, 7092))
+    app = setup_mod.Setup(data, log_to_file=False)
+    app.set_dof_backend("legacy")
+    open_legacy = Mock()
+    monkeypatch.setattr(padcontroller.DofHost, "_open_legacy", open_legacy)
+
+    for player in (legacy_player, native, legacy_player):
+        app.choose_vpx(player)
+        app.check_dof()
+        assert app.dof_assessment.runtime.effective_backend == "legacy_directoutput"
+        assert app.dof_assessment.runtime.active_config_dirs == (legacy_root,)
+        host = padcontroller.DofHost.__new__(padcontroller.DofHost)
+        host._backend = padcontroller._dof_backend_preference()
+        assert host._open("Table.vpx", "game") is open_legacy.return_value
+    assert app.dof_backend() == "legacy"
+    assert open_legacy.call_count == 3
+
+
+def test_migrated_config_boots_real_libdof_while_switching_both_players(tmp_path, monkeypatch):
     real_dll = Path(r"D:\VPX 10.9\plugins\dof\dof64.dll")
     if not real_dll.is_file():
         pytest.skip("VPX 10.9 build 7092 dof64.dll not present on this machine")
@@ -740,15 +770,38 @@ def test_migrated_config_boots_real_vpx109_libdof_and_logs_only_in_destination(t
     res = dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx, mode="import"))
     assert res.success
 
-    proc = padcontroller._LibDofProcess(str(real_dll), str(res.dest_base_dir))
-    proc.Init("B2SServer", str(tmp_path / "godzilla.vpx"), "godzilla")
-    try:
-        proc.UpdateTableElement("E", 200, 255)
-        proc.UpdateTableElement("E", 200, 0)
-    finally:
-        proc.Finish()
+    legacy_exe = tmp_path / "VPX108" / "VPinballX64.exe"
+    legacy_exe.parent.mkdir()
+    legacy_exe.write_bytes(exe.read_bytes())
+    # Resolve the real library through the normal discovery path.
+    for dependency in real_dll.parent.glob("*.dll"):
+        (exe.parent / "plugins" / "dof" / dependency.name).write_bytes(dependency.read_bytes())
+    data = tmp_path / "Spike2Data"
+    app = setup_mod.Setup(data, log_to_file=False)
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
+    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
+    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
+    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
+    monkeypatch.setattr(setup_mod.vpxsetup, "vpx_file_version",
+                        lambda path: (10, 8, 0, 2051) if Path(path) == legacy_exe else (10, 9, 0, 7092))
 
     dest_log = res.dest_config_dir / "DirectOutput.log"
+    for player in (exe, legacy_exe, exe):
+        app.choose_vpx(player)
+        assert app.check_dof().state == "Ready — native DOF"
+        assert app.dof_assessment.vpx_context.vpx_exe == exe
+        assert app.dof_assessment.runtime.active_config_dirs == (res.dest_base_dir,)
+        assert padcontroller.libdof_dll_candidates()[0] == str(exe.parent / "plugins" / "dof" / "dof64.dll")
+        assert padcontroller.libdof_base_dir() == str(res.dest_base_dir)
+        host = padcontroller.DofHost("godzilla", str(tmp_path / "godzilla.vpx"))
+        try:
+            assert host.up and "libdof" in host.how, host.why
+            host.send("E", 200, 255)
+            host.send("E", 200, 0)
+        finally:
+            assert host.finish()
+    assert app.dof_backend() == "auto"
     assert dest_log.is_file()
     log_text = dest_log.read_text(encoding="utf-8", errors="replace")
     assert "libdof" in log_text

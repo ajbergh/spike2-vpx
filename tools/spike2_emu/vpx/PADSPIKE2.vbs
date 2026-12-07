@@ -323,7 +323,7 @@ End Function
 ' host for the table's ROM name. No DOF installed: no toys, and nothing else
 ' changes (the sounds all play).
 Private Sub PadStartDOF
-	Dim i, keys, sh, e, nativeRun, dofTable, legacyVpx
+	Dim i, keys, sh, e, nativeRun, dofTable
 	keys = Array("", "DOFContactors", "DOFKnocker", "DOFChimes", "DOFBell", "DOFGear", _
 		"DOFShaker", "DOFFlippers", "DOFTargets", "DOFDropTargets")
 	On Error Resume Next
@@ -341,12 +341,9 @@ Private Sub PadStartDOF
 	If PadB2SDisabled Then PadLog "DOF: off (ForceDisableB2S or B2SOff)" : Exit Sub
 	nativeRun = sh.ExpandEnvironmentStrings("%PAD_NATIVE_SESSION%")
 	If nativeRun = "%PAD_NATIVE_SESSION%" Then nativeRun = ""
-	legacyVpx = (VersionMajor = 10 And VersionMinor = 8)
 	dofTable = CreateObject("Scripting.FileSystemObject").GetAbsolutePathName(".") & "\" & PadB2SGameName & ".vpx"
 	Err.Clear
-	If legacyVpx Then
-		PadDOFOn = CBool(Controller.PadDOFInit(PadB2SGameName, dofTable, nativeRun, True))
-	ElseIf Len(nativeRun) > 0 Then
+	If Len(nativeRun) > 0 Then
 		PadDOFOn = CBool(Controller.PadDOFInit(PadB2SGameName, dofTable, nativeRun))
 	Else
 		PadDOFOn = CBool(Controller.PadDOFInit(PadB2SGameName, dofTable))

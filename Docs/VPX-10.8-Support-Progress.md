@@ -19,11 +19,10 @@
 - Native launches prepare a disposable table copy for each player family.
   VPX 10.8 uses a legacy INI copy when applying B2S or OpenGL desktop overrides
   and writes VPX changes back to that session's source INI.
-- VPX 10.8 uses registered 64-bit B2S Server and legacy DirectOutput. The
-  controller can use existing expression-lighting assignments with read-only
-  discovery. The 10.9 player retains the LCD plugin, native DOF, migration, and
-  OpenXR support. Selecting 10.8 uses desktop mode and keeps the saved VR
-  preference available when switching back to 10.9.
+- VPX 10.8 uses registered 64-bit B2S Server for backglass output. The 10.9
+  player retains the LCD plugin and OpenXR support. Selecting 10.8 uses
+  desktop mode and keeps the saved VR preference available when switching
+  back to 10.9.
 
 ## Verification
 
@@ -47,3 +46,20 @@
 - Live OpenGL play, cabinet display placement, audio, B2S, and physical DOF
   remain unverified. Automated checks cover the OpenGL launch arguments and
   legacy DOF routing.
+
+## DOF across both versions
+
+- Both VPX choices use the same backend preference and cabinet configuration.
+  Setup remembers the 10.9 installation and its DOF INI override when
+  switching to 10.8, so the standalone libdof host can reuse that profile.
+- The DOF tab, diagnostics, and Expression Lighting controls are available
+  for both players. Migration actions are available with VPX 10.9 selected.
+- Scripted tables use the standalone DOF host when the backglass does not
+  supply DirectOutput. Classic backglass installations with a DirectOutput
+  plugin retain the B2S route.
+- Exercised the real libdof library with a virtual cabinet while switching
+  from 10.9 to 10.8 and back. Added regression coverage for shared legacy
+  DirectOutput and scripted-table routing. Physical cabinet hardware was
+  outside this verification.
+- The Windows suite passed 543 tests and 98 subtests, with eight
+  environment-dependent skips.

@@ -36,11 +36,39 @@ _LEGACY = re.compile(r'(CreateObject\(\s*"|Can\'t load )%s\b' % re.escape(contro
 
 def moved(script):
     """*script* creating this app's controller instead of the legacy one."""
-    return _LEGACY.sub(lambda m: m.group(1) + controller_id.PROGID, script)
+    script = _LEGACY.sub(lambda m: m.group(1) + controller_id.PROGID, script)
+    return shadow_dof_script(script)
 
 
 def legacy(script):
     return bool(_LEGACY.search(script))
+
+
+def shadow_dof_script(script):
+    """Enable the shared DOF host for existing and newly prepared shadow scripts."""
+    if "Sub PadSendShadowDOF(" not in script or "Controller.PadShadowDOFInit" in script:
+        return script
+    old = "PadManagedB2SDOF = CBool(Controller.PadManagedB2SDOF)"
+    newline = "\r\n" if "\r\n" in script else "\n"
+    setup = (newline + "\t").join((
+        'Dim padNativeRun : padNativeRun = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%PAD_NATIVE_SESSION%")',
+        'If padNativeRun = "%PAD_NATIVE_SESSION%" Then padNativeRun = ""',
+        'PadShadowDOFOn = CBool(Controller.PadShadowDOFInit(padNativeRun, (VersionMajor = 10 And VersionMinor = 8)))',
+        'Err.Clear',
+        old,
+    ))
+    if old not in script:
+        return script
+    return script.replace(old, setup, 1).replace(
+        "Dim PadB2S, PadManagedB2SDOF, PadB2SAttached",
+        "Dim PadB2S, PadManagedB2SDOF, PadB2SAttached, PadShadowDOFOn",
+        1,
+    ).replace(
+        "If PadB2SAttached Then Controller.PadB2SDOF eventNumber, level",
+        "If PadB2SAttached Or PadShadowDOFOn Then Controller.PadB2SDOF eventNumber, level",
+    ).replace(
+        "\tController.PadB2SFinish", "\tController.PadDOFFinish" + newline + "\tController.PadB2SFinish", 1,
+    )
 
 
 _FRAME_SCRIPT = """
@@ -194,7 +222,7 @@ def controller_in_place(path, script, *, cache_dir=None):
     nothing to do. Raises OSError when the table or its folder cannot be
     written."""
     rep = []
-    if legacy(script) or batch_table_script(script) != script:
+    if moved(script) != script or batch_table_script(script) != script:
         import vpxfile
 
         # The script as vpxfile reads and writes it, so nothing else in it changes.

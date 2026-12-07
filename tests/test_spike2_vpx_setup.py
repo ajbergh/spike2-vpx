@@ -161,7 +161,8 @@ class StandaloneSetupTest(unittest.TestCase):
             write_x64_exe(exe)
         builds = {dx9: (10, 8, 0, 2051), gl: (10, 8, 1, 0), bgfx: (10, 9, 0, 7122)}
         with patch.object(setup.vpxsetup, "vpx_file_version", side_effect=builds.get), \
-                patch.object(setup.vpxsetup, "install_native_lcd") as install:
+                patch.object(setup.vpxsetup, "install_native_lcd") as install, \
+                patch.object(setup.dof_migration, "discover_legacy_dof", return_value=()):
             self.app.choose_vpx(folder)
             self.assertEqual(self.app.vpx_executable(), bgfx)
             self.assertEqual(self.app.vpx_choices(), [bgfx, dx9, gl])
@@ -170,7 +171,8 @@ class StandaloneSetupTest(unittest.TestCase):
                 self.app.choose_vpx(exe)
                 self.assertEqual(self.app.vpx_executable(), exe)
                 self.assertEqual(self.app.check_vpx().state, "Ready")
-                self.assertEqual(self.app.check_dof().state, "Optional")
+                self.assertEqual(self.app.check_dof().state, "Not configured")
+                self.assertEqual(self.app.dof_assessment.vpx_context.vpx_exe, bgfx)
                 self.assertFalse(self.app.native_lcd_available())
                 self.assertFalse(self.app.vr_wanted())
                 self.assertIsNone(self.app.vpx_executable(vr=True))

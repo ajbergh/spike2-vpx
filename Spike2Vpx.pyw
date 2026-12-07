@@ -1327,7 +1327,7 @@ class PlayerWindow:
         self.checks = checks
         self.refresh_vpx_choices()
         self.vr_var.set(self.setup.vr_wanted())
-        self.tabs.tab(self.dof_page, state="disabled" if self.setup.legacy_vpx_selected() else "normal")
+        self.dof.assessment = self.setup.dof_assessment
         dof_action_labels = {
             "import_dof": "Import existing configuration…",
             "repair_dof": "Repair configuration…",

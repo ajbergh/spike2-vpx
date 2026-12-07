@@ -1847,13 +1847,17 @@ def _vpx_10_9_info():
             seen.add(key)
             vpx_dirs.append(norm)
 
+    import vpxsetup
+
     setup_data = _setup_settings()
     explicit_selected = False
-    vpx_exe = setup_data.get("vpx_exe")
+    player = setup_data.get("vpx_exe")
+    legacy_selected = vpxsetup.vpx_player(player) and not vpxsetup.vpx_is_bgfx(player)
+    vpx_exe, vpx_args = vpxsetup.dof_bgfx_selection(player, setup_data, setup_data.get("vpx_arguments"))
     if vpx_exe:
         add_dir(os.path.dirname(str(vpx_exe)))
         explicit_selected = True
-    if setup_data.get("vpx_dir"):
+    if not legacy_selected and setup_data.get("vpx_dir"):
         add_dir(setup_data.get("vpx_dir"))
         explicit_selected = True
     if not explicit_selected:
@@ -1873,10 +1877,11 @@ def _vpx_10_9_info():
         ):
             add_dir(candidate)
 
+    if legacy_selected:
+        vpx_dirs = [d for d in vpx_dirs if os.path.isfile(os.path.join(d, vpxsetup.VPX_BGFX))]
     appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
     prefs_ini = os.path.join(appdata, "VPinballX", "10.9", "VPinballX.ini")
     ini_path = ""
-    vpx_args = setup_data.get("vpx_arguments")
     if isinstance(vpx_args, str) and vpx_args.strip() and dof_migration is not None:
         cli_ini = dof_migration.extract_cli_ini_override(vpx_args)
         if cli_ini is not None:
@@ -1941,12 +1946,10 @@ def _native_dof_eligible(backend=None):
     pref = backend if backend is not None else _dof_backend_preference()
     if pref in ("disabled", "legacy"):
         return False, ""
-    _vpx_dirs, ini_path, dof_enable, dof_path, _b2s = _vpx_10_9_info()
+    _vpx_dirs, ini_path, _enable, dof_path, _b2s = _vpx_10_9_info()
     base = _native_dof_base_dir(ini_path, dof_path)
     if pref == "native":
         return True, base
-    if dof_enable != "1" and not dof_path:
-        return False, base
     if not (base and os.path.isdir(os.path.join(base, "directoutputconfig"))):
         return False, base
     if dof_migration is not None and dof_config is not None:
@@ -1961,12 +1964,13 @@ def _native_dof_eligible(backend=None):
     return True, base
 
 
-def _dof_dirs(*, legacy_only=False):
+def _dof_dirs(*, b2s_only=False):
     """DOF's install/config folders, best first: VPX 10.9 Plugin.DOF path (when
-    configured), legacy DirectOutput paths, and VPX 10.9's default config dir."""
+    configured), legacy DirectOutput paths, and VPX 10.9's default config dir.
+    With b2s_only, return only directories found in B2S's plugin folders."""
     out = []
     vpx_base = ""
-    if not legacy_only:
+    if not b2s_only:
         _vpx_dirs, ini_path, dof_enable, dof_path, _b2s_enable = _vpx_10_9_info()
         if dof_path:
             out.append(_normalize_dof_base(dof_path))
@@ -1978,11 +1982,12 @@ def _dof_dirs(*, legacy_only=False):
     except ImportError:
         winreg = None
     if winreg is not None:
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\DirectOutput\DirectOutput") as k:
-                out.append(winreg.QueryValueEx(k, "InstallPath")[0])
-        except OSError:
-            pass
+        if not b2s_only:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\DirectOutput\DirectOutput") as k:
+                    out.append(winreg.QueryValueEx(k, "InstallPath")[0])
+            except OSError:
+                pass
         for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
             try:
                 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"B2S.Server\CLSID") as k:
@@ -2003,7 +2008,8 @@ def _dof_dirs(*, legacy_only=False):
                         out.append(win32com.client.Dispatch("WScript.Shell").CreateShortcut(d + ".lnk").TargetPath)
                     except Exception:                       # noqa: BLE001
                         pass
-    out.append(os.path.join(os.environ.get("SystemDrive", "C:") + "\\", "DirectOutput"))
+    if not b2s_only:
+        out.append(os.path.join(os.environ.get("SystemDrive", "C:") + "\\", "DirectOutput"))
     if vpx_base and os.path.isdir(vpx_base) and vpx_base not in out:
         out.append(vpx_base)
     return out
@@ -3038,6 +3044,8 @@ class Bridge:
         self._cabinet_lock = threading.RLock()
         self._retiring_dof = self._retiring_b2s = None
         self._cabinet_host = self._cabinet_release = None
+        self._shadow_owns_dof = False
+        self._dof_disabled = False
         self._cabinet_reset = set()
         self._cabinet_reset_events = None
         self._switch_echoes = {}
@@ -3184,19 +3192,18 @@ class Bridge:
         """A fresh read of the run's output block says the game is up."""
         return bool(data) and coilmap.has_magic(data)
 
-    def dof_init(self, rom, table_file, factory=None, *, native_run="", legacy_vpx=False):
+    def dof_init(self, rom, table_file, factory=None, *, native_run=""):
         """Start DOF for the table's ROM name (PADSPIKE2.vbs, before it
         starts B2S.Server). True when DOF is up; a second call for the same
         name keeps the one that is up (the table's Reset key). A clone ROM
         whose config DOF keys by its parent gets the parent's (PAD-948)."""
-        from native_session import configured_runtime, dof_settings
+        from native_session import dof_settings
 
-        legacy_vpx = legacy_vpx and bool(native_run or configured_runtime())
-
-        if factory is None and _dof_backend_preference() == "disabled":
+        self._dof_disabled = factory is None and _dof_backend_preference() == "disabled"
+        if self._dof_disabled:
             log("DOF disabled by user preference; skipping DOF initialization for %s" % rom)
             return False
-        if factory is None and not native_run and not legacy_vpx:
+        if factory is None and not native_run:
             _vpx_dirs, _ini, dof_enable, _dof_path, b2s_enable = _vpx_10_9_info()
             if dof_enable == "1" and b2s_enable == "1":
                 log("DOF ownership warning: direct VPX launch with both [Plugin.DOF] and [Plugin.B2S] enabled "
@@ -3206,8 +3213,7 @@ class Bridge:
         original_table, prepared_strips = dof_settings(native_run)
         table_file = original_table or table_file
         orig_rom = rom
-        legacy_dirs = _dof_dirs(legacy_only=True) if legacy_vpx else None
-        rom = dof_rom_for(rom, table_file, dirs=legacy_dirs) if legacy_vpx else dof_rom_for(rom, table_file)
+        rom = dof_rom_for(rom, table_file)
         self._dof_rom = rom
         self._dof_table_file = table_file
         if factory is None and dof_config is not None:
@@ -3215,9 +3221,7 @@ class Bridge:
             if padcabinet.strip_mode(loaded_kit) == "auto":
                 try:
                     if prepared_strips is None:
-                        dirs, write_root, sync_allowed = (
-                            (legacy_dirs, None, False) if legacy_vpx else _isolated_dof_dirs()
-                        )
+                        dirs, write_root, sync_allowed = _isolated_dof_dirs()
                         roms = [rom] if not orig_rom or rom == orig_rom else [rom, orig_rom]
                         plan = dof_config.auto_configure(
                             dirs, loaded_kit, table_file=table_file, roms=roms,
@@ -3238,12 +3242,31 @@ class Bridge:
             if self._retiring_b2s is not None and not self._retiring_b2s.closed:
                 log("DOF for %s is waiting for the previous B2S output worker" % rom)
                 return False
-            if legacy_vpx:
-                self.dof = DofHost(rom, table_file, factory=factory, backend="legacy",
-                                   dlls=dof_dll_candidates(legacy_dirs))
-            else:
-                self.dof = DofHost(rom, table_file, factory=factory)
+            self.dof = DofHost(rom, table_file, factory=factory)
             return self.dof.up
+
+    def shadow_dof_init(self, native_run="", *, legacy_player=False):
+        """Start a host for scripted tables when B2S does not supply DOF."""
+        from native_session import configured_runtime
+
+        self._shadow_owns_dof = False
+        if not native_run and configured_runtime() is None:
+            return False
+        self._dof_disabled = _dof_backend_preference() == "disabled"
+        if self._dof_disabled:
+            return False
+        if self.b2s and self.b2s.up:
+            modern_b2s = not legacy_player and _vpx_10_9_info()[-1] == "1"
+            if not modern_b2s and any(
+                os.path.isfile(os.path.join(folder, arch, "DirectOutput.dll"))
+                for folder in _dof_dirs(b2s_only=True) for arch in ("", "x64")
+            ):
+                # A classic B2S backglass can load DirectOutput itself.
+                # Keep forwarding through that existing route.
+                return False
+        rom = getattr(self.map, "b2s_name", None) or self.title
+        self._shadow_owns_dof = self.dof_init(rom, "", native_run=native_run)
+        return self._shadow_owns_dof
 
     def dof_send(self, kind, number, value):
         with self.lock:
@@ -3476,6 +3499,11 @@ class Bridge:
 
     def b2s_dof(self, number, value):
         """Queue an E event from the table's B2S fallback route."""
+        if self._dof_disabled:
+            return
+        if self._shadow_owns_dof:
+            self.dof_send("E", number, value)
+            return
         with self._cabinet_lock:
             host = self.b2s
             if host is None:
@@ -3565,7 +3593,6 @@ class Bridge:
                 if not card:
                     raise RuntimeError(f"Import a Windows-local SPIKE 2 card for {self.native_title} first.")
                 direct_launch = NativeLaunch(self.title, card, runtime=native, owner=owner)
-                direct_launch.legacy_vpx = legacy_player
                 if legacy_player:
                     import vpx_lcd
 
@@ -3902,10 +3929,7 @@ class Bridge:
             else:
                 try:
                     if dof_dirs is None:
-                        dirs, write_root, sync_allowed = (
-                            (_dof_dirs(legacy_only=True), None, False)
-                            if getattr(self.rig, "legacy_vpx", False) else _isolated_dof_dirs()
-                        )
+                        dirs, write_root, sync_allowed = _isolated_dof_dirs()
                     else:
                         dirs, write_root, sync_allowed = dof_dirs, None, True
                     roms = [r for r in (self._dof_rom, getattr(self.map, "b2s_name", None), self.title) if r]
@@ -5301,7 +5325,7 @@ class Bridge:
         dof, b2s = self.dof, self.b2s
         if dof and not dof.up:
             dof = None
-        route = dof or (b2s if b2s and b2s.up else None)
+        route = dof or (b2s if not self._dof_disabled and b2s and b2s.up else None)
         with self._cabinet_lock:
             ready = self._cabinet_route_ready(route)
         if dof:
@@ -5833,8 +5857,10 @@ class PadController:
         # script's own DOF calls through it, and finishes it with the table
         if key == "paddofinit":
             return b.dof_init(str(args[0] or ""), str(args[1] or "") if len(args) > 1 else "",
-                              native_run=str(args[2] or "") if len(args) > 2 else "",
-                              legacy_vpx=bool(args[3]) if len(args) > 3 else False)
+                              native_run=str(args[2] or "") if len(args) > 2 else "")
+        if key == "padshadowdofinit":
+            return b.shadow_dof_init(str(args[0] or "") if args else "",
+                                     legacy_player=bool(args[1]) if len(args) > 1 else False)
         if key == "paddof":
             b.dof_send(str(args[0] or "E")[:1], int(args[1] or 0), int(args[2] or 0))
             return None

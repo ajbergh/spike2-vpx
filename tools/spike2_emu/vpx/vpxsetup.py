@@ -224,6 +224,18 @@ def native_players(folder):
             and (native_player_supported(exe) or legacy_native_player_supported(exe))]
 
 
+def dof_bgfx_selection(exe, settings, arguments=""):
+    """Find the BGFX installation that supplies standalone libdof."""
+    if not vpx_player(exe) or vpx_is_bgfx(exe):
+        return exe, arguments
+    remembered = settings.get("dof_bgfx_exe")
+    if vpx_is_bgfx(remembered) and Path(remembered).is_file():
+        saved_args = settings.get("dof_bgfx_arguments")
+        return Path(remembered), saved_args if isinstance(saved_args, str) else ""
+    sibling = Path(exe).with_name(VPX_BGFX)
+    return (sibling if sibling.is_file() else None), ""
+
+
 def _is_amd64_pe(exe):
     try:
         with open(exe, "rb") as player:

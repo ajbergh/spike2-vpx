@@ -84,8 +84,8 @@ stored under `%LOCALAPPDATA%\Spike2Vpx`.
   With neither assigned, it opens in the upper-right of the playfield monitor
   or primary display. App launches use borderless or windowed VPX so the LCD
   stays visible. A VPX table must be compatible with 10.8. Backglasses use
-  registered 64-bit B2S Server and cabinet outputs use legacy DirectOutput
-  when configured. VR and the DOF migration tools require VPX 10.9 BGFX.
+  registered 64-bit B2S Server. Cabinet outputs use the same DOF backend
+  preference as VPX 10.9. VR and the DOF migration tools require VPX 10.9 BGFX.
   [VPX 10.8.0 download](https://github.com/vpinball/vpinball/releases/tag/v10.8.0-2051-28dd6c3)
 - For VPX 10.9, choose `VPinballX_BGFX64.exe` (build **7092** or later in the
   10.9 family). Setup installs and verifies the bundled `spike2lcd` plugin and
@@ -236,6 +236,14 @@ without B2S. Select a screen or **B2S default** to turn it back on.
 
 ## Cabinet light strips through DOF
 
+The **DOF** tab and backend preference apply to both VPX versions. Leave the
+backend on **Automatic** to use a compatible standalone libdof configuration
+from your VPX 10.9 installation or an existing legacy DirectOutput setup.
+Once you have selected VPX 10.9 in Setup, the app remembers where to find its
+libdof library and configuration when you switch to VPX 10.8. VPX 10.8 can
+also use a working legacy DirectOutput installation on its own. Switch
+players in **Setup** without reimporting the cabinet profile.
+
 ### Automated VPX 10.9 DOF setup and legacy cabinet migration
 
 DOF is optional for desktop users. On a virtual pinball cabinet running VPX
@@ -255,8 +263,9 @@ shape assets into an isolated `%APPDATA%\VPinballX\10.9\directoutputconfig\`
 directory, configures `[Plugin.DOF]` in VPX 10.9's INI for conventional VPX
 10.9 tables, and keeps your VPX 10.8 installation and legacy DirectOutput files
 unchanged. During SPIKE 2 play, SPIKE 2 VPX uses a session-only VPX INI copy
-with `[Plugin.DOF] Enable = 0` so `Spike2Vpx.Controller` (`libdof` helper or
-legacy DirectOutput) is the sole DOF hardware owner.
+with `[Plugin.DOF] Enable = 0` for VPX 10.9. SPIKE 2 normally drives cabinet
+output through its standalone DOF host. Scripted tables keep the existing
+B2S output route when a classic B2S installation supplies DirectOutput.
 
 Use the **DOF** tab to switch backends (**Automatic**, **Native libdof**,
 **Legacy DirectOutput**, or **Disabled**), **Repair / Refresh…** after updating

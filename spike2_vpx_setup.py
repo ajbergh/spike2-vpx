@@ -174,6 +174,10 @@ class Setup:
                              f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.")
         if not self._supported_vpx(exe):
             raise ValueError(f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.")
+        previous = self.vpx_executable()
+        if vpxsetup.vpx_is_bgfx(previous) and not vpxsetup.vpx_is_bgfx(exe):
+            self.settings["dof_bgfx_exe"] = str(previous)
+            self.settings["dof_bgfx_arguments"] = self.settings.get("vpx_arguments", "")
         self.settings["vpx_dir"] = str(folder)
         self.settings["vpx_exe"] = str(exe)
         self.save()
@@ -377,11 +381,6 @@ class Setup:
         self._update_local_kit(dof_allow_legacy_writes=bool(allowed))
 
     def check_dof(self):
-        if self.legacy_vpx_selected():
-            self.dof_assessment = None
-            detail = ("SPIKE 2 cabinet output is disabled." if self.dof_backend() == "disabled"
-                      else "SPIKE 2 uses legacy DirectOutput when installed.")
-            return Check("Optional", f"{detail} DOF migration requires VPX 10.9 BGFX.")
         vpx_args = self.settings.get("vpx_arguments", "")
         assessment = dof_migration.assess_dof_setup(
             self.settings,

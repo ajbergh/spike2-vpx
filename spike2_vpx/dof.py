@@ -63,7 +63,7 @@ class DofPage:
         body.columnconfigure(0, weight=1)
 
         self.backend_label = tk.StringVar()
-        self.runtime_summary = tk.StringVar(value="Inspecting VPX 10.9 and DirectOutput configuration…")
+        self.runtime_summary = tk.StringVar(value="Inspecting DirectOutput configuration…")
         self.runtime_details = tk.StringVar()
         self.runtime_warnings = tk.StringVar()
 
@@ -86,14 +86,13 @@ class DofPage:
         section.grid(row=0, column=0, sticky="ew")
         section.columnconfigure(0, weight=1)
 
-        ttk.Label(section, text="DirectOutput (DOF) runtime & VPX 10.9 migration",
+        ttk.Label(section, text="DirectOutput (DOF)",
                   style="Section.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(
             section,
             text=(
-                "Manage how SPIKE 2 VPX drives physical cabinet feedback hardware. "
-                "Import an existing VPX 10.8 DirectOutput setup into an isolated VPX 10.9 folder "
-                "without modifying VPX 10.8 or registering COM components."
+                "Choose a cabinet feedback backend for both VPX versions. "
+                "Select VPX 10.9 in Setup to import an existing DirectOutput configuration."
             ),
             wraplength=700,
             justify="left",
@@ -140,7 +139,7 @@ class DofPage:
         )
         self.use_native_button.pack(side="left", padx=(6, 0))
         self.browse_source_button = ttk.Button(
-            actions, text="Browse for configuration…", command=self.browse_legacy_source,
+            actions, text="Browse import source…", command=self.browse_legacy_source,
         )
         self.browse_source_button.pack(side="left", padx=(6, 0))
         self.repair_button = ttk.Button(
@@ -338,10 +337,13 @@ class DofPage:
             controllers_text = "None parsed from Cabinet.xml"
 
         self.runtime_summary.set(f"{assessment.state} — {assessment.detail}")
+        player_lines = [f"VPX executable: {vpx_line}"]
+        if assessment.legacy_player:
+            player_lines = [f"VPX executable: {assessment.legacy_player}", f"VPX installation supplying libdof: {vpx_line}"]
         self.runtime_details.set(
             "\n".join((
-                f"VPX executable: {vpx_line}",
-                f"Effective VPX INI: {ctx.ini_path} ({ctx.ini_source})",
+                *player_lines,
+                f"VPX 10.9 DOF preferences: {ctx.ini_path} ({ctx.ini_source})",
                 f"Native DOF plugin & libdof: {plugin_line}",
                 f"Legacy DirectOutput source: {legacy_line}",
                 f"Native config destination: {ctx.effective_config_dir} ({ctx.native_config_state})",
@@ -365,14 +367,16 @@ class DofPage:
             return
         ctx = self.assessment.vpx_context
         has_legacy = bool(self.assessment.legacy_sources)
+        migrate = not self.assessment.legacy_player
         native_valid = ctx.native_config_state == "valid"
         has_manifest = ctx.previously_migrated and ctx.manifest_path is not None
-        self.import_button.state(["!disabled"] if has_legacy else ["disabled"])
+        self.import_button.state(["!disabled"] if migrate and has_legacy else ["disabled"])
+        self.browse_source_button.state(["!disabled"] if migrate else ["disabled"])
         self.use_native_button.state(["!disabled"] if (native_valid and ctx.libdof_available) else ["disabled"])
         self.repair_button.state(
-            ["!disabled"] if (has_legacy and (ctx.native_config_state == "incomplete" or has_manifest)) else ["disabled"]
+            ["!disabled"] if (migrate and has_legacy and (ctx.native_config_state == "incomplete" or has_manifest)) else ["disabled"]
         )
-        self.rollback_button.state(["!disabled"] if has_manifest else ["disabled"])
+        self.rollback_button.state(["!disabled"] if migrate and has_manifest else ["disabled"])
         self.open_folder_button.state(
             ["!disabled"] if (ctx.effective_config_dir.is_dir() or has_legacy) else ["disabled"]
         )
@@ -414,7 +418,7 @@ class DofPage:
         if self.assessment is None:
             return
         target = self.assessment.vpx_context.effective_config_dir
-        if not target.is_dir() and self.assessment.legacy_sources:
+        if self.assessment.legacy_sources and (self.assessment.runtime.is_shared_legacy or not target.is_dir()):
             target = self.assessment.legacy_sources[0].config_dir
         if not target.is_dir():
             messagebox.showinfo("DOF configuration", f"Folder does not exist yet:\n{target}", parent=self.root)
@@ -488,6 +492,8 @@ class DofPage:
 
         def show_dialog(assessment):
             self._apply_assessment(assessment)
+            if assessment.legacy_player:
+                return
             sources = list(assessment.legacy_sources)
             if not sources:
                 messagebox.showinfo(
@@ -649,7 +655,8 @@ class DofPage:
         self._run_async(prepare, show_dialog, status_text="Analyzing legacy DOF configuration…")
 
     def rollback_migration_action(self):
-        if self.assessment is None or not self.assessment.vpx_context.previously_migrated:
+        if (self.assessment is None or self.assessment.legacy_player
+                or not self.assessment.vpx_context.previously_migrated):
             return
         dest_cfg = self.assessment.vpx_context.effective_config_dir
         if not messagebox.askyesno(
@@ -777,7 +784,7 @@ class DofPage:
             if scan:
                 self.scan(self.browsed_path)
 
-        self._run_async(work, done, status_text="Checking VPX 10.9 and DirectOutput status…")
+        self._run_async(work, done, status_text="Checking DirectOutput status…")
 
     def mode_changed(self, _event=None):
         mode = self._current_mode()
