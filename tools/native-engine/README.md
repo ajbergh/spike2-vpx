@@ -50,7 +50,7 @@ installer and its SHA-256 file from the checkout. The script uses the version in
 Pass `-NativeEngineDir` to reuse a staged runtime.
 
 ```powershell
-.\scripts\build-windows-installer.ps1 -AppVersion 0.8.0-beta -NativeEngineDir C:\work\spike2-engine\runtime
+.\scripts\build-windows-installer.ps1 -AppVersion 0.8.1-beta -NativeEngineDir C:\work\spike2-engine\runtime
 ```
 
 This produces `installer\Output\SPIKE2-VPX-Setup.exe` and a `.sha256` sidecar.
@@ -58,7 +58,7 @@ Run the installer smoke test in a **clean, disposable Windows profile** (it
 refuses if `%LOCALAPPDATA%\Spike2Vpx` or a prior install/controller exists):
 
 ```powershell
-.\installer\Test-NativeInstaller.ps1 -Installer .\installer\Output\SPIKE2-VPX-Setup.exe -Version 0.8.0-beta
+.\installer\Test-NativeInstaller.ps1 -Installer .\installer\Output\SPIKE2-VPX-Setup.exe -Version 0.8.1-beta
 ```
 
 Before marking a card build as tested, compare its derived profile with UnSpike's pinned `roms.ini` when the card matches one of its 28 entries. The script finds the entry by image size and MD5, derives the profile with the staged engine, and lists each field. It exits with 0 when every compared field matches, 1 when a field differs, and 2 when no entry applies. **Not derived** marks a value the app leaves to another source, such as boot switches that come from the table map, and doesn't count as a difference. Pass `--md5` to skip hashing the image, or `--reference` to name an entry. `unspike-roms.ini` is a verbatim copy of the pinned upstream file. Replace it when the engine revision changes.

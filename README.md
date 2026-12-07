@@ -20,14 +20,14 @@ No Stern or game code is shipped in this repo.
 
 ## Windows-native development preview
 
-The 0.8.0-beta development branch runs the Stern runtime directly on Windows x64
+The 0.8.1-beta development branch runs the Stern runtime directly on Windows x64
 with Visual Pinball X **10.9 BGFX x64**, starting at build **7092** (no WSL
 required). Install the preview, choose VPX 10.9 BGFX in Setup, import your own
 card image, and prepare a matching table. The preview installer is unsigned. The
 release notes cover the required uninstall of older WSL editions and the tests
 still open.
 [Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview) ·
-[0.8.0-beta development notes](Docs/Release-Notes-0.8.0-beta.md)
+[0.8.1-beta development notes](Docs/Release-Notes-0.8.1-beta.md)
 
 ## Requirements
 
@@ -37,7 +37,7 @@ compatible VPX table.
 
 The previous WSL-based release ([0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2),
 [release notes](Docs/Release-Notes-0.7.2.md)) remains available on the releases
-page; uninstall it before installing 0.8.0-beta.
+page; uninstall it before installing 0.8.1-beta.
 
 ## Set up
 
