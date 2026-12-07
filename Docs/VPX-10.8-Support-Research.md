@@ -12,6 +12,100 @@ The `develop/0.8.x` branch currently supports **only VPX 10.9 BGFX x64 (build 70
 
 ---
 
+# Plan: Add VPX 10.8 Support to develop/0.8.x (keeping 10.9 unchanged)
+
+## Goal
+
+Add VPX 10.8 as a supported VPX version option in the 0.8.x branch, while keeping all existing VPX 10.9 functionality completely unchanged. Users who select VPX 10.8 get a supported (but feature-limited) experience; users who select VPX 10.9 keep everything they have today.
+
+## Design Principles
+
+1. **10.9 support is frozen** — no behavior changes for 10.9 users
+2. **10.8 is a supported but limited experience** — basic table play works; features requiring 10.9 BGFX (native LCD, native play, DOF migration, VR) are unavailable for 10.8
+3. **Version detection by file version** — `vpx_file_version()` already exists; use it to distinguish 10.8 from 10.9
+4. **INI handling is version-aware** — 10.8 uses root `VPinballX.ini`; 10.9 BGFX uses `10.9/VPinballX.ini`
+
+## Files to Change
+
+### 1. `tools/spike2_emu/vpx/padvpx.py` — Add INI helper functions
+
+Add `vpx_ini_path()`, `vpx_ini_get()`, `vpx_ini_set()`, `vpx_ini_values()` (already exist in main branch). These are used by `play_spike2.py` for version-aware INI handling.
+
+### 2. `tools/spike2_emu/vpx/vpxsetup.py` — Version-aware VPX detection
+
+- Add `VPX_10_8 = "VPinballX64.exe"` and `VPX_10_9_BGFX = "VPinballX_BGFX64.exe"` constants (already have `VPX_BGFX`)
+- Add `vpx_version_major_minor(exe)` helper returning `(major, minor)` or None
+- Add `vpx_is_10_8(exe)` and `vpx_is_10_9_bgfx(exe)` helpers
+- Keep `native_player_supported()` unchanged (10.9-only) — native play remains 10.9-only
+- Keep `legacy_vr_exe()` unchanged (already uses `VPX_MIN = (10, 8, 0)`)
+
+### 3. `tools/spike2_emu/vpx/play_spike2.py` — Version-aware launch
+
+- `bgfx_ini(exe)` — make version-aware: 10.8 returns root `VPinballX.ini`; 10.9 BGFX returns `10.9/VPinballX.ini` (current behavior)
+- `bgfx_launch_ini()` — keep `dof_backend` parameter but only apply DOF override for 10.9; for 10.8 skip DOF override (10.8 uses legacy DirectOutput)
+- `play()` — for 10.8, skip `require_native_lcd()` and native LCD path; for 10.9, keep current behavior
+- `play_native()` — keep 10.9-only gating via `native_player_supported()` (unchanged)
+- `check_controller()` — keep `native` parameter (unchanged)
+- CLI `--vr` help text — update to mention both 10.8 OpenGL and 10.9 BGFX
+- CLI `--native-lcd` help text — update to mention 10.9 BGFX only
+- Remove `--native-runtime`? No — keep it, it's 10.9-only functionality
+
+### 4. `spike2_vpx_setup.py` — Setup UI for VPX version selection
+
+- `choose_vpx(path)` — accept both 10.8 and 10.9 executables; validate version appropriately:
+  - 10.9 BGFX: require `native_player_supported()` (build 7092+)
+  - 10.8: require `vpx_file_version()[:2] == (10, 8)`
+  - Store `vpx_version` in settings ("10.8" or "10.9")
+- `vpx_folder()` — unchanged (returns folder of chosen exe)
+- `vpx_choices()` — return all known VPX executables in folder (10.8 DX9, 10.9 BGFX, 10.8 OpenGL)
+- `vpx_executable(vr=False)` — return the chosen exe (10.8 or 10.9)
+- `check_vpx()` — report status for whichever version is chosen; 10.8 shows "Ready" without native LCD checks
+- `native_lcd_available()`, `native_lcd_selected()`, `native_lcd_wanted()` — return False for 10.8
+- `dof_backend()`, `set_dof_backend()`, `dof_legacy_source()`, `dof_allow_legacy_writes()`, `check_dof()` — keep unchanged for 10.9; for 10.8, DOF migration is unavailable (show appropriate message)
+- `ROWS` — keep "dof" row (it's 10.9-relevant)
+
+### 5. `spike2_vpx/dof.py` — No changes needed
+
+DOF migration UI remains 10.9-only. For 10.8 users, the setup check simply won't offer DOF migration (or shows "not available for VPX 10.8").
+
+### 6. `spike2_vpx/dof_migration.py` — No changes needed
+
+Remains 10.9-only.
+
+### 7. `spike2_vpx/player.py` — No changes needed
+
+Table maps are version-agnostic (they detect table scripts, not VPX versions).
+
+## Features Unavailable for VPX 10.8
+
+| Feature | 10.8 | 10.9 |
+|---------|------|------|
+| Basic table play | Yes | Yes |
+| Native Stern LCD | No | Yes |
+| Native SPIKE 2 play | No | Yes |
+| DOF migration | No | Yes |
+| VR | No (10.8 OpenGL not supported for VR in this branch) | Yes |
+| DOF auto strips | No | Yes |
+
+## Implementation Steps
+
+1. Add `vpx_ini_*` functions to `padvpx.py`
+2. Add version detection helpers to `vpxsetup.py`
+3. Make `bgfx_ini()` and `bgfx_launch_ini()` version-aware in `play_spike2.py`
+4. Update `play()` to skip native LCD for 10.8
+5. Update `spike2_vpx_setup.py` to accept both versions and store version in settings
+6. Update CLI help text
+7. Add tests for version detection and INI selection
+
+## Testing
+
+- Verify 10.9 behavior is unchanged (all existing tests pass)
+- Verify 10.8 executable is accepted in Setup
+- Verify 10.8 play works (basic launch without native LCD)
+- Verify INI selection: 10.8 uses root INI, 10.9 uses `10.9/` subfolder
+
+
+
 ## Key Differences Between Branches
 
 ### 1. DOF Migration (`dof_migration.py`, `dof.py`)
