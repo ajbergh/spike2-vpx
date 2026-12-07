@@ -37,7 +37,7 @@ if (Get-Command py.exe -ErrorAction SilentlyContinue) {
 } else {
     throw 'Install full Python 3.13 x64 with Tcl/Tk: https://www.python.org/downloads/windows/'
 }
-$check = 'import sys, platform, tkinter; assert sys.version_info[:2] == (3,13), sys.version; assert platform.machine() == "AMD64", platform.machine(); print(sys.version, tkinter.TkVersion)'
+$check = "import sys, platform, tkinter; assert sys.version_info[:2] == (3,13), sys.version; assert platform.machine() == 'AMD64', platform.machine(); print(sys.version, tkinter.TkVersion)"
 Invoke-Checked $python ($pythonArgs + @('-c',$check))
 $venv = Join-Path $project '.venv'
 $venvPython = Join-Path $venv 'Scripts\python.exe'
