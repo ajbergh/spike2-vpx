@@ -78,8 +78,10 @@ led_zeppelin_le, metallica_spike, munsters_le, sword_of_rage_le, turtles_le,
 uncanny_xmen_le, venom_le. Full detail and the discovery scripts' shape are
 in plans/TODO.md under item 57.
 """
+import array
 import os
 import collections
+import re
 import struct
 import sys
 
@@ -437,21 +439,39 @@ def _gen2_name(e, rec, lay=None):
 
 
 def _gen2_words(e):
-    """{value: [va, ...]} over the loaded image, in one pass.
-
-    Only values that could be a pointer INTO the image are kept: on a title
-    whose data segment is hundreds of megabytes (rush_le's is 184.6 MB) an
-    index of every distinct word would cost more than the walk it serves.
-    """
+    """Set of unique word values in ``[lo, hi)`` across loaded segments."""
     lo = min(b for b, _o, _s in e.segs)
     hi = max(b + s for b, _o, s in e.segs)
-    idx = {}
-    for base, off, size in e.segs:
-        for i in range(off, off + size - 4, 4):
-            v = struct.unpack_from("<I", e.d, i)[0]
+    ptrs = set()
+    for _base, off, size in e.segs:
+        nwords = (size - 4 + 3) // 4
+        if nwords <= 0:
+            continue
+        arr = array.array("I")
+        arr.frombytes(e.d[off:off + nwords * 4])
+        if sys.byteorder != "little":
+            arr.byteswap()
+        for v in set(arr):
             if lo <= v < hi:
-                idx.setdefault(v, []).append(base + (i - off))
-    return idx
+                ptrs.add(v)
+    return ptrs
+
+
+def _gen2_ptr_vas(e, targets):
+    """Virtual addresses of 4-byte-aligned words in ``e.segs`` matching ``targets``."""
+    if not targets:
+        return []
+    pat = re.compile(b"|".join(re.escape(struct.pack("<I", t)) for t in targets))
+    out = []
+    for base, off, size in e.segs:
+        nwords = (size - 4 + 3) // 4
+        if nwords <= 0:
+            continue
+        mv = memoryview(e.d)[off:off + nwords * 4]
+        for m in pat.finditer(mv):
+            if (m.start() & 3) == 0:
+                out.append(base + m.start())
+    return out
 
 
 def _gen2_va_of(e, off):
@@ -461,7 +481,7 @@ def _gen2_va_of(e, off):
     return None
 
 
-def _gen2_find_dev(e, idx, lay):
+def _gen2_find_dev(e, _idx, lay):
     """(start, count) of the device array under `lay`, or None."""
     for anchor in GEN2_ANCHORS:
         off = e.d.find(anchor + b"\x00")
@@ -470,19 +490,19 @@ def _gen2_find_dev(e, idx, lay):
         sva = _gen2_va_of(e, off)
         if sva is None:
             continue
-        for cell in idx.get(sva, []):
-            for cellref in idx.get(cell, []):
-                rec = cellref - lay["cell"]
-                if _gen2_name(e, rec, lay) is None:
-                    continue
-                start = rec
-                while _gen2_name(e, start - lay["stride"], lay) is not None:
-                    start -= lay["stride"]
-                n = 0
-                while _gen2_name(e, start + n * lay["stride"], lay) is not None:
-                    n += 1
-                if n >= 32:
-                    return start, n
+        cells = _gen2_ptr_vas(e, (sva,))
+        for cellref in _gen2_ptr_vas(e, cells):
+            rec = cellref - lay["cell"]
+            if _gen2_name(e, rec, lay) is None:
+                continue
+            start = rec
+            while _gen2_name(e, start - lay["stride"], lay) is not None:
+                start -= lay["stride"]
+            n = 0
+            while _gen2_name(e, start + n * lay["stride"], lay) is not None:
+                n += 1
+            if n >= 32:
+                return start, n
     return None
 
 
@@ -511,7 +531,7 @@ def _gen2_find_board(e, idx, slots, nodes):
     return hit
 
 
-def _rows_gen2(e, require_ids=False):
+def _rows_gen2(e, require_ids=False, *, nodes=None):
     """The switch list, derived entirely - no stored address for this build.
 
     Every known record layout is tried and the FIRST that yields a coherent
@@ -526,17 +546,23 @@ def _rows_gen2(e, require_ids=False):
     asks whether this reader can beat a stored-address one that has no ids of
     its own, without having to guess.
     """
-    try:
-        import nbdir
-        rx, rw = nbdir.load_segments(e.d)
-        nodes = {nid for nid, _c in nbdir.find_node_directory(e.d, rx, rw)}
-    except (OSError, SystemExit, ValueError, ImportError):
-        return []
+    if nodes is None:
+        try:
+            import nbdir
+            rx, rw = nbdir.load_segments(e.d)
+            nodes = {nid for nid, _c in nbdir.find_node_directory(e.d, rx, rw)}
+        except (OSError, SystemExit, ValueError, ImportError):
+            return []
     if not nodes:
         return []
-    idx = _gen2_words(e)
+    idx = None
     for lay in DERIVED_LAYOUTS:
-        out = _rows_for_layout(e, idx, nodes, lay, require_ids=require_ids)
+        dev = _gen2_find_dev(e, None, lay)
+        if not dev:
+            continue
+        if idx is None:
+            idx = _gen2_words(e)
+        out = _rows_for_layout(e, idx, nodes, lay, require_ids=require_ids, dev=dev)
         if out:
             return out
     return []
@@ -719,8 +745,8 @@ def _gen2_entry_ids(e, dev_start, dev_count, switch_devs):
     return best
 
 
-def _rows_for_layout(e, idx, nodes, lay, require_ids=False):
-    dev = _gen2_find_dev(e, idx, lay)
+def _rows_for_layout(e, idx, nodes, lay, require_ids=False, dev=None):
+    dev = dev or _gen2_find_dev(e, idx, lay)
     if not dev:
         return []
     start, count = dev
@@ -766,7 +792,7 @@ def _rows_for_layout(e, idx, nodes, lay, require_ids=False):
     return out
 
 
-def rows(elf_path, title):
+def rows(elf_path, title, *, nodes=None):
     """[(id, num, node, bit, name)] - the same tuples swtable.read() returns.
 
     [] for a title with no recorded roots, and [] rather than a partial table if
@@ -793,12 +819,12 @@ def rows(elf_path, title):
         # against each other first and agree on all 98 rows, wire for wire and
         # name for name; only the id column moves. A build where the entry
         # table cannot be found falls straight back to what it does today.
-        return (_rows_gen2(e, require_ids=True)
+        return (_rows_gen2(e, require_ids=True, nodes=nodes)
                 or _rows_nonum(e, *nonum_roots)
-                or _rows_gen2(e))
+                or _rows_gen2(e, nodes=nodes))
     if not roots:
-        return _rows_gen2(e)
-    return _rows_roots(e, roots) or _rows_gen2(e)
+        return _rows_gen2(e, nodes=nodes)
+    return _rows_roots(e, roots) or _rows_gen2(e, nodes=nodes)
 
 
 #: item 167: the device table's coil kind, the same on the 24-byte generation (switch 7, LED 4)

@@ -326,9 +326,16 @@ def find_catalog(elf, rx, rw):
     # Scan RW for runs of 0x14-stride records with word0 in anchors.
     best = None
     data_lo, data_n = rw[0], rw[1]
-    for off in range(data_lo, data_lo + data_n - 0x14, 4):
-        va0, = struct.unpack_from("<I", elf, off)
-        if va0 not in anchors:
+    anchor_pat = re.compile(b"|".join(re.escape(struct.pack("<I", va)) for va in anchors))
+    mv = memoryview(elf)[data_lo:data_lo + max(0, data_n - 0x14)]
+    skip_until = data_lo
+    for m in anchor_pat.finditer(mv):
+        if m.start() & 3:
+            continue
+        off = data_lo + m.start()
+        if best and off > best[0] + best[1] * 0x14:
+            break
+        if off < skip_until:
             continue
         # walk backwards to the run's start
         base = off
@@ -349,8 +356,7 @@ def find_catalog(elf, rx, rw):
         n = (end - base) // 0x14 + 1
         if n >= 8 and (not best or n > best[1]):
             best = (base, n)
-        if best and off > best[0] + best[1] * 0x14:
-            break
+        skip_until = end + 0x14
     if not best:
         raise SystemExit("no board-model catalog found")
     base, n = best
@@ -396,9 +402,17 @@ def find_node_directory(elf, rx, rw, full=None):
     """
     data_lo, data_n = rw[0], rw[1]
     runs = []
-    off = data_lo
     end_off = data_lo + data_n - 16
-    while off <= end_off:
+    # Every valid record has w3 at +12 with byte0 != 0, byte1 == 0, byte2 < 64.
+    nd_pat = re.compile(rb"[\x01-\xff]\x00[\x00-\x3f].", re.DOTALL)
+    mv = memoryview(elf)[data_lo:data_lo + data_n]
+    next_o = data_lo
+    for m in nd_pat.finditer(mv):
+        if m.start() & 3:
+            continue
+        off = data_lo + m.start() - 12
+        if off < next_o or off > end_off:
+            continue
         rec = []
         o = off
         while o <= end_off:
@@ -418,7 +432,7 @@ def find_node_directory(elf, rx, rw, full=None):
             ids = [r[0] for r in rec]
             if len(set(ids)) == len(ids) and len(set(r[2] for r in rec)) <= 3:
                 runs.append(rec)
-        off = o + 16 if o > off else off + 4
+        next_o = o + 16 if o > off else off + 4
     if not runs:
         raise SystemExit("no node directory found")
     rec = max(runs, key=len)
@@ -496,9 +510,10 @@ def mag_sensor_variant(path):
     return record[4 + 14]
 
 
-def derive(elf_path, hexdir, boards=None):
+def derive(elf_path, hexdir, boards=None, directory=None):
     """(rows, skipped) for this title's node directory. Pass a dict as
-    `boards` to have it filled with board_groups() from the same walk."""
+    `boards` to have it filled with board_groups() from the same walk, and
+    a list as `directory` to receive nodecensus-style directory records."""
     elf = io.open(elf_path, "rb").read()
     rx, rw = load_segments(elf)
     cat_base, cat = find_catalog(elf, rx, rw)
@@ -506,6 +521,12 @@ def derive(elf_path, hexdir, boards=None):
     nodes = find_node_directory(elf, rx, rw, full=full)
     if boards is not None:
         boards.update(board_groups(elf, rx, rw, full))
+    if directory is not None:
+        for nid, code, fl, _hand, cell, _w3, _off in full:
+            idx = code - 2
+            directory.append(dict(node=nid, flags=fl,
+                                  type=cat[idx] if 0 <= idx < len(cat) else None,
+                                  name=node_name(elf, rx, rw, cell) or ""))
     inv = hex_inventory(hexdir)
 
     rows, skipped = [], []

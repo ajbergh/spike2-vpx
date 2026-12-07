@@ -143,6 +143,20 @@ class NativeRig:
                     sid, _, node, bit = map(int, row.groups())
                     if sid < padsw.MAX_ID:
                         switches[(node, bit)] = sid
+        if not switches and title:
+            table_path = Path(self.tables_dir(title)) / "switch_list.txt"
+            try:
+                text = table_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            for line in text.splitlines():
+                if not line or line.startswith("#"):
+                    continue
+                match = native_session.FILE_TABLE_ROW.match(line)
+                if match:
+                    sid, _, node, bit = map(int, match.groups())
+                    if 0 < sid < padsw.MAX_ID and node < 64 and bit < 256:
+                        switches[(node, bit)] = sid
         return switches
 
     def alive(self):

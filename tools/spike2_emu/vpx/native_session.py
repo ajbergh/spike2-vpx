@@ -3,6 +3,7 @@
 from contextlib import contextmanager, ExitStack
 from dataclasses import replace
 from datetime import datetime, timezone
+import inspect
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ import padsw
 LED_HEADER = b"PLED" + struct.pack("<I", 9)
 SW_HEADER = struct.pack("<I", padsw.MAGIC)
 SWITCH_ROW = re.compile(rb"^\[sw\] id=\s*(\d+)\s+num=\s*(\d+)\s+node=\s*(\d+)\s+bit=\s*(\d+)")
+FILE_TABLE_LOADED = re.compile(rb"^\[swfind\] switch table loaded from ")
+FILE_TABLE_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\b")
 READY_FILE = "guest-ready"
 SESSION_PREFIX = "spike2-"
 SESSION_RECORD = "session.json"
@@ -282,6 +285,8 @@ class NativeLaunch:
             self._cleanup.callback(owner.Close)
         self.process = None
         self.firmware_retry_available = False
+        self._retried_firmware = False
+        self.record = {}
         self.switch_ids = {}
         self._offset = 0
         self.ready = False
@@ -293,7 +298,11 @@ class NativeLaunch:
             session_lock(self._cleanup, native / "locks" / "session.lock")
             scratch_root = native / "sessions"
             _reap_crashed_sessions(scratch_root)
-            self.profile = native_card.derive_profile(self.runtime, self.card, self.title, native / "profiles")
+            derive_kwargs = {}
+            if "cancelled" in inspect.signature(native_card.derive_profile).parameters:
+                derive_kwargs["cancelled"] = lambda: self.cancelled.is_set() or not self.owner_alive()
+            self.profile = native_card.derive_profile(self.runtime, self.card, self.title,
+                                                      native / "profiles", **derive_kwargs)
             self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
             if self.cancelled.is_set() or not self.owner_alive():
                 raise RuntimeError("The native launch was cancelled.")
@@ -322,6 +331,10 @@ class NativeLaunch:
         self.session = Path(self._attempt.enter_context(TemporaryDirectory(prefix=SESSION_PREFIX, dir=scratch_root)))
         self.scratch = self.session / "volatile"
         self.shm = self.scratch / "dev" / "shm"
+        if getattr(profile, "fallback_switch_table", ""):
+            table_file = self.scratch / "dump" / "tables" / profile.game / "switch_list.txt"
+            table_file.parent.mkdir(parents=True, exist_ok=True)
+            table_file.write_text(profile.fallback_switch_table, encoding="utf-8")
         self.native_lcd = native / "direct-lcd.rgb" if self.direct else self.session / "lcd.rgb"
         if self.direct:
             for suffix in ("", ".port", ".tmp", ".port.tmp"):
@@ -447,8 +460,17 @@ class NativeLaunch:
         return runtime_exit_message(self.logfile, self.exit_code())
 
     def _retry_firmware_crash(self):
-        if (not self.firmware_retry_available or self.ready or self.cancelled.is_set()
-                or not self.owner_alive()):
+        can_retry = (
+            self.firmware_retry_available
+            or (
+                not self._retried_firmware
+                and not self.direct
+                and "player_pid" not in self.record
+                and bool(getattr(self, "profile", None) and self.profile.node_identities)
+                and not native_card.engine_environment(self.profile).get("PAD_NB_HEXREG", "1").startswith("0")
+            )
+        )
+        if not can_retry or self.ready or self.cancelled.is_set() or not self.owner_alive():
             return False
         changed_identity = False
         with self.logfile.open("rb") as stream:
@@ -461,6 +483,7 @@ class NativeLaunch:
                 return False
 
         self.firmware_retry_available = False
+        self._retried_firmware = True
         previous_log = self.logfile
         with previous_log.open("a", encoding="utf-8") as stream:
             stream.write("\nRetrying startup with SD-card node identities after a guest crash.\n")
@@ -475,6 +498,26 @@ class NativeLaunch:
         self._start_attempt(fallback, previous_log)
         return self.alive()
 
+    def _load_staged_switch_table(self):
+        scratch = getattr(self, "scratch", None)
+        profile = getattr(self, "profile", None)
+        if not scratch or not profile:
+            return
+        path = scratch / "dump" / "tables" / profile.game / "switch_list.txt"
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        for raw in text.splitlines():
+            if not raw or raw.startswith("#"):
+                continue
+            match = FILE_TABLE_ROW.match(raw)
+            if not match:
+                continue
+            sid, number, node, bit = map(int, match.groups())
+            if 0 < sid < 512 and node < 64 and bit < 256:
+                self.switch_ids[(node, bit)] = (sid, number)
+
     def poll_ready(self):
         if not self.alive() and not self._retry_firmware_crash():
             return False
@@ -488,6 +531,8 @@ class NativeLaunch:
                 if row:
                     sid, number, node, bit = map(int, row.groups())
                     self.switch_ids[(node, bit)] = (sid, number)
+                elif not self.switch_ids and FILE_TABLE_LOADED.match(line):
+                    self._load_staged_switch_table()
         if not self.mapped:
             self.mapped = (block_header(self.shm / "padsw", 4096, SW_HEADER)
                            and block_header(self.shm / "padled", 16384, LED_HEADER))
@@ -509,6 +554,16 @@ class NativeLaunch:
         self.raise_boot_error()
 
     def raise_boot_error(self):
+        if not self.alive() and self.logfile:
+            try:
+                with Path(self.logfile).open("rb") as stream:
+                    size = stream.seek(0, 2)
+                    stream.seek(max(0, size - 65536))
+                    tail = stream.read()
+                if re.search(rb"(?m)^\[display\] window closed - stopping\b", tail):
+                    raise RuntimeError(f"The Stern LCD window was closed during boot. See {self.logfile}.")
+            except OSError:
+                pass
         missing = []
         if not block_header(self.shm / "padsw", 4096, SW_HEADER):
             missing.append("padsw ABI")

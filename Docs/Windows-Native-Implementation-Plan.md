@@ -1,6 +1,6 @@
 # Implementation plan for Windows-native SPIKE 2 VPX
 
-**Branch** `research/windows-without-wsl` · **Date** December 4, 2026 · **Revised** December 4, 2026 after a source review against SPIKE 2 VPX `ba2499bec` and UnSpike `5593939`
+**Branch** `develop/0.8.x` · **Date** December 4, 2026 · **Revised** December 4, 2026 after a source review against SPIKE 2 VPX `ba2499bec` and UnSpike `5593939`
 
 ## Implementation status
 

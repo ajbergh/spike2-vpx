@@ -20,6 +20,7 @@ import nodecensus
 import parts
 import swelf
 import swstruct
+import swtable
 import valsite
 
 
@@ -60,6 +61,7 @@ class CardProfile:
     test_card: bool
     boot_switches: str = ""
     guarded_adjustments: str = ""
+    fallback_switch_table: str = ""
 
     @property
     def build_label(self):
@@ -277,8 +279,14 @@ def identify_game(runtime, card, game=None):
     return posixpath.basename(path)
 
 
-def _analysis(elf, game, hexdir):
+def _check_cancelled(cancelled):
+    if cancelled and cancelled():
+        raise RuntimeError("The native launch was cancelled.")
+
+
+def _analysis(elf, game, hexdir, *, cancelled=None):
     env = {"PAD_GAME": game}
+    _check_cancelled(cancelled)
     try:
         base = nbobjs.find_base(elf)
     except (ValueError, IndexError, AssertionError, struct.error) as exc:
@@ -286,12 +294,14 @@ def _analysis(elf, game, hexdir):
     # Some guests have no node object array.
     if base:
         env["PAD_NB_OBJS"] = f"0x{base:08x}"
+    _check_cancelled(cancelled)
     try:
         validation = valsite.sites(valsite.read_code(elf))
     except (ValueError, struct.error):
         validation = None
     if validation:
         env.update(PAD_VAL_MOD=f"0x{validation[0]:06x}", PAD_VAL_AUD=f"0x{validation[1]:06x}")
+    _check_cancelled(cancelled)
     try:
         switch_globals = swstruct.find_globals(elf)
     except (ValueError, IndexError, AssertionError, struct.error):
@@ -299,24 +309,29 @@ def _analysis(elf, game, hexdir):
     if switch_globals:
         env.update(PAD_SW_STRUCT=f"0x{switch_globals[0]:08x}",
                    PAD_SW_COUNT=f"0x{switch_globals[1]:08x}")
+    _check_cancelled(cancelled)
     identity = hexdir / "node_ident.txt"
+    directory = []
     try:
         boards = {}
-        rows, skipped = nbdir.derive(elf, hexdir, boards)
+        rows, skipped = nbdir.derive(elf, hexdir, boards, directory=directory)
         nbdir.emit(rows, skipped, elf, identity, boards=boards)
     except (ValueError, SystemExit, struct.error):
         rows = []
+        directory = []
+    _check_cancelled(cancelled)
     try:
         counts, _, _ = nodecensus.census(game, elf)
     except (ValueError, SystemExit, struct.error):
         counts = {}
-    switches = swelf.rows(elf, game)
+    _check_cancelled(cancelled)
+    dir_node_ids = {rec["node"] for rec in directory} if directory else None
+    switches = swelf.rows(elf, game, nodes=dir_node_ids)
     switch_nodes = {}
     for _, _, node, _, _ in switches:
         switch_nodes[node] = switch_nodes.get(node, 0) + 1
     identities = {row[0] for row in rows}
     silent, _ = nodecensus.silent_nodes(counts, switch_nodes, identities)
-    directory = nodecensus.node_directory(elf)
     optional = nodecensus.optional_node4_in(directory)
     silent = set(silent) | (optional - identities)
     env.update(PAD_NB_SILENT=",".join(map(str, sorted(silent))),
@@ -333,7 +348,11 @@ def _analysis(elf, game, hexdir):
         elif re.fullmatch(r"TROUGH [1-9][0-9]*", name):
             initial.setdefault("trough", []).append(str(sid))
     boot_switches = ",".join(key + "=" + "+".join(ids) for key, ids in initial.items())
-    return env, identity.read_text(encoding="ascii") if rows else "", boot_switches
+    fallback_switch_table = ""
+    if not switch_globals and len(switches) >= 16:
+        fallback_switch_table = swtable.text(game, switches, str(elf),
+                                             source=swtable.SOURCE_BINARY_NO_DUMP)
+    return env, identity.read_text(encoding="ascii") if rows else "", boot_switches, fallback_switch_table
 
 
 def _guarded_adjustments(elf):
@@ -356,7 +375,7 @@ def _card_identity(card):
     return [str(card), info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino]
 
 
-def derive_profile(runtime, card, title, cache=None):
+def derive_profile(runtime, card, title, cache=None, *, cancelled=None):
     runtime = Path(runtime).resolve()
     card = Path(card).resolve(strict=True)
     game = padlaunch.game_for(title)
@@ -376,6 +395,7 @@ def derive_profile(runtime, card, title, cache=None):
                 return CardProfile(**cached)
         except (OSError, ValueError, TypeError):
             pass
+    _check_cancelled(cancelled)
     spike3, reason = parts.spike3(card)
     if spike3:
         raise ValueError(f"SPIKE 3 cards are unsupported. {reason}.")
@@ -384,11 +404,13 @@ def derive_profile(runtime, card, title, cache=None):
         root, boot, (games, tree, path) = _layout(card, game, reader)
     except SystemExit as exc:
         raise ValueError(str(exc)) from exc
+    _check_cancelled(cancelled)
     config = reader._inspect(root, "read", parts.SELECTOR_CONF) or b""
     with TemporaryDirectory(prefix="spike2-card-") as folder:
         work = Path(folder)
         elf = work / "game"
         reader.extract(games, path + "/game", tree, elf)
+        _check_cancelled(cancelled)
         with elf.open("rb") as stream:
             header = stream.read(20)
             if header[:6] != b"\x7fELF\x01\x01" or header[18:20] != b"\x28\x00":
@@ -404,13 +426,14 @@ def derive_profile(runtime, card, title, cache=None):
                     reader.extract(games, path + "/" + name, tree, target)
                 else:
                     target.touch()  # The node analysis uses the firmware filename for these boards.
-        env, nodes, boot_switches = _analysis(elf, game, hexdir)
+        env, nodes, boot_switches, fallback_switch_table = _analysis(elf, game, hexdir, cancelled=cancelled)
+        _check_cancelled(cancelled)
         guarded_adjustments = _guarded_adjustments(elf)
     if _card_identity(card) != identity:
         raise ValueError("The card image changed during profile derivation. Retry with a stable image.")
     profile = CardProfile(game, root, boot, games, path, digest, env, nodes,
                           parts.images_conf_testcard(config.decode("utf-8", "replace")), boot_switches,
-                          guarded_adjustments)
+                          guarded_adjustments, fallback_switch_table)
     if saved is not None:
         _write_json(saved, asdict(profile))
     return profile

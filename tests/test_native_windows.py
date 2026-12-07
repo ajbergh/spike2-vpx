@@ -769,10 +769,116 @@ def test_swstruct_derives_switch_globals_and_ignores_nbobjs(tmp_path):
 
     hexdir = tmp_path / "fw"
     hexdir.mkdir()
-    env, _, _ = native_card._analysis(elf, "rush_le", hexdir)
+    env, _, _, fallback = native_card._analysis(elf, "rush_le", hexdir)
     assert env["PAD_NB_OBJS"] == f"0x{nb_objs:08x}"
     assert env["PAD_SW_STRUCT"] == f"0x{sw_struct:08x}"
     assert env["PAD_SW_COUNT"] == f"0x{sw_count:08x}"
+    assert fallback == ""
+
+
+def test_derive_profile_honors_cancellation(tmp_path):
+    card = tmp_path / "card.raw"
+    card.touch()
+    with pytest.raises(RuntimeError, match="cancelled"):
+        native_card.derive_profile(tmp_path, card, "rush_le", cancelled=lambda: True)
+
+
+def test_native_launcher_retries_tested_build_firmware_crash_before_player(tmp_path, monkeypatch):
+    profile = native_card.CardProfile(
+        "avengers_infinity_le", 2, 1, 3, "/avengers_infinity_le", "tested-elf",
+        {}, "node=1\n", False,
+    )
+    monkeypatch.setattr(native_card, "derive_profile", lambda *_, **__: profile)
+    monkeypatch.setattr(native_card, "boot_switches_for", lambda *_: "")
+    monkeypatch.setattr(native_card, "_build_label", lambda *_a, **_kw: "Tested card build 1.0")
+    monkeypatch.setattr(native_session, "session_lock", lambda *_: None)
+    monkeypatch.setattr(native_session, "process_stamp", lambda process: str(process.pid))
+    monkeypatch.setattr(native_session, "process_alive", lambda process: process is not None and process.alive)
+    monkeypatch.setattr(native_session.NativeLaunch, "_close_engine", staticmethod(lambda _, p: setattr(p, "alive", False)))
+
+    attempts = []
+
+    def start_engine(command, log, _env):
+        first_attempt = not attempts
+        process = SimpleNamespace(pid=len(attempts) + 100, alive=not first_attempt)
+        scratch = Path(command[command.index("--volatile") + 1])
+        attempts.append((command, log, scratch))
+        shm = scratch / "dev" / "shm"
+        shm.mkdir(parents=True)
+        (shm / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
+        with log.open("ab") as stream:
+            if first_attempt:
+                stream.write(b"[nbexp] node 1 claim corrected from the game's own image: variant 0x01->0x14\n")
+                stream.write(b"[unspike] FATAL: tid 1033: SIGSEGV reading 00000010\n")
+            else:
+                (shm / "padled").write_bytes(native_session.LED_HEADER.ljust(16384, b"\0"))
+                stream.write(b"[sw] id=61 num=12 node=8 bit=3\n")
+        return None, process, process.pid
+
+    monkeypatch.setattr(native_session, "start_engine", start_engine)
+    launch = native_session.NativeLaunch(profile.game, tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    try:
+        launch.start()
+        assert not launch.firmware_retry_available
+        launch.wait_ready(5)
+        assert launch.ready
+        assert len(attempts) == 2
+        assert "PAD_NB_HEXREG=0" in attempts[1][0]
+    finally:
+        launch.stop()
+
+
+def test_native_file_switch_table_stages_and_satisfies_readiness(tmp_path, monkeypatch):
+    switch_text = "# test table\n61     12    8     3    SHOOTER LANE\n"
+    profile = native_card.CardProfile(
+        "stranger_things_le", 2, 1, 3, "/stranger_things_le", "elf",
+        {"PAD_GAME": "stranger_things_le"}, "", False,
+        fallback_switch_table=switch_text,
+    )
+    monkeypatch.setattr(native_card, "derive_profile", lambda *_, **__: profile)
+    monkeypatch.setattr(native_card, "boot_switches_for", lambda *_: "")
+    monkeypatch.setattr(native_session, "session_lock", lambda *_: None)
+    monkeypatch.setattr(native_session, "process_stamp", lambda process: str(process.pid))
+    monkeypatch.setattr(native_session, "process_alive", lambda process: process is not None and process.alive)
+    monkeypatch.setattr(native_session.NativeLaunch, "_close_engine", staticmethod(lambda _, p: setattr(p, "alive", False)))
+
+    def start_engine(command, log, _env):
+        process = SimpleNamespace(pid=42, alive=True)
+        scratch = Path(command[command.index("--volatile") + 1])
+        staged = scratch / "dump" / "tables" / "stranger_things_le" / "switch_list.txt"
+        assert staged.read_text(encoding="utf-8") == switch_text
+        shm = scratch / "dev" / "shm"
+        shm.mkdir(parents=True)
+        (shm / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
+        (shm / "padled").write_bytes(native_session.LED_HEADER.ljust(16384, b"\0"))
+        with log.open("ab") as stream:
+            stream.write(b"[swfind] switch table loaded from /dump/tables/stranger_things_le/switch_list.txt: 1 switches, ids to 61\n")
+        return None, process, process.pid
+
+    monkeypatch.setattr(native_session, "start_engine", start_engine)
+    launch = native_session.NativeLaunch(profile.game, tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    try:
+        launch.start()
+        launch.wait_ready(5)
+        assert launch.ready
+        assert launch.switch_ids == {(8, 3): (61, 12)}
+
+        rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
+        rig.logfile = launch.logfile
+        rig.dump = str(launch.scratch / "dump")
+        assert rig.switch_ids("stranger_things_le") == {(8, 3): 61}
+    finally:
+        launch.stop()
+
+
+def test_raise_boot_error_reports_closed_lcd_window(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("rush_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.shm = tmp_path
+    launch.logfile = tmp_path / "engine.log"
+    launch.logfile.write_text("[display] window closed - stopping\n", encoding="utf-8")
+    monkeypatch.setattr(launch, "alive", lambda: False)
+    with pytest.raises(RuntimeError, match="LCD window was closed during boot"):
+        launch.raise_boot_error()
 
 
 def test_derive_profile_ignores_stale_schema_6_cache_for_non_metallica(tmp_path):
