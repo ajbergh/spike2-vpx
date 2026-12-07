@@ -813,7 +813,7 @@ def main():
         mapping = padlaunch.table_map(title)
         if not mapping or mapping.get("platform", "spike2") != "spike2":
             raise ValueError(f"No SPIKE 2 map was found for {title}.")
-        from padvpx import require_script_release
+        from padvpx import require_script_release, require_table_player
         from vpxsetup import vpx_is_bgfx
 
         require_script_release(script, mapping)
@@ -821,6 +821,9 @@ def main():
         if not re.fullmatch(r"[A-Za-z0-9_-]+", native_title):
             raise ValueError(f"Invalid native SPIKE 2 game name in the map for {title}.")
         exe = resolve_vpx(args.vpx_exe, args.vr and not args.native_lcd and not native, native=bool(native))
+        status = require_table_player(mapping, exe)
+        if status == "untested":
+            print(f"Table compatibility with {exe.name} is untested.", flush=True)
         if native:
             native_lcd = native_lcd_for_player(exe, args.vr)
             if args.native_lcd and not native_lcd:

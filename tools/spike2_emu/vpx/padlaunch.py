@@ -197,6 +197,9 @@ def read_table_map(path, *, base_directory=None):
         wiring = json.load(file)
     if not isinstance(wiring, dict) or "base_map" in wiring:
         raise ValueError("A shared VPX base map must contain its own wiring.")
+    if "table" not in mapping and isinstance(wiring.get("table"), dict):
+        # A variant shares wiring, but needs its own player qualification.
+        wiring["table"].pop("vpx_compatibility", None)
     return {**wiring, **mapping}
 
 

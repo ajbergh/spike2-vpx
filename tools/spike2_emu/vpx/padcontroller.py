@@ -3578,6 +3578,8 @@ class Bridge:
         native = configured_runtime()
         direct = native is not None and self.rig is None
         if direct:
+            from padvpx import require_table_player
+
             import vpxsetup
 
             if not getattr(self, "player_hwnd", 0):
@@ -3589,6 +3591,7 @@ class Bridge:
                                               and vpxsetup.native_lcd_installed(player)):
                     raise RuntimeError(f"Use {vpxsetup.NATIVE_PLAYER_REQUIREMENT}. "
                                        "VPX 10.9 also requires the SPIKE 2 LCD plugin.")
+                require_table_player(padlaunch.table_map(self.title), player)
                 card = registered_card(self.title)
                 if not card:
                     raise RuntimeError(f"Import a Windows-local SPIKE 2 card for {self.native_title} first.")

@@ -327,8 +327,8 @@ class PlayerWindow:
     def build_supported_tables(self):
         page = self.tables_page
         ttk.Label(page, text="Supported SPIKE 2 games", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(page, text="Choose the VPX table and version listed for your game. "
-                             "You supply the SD-card image and table.", wraplength=700).pack(
+        ttk.Label(page, text="Choose a table release for your VPX player. "
+                             "Untested releases can still be tried.", wraplength=700).pack(
             anchor="w", pady=(4, 10))
         search = ttk.Frame(page)
         search.pack(fill="x", pady=(0, 8))
@@ -340,11 +340,17 @@ class PlayerWindow:
         self.map_button.pack(side="right", padx=(12, 0))
         results = ttk.Frame(page)
         results.pack(fill="both", expand=True)
-        self.catalog = ttk.Treeview(results, columns=("game", "table"), show="headings", selectmode="browse")
+        self.catalog_players = tuple(sorted(vpxsetup.VPX_EXES, key=lambda player: player["family"]))
+        player_ids = tuple(player["id"] for player in self.catalog_players)
+        self.catalog = ttk.Treeview(results, columns=("game", "table", *player_ids),
+                                    show="headings", selectmode="browse")
         self.catalog.heading("game", text="SPIKE 2 game")
-        self.catalog.heading("table", text="Compatible VPX table")
-        self.catalog.column("game", width=200, minwidth=140, stretch=False)
-        self.catalog.column("table", width=550, minwidth=280)
+        self.catalog.heading("table", text="VPX table release")
+        self.catalog.column("game", width=165, minwidth=120, stretch=False)
+        self.catalog.column("table", width=290, minwidth=180)
+        for player in self.catalog_players:
+            self.catalog.heading(player["id"], text=vpxsetup.table_player_label(player).removeprefix("VPX "))
+            self.catalog.column(player["id"], width=105, minwidth=92, stretch=False)
         scroll = ttk.Scrollbar(results, orient="vertical", command=self.catalog.yview)
         self.catalog.configure(yscrollcommand=scroll.set)
         self.catalog.pack(side="left", fill="both", expand=True)
@@ -366,7 +372,8 @@ class PlayerWindow:
         for index, row in enumerate(self.table_rows):
             description = f"{row.game} {row.table}".casefold()
             if all(term in description for term in terms):
-                self.catalog.insert("", "end", iid=str(index), values=(row.game, row.table))
+                statuses = [row.player_compatibility(player["id"])[0].capitalize() for player in self.catalog_players]
+                self.catalog.insert("", "end", iid=str(index), values=(row.game, row.table, *statuses))
         self.show_supported_table()
 
     def show_supported_table(self, _event=None):
@@ -376,13 +383,17 @@ class PlayerWindow:
             details = []
             if row.author:
                 details.append(f"Table by {row.author}.")
+            for player in self.catalog_players:
+                _, note = row.player_compatibility(player["id"])
+                if note:
+                    details.append(f"{vpxsetup.table_player_label(player)} · {note}")
             if not row.url:
                 details.append("No table page is listed for this version.")
-            self.catalog_detail.configure(text=" ".join(details))
+            self.catalog_detail.configure(text="\n".join(details))
         else:
             count = len(self.catalog.get_children())
-            self.catalog_detail.configure(text=f"{count} compatible table entries." if count else
-                                          "No compatible table entries match this search.")
+            self.catalog_detail.configure(text=f"{count} table releases." if count else
+                                          "No table releases match this search.")
         self.table_page_button.state(["!disabled"] if row and row.url else ["disabled"])
 
     def open_table_page(self):

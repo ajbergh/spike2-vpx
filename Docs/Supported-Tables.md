@@ -9,6 +9,14 @@ For VPX 10.8, use a table copy that opens in 10.8. Table copies made for the
 `spike2lcd` flasher require VPX 10.9 BGFX for in-table LCD output. VPX 10.8
 shows the Stern LCD in a separate window.
 
+The app's **Supported Tables** tab shows each mapped release's status on
+**10.8 DirectX 9**, **10.8 OpenGL**, and **10.9 BGFX**. **Verified** indicates
+that the release ran with the listed player within the scope of its test.
+Select the row to see any build or scope notes. **Untested** releases can
+still be prepared and played. **Incompatible** releases require a different
+player or table release. The app checks the selected player each time it
+prepares or runs a table, including when launched from an exported script.
+
 The **Expression lighting** column shows outputs documented in at least one
 build of that title. Support can vary by SD-card edition and software version.
 **Unverified** means the project has no confirmed lighting result for that

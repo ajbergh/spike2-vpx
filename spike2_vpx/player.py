@@ -60,6 +60,11 @@ class SupportedTable:
     table: str
     author: str
     url: str
+    player_statuses: tuple[tuple[str, str, str], ...] = ()
+
+    def player_compatibility(self, player_id):
+        return next(((status, note) for key, status, note in self.player_statuses if key == player_id),
+                    ("untested", ""))
 
 
 def artwork_paths(game):
@@ -104,7 +109,7 @@ def supported_tables(user_maps=None):
                 continue
             source_title = mapping.get("_source_title") or title
             defaults = bundled.get(source_title, {}).get("table", {}) if isinstance(source_title, str) else {}
-            metadata = {**defaults, **metadata}
+            metadata = {**{key: value for key, value in defaults.items() if key != "vpx_compatibility"}, **metadata}
             if not metadata.get("name"):
                 output = mapping.get("output")
                 metadata["name"] = (Path(output).stem.removesuffix(" (PAD)") if isinstance(output, str)
@@ -126,9 +131,11 @@ def supported_tables(user_maps=None):
             except ValueError:
                 pass
         author = metadata.get("by")
+        statuses = padvpx.table_player_compatibility(mapping)
+        player_statuses = tuple((key, entry["status"], entry.get("note", "")) for key, entry in sorted(statuses.items()))
         rows.add(SupportedTable(Game(mapping["game"], "").name, name.strip(),
-                                author if isinstance(author, str) else "", url))
-    return sorted(rows, key=lambda row: (row.game.casefold(), row.table.casefold(), row.url))
+                                author if isinstance(author, str) else "", url, player_statuses))
+    return sorted(rows, key=lambda row: (row.game.casefold(), row.table.casefold(), row.url, row.player_statuses))
 
 
 def file_of_type(path, suffix):
@@ -148,6 +155,7 @@ def read_map_for_import(source):
     platform = mapping.get("platform") or "spike2"
     if not isinstance(platform, str) or platform.casefold() != "spike2":
         raise ValueError("Choose a map for a SPIKE 2 table.")
+    padvpx.table_player_compatibility(mapping)
     return mapping
 
 
@@ -484,7 +492,7 @@ class Player:
                 temporary.unlink(missing_ok=True)
         return warnings
 
-    def compatible(self, game, table, script):
+    def compatible(self, game, table, script, *, vpx_exe=None):
         title = play_spike2.read_title(table, script)
         mapping = padlaunch.table_map(title)
         if not mapping or padlaunch.game_for(title).casefold() != game.title:
@@ -493,6 +501,7 @@ class Player:
         if ("padspike2.vbs" in script.casefold()
                 and not (table.parent / "PADSPIKE2.vbs").is_file()):
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
+        return padvpx.require_table_player(mapping, vpx_exe) if vpx_exe else "untested"
 
     def import_table_map(self, map_path):
         """Register a map and its catalog metadata without opening a VPX file."""
@@ -658,8 +667,9 @@ class Player:
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         script = play_spike2.embedded_script(table)
+        exe = self.setup.vpx_executable()
         if play_spike2.patched_script(script):
-            self.compatible(game, table, script)
+            self.compatible(game, table, script, vpx_exe=exe)
             pairing = replace(game, table=str(table), table_release="")
             return replace(pairing, table_release=self.table_release(pairing))
         user_maps = self.setup.data / "maps"
@@ -670,6 +680,7 @@ class Player:
         imported = [match for match in matches if match[1].get("imported")]
         source_matches = [match for match in imported if match[1].get("source_matched")]
         title, info = padvpx.choose(source_matches or imported or matches, title=game.title)
+        padvpx.require_table_player(info, exe)
         if not info["output"]:
             raise ValueError("This table map does not name a prepared output file.")
         progress(f"Creating a playable copy for {game.name}…", False)
@@ -683,7 +694,7 @@ class Player:
             helper = stage / "PADSPIKE2.vbs"
             if not helper.exists():
                 shutil.copyfile(RIG / "vpx" / helper.name, helper)
-            self.compatible(game, prepared, play_spike2.embedded_script(prepared))
+            self.compatible(game, prepared, play_spike2.embedded_script(prepared), vpx_exe=exe)
 
             for suffix in (".ini", ".pov", ".res"):
                 source = table.with_suffix(suffix)
@@ -767,15 +778,16 @@ class Player:
         self.setup.log.info("%s with %s %s, VR %s, LCD %s, VPX arguments: %s",
                             LAUNCH, exe.name, version or "of unknown version",
                             "on" if vr else "off", "plugin" if plugin else "window", vpx_arguments or "none")
-        if plugin:
-            play_spike2.require_native_lcd(exe, vr)
         progress("Checking files", False)
         inspected = self.inspect_image(game.image, game)
         if inspected.title != game.title:
             raise ValueError("The image now contains a different title. Select the image again.")
         table = file_of_type(game.table, ".vpx")
         script = play_spike2.embedded_script(table)
-        self.compatible(game, table, script)
+        status = self.compatible(game, table, script, vpx_exe=exe)
+        self.setup.log.info("Table player compatibility: %s", status)
+        if plugin:
+            play_spike2.require_native_lcd(exe, vr)
         title = play_spike2.read_title(table, script)
         progress("Preparing table", False)
         original_table = table

@@ -108,9 +108,9 @@ VPX_BGFX = "VPinballX_BGFX64.exe"
 NATIVE_LCD_MIN_BUILD = (10, 9, 0, 7092)
 NATIVE_LCD_FILES = ("plugin.cfg", "plugin-spike2lcd64.dll")
 VPX_EXES = (
-    {"name": VPX_BGFX, "build": "BGFX", "vr": False},
-    {"name": "VPinballX64.exe", "build": "DirectX 9", "vr": False},
-    {"name": "VPinballX_GL64.exe", "build": "OpenGL", "vr": True},
+    {"name": VPX_BGFX, "build": "BGFX", "vr": False, "family": (10, 9), "id": "10.9-bgfx"},
+    {"name": "VPinballX64.exe", "build": "DirectX 9", "vr": False, "family": (10, 8), "id": "10.8-dx9"},
+    {"name": "VPinballX_GL64.exe", "build": "OpenGL", "vr": True, "family": (10, 8), "id": "10.8-opengl"},
 )
 
 #: The VPX INI keys a launch of a VR-capable player sets, by whether it plays
@@ -190,6 +190,17 @@ def vpx_player(exe):
 
 def vpx_is_bgfx(exe):
     return (vpx_player(exe) or {}).get("name") == VPX_BGFX
+
+
+def table_player(exe):
+    """Match the actual executable to a player tracked by table maps."""
+    player = vpx_player(exe)
+    version = vpx_file_version(exe) if player else None
+    return player if version and version[:2] == player["family"] else None
+
+
+def table_player_label(player):
+    return f"VPX {dotted(player['family'])} {player['build']}"
 
 def native_lcd_build_supported(exe):
     version = vpx_file_version(exe)

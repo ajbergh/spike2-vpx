@@ -2,7 +2,7 @@
 """Inspect, patch and run SPIKE 2 VPX tables.
 
     padvpx tables
-    padvpx patch <table.vpx> [--out <folder>] [--card <image>] [--title <title>]
+    padvpx patch <table.vpx> [--out <folder>] [--card <image>] [--title <title>] [--vpx-exe <player>]
     padvpx card [<title> <image>]
     padvpx library <folder>
     padvpx cache [on|off|check]
@@ -98,6 +98,53 @@ def require_script_release(script, mapping):
                          f"or choose {name} from Supported Tables.")
 
 
+def table_player_compatibility(mapping):
+    """Read per-release player statuses. Missing entries are untested."""
+    from vpxsetup import VPX_EXES
+
+    table = mapping.get("table", {})
+    if not isinstance(table, dict):
+        raise ValueError("The JSON table metadata must be an object.")
+    statuses = table.get("vpx_compatibility", {})
+    if not isinstance(statuses, dict):
+        raise ValueError("Table VPX compatibility must be an object.")
+    known = {player["id"] for player in VPX_EXES}
+    for player, entry in statuses.items():
+        if player not in known:
+            raise ValueError(f"Unknown VPX player in table compatibility: {player}.")
+        if (not isinstance(entry, dict) or entry.get("status") not in ("verified", "incompatible", "untested")
+                or not isinstance(entry.get("note", ""), str)):
+            raise ValueError(f"VPX compatibility for {player} needs a verified, incompatible, or untested status "
+                             "and an optional text note.")
+    return statuses
+
+
+class IncompatibleTablePlayer(ValueError):
+    """A table map explicitly rules out the selected VPX player."""
+
+
+def require_table_player(mapping, exe):
+    """Reject known incompatibilities and return the status of this pairing."""
+    from vpxsetup import VPX_EXES, table_player, table_player_label
+
+    statuses = table_player_compatibility(mapping)
+    player = table_player(exe) if statuses else None
+    if not player:
+        return "untested"
+    entry = statuses.get(player["id"], {})
+    status = entry.get("status", "untested")
+    if status == "incompatible":
+        name = (mapping.get("table") or {}).get("name") or mapping.get("title") or "This table"
+        alternatives = [table_player_label(other) for other in VPX_EXES
+                        if statuses.get(other["id"], {}).get("status") == "verified"]
+        switch = f"Select {' or '.join(alternatives)} for this release, or choose another table release." if alternatives else (
+            "Choose another release for this player in Supported Tables, or select a different VPX player.")
+        note = entry.get("note", "").strip()
+        detail = f" {note}" if note else ""
+        raise IncompatibleTablePlayer(f"{name} is incompatible with {table_player_label(player)}.{detail} {switch}")
+    return status
+
+
 def matches_table_script(script, mapping):
     required = mapping.get("detect") or []
     excluded = mapping.get("detect_not") or []
@@ -128,6 +175,7 @@ def user_table_maps(directory):
         title = file.name.removesuffix(".vpxmap.json")
         try:
             mapping = padlaunch.read_table_map(file, base_directory=HERE)
+            table_player_compatibility(mapping)
             game = mapping.get("game") or title
             if (not re.fullmatch(r"[A-Za-z0-9_-]+", title)
                     or not re.fullmatch(r"[A-Za-z0-9_-]+", game)
@@ -199,7 +247,8 @@ def recognise(table_path, title=None, card=None):
     return choose(fitting(table_path), title, card)
 
 
-def patch(table_path, outdir=None, card=None, title=None, log=None, *, configure_cabinet=True, user_maps=None):
+def patch(table_path, outdir=None, card=None, title=None, log=None, *,
+          configure_cabinet=True, user_maps=None, vpx_exe=None):
     fits = fitting(table_path, user_maps=user_maps)
     if title and title not in dict(fits):
         print("the map for %s does not fit this table; it fits: %s"
@@ -210,6 +259,12 @@ def patch(table_path, outdir=None, card=None, title=None, log=None, *, configure
         print("this table is not one the kit knows; it can patch: %s" % ", ".join(
             "%s (%s)" % (t, ", ".join(i["detect"])) for t, i in maps().items()))
         return 2
+    if vpx_exe:
+        try:
+            require_table_player(info, vpx_exe)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     others = [t for t, _ in fits if t != title]
     if others:
         print("patching for %s%s; it plays as %s too (padvpx patch --title %s)"
@@ -496,7 +551,7 @@ def main(argv):
         return 2
     cmd, rest = argv[0], argv[1:]
     if cmd == "patch":
-        outdir = card = title = None
+        outdir = card = title = vpx_exe = None
         args = []
         i = 0
         while i < len(rest):
@@ -509,13 +564,19 @@ def main(argv):
             elif rest[i] == "--title" and i + 1 < len(rest):
                 title = rest[i + 1]
                 i += 2
+            elif rest[i] == "--vpx-exe" and i + 1 < len(rest):
+                vpx_exe = rest[i + 1]
+                i += 2
             else:
                 args.append(rest[i])
                 i += 1
         if len(args) != 1:
             print(__doc__)
             return 2
-        return patch(args[0], outdir, card, title)
+        if vpx_exe and not Path(vpx_exe).is_file():
+            print("Choose an existing player with --vpx-exe.", file=sys.stderr)
+            return 2
+        return patch(args[0], outdir, card, title, vpx_exe=vpx_exe)
     if cmd == "card":
         if len(rest) == 2:
             padlaunch.remember_card(rest[0], os.path.abspath(rest[1]))

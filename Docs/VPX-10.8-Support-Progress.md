@@ -63,3 +63,17 @@
   outside this verification.
 - The Windows suite passed 543 tests and 98 subtests, with eight
   environment-dependent skips.
+
+## Table and player compatibility
+
+- Added optional compatibility metadata per map and table release for 10.8
+  DirectX 9, 10.8 OpenGL, and 10.9 BGFX. Supported Tables shows each status
+  and any build or test scope notes.
+- The app checks the selected player before preparing or launching a table.
+  Standalone and exported launches also enforce known incompatibilities.
+  Missing metadata means untested and does not prevent play.
+- Recorded the Godzilla v2.6 result on 10.9 BGFX and the Godzilla 70th
+  Anniversary result on 10.8 DirectX 9. Other player combinations remain
+  untested pending evidence for their exact releases.
+- The Windows suite passed 549 tests and 98 subtests, with eight
+  environment-dependent skips.

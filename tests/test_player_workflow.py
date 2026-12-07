@@ -6,6 +6,7 @@ import stat
 from subprocess import CompletedProcess, run
 import sys
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 import wave
 from zipfile import ZipFile
@@ -28,8 +29,88 @@ def test_catalog_lists_bundled_table_versions_for_supported_game_editions():
     godzilla = next(row for row in rows if row.game == "Godzilla LE")
     assert godzilla.table == "Godzilla Limited Edition v2.6"
     assert godzilla.url.startswith("https://")
+    assert godzilla.player_compatibility("10.9-bgfx")[0] == "verified"
+    assert godzilla.player_compatibility("10.8-dx9")[0] == "untested"
+    anniversary = next(row for row in rows if "70th B&W" in row.table)
+    assert anniversary.player_compatibility("10.8-dx9")[0] == "verified"
+    assert anniversary.player_compatibility("10.8-opengl")[0] == "untested"
     assert {"Foo Fighters LE", "Foo Fighters Pro"} <= {row.game for row in rows}
     assert "Turtles LE" not in {row.game for row in rows}
+
+
+def test_imported_variant_needs_its_own_player_evidence(tmp_path):
+    import padlaunch
+    import padvpx
+
+    base = tmp_path / "base.shadow.json"
+    base.write_text(json.dumps({"table": {"name": "Base release", "vpx_compatibility": {
+        "10.8-dx9": {"status": "incompatible"}}}}), encoding="utf-8")
+    variant = tmp_path / "variant.vpxmap.json"
+    variant.write_text(json.dumps({"base_map": base.name}), encoding="utf-8")
+    assert padvpx.table_player_compatibility(padlaunch.read_table_map(variant)) == {}
+
+    variant.write_text(json.dumps({"_source_title": "godzilla_le", "title": "variant", "game": "godzilla_le",
+                                   "table": {"name": "Imported release"}}), encoding="utf-8")
+    imported = next(row for row in supported_tables(tmp_path) if row.table == "Imported release")
+    assert imported.player_compatibility("10.9-bgfx")[0] == "untested"
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+def test_incompatible_table_is_rejected_before_preparation(player, tmp_path, monkeypatch, prepared):
+    import padlaunch
+    import padvpx
+    import play_spike2
+    import vpxsetup
+
+    table = tmp_path / "Original.vpx"
+    table.touch()
+    mapping = {"title": "godzilla_le", "game": "godzilla_le", "table": {"name": "Test v2",
+               "vpx_compatibility": {"10.8-dx9": {"status": "incompatible"},
+                                     "10.9-bgfx": {"status": "verified"}}}}
+    script = 'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX64.exe")
+    monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 0, 2051))
+    monkeypatch.setattr(play_spike2, "embedded_script", lambda _: script if prepared else "")
+    monkeypatch.setattr(padlaunch, "table_map", lambda _: mapping)
+    monkeypatch.setattr(padvpx, "fitting", lambda *_args, **_kwargs: [("godzilla_le", mapping)])
+    patcher = Mock()
+    monkeypatch.setattr(padvpx, "patch", patcher)
+    with pytest.raises(padvpx.IncompatibleTablePlayer, match=r"Test v2 .*VPX 10\.8 DirectX 9.*VPX 10\.9 BGFX"):
+        player.prepare_table(Game("godzilla_le", ""), table, Mock())
+    patcher.assert_not_called()
+
+
+@pytest.mark.parametrize("exported", [False, True])
+def test_app_launch_rechecks_the_current_player_before_starting(player, tmp_path, monkeypatch, exported):
+    import native_session
+    import padlaunch
+    import padvpx
+    import play_spike2
+    import spike2_vpx_setup
+    import vpxsetup
+
+    image, table = tmp_path / "card.raw", tmp_path / "Table.vpx"
+    image.touch()
+    table.touch()
+    game = Game("godzilla_le", str(image), str(table))
+    mapping = {"title": game.title, "table": {"vpx_compatibility": {"10.8-opengl": {"status": "incompatible"}}}}
+    monkeypatch.setattr(native_session, "configured_runtime", lambda: tmp_path / "native")
+    monkeypatch.setattr(player.setup, "check_vpx", lambda: SimpleNamespace(state="Ready"))
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda vr=False: tmp_path / "VPinballX_GL64.exe")
+    monkeypatch.setattr(Player, "inspect_image", lambda *_: game)
+    monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 1, 0))
+    monkeypatch.setattr(padlaunch, "table_map", lambda _: mapping)
+    monkeypatch.setattr(play_spike2, "embedded_script", lambda _: (
+        'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
+    start = Mock()
+    monkeypatch.setattr(play_spike2, "play_native", start)
+    with pytest.raises(padvpx.IncompatibleTablePlayer, match="10.8 OpenGL"):
+        if exported:
+            monkeypatch.setattr(spike2_vpx_setup, "Setup", lambda: player.setup)
+            play_spike2.play_app_game(game.title, image, table, 10)
+        else:
+            player.play(game, Mock())
+    start.assert_not_called()
 
 
 def test_mandalorian_le_map_is_discoverable_and_generates_a_prepared_script():

@@ -32,6 +32,32 @@ that contain spaces. Batch scripts exported from the desktop player
 capture the saved **VPX launch arguments** value at export time.
 See [VR launch options](User-Guide.md#play-in-vr) for OpenVR and OpenXR.
 
+## Track table and VPX player compatibility
+
+Add `table.vpx_compatibility` to a bundled or imported map when there is
+evidence for that exact table release. Use the existing table detection
+markers and script version to identify the release. If two releases need
+different maps, give them distinct `title` values and the same `game` value.
+They can share wiring with `base_map` and declare compatibility independently.
+
+```json
+{
+  "table": {
+    "name": "Example table v2.0",
+    "vpx_compatibility": {
+      "10.8-dx9": {"status": "incompatible", "note": "This release requires a VPX 10.9 table feature."},
+      "10.9-bgfx": {"status": "verified", "note": "Desktop smoke test on VPX 10.9.0.7122."}
+    }
+  }
+}
+```
+
+The player keys are `10.8-dx9`, `10.8-opengl`, and `10.9-bgfx`. Each
+accepts `verified`, `incompatible`, or `untested`, with an optional `note`.
+Omitting a key or the entire object means untested. Keep the exact build and
+test scope with the evidence. Use `padvpx patch --vpx-exe <player>` to
+apply the player check when preparing a table from the command line.
+
 ## Build a Windows installer
 
 Use **Actions → Windows installer → Run workflow** to build an installer.

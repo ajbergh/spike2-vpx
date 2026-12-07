@@ -27,6 +27,28 @@ class ResolveVpxTest(unittest.TestCase):
                     self.assertRaises(ValueError):
                 play.resolve_vpx(None)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows launcher")
+    def test_standalone_launcher_rejects_incompatible_player(self):
+        import vpxsetup
+
+        with TemporaryDirectory() as folder:
+            table = Path(folder) / "Table.vpx"
+            table.touch()
+            dx9 = Path(folder) / "VPinballX64.exe"
+            dx9.touch()
+            mapping = {"table": {"vpx_compatibility": {"10.8-dx9": {"status": "incompatible",
+                                                                  "note": "Requires 10.9 table features."}}}}
+            argv = ["play_spike2", "--table", str(table), "--vpx-exe", str(dx9), "--native-runtime", folder]
+            with patch.object(sys, "argv", argv), patch.object(sys, "stderr") as stderr, \
+                    patch.object(play, "embedded_script", return_value=""), \
+                    patch.object(play, "read_title", return_value="godzilla_le"), \
+                    patch.object(play.padlaunch, "table_map", return_value=mapping), \
+                    patch.object(vpxsetup, "vpx_file_version", return_value=(10, 8, 0, 2051)), \
+                    patch.object(play, "prepare_launch_table") as prepare:
+                self.assertEqual(play.main(), 1)
+                prepare.assert_not_called()
+                self.assertIn("Requires 10.9 table features.", "".join(call.args[0] for call in stderr.write.call_args_list))
+
 
 class PrepareInPlaceTest(unittest.TestCase):
     def test_native_10_8_does_not_reuse_the_plugin_table(self):
@@ -789,6 +811,8 @@ class PreparedLaunchTest(unittest.TestCase):
         record = {"label": "PAD-VPX-321", "root": "/slots/2/root", "slot": 2,
                   "game": bridge.native_title, "distro": "SPIKE2-VPX"}
         with patch.dict(pc.os.environ, {"PAD_ROOT_WSL": ""}), \
+                patch("native_rig.NativeRig.discover", return_value=None), \
+                patch("native_session.configured_runtime", return_value=None), \
                 patch.object(pc.Rig, "board_run", return_value=record), \
                 patch.object(pc, "read_block", return_value=None), \
                 patch.object(pc, "PlayerGrips"), \

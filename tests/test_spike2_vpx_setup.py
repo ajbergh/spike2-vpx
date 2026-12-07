@@ -333,7 +333,7 @@ class UnsavedChangesTest(unittest.TestCase):
             choose.assert_called_once()
             self.assertEqual(choose.call_args.kwargs["filetypes"], [("Table map", "*.json")])
             rows = [window.catalog.item(row, "values") for row in window.catalog.get_children()]
-            self.assertIn(("Mando LE", "Custom Table 1.0"), rows)
+            self.assertIn(("Mando LE", "Custom Table 1.0", "Untested", "Untested", "Untested"), rows)
             self.assertEqual(window.summary.cget("text"), "Map imported into Supported Tables.")
 
     def test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode(self):

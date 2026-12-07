@@ -1352,7 +1352,10 @@
     "by": "marty02, HauntFreaks, 32assassin, Rascal, Ahr1man",
     "name": "Godzilla Limited Edition v3.1 (nFozzy 70th B&W)",
     "url": "https://vpuniverse.com/files/file/26391-godzilla-70th-anniversary-premium/",
-    "where": "VPUniverse"
+    "where": "VPUniverse",
+    "vpx_compatibility": {
+      "10.8-dx9": {"status": "verified", "note": "VPX 10.8.0.2051 desktop smoke test covered playfield startup, controller attach, and external LCD placement."}
+    }
   },
   "title": "godzilla_le_70th",
   "unmapped": {
