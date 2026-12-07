@@ -2,7 +2,7 @@
 
 **Branch:** `develop/0.8.x` (currently VPX 10.9 BGFX x64 build 7092+ only)
 **Comparison branch:** `main` (the 0.7.x release line, which supports VPX 10.8 and the 10.9 BGFX beta)
-**Current version:** 0.8.1-beta
+**Current version:** 0.8.2
 **Last reviewed:** 2026-12-07, against `develop/0.8.x` at `7ce8a594b` and `main` at `8f8137672`
 
 ---
@@ -28,14 +28,14 @@ Much of the low-level 10.8 code still exists in 0.8.x: player discovery, the 10.
 
 | | `main` | `develop/0.8.x` |
 |---|---|---|
-| Release line | 0.7.x (latest 0.7.4) | 0.8.x beta (latest 0.8.1-beta) |
+| Release line | 0.7.x (latest 0.7.4) | 0.8.x beta (latest 0.8.2) |
 | Commits since merge base `6149d5a6a` (0.7.2) | 11 | 61 |
 | SPIKE 2 runtime used by the app | WSL runtime (`runtime`, `wsl_up`) | Windows-native runtime (`native_session`, `native_card`, `native_rig`) |
 | Stern LCD delivery | External LCD capture/overlay (`vpx_lcd`); optional native LCD plugin on 10.9 BGFX beta | Bundled `spike2lcd` plugin in VPX 10.9 BGFX (required) |
 | VPX supported by Setup | 10.8 (release link points to `v10.8.0-2051-28dd6c3`), 10.9 BGFX beta optional | 10.9 BGFX x64 build 7092+ only |
 | DOF | Cabinet light strips through legacy DirectOutput | Backend choice (auto/native libdof/legacy/disabled) plus 10.8 → 10.9 DOF migration |
 
-The 0.8.1-beta installer **uninstalls** 0.7.x, including its WSL runtime. `spike2_vpx/runtime.py` and `spike2_vpx/wsl_up.py` are still in the 0.8.x tree, but Setup and Player no longer use them; the only remaining importer is `padlaunch.py:401` (`wsl_up.distribution_record`). Bringing back the WSL runtime just to get 10.8 play would undo the main point of 0.8.x.
+The 0.8.2 installer **uninstalls** 0.7.x, including its WSL runtime. `spike2_vpx/runtime.py` and `spike2_vpx/wsl_up.py` are still in the 0.8.x tree, but Setup and Player no longer use them; the only remaining importer is `padlaunch.py:401` (`wsl_up.distribution_record`). Bringing back the WSL runtime just to get 10.8 play would undo the main point of 0.8.x.
 
 ---
 

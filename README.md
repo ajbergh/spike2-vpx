@@ -23,10 +23,10 @@ No Stern or game code is shipped in this repo.
 The 0.8.x source runs the Stern runtime directly on Windows x64 without WSL.
 Choose VPX 10.8 x64 for desktop or cabinet play, or VPX 10.9 BGFX x64 for
 those modes and OpenXR VR. Import your own card image and prepare a matching
-table. The 0.8.1-beta release notes cover the unsigned preview installer and
+table. The 0.8.2 release notes cover the unsigned preview installer and
 the upgrade from older WSL editions.
 [Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview) ·
-[0.8.1-beta development notes](Docs/Release-Notes-0.8.1-beta.md)
+[0.8.2 development notes](Docs/Release-Notes-0.8.2.md)
 
 ## Requirements
 
@@ -36,7 +36,7 @@ Bring your own Stern SPIKE 2 SD-card image and compatible VPX table.
 
 The previous WSL-based release ([0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2),
 [release notes](Docs/Release-Notes-0.7.2.md)) remains available on the releases
-page; uninstall it before installing 0.8.1-beta.
+page; uninstall it before installing 0.8.2.
 
 ## Set up
 

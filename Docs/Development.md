@@ -62,7 +62,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.8.1-beta`. You can enter another version for a
+`VERSION` file, currently `0.8.2`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -71,7 +71,7 @@ To include an in-place upgrade, enter an earlier native release tag in
 from that release in this repository and checks the file before running it.
 
 Pushing a version tag uses the tag's version and attaches the installer
-and checksum to a draft release. Pre-release tags such as `v0.8.1-beta`
+and checksum to a draft release. Pre-release tags such as `v0.8.2`
 create an unsigned prerelease draft with the matching release notes;
 stable tags such as `v0.8.0` create a normal draft release.
 [0.8.1-beta development notes](Release-Notes-0.8.1-beta.md)
