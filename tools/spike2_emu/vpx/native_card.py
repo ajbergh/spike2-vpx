@@ -19,6 +19,7 @@ import nbobjs
 import nodecensus
 import parts
 import swelf
+import swstruct
 import valsite
 
 
@@ -291,6 +292,13 @@ def _analysis(elf, game, hexdir):
         validation = None
     if validation:
         env.update(PAD_VAL_MOD=f"0x{validation[0]:06x}", PAD_VAL_AUD=f"0x{validation[1]:06x}")
+    try:
+        switch_globals = swstruct.find_globals(elf)
+    except (ValueError, IndexError, AssertionError, struct.error):
+        switch_globals = None
+    if switch_globals:
+        env.update(PAD_SW_STRUCT=f"0x{switch_globals[0]:08x}",
+                   PAD_SW_COUNT=f"0x{switch_globals[1]:08x}")
     identity = hexdir / "node_ident.txt"
     try:
         boards = {}
@@ -358,7 +366,7 @@ def derive_profile(runtime, card, title, cache=None):
     saved = None
     if cache is not None:
         cache = Path(cache)
-        schema = 8 if game == "metallica_spike" else 6
+        schema = 8 if game == "metallica_spike" else 7
         key = sha256(json.dumps([schema, identity, game], ensure_ascii=True).encode()).hexdigest()
         saved = cache / (key + ".json")
         try:

@@ -706,3 +706,88 @@ def test_native_choose_vpx_picks_bgfx_from_other_file_over_stale_dx9_selection(t
     assert app.settings["vpx_exe"] == str(bgfx.resolve())
     with pytest.raises(ValueError, match="VPX 10.9 BGFX"):
         app.choose_vpx(dx9)
+
+
+def _arm_movw(rd, imm16):
+    return 0xE3000000 | ((imm16 & 0xF000) << 4) | (rd << 12) | (imm16 & 0xFFF)
+
+
+def _arm_movt(rd, imm16):
+    return 0xE3400000 | ((imm16 & 0xF000) << 4) | (rd << 12) | (imm16 & 0xFFF)
+
+
+def _synthetic_arm_elf(words, *, data_vaddr=0x00600000, data_filesz=0x1000, data_memsz=0x0B100000):
+    ehdr_size = 52
+    ph_size = 32
+    code_off = ehdr_size + 2 * ph_size
+    code_vaddr = 0x00008000 + code_off
+    code_bytes = struct.pack(f"<{len(words)}I", *words)
+    data_off = code_off + len(code_bytes)
+    ehdr = bytearray(ehdr_size)
+    ehdr[:16] = b"\x7fELF\x01\x01\x01" + b"\0" * 9
+    struct.pack_into("<HHIIIIIHHHHHH", ehdr, 16, 2, 40, 1, code_vaddr, ehdr_size, 0, 0, ehdr_size, ph_size, 2, 0, 0, 0)
+    ph_text = struct.pack("<8I", 1, 0, 0x00008000, 0x00008000, data_off, data_off, 5, 0x1000)
+    ph_data = struct.pack("<8I", 1, data_off, data_vaddr, data_vaddr, data_filesz, data_memsz, 6, 0x1000)
+    return bytes(ehdr) + ph_text + ph_data + code_bytes + (b"\0" * data_filesz)
+
+
+def test_swstruct_derives_switch_globals_and_ignores_nbobjs(tmp_path):
+    import swstruct
+
+    nb_objs = 0x0B67C848
+    sw_count = 0x0B67E5AC
+    sw_struct = 0x0B680E90
+    words = []
+    for _ in range(3):
+        words.extend([
+            _arm_movw(3, sw_count & 0xFFFF),
+            _arm_movt(3, sw_count >> 16),
+            0xE5933000,  # ldr r3, [r3]
+            0xE1500003,  # cmp r0, r3
+            _arm_movw(3, sw_struct & 0xFFFF),
+            _arm_movt(3, sw_struct >> 16),
+            0xE5931000,  # ldr r1, [r3]
+            0xE0811280,  # add r1, r1, r0, lsl #5
+        ])
+    # Also include 4 nbobjs-style *7 + lsl #5 lookups (no ldr dereference before add).
+    for _ in range(4):
+        words.extend([
+            0xE0601180,  # rsb r1, r0, r0, lsl #3
+            _arm_movw(3, nb_objs & 0xFFFF),
+            _arm_movt(3, nb_objs >> 16),
+            0xE0830281,  # add r0, r3, r1, lsl #5
+        ])
+
+    elf = tmp_path / "game"
+    elf.write_bytes(_synthetic_arm_elf(words))
+    assert swstruct.find_globals(elf) == (sw_struct, sw_count)
+
+    # Fewer than 3 hits must return None rather than guessing.
+    short_elf = tmp_path / "short_game"
+    short_elf.write_bytes(_synthetic_arm_elf(words[:16]))
+    assert swstruct.find_globals(short_elf) is None
+
+    hexdir = tmp_path / "fw"
+    hexdir.mkdir()
+    env, _, _ = native_card._analysis(elf, "rush_le", hexdir)
+    assert env["PAD_NB_OBJS"] == f"0x{nb_objs:08x}"
+    assert env["PAD_SW_STRUCT"] == f"0x{sw_struct:08x}"
+    assert env["PAD_SW_COUNT"] == f"0x{sw_count:08x}"
+
+
+def test_derive_profile_ignores_stale_schema_6_cache_for_non_metallica(tmp_path):
+    from dataclasses import asdict
+    from hashlib import sha256
+
+    game = "rush_le"
+    card = tmp_path / "card.raw"
+    card.touch()
+    identity = native_card._card_identity(card.resolve())
+    stale_key = sha256(json.dumps([6, identity, game], ensure_ascii=True).encode()).hexdigest()
+    stale = native_card.CardProfile(game, 2, 1, 3, f"/{game}", "elf", {"PAD_GAME": game}, "", False)
+    (tmp_path / f"{stale_key}.json").write_text(json.dumps(asdict(stale)), encoding="utf-8")
+
+    # Card is empty (not a real MBR), so schema miss reaches card parsing instead of returning stale schema 6.
+    with pytest.raises((ValueError, SystemExit)):
+        native_card.derive_profile(tmp_path, card, game, cache=tmp_path)
+
