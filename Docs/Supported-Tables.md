@@ -17,6 +17,13 @@ still be prepared and played. **Incompatible** releases require a different
 player or table release. The app checks the selected player each time it
 prepares or runs a table, including when launched from an exported script.
 
+After testing an **Untested** release, select it in **Supported Tables** and
+click **Mark working** or **Mark not working**. The controls show the VPX
+build currently selected in **Setup**. The app saves the result in this
+Windows user's settings for that map revision and exact VPX build. Use
+**Clear result** to return the entry to **Untested**. Local results are
+separate from published map compatibility, so you can relaunch to retest.
+
 The **Expression lighting** column shows outputs documented in at least one
 build of that title. Support can vary by SD-card edition and software version.
 **Unverified** means the project has no confirmed lighting result for that

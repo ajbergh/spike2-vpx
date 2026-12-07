@@ -14,7 +14,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
-from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version, supported_tables
+from spike2_vpx.player import (STERN_IMAGES, TABLE_TEST_LABELS, Player, artwork_paths, folder_images, image_version,
+                               supported_tables)
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, VPX_NATIVE_RELEASES, Setup
 from native_card import card_label, hash_image
 from spike2_vpx import backglass, cabinet, dof, support
@@ -361,26 +362,63 @@ class PlayerWindow:
         self.catalog_detail.pack(side="left", fill="x", expand=True)
         self.table_page_button = ttk.Button(footer, text="Open table page", command=self.open_table_page)
         self.table_page_button.pack(side="right", padx=(12, 0))
+        test_bar = ttk.Frame(page)
+        test_bar.pack(fill="x", pady=(8, 0))
+        self.table_test_label = ttk.Label(test_bar, style="Hint.TLabel")
+        self.table_test_label.pack(side="left")
+        self.table_test_buttons = {}
+        for result, label in (("working", "Mark working"), ("not_working", "Mark not working"),
+                              (None, "Clear result")):
+            button = ttk.Button(test_bar, text=label, command=lambda value=result: self.record_table_test(value))
+            button.pack(side="left", padx=(6, 0))
+            self.table_test_buttons[result] = button
         self.table_rows = supported_tables(self.setup.data / "maps")
+        self.catalog_rows = {}
         self.catalog.bind("<<TreeviewSelect>>", self.show_supported_table)
         self.table_filter.trace_add("write", self.filter_supported_tables)
         self.filter_supported_tables()
 
     def filter_supported_tables(self, *_):
         terms = self.table_filter.get().casefold().split()
+        selected = self.catalog.selection()
+        self.catalog_build = self.player.table_test_build()
+        self.catalog_rows = {}
         self.catalog.delete(*self.catalog.get_children())
-        for index, row in enumerate(self.table_rows):
-            description = f"{row.game} {row.table}".casefold()
+        for row in self.table_rows:
+            description = f"{row.game} {row.table} {row.map_id}".casefold()
             if all(term in description for term in terms):
-                statuses = [row.player_compatibility(player["id"])[0].capitalize() for player in self.catalog_players]
-                self.catalog.insert("", "end", iid=str(index), values=(row.game, row.table, *statuses))
+                statuses = []
+                for player in self.catalog_players:
+                    status, _ = row.player_compatibility(player["id"])
+                    result = self.player.table_test_result(row, self.catalog_build) if (
+                        status == "untested" and self.catalog_build and self.catalog_build.player_id == player["id"]
+                    ) else None
+                    statuses.append(TABLE_TEST_LABELS[result] if result else status.capitalize())
+                self.catalog_rows[row.map_key] = row
+                self.catalog.insert("", "end", iid=row.map_key, values=(row.game, row.table, *statuses))
+        if selected and selected[0] in self.catalog_rows:
+            self.catalog.selection_set(selected[0])
         self.show_supported_table()
 
-    def show_supported_table(self, _event=None):
+    def selected_catalog_table(self):
         selected = self.catalog.selection()
-        row = self.table_rows[int(selected[0])] if selected else None
+        return self.catalog_rows.get(selected[0]) if selected else None
+
+    def show_supported_table(self, _event=None):
+        row = self.selected_catalog_table()
+        build = self.catalog_build
+        result = self.player.table_test_result(row, build) if row and build else None
+        can_mark = bool(row and build and row.player_compatibility(build.player_id)[0] == "untested")
+        self.table_test_label.configure(text=f"Local test · {build.label}" if build else
+                                        "Choose a VPX player in Setup to record a test.")
+        for option, button in self.table_test_buttons.items():
+            enabled = bool(result) if option is None else can_mark and option != result
+            button.state(["!disabled"] if enabled and not self.busy else ["disabled"])
         if row:
-            details = []
+            origin = "Imported map" if row.map_key.startswith("local:") else "Bundled map"
+            details = [f"{origin} · {row.map_id}"]
+            if result:
+                details.append(f"Local result on {build.label} · {TABLE_TEST_LABELS[result]}")
             if row.author:
                 details.append(f"Table by {row.author}.")
             for player in self.catalog_players:
@@ -397,9 +435,24 @@ class PlayerWindow:
         self.table_page_button.state(["!disabled"] if row and row.url else ["disabled"])
 
     def open_table_page(self):
-        selected = self.catalog.selection()
-        if selected and (url := self.table_rows[int(selected[0])].url):
-            webbrowser.open(url)
+        row = self.selected_catalog_table()
+        if row and row.url:
+            webbrowser.open(row.url)
+
+    def record_table_test(self, result):
+        row = self.selected_catalog_table()
+        if self.busy or row is None:
+            return
+        build = self.player.table_test_build()
+        if build is None or build != self.catalog_build:
+            self.filter_supported_tables()
+            return
+        try:
+            self.player.save_table_test_result(row, build, result)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Local table test", str(exc), parent=self.root)
+            return
+        self.filter_supported_tables()
 
     def build_cabinet_mode(self):
         self.cockpit = ttk.Frame(self.root, padding=36)
@@ -991,6 +1044,7 @@ class PlayerWindow:
         )
         for button, enabled in states:
             button.state(["!disabled"] if enabled and not self.busy else ["disabled"])
+        self.show_supported_table()
         self.vpx_picker.configure(state="readonly" if self.vpx_choices and not self.busy else "disabled")
         for _, _, fix in self.labels.values():
             fix.state(["!disabled"] if not self.busy else ["disabled"])
@@ -1072,6 +1126,8 @@ class PlayerWindow:
             self.refresh_screens()
         if self.tabs.select() == str(self.dof_page):
             self.dof.refresh_async(scan=True)
+        if self.tabs.select() == str(self.tables_page):
+            self.filter_supported_tables()
         self.update_buttons()
 
     def reload_library(self, select=None):
@@ -1337,6 +1393,7 @@ class PlayerWindow:
     def show_checks(self, checks, *, prompt_vpx=True, stay_on_setup=False):
         self.checks = checks
         self.refresh_vpx_choices()
+        self.filter_supported_tables()
         self.vr_var.set(self.setup.vr_wanted())
         self.dof.assessment = self.setup.dof_assessment
         dof_action_labels = {

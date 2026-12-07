@@ -336,6 +336,44 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertIn(("Mando LE", "Custom Table 1.0", "Untested", "Untested", "Untested"), rows)
             self.assertEqual(window.summary.cget("text"), "Map imported into Supported Tables.")
 
+    def test_supported_tables_records_replaces_and_clears_a_local_result(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            app = setup.Setup(folder, log_to_file=False)
+            exe = Path(folder) / "VPinballX64.exe"
+            write_x64_exe(exe)
+            with patch.object(setup.vpxsetup, "vpx_file_version", return_value=(10, 8, 0, 2051)) as version:
+                window = self.player(root, app)
+                self.addCleanup(window.preview_executor.shutdown, wait=False)
+                window.open_tab(window.tables_page)
+                self.assertTrue(window.table_test_buttons["working"].instate(["disabled"]))
+                app.choose_vpx(exe)
+                window.filter_supported_tables()
+                row = next(row for row in window.table_rows if row.map_id == "godzilla_le")
+                window.catalog.selection_set(row.map_key)
+                window.show_supported_table()
+                self.assertTrue(window.table_test_buttons["working"].instate(["!disabled"]))
+                self.assertIn("VPX 10.8.0.2051 DirectX 9", window.table_test_label.cget("text"))
+
+                window.table_test_buttons["working"].invoke()
+                self.assertEqual(window.catalog.selection(), (row.map_key,))
+                self.assertEqual(window.catalog.set(row.map_key, "10.8-dx9"), "Working")
+                window.table_test_buttons["not_working"].invoke()
+                self.assertEqual(window.catalog.set(row.map_key, "10.8-dx9"), "Not working")
+
+                version.return_value = (10, 8, 1, 2083)
+                window.filter_supported_tables()
+                self.assertEqual(window.catalog.set(row.map_key, "10.8-dx9"), "Untested")
+                self.assertTrue(window.table_test_buttons[None].instate(["disabled"]))
+                version.return_value = (10, 8, 0, 2051)
+                window.filter_supported_tables()
+                self.assertEqual(window.catalog.set(row.map_key, "10.8-dx9"), "Not working")
+                window.table_test_buttons[None].invoke()
+                self.assertEqual(window.catalog.set(row.map_key, "10.8-dx9"), "Untested")
+                self.assertNotIn("table_test_results", app.settings)
+
     def test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode(self):
         tk = self.desktop["tk"]
         try:

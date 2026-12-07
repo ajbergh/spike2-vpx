@@ -39,7 +39,15 @@ _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 # ------------------------------------------------------------ the tables --
 
-def maps():
+def table_map_revision(title, mapping):
+    """Identify the map used for a local test, independent of catalog verdicts."""
+    metadata = {key: value for key, value in (mapping.get("table") or {}).items()
+                if key != "vpx_compatibility"}
+    content = json.dumps((title, {**mapping, "table": metadata}), sort_keys=True)
+    return sha256(content.encode("utf-8")).hexdigest()
+
+
+def maps(*, include_revision=False):
     """Return bundled SPIKE 2 map metadata keyed by patch title.
 
     Metadata includes the native game ID, output filename, detection markers,
@@ -69,6 +77,8 @@ def maps():
                           # PAD-848: off the tab's Tables list (TMNT's LE: its card
                           # starts no game in the emulator, PAD-829; the Pro plays)
                           "listed": m.get("listed", True) is not False}
+            if include_revision:
+                out[title]["map_revision"] = table_map_revision(title, m)
     return dict(sorted(out.items(), key=lambda kv: not kv[1]["preferred"]))
 
 

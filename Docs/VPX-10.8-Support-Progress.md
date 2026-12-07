@@ -77,3 +77,15 @@
   untested pending evidence for their exact releases.
 - The Windows suite passed 549 tests and 98 subtests, with eight
   environment-dependent skips.
+
+## Local table test results
+
+- Added **Mark working**, **Mark not working**, and **Clear result** to
+  Supported Tables for releases with untested player compatibility.
+- The app stores each result in the current user's settings for the exact
+  map revision and VPX build. Bundled and imported map files remain intact.
+  Local failures remain visible while allowing a retest.
+- Verified mark, change, and clear in the desktop UI, plus persistence and
+  isolation across map revisions, player types, and builds. The Windows
+  suite passed 551 tests and 98 subtests, with eight environment-dependent
+  skips.

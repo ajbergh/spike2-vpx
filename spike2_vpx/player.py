@@ -31,6 +31,7 @@ import vpxsetup
 from spike2_vpx import cabinet, storage, support
 
 LAUNCH, BEGINS = "Launch", "begins"
+TABLE_TEST_LABELS = {"working": "Working", "not_working": "Not working"}
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
 BACKGLASS_ART = APP / "assets" / "backglasses"
 ZERO_BLOCK = bytes(1024 * 1024)
@@ -61,10 +62,22 @@ class SupportedTable:
     author: str
     url: str
     player_statuses: tuple[tuple[str, str, str], ...] = ()
+    map_id: str = ""
+    map_key: str = ""
 
     def player_compatibility(self, player_id):
         return next(((status, note) for key, status, note in self.player_statuses if key == player_id),
                     ("untested", ""))
+
+
+@dataclass(frozen=True)
+class TableTestBuild:
+    player_id: str
+    version: str
+    label: str
+
+    def result_key(self, row):
+        return f"{row.map_key}/{self.player_id}/{self.version}"
 
 
 def artwork_paths(game):
@@ -100,8 +113,8 @@ def game_from_row(row):
 
 def supported_tables(user_maps=None):
     """List bundled and imported maps with the VPX releases they describe."""
-    bundled = padvpx.maps()
-    definitions = list(bundled.values())
+    bundled = padvpx.maps(include_revision=True)
+    definitions = [(title, f"bundled:{info['map_revision']}", info) for title, info in bundled.items()]
     if user_maps is not None:
         for _, title, game, mapping in padvpx.user_table_maps(user_maps):
             metadata = mapping.get("table") or {}
@@ -114,9 +127,10 @@ def supported_tables(user_maps=None):
                 output = mapping.get("output")
                 metadata["name"] = (Path(output).stem.removesuffix(" (PAD)") if isinstance(output, str)
                                     and output else Game(title, "").name)
-            definitions.append({"game": game, "table": metadata, "listed": True})
+            definitions.append((title, f"local:{padvpx.table_map_revision(title, mapping)}",
+                                {"game": game, "table": metadata, "listed": True}))
     rows = set()
-    for mapping in definitions:
+    for title, map_key, mapping in definitions:
         metadata = mapping["table"]
         name = metadata.get("name")
         if not mapping["listed"] or not isinstance(name, str) or not name.strip():
@@ -134,8 +148,8 @@ def supported_tables(user_maps=None):
         statuses = padvpx.table_player_compatibility(mapping)
         player_statuses = tuple((key, entry["status"], entry.get("note", "")) for key, entry in sorted(statuses.items()))
         rows.add(SupportedTable(Game(mapping["game"], "").name, name.strip(),
-                                author if isinstance(author, str) else "", url, player_statuses))
-    return sorted(rows, key=lambda row: (row.game.casefold(), row.table.casefold(), row.url, row.player_statuses))
+                                author if isinstance(author, str) else "", url, player_statuses, title, map_key))
+    return sorted(rows, key=lambda row: (row.game.casefold(), row.table.casefold(), row.url, row.map_id, row.map_key))
 
 
 def file_of_type(path, suffix):
@@ -180,6 +194,44 @@ class Player:
         self.setup = setup
         self.log_path = setup.log_path.with_name("player.log")
         self.audio_path = setup.data / "audio.json"
+
+    def table_test_build(self):
+        exe = self.setup.vpx_executable()
+        version = vpxsetup.vpx_file_version(exe) if exe else None
+        player = vpxsetup.table_player(exe, version=version) if version else None
+        if player:
+            build = vpxsetup.dotted(version)
+            return TableTestBuild(player["id"], build, f"VPX {build} {player['build']}")
+        return None
+
+    def table_test_result(self, row, build):
+        results = self.setup.settings.get("table_test_results")
+        result = results.get(build.result_key(row)) if isinstance(results, dict) else None
+        return result if isinstance(result, str) and result in TABLE_TEST_LABELS else None
+
+    def save_table_test_result(self, row, build, result):
+        if not row.map_key or result not in (*TABLE_TEST_LABELS, None):
+            raise ValueError("Choose a mapped table and a valid local test result.")
+        if result is not None and row.player_compatibility(build.player_id)[0] != "untested":
+            raise ValueError("This map already has a published result for the selected VPX player.")
+        key = build.result_key(row)
+
+        def change(settings):
+            saved = settings.get("table_test_results")
+            results = dict(saved) if isinstance(saved, dict) else {}
+            if result is None:
+                if key not in results:
+                    return False
+                results.pop(key)
+            else:
+                results[key] = result
+            if results:
+                settings["table_test_results"] = results
+            else:
+                settings.pop("table_test_results", None)
+            return True
+
+        self.setup.update_settings(change)
 
     def library(self):
         rows = self.setup.settings.get("games")

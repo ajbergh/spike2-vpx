@@ -192,10 +192,11 @@ def vpx_is_bgfx(exe):
     return (vpx_player(exe) or {}).get("name") == VPX_BGFX
 
 
-def table_player(exe):
+def table_player(exe, *, version=None):
     """Match the actual executable to a player tracked by table maps."""
     player = vpx_player(exe)
-    version = vpx_file_version(exe) if player else None
+    if player and version is None:
+        version = vpx_file_version(exe)
     return player if version and version[:2] == player["family"] else None
 
 

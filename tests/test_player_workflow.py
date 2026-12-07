@@ -55,6 +55,35 @@ def test_imported_variant_needs_its_own_player_evidence(tmp_path):
     assert imported.player_compatibility("10.9-bgfx")[0] == "untested"
 
 
+def test_local_table_results_follow_the_map_revision_and_exact_player_build(player, tmp_path):
+    from spike2_vpx.player import TableTestBuild
+
+    user_maps = tmp_path / "maps"
+    user_maps.mkdir()
+    source = user_maps / "test_table.vpxmap.json"
+    definition = {"title": "test_table", "table": {"name": "Local test release"}, "switch_rewrite": {"55": 120}}
+    source.write_text(json.dumps(definition), encoding="utf-8")
+    row = next(row for row in supported_tables(user_maps) if row.map_id == "test_table")
+    build = TableTestBuild("10.8-dx9", "10.8.0.2051", "VPX 10.8.0.2051 DirectX 9")
+    other_build = TableTestBuild("10.8-dx9", "10.8.1.2083", "VPX 10.8.1.2083 DirectX 9")
+    opengl = TableTestBuild("10.8-opengl", build.version, "VPX 10.8.0.2051 OpenGL")
+    player.save_table_test_result(row, build, "working")
+    player.save_table_test_result(row, opengl, "not_working")
+    reloaded = Player(Setup(tmp_path, log_to_file=False))
+    assert reloaded.table_test_result(row, build) == "working"
+    assert reloaded.table_test_result(row, opengl) == "not_working"
+    assert reloaded.table_test_result(row, other_build) is None
+    assert json.loads(source.read_text(encoding="utf-8")) == definition
+
+    definition["switch_rewrite"]["55"] = 121
+    source.write_text(json.dumps(definition), encoding="utf-8")
+    revised = next(row for row in supported_tables(user_maps) if row.map_id == "test_table")
+    assert reloaded.table_test_result(revised, build) is None
+    reloaded.save_table_test_result(row, build, None)
+    assert reloaded.table_test_result(row, build) is None
+    assert reloaded.table_test_result(row, opengl) == "not_working"
+
+
 @pytest.mark.parametrize("prepared", [False, True])
 def test_incompatible_table_is_rejected_before_preparation(player, tmp_path, monkeypatch, prepared):
     import padlaunch
