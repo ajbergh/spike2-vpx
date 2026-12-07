@@ -1,5 +1,9 @@
 # SPIKE 2 VPX 0.8.1-beta release notes
 
+> **Download Windows x64 Installer (0.8.1-beta):**
+> **[SPIKE2-VPX-Setup-0.8.1-beta-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.1-beta/SPIKE2-VPX-Setup-0.8.1-beta-x64.exe)** ·
+> [SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.1-beta/SPIKE2-VPX-Setup-0.8.1-beta-x64.exe.sha256)
+
 SPIKE 2 VPX `0.8.1-beta` is a Windows-native beta update built from
 `develop/0.8.x`. It fixes native launches for large-`.data` ROMs (such as
 *Rush LE*), dramatically speeds up first-launch card profile derivation,
@@ -57,8 +61,7 @@ detection across recent titles.
 
 ## Install and verification
 
-- Download `SPIKE2-VPX-Setup-0.8.1-beta-x64.exe` and its matching `.sha256`
-  file from the release assets.
+- Download **[SPIKE2-VPX-Setup-0.8.1-beta-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.1-beta/SPIKE2-VPX-Setup-0.8.1-beta-x64.exe)** and its matching **[.sha256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.1-beta/SPIKE2-VPX-Setup-0.8.1-beta-x64.exe.sha256)**.
 - **Unsigned pre-release:** Verify the installer's SHA-256 checksum against the
   `.sha256` sidecar. If Windows SmartScreen warns on the verified installer,
   choose **More info**, then **Run anyway**.
