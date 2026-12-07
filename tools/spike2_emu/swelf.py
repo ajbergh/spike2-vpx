@@ -202,17 +202,24 @@ class Elf:
         phentsize = struct.unpack_from("<H", d, 0x2a)[0]
         phnum = struct.unpack_from("<H", d, 0x2c)[0]
         self.segs = []
+        self.rw = []  # (va, size) of the writable PT_LOADs
         for i in range(phnum):
             o = phoff + i * phentsize
-            typ, off, va, _pa, filesz = struct.unpack_from("<IIIII", d, o)
+            typ, off, va, _pa, filesz, _memsz, flags = struct.unpack_from("<IIIIIII", d, o)
             if typ == 1 and filesz:
                 self.segs.append((va, off, filesz))
+                if flags & 2:
+                    self.rw.append((va, filesz))
 
     def off(self, va):
         for base, off, size in self.segs:
             if base <= va < base + size:
                 return off + (va - base)
         return None
+
+    def in_data(self, va):
+        """Is `va` inside a writable (data) segment?"""
+        return any(b <= va < b + n for b, n in self.rw)
 
     def u32(self, va):
         o = self.off(va)
@@ -422,6 +429,11 @@ DERIVED_LAYOUTS = (
     dict(stride=24, cell=12, slotbit=16, kind=20, switch=7, num=None),
     # ROOTS_NONUM's shape: no number anywhere - see that table's docstring
     dict(stride=24, cell=0, slotbit=4, kind=8, switch=7, num=None),
+    # 2025 generation: the 48-byte record of the first layout, but the name
+    # field points straight at the string instead of at a cell that holds the
+    # string pointer (`direct`), and sits at +4 of the record.
+    dict(stride=48, cell=4, slotbit=20, kind=24, switch=1, num=None,
+         direct=True, rank_ids=True),
 )
 
 #: Switch names every Spike 2 machine carries. More than one, so a title that
@@ -434,6 +446,8 @@ def _gen2_name(e, rec, lay=None):
     cell = e.u32(rec + (GEN2_CELL if lay is None else lay["cell"]))
     if not cell:
         return None
+    if lay is not None and lay.get("direct"):
+        return e.cstr(cell)
     first = e.u32(cell)
     return e.cstr(first) if first else None
 
@@ -482,28 +496,45 @@ def _gen2_va_of(e, off):
 
 
 def _gen2_find_dev(e, _idx, lay):
-    """(start, count) of the device array under `lay`, or None."""
+    """(start, count) of the device array under `lay`, or None.
+
+    An anchor name can also occur in a text table or a coil/lamp table, so the
+    first run of 32 named records is not always the device table. The first run
+    with at least 16 switch records wins; if none has, the first long-enough
+    run is returned.
+    """
+    first, seen = None, set()
     for anchor in GEN2_ANCHORS:
         off = e.d.find(anchor + b"\x00")
-        if off < 0:
-            continue
-        sva = _gen2_va_of(e, off)
-        if sva is None:
-            continue
-        cells = _gen2_ptr_vas(e, (sva,))
-        for cellref in _gen2_ptr_vas(e, cells):
-            rec = cellref - lay["cell"]
-            if _gen2_name(e, rec, lay) is None:
-                continue
-            start = rec
-            while _gen2_name(e, start - lay["stride"], lay) is not None:
-                start -= lay["stride"]
-            n = 0
-            while _gen2_name(e, start + n * lay["stride"], lay) is not None:
-                n += 1
-            if n >= 32:
-                return start, n
-    return None
+        while off >= 0:
+            sva = _gen2_va_of(e, off)
+            cells = _gen2_ptr_vas(e, (sva,)) if sva is not None else []
+            # A direct layout's record points at the string itself.
+            refs = cells if lay.get("direct") else _gen2_ptr_vas(e, cells)
+            for cellref in refs:
+                rec = cellref - lay["cell"]
+                if _gen2_name(e, rec, lay) is None:
+                    continue
+                start = rec
+                while _gen2_name(e, start - lay["stride"], lay) is not None:
+                    start -= lay["stride"]
+                if start in seen:
+                    continue
+                seen.add(start)
+                n = 0
+                while _gen2_name(e, start + n * lay["stride"], lay) is not None:
+                    n += 1
+                if n < 32:
+                    continue
+                sw = sum(1 for i in range(n)
+                         if e.u16(start + i * lay["stride"] + lay["kind"])
+                         == lay["switch"])
+                if sw >= 16:
+                    return start, n
+                if first is None:
+                    first = (start, n)
+            off = e.d.find(anchor + b"\x00", off + 1)
+    return first
 
 
 def _gen2_find_board(e, idx, slots, nodes):
@@ -512,10 +543,13 @@ def _gen2_find_board(e, idx, slots, nodes):
     Two candidates means the evidence does not pick one, and this file's
     standing rule is that an honestly missing table beats a plausible wrong
     one - see ROOTS's docstring.
+
+    The table is word-aligned data, so an unaligned address or one in the
+    code segment is a coincidental match on stray bytes and not a candidate.
     """
     hit = None
     for va in idx:
-        if e.off(va) is None:
+        if va % 4 or not e.in_data(va):
             continue
         got = {}
         for s in slots:
@@ -751,16 +785,19 @@ def _rows_for_layout(e, idx, nodes, lay, require_ids=False, dev=None):
         return []
     start, count = dev
     sw = []
+    rank = 0
     for i in range(count):
         r = start + i * lay["stride"]
         if (e.u16(r + lay["kind"]) or 0) != lay["switch"]:
             continue
+        rank += 1
         slot = e.u16(r + lay["slotbit"])
         bit = e.u16(r + lay["slotbit"] + 2)
         if slot is None or bit is None or bit > 255:
             continue
         num = e.u32(r + lay["num"]) if lay["num"] is not None else 0
-        sw.append((i, num or 0, slot, bit, _gen2_name(e, r, lay) or "?"))
+        sw.append((i, num or 0, slot, bit, _gen2_name(e, r, lay) or "?",
+                   rank))
     if len(sw) < 16:
         return []
     # THE ID AND THE NUMBER COME FROM THE ENTRY TABLE WHERE THERE IS ONE.
@@ -772,9 +809,17 @@ def _rows_for_layout(e, idx, nodes, lay, require_ids=False, dev=None):
     ents = _gen2_entry_ids(e, start, count, [s[0] for s in sw])
     if ents:
         sw = [(ents[i][0], ents[i][1], slot, bit, name)
-              for i, _num, slot, bit, name in sw if i in ents]
+              for i, _num, slot, bit, name, _rank in sw if i in ents]
+    elif lay.get("rank_ids") and not require_ids and len(sw) < 256:
+        # No entry table on the 2025 generation: the id is the switch's
+        # 1-based rank among the device array's switch records (entry 0 is
+        # the invalid dummy). The array position cannot be addressed.
+        sw = [(rank, num, slot, bit, name)
+              for _i, num, slot, bit, name, rank in sw]
     elif require_ids:
         return []
+    else:
+        sw = [s[:5] for s in sw]
     brd = _gen2_find_board(e, idx, sorted({s[2] for s in sw}), nodes)
     if brd is None:
         return []

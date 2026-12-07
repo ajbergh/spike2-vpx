@@ -10089,7 +10089,11 @@ static void motor_note(const unsigned char *p, int n)
  *   cmd 34 `34 <motor> <dir>`         home (0x5b4dc4, from 0x1d7a48)
  *   cmd 31 `31 <motor> <s16 steps> <speed u32> <accel u32> <decel u32> ..`
  *                                     a RELATIVE move (0x5b404c, from
- *                                     BuildingStepper::v[11] 0x1d7878)
+ *                                     BuildingStepper::v[11] 0x1d7878).
+ *                                     Observed: speed 0x90 or 0x190, accel and
+ *                                     decel 0x7d0. The units are assumed
+ *                                     (steps/s, then steps/s^2); see
+ *                                     PAD_STEPPER_ROM_SPEED below.
  *   cmd 38+motor, no payload -> 5     status (0x5af5f0): u16, u16, flags
  *
  * The flags the update loop 0x1dc234 tests: 0x02 moving (a move is done when
@@ -10126,7 +10130,14 @@ static void motor_note(const unsigned char *p, int n)
  * refused (one input) and motor 0 homed onto LR AWAY, the game showed
  * "OPERATOR ALERT! Dragon Jam - DEVICE MALFUNCTION" after a Start.
  *
- * PAD_STEPPER=0 restores the zero reply and stops the model. */
+ * PAD_STEPPER=0 restores the zero reply and stops the model.
+ *
+ * The position published to padled (v8 step_pos) is the live one, refreshed on
+ * every board poll while a move runs. PAD_STEPPER_LIVE=0 publishes the
+ * destination when the move starts instead.
+ * PAD_STEPPER_ROM_SPEED=1 times each move at the speed given in the game's
+ * cmd 31 instead of PAD_STEPPER_SPS. It is off by default: the unit is an
+ * assumption, and a slow reading would trip the game's own move time-outs. */
 #define NB_STEPPERS 6
 
 struct nb_stepper {
@@ -10134,12 +10145,14 @@ struct nb_stepper {
     signed char sw[2];          /* input bit: [0] home end, [1] far end    */
     signed char in[2];          /* the config's byte 7 / byte 8 inputs     */
     unsigned char homed;
+    unsigned char home_done;    /* 0x80: the last cmd 34 finished        */
     signed char going;          /* -1 idle, 0 homing, 1 a move             */
     long pos;                   /* steps from home, either side (PAD-656)   */
     long from, to;              /* the move under way                       */
     unsigned long start, due;   /* pad_ms() it began / ends                 */
     unsigned long moves, homes; /* counts, for the log                      */
     unsigned char made[2];      /* the end switches as last set             */
+    unsigned long rom_sps;      /* speed field of the last cmd 31, 0 = none */
 };
 static struct nb_stepper nb_steppers[64][NB_STEPPERS];
 static unsigned char nb_stepper_cfg[64];
@@ -10168,6 +10181,26 @@ static long stepper_sps(void)
 {
     static long v;
     if (!v) v = stepper_env("PAD_STEPPER_SPS", 5000, 1);
+    return v;
+}
+
+static int stepper_live(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("PAD_STEPPER_LIVE");
+        v = !(e && e[0] == '0');
+    }
+    return v;
+}
+
+static int stepper_rom_speed(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("PAD_STEPPER_ROM_SPEED");
+        v = e && e[0] == '1';
+    }
     return v;
 }
 
@@ -10216,9 +10249,11 @@ static void stepper_tick(unsigned nid)
     for (k = 0; k < NB_STEPPERS; k++) {
         struct nb_stepper *s = &nb_steppers[nid][k];
         char b[128];
-        if (!s->cfg || s->going < 0 || pad_ms() < s->due) continue;
+        if (!s->cfg || s->going < 0) continue;
+        if (stepper_live()) stepper_publish(nid, k, stepper_pos(s));
+        if (pad_ms() < s->due) continue;
         s->pos = s->to;
-        if (s->going == 0) s->homed = 1;
+        if (s->going == 0) s->homed = s->home_done = 1;
         snprintf(b, sizeof b, "[stepper] %lu ms node %u motor %u %s, "
                  "position %ld\n", pad_ms(), nid, k,
                  s->going == 0 ? "homed" : "arrived", s->pos);
@@ -10232,24 +10267,28 @@ static void stepper_tick(unsigned nid)
 static void stepper_go(unsigned nid, unsigned k, int going, long to)
 {
     struct nb_stepper *s = &nb_steppers[nid][k];
-    long d;
+    long d, sps;
     char b[160];
     s->from = stepper_pos(s);
     s->to = to;
     s->going = (signed char)going;
+    s->home_done = 0;                   /* until this command finishes */
     s->start = pad_ms();
     d = s->to - s->from;
     if (d < 0) d = -d;
-    s->due = s->start + (unsigned long)(d * 1000 / stepper_sps());
+    sps = (going && stepper_rom_speed() && s->rom_sps) ? (long)s->rom_sps
+                                                       : stepper_sps();
+    s->due = s->start + (unsigned long)(d * 1000 / sps);
     if (s->due == s->start) s->due++;
     if (going == 0) s->homes++;
     else s->moves++;
-    stepper_publish(nid, k, to);
+    stepper_publish(nid, k, stepper_live() ? s->from : to);
     stepper_switches(nid, s);           /* it leaves the switch it was on */
     snprintf(b, sizeof b, "[stepper] %lu ms node %u motor %u %s %ld -> %ld "
-             "(%ld steps), %lu ms\n", pad_ms(), nid, k,
-             going == 0 ? "homing" : "move", s->from, s->to, s->to - s->from,
-             s->due - s->start);
+             "(%ld steps), %lu ms, %ld steps/s (game asked %lu)\n",
+             pad_ms(), nid, k, going == 0 ? "homing" : "move", s->from, s->to,
+             s->to - s->from, s->due - s->start, sps,
+             going ? s->rom_sps : 0ul);
     motor_say(b);
 }
 
@@ -10329,6 +10368,10 @@ static void stepper_note(const unsigned char *p, int n)
     if (n >= 6) {                           /* 31: relative steps */
         long steps = (short)(p[4] | (p[5] << 8)), to;
         if (!steps) return;
+        s->rom_sps = n >= 11 ? ((unsigned long)p[6] | (unsigned long)p[7] << 8 |
+                                (unsigned long)p[8] << 16 |
+                                (unsigned long)p[9] << 24) : 0;
+        if (s->rom_sps > 100000ul) s->rom_sps = 0;      /* implausible rate */
         to = stepper_pos(s) + steps;
         /* no stop at home: which side of it the positions lie is the
          * title's (godzilla's floors are negative, the dragon's and Bond
@@ -10354,12 +10397,15 @@ static int stepper_status(unsigned nid, unsigned k, unsigned char *p)
     p[1] = (unsigned char)((pos >> 8) & 0xff);
     p[2] = (unsigned char)(s->to & 0xff);
     p[3] = (unsigned char)((s->to >> 8) & 0xff);
-    p[4] = (unsigned char)((s->going >= 0 ? 0x02 : 0) | (s->homed ? 0x04 : 0));
+    /* 0x80 = the last cmd 34 has finished. The game accepts 0x04 as "homed"
+     * only for the first home after cmd 32; later homes complete on 0x80. */
+    p[4] = (unsigned char)((s->going >= 0 ? 0x02 : 0) | (s->homed ? 0x04 : 0) |
+                           (s->home_done ? 0x80 : 0));
     {   /* what the game was told, each time the flags change */
-        static unsigned char last[64][NB_STEPPERS];
-        if (last[nid][k] != (unsigned char)(p[4] | 0x80)) {
+        static unsigned short last[64][NB_STEPPERS];   /* 0x100 = seen */
+        if (last[nid][k] != (unsigned short)(p[4] | 0x100)) {
             char b[96];
-            last[nid][k] = (unsigned char)(p[4] | 0x80);
+            last[nid][k] = (unsigned short)(p[4] | 0x100);
             snprintf(b, sizeof b, "[stepper] %lu ms node %u motor %u status "
                      "flags %02x position %ld\n", pad_ms(), nid, k, p[4], pos);
             motor_say(b);
