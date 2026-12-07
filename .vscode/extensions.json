@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "ms-vscode.powershell",
+    "ms-vscode.cpptools",
+    "ms-vscode.cmake-tools",
+    "GitHub.vscode-pull-request-github"
+  ]
+}

@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a reproducible SPIKE 2 VPX problem
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: Search existing issues first. For security vulnerabilities follow SECURITY.md. Do not attach proprietary game files, personal data or credentials.
+  - type: input
+    id: version
+    attributes:
+      label: SPIKE 2 VPX version or commit
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows version, VPX version and runtime configuration
+      placeholder: Windows 11 x64, VPX 10.9, WSL 2, cabinet
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include relevant game/edition, cabinet, monitor, audio, VR or DOF configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs, screenshots or support report
+      description: Remove personal paths and tokens; do not upload game images or copyrighted assets.
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and removed sensitive or unauthorized content.
+          required: true
