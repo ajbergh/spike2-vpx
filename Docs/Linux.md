@@ -75,9 +75,12 @@ that is met. `busybox=0` doesn't prevent play.
 
 ## 2. Install the plugin into VPX
 
-The plugin must match the VPX build it goes into, because VPX's plugin API
-changes between commits. `install.sh` reads the commit from the VPX folder's
-name (`4fc7801e7` in `VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release`).
+The plugin must be built against the same plugin headers (VPX's plugin API)
+as the VPX it goes into, because that API can change between VPX builds.
+Most builds don't change it. `install.sh` reads the VPX build's commit from
+its folder name (`4fc7801e7` in
+`VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release`) and picks the
+plugin that fits.
 
 **From a release:** download `SPIKE2-VPX-<version>-Linux-x64.tar.gz` and its
 `.sha256` from the
@@ -91,16 +94,20 @@ cd ~/spike2-vpx-<version>/plugins/spike2
 ./install.sh ~/VPX/VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release
 ```
 
-The release has the plugin prebuilt for VPX 10.9.0-7175 (`4fc7801e7`), so
-for that build nothing is compiled.
+The release has the plugin prebuilt:
 
-**From a source checkout,** or for that VPX build without the prebuilt
-plugin, the same command builds the plugin (it needs cmake and g++). It
-downloads that build's plugin headers and checks them against the hashes in
-`fetch-sdk.sh`.
+- **VPX 10.9.0-7175 and 10.9.0-7267** are known to fit it, so nothing is
+  downloaded or compiled. `plugins/spike2/fetch-sdk.sh --list-known` lists
+  these builds.
+- **For another VPX build,** `install.sh` downloads that build's plugin
+  headers from GitHub. If they're the same, it uses the prebuilt plugin.
+  If not, it builds the plugin against them, which needs cmake and g++.
 
-**For any other VPX build,** the headers come from a clone of the VPX
-source at that build's commit:
+**From a source checkout,** the same command builds the plugin (cmake and
+g++), with the headers downloaded as above.
+
+**Without network access** for a VPX build that isn't known, give a clone
+of the VPX source to take the headers from:
 
 ```sh
 git clone https://github.com/vpinball/vpinball ~/src/vpinball
@@ -109,7 +116,7 @@ git clone https://github.com/vpinball/vpinball ~/src/vpinball
 
 `install.sh` does three things:
 
-- Uses the prebuilt plugin, or builds it.
+- Uses the prebuilt plugin when it fits, or builds the plugin.
 - Links the plugin folder into the VPX folder's `plugins/spike2`.
 - Sets `[Plugin.Spike2] Enable = 1` in
   `~/.local/share/VPinballX/10.9/VPinballX.ini`. Set `VPX_INI` to use a

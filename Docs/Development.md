@@ -119,8 +119,10 @@ saves. Run with just `-Installer` and `-Version` for the single-package test.
 
 The Linux release is `SPIKE2-VPX-<version>-Linux-x64.tar.gz`, with a
 `.sha256` file. It holds the committed tree and the VPX plugin prebuilt
-for the VPX build in `plugins/spike2/fetch-sdk.sh --print-pinned`
-(10.9.0-7175, `4fc7801e7`). Players unpack it and follow
+against the plugin headers of VPX 10.9.0-7175 (`4fc7801e7`, see
+`plugins/spike2/fetch-sdk.sh --print-pinned`). It fits every VPX build with
+the same headers; `fetch-sdk.sh --list-known` lists the builds checked to
+have them. Players unpack it and follow
 [Linux.md](Linux.md). The rig's own binaries aren't prebuilt: the rig
 builds them on the player's machine on the first run, because the guest
 libraries link against the libc of the player's card image.
@@ -139,9 +141,16 @@ into a stand-in VPX folder, with no compiler on `PATH`, and runs the Linux
 tests from the unpacked tree. It only writes to a temporary folder.
 
 The plugin headers are downloaded from the vpinball repository and checked
-against the SHA-256 values in `fetch-sdk.sh`. To move the release to a new
-VPX build, update `PINNED_COMMIT` and the hashes there, and test the
-plugin in that build of VPX.
+against the SHA-256 values in `fetch-sdk.sh`. When a new VPX build comes
+out:
+
+- **Same headers** (`fetch-sdk.sh --for <commit> /tmp/sdk` then
+  `fetch-sdk.sh --matches /tmp/sdk/plugins/plugins`): add it to
+  `KNOWN_COMMITS`. The Linux build job's `fetch-sdk.sh --check-known` step
+  checks every listed build on each run.
+- **Changed headers:** move `PINNED_COMMIT` and the hashes to the new build,
+  start a new `KNOWN_COMMITS` list with it, and test the plugin in that
+  build of VPX. Older VPX builds then get the plugin built by `install.sh`.
 
 ## Run tests
 

@@ -86,15 +86,17 @@ part of the same plugin.
 ## 5. Install, documentation and tests
 
 - **The Linux release** is `SPIKE2-VPX-<version>-Linux-x64.tar.gz`: the
-  tree plus the VPX plugin prebuilt for VPX `10.9.0-7175`.
+  tree plus the VPX plugin prebuilt against VPX's plugin headers. It fits
+  every VPX build with the same headers (10.9.0-7175 and 7267 so far).
   `scripts/build-linux-release.sh` makes it and
   `scripts/test-linux-release.sh` smoke tests it.
 - **CI:** the release workflow builds and smoke tests the archive on
   Ubuntu 24.04 beside the Windows installer, and a release tag's draft gets
   both. The Linux runtime test job also runs the port's tests and compiles
   the ARM guest libraries.
-- **`plugins/spike2/install.sh`** uses the prebuilt plugin when the VPX
-  build matches, or builds it for your exact VPX build. It links the plugin
+- **`plugins/spike2/install.sh`** uses the prebuilt plugin when your VPX
+  build has the same plugin headers, or builds the plugin against your
+  build's headers, downloaded from GitHub. It links the plugin
   into VPX's plugins folder and enables it in `VPinballX.ini`.
 - **`Docs/Linux.md`** is the setup guide, linked from the README.
 - **Tests:** `tests/test_cfbwrite.py`, `tests/test_linux_engine.py`,
