@@ -256,7 +256,11 @@ def recognise(table_path, title=None, card=None):
 
 
 def patch(table_path, outdir=None, card=None, title=None, log=None, *,
-          configure_cabinet=True, user_maps=None, vpx_exe=None):
+          configure_cabinet=True, user_maps=None, vpx_exe=None, prepare_for_vpx=False):
+    """Patch *table_path*. *prepare_for_vpx* also makes the patched table
+    ready to open in VPX itself (prepare): the command line asks for that
+    where no launcher prepares it (Linux); the Windows app prepares its
+    tables its own way."""
     fits = fitting(table_path, user_maps=user_maps)
     if title and title not in dict(fits):
         print("the map for %s does not fit this table; it fits: %s"
@@ -305,7 +309,7 @@ def patch(table_path, outdir=None, card=None, title=None, log=None, *,
                 for line in cabinet_res(out):
                     print(line)
         remember_patch(out, table_path, title)
-        if sys.platform != "win32":
+        if prepare_for_vpx:
             for line in prepare(out):
                 print(line)
         print("open \"%s\" in Visual Pinball; the game starts with it when its card is known" % out)
@@ -571,7 +575,8 @@ def main(argv):
         if vpx_exe and not Path(vpx_exe).is_file():
             print("Choose an existing player with --vpx-exe.", file=sys.stderr)
             return 2
-        return patch(args[0], outdir, card, title, vpx_exe=vpx_exe)
+        return patch(args[0], outdir, card, title, vpx_exe=vpx_exe,
+                     prepare_for_vpx=sys.platform != "win32")
     if cmd == "prepare" and rest:
         for path in rest:
             try:

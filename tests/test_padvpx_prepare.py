@@ -84,6 +84,12 @@ class PrepareCommandTest(unittest.TestCase):
         self.assertEqual(printed[:2], ["a.vpx: hidden", "done.vpx: ready, nothing to change"])
         self.assertIn("does not verify", printed[2])
 
+    def test_patch_on_the_command_line_prepares_where_no_launcher_does(self):
+        calls = []
+        with patch.object(padvpx, "patch", lambda *a, **kw: calls.append(kw) or 0):
+            self.assertEqual(padvpx.main(["patch", "t.vpx"]), 0)
+        self.assertEqual(calls[0]["prepare_for_vpx"], sys.platform != "win32")
+
 
 if __name__ == "__main__":
     unittest.main()
