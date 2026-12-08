@@ -333,9 +333,11 @@ def companion_in_place(path, script):
     rep = []
     helper = os.path.join(os.path.dirname(path), HELPER)
     if HELPER.lower() in script.lower() and os.path.isfile(helper):
-        with open(helper, encoding="utf-8", errors="replace") as f:
-            old = legacy(f.read())
-        if old:
+        with open(helper, "rb") as f:
+            existing = f.read()
+        with open(os.path.join(HERE, HELPER), "rb") as f:
+            current = f.read()
+        if existing != current:
             shutil.copyfile(os.path.join(HERE, HELPER), helper)
             rep.append("controller: %s beside it replaced with this app's copy" % HELPER)
     return rep
