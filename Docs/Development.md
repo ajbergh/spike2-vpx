@@ -78,7 +78,7 @@ Pushing a version tag uses the tag's version and attaches the installer,
 the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.3-beta`
 create an unsigned prerelease draft with the matching release notes;
 stable tags such as `v0.8.3` create a normal draft release.
-[0.8.1-beta development notes](Release-Notes-0.8.1-beta.md)
+[0.8.3 release notes](Release-Notes-0.8.3.md)
 
 ### Build locally
 

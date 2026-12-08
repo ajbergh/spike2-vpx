@@ -41,7 +41,7 @@ These are the changes it needed on a regular desktop distribution:
   Windows COM server uses, so the table maps, switch handling, lamp and coil
   decoding, and game start and stop are shared code. The plugin forwards
   each controller call to it over a private connection.
-- **Linux launching** (`linux-engine/s2v-engine`, `native_posix.py`): 0.8.2
+- **Linux launching** (`linux-engine/s2v-engine`, `native_posix.py`): `0.8.x`
   starts the game through `native_session.NativeLaunch` and the UnSpike
   engine, and the controller reads the files the game's shim writes. On
   Linux, `s2v-engine` answers UnSpike's command line by running the rig

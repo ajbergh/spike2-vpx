@@ -75,7 +75,8 @@ so such a table can run, not as a supported public release.
 For the Dungeons & Dragons LE card build affected by a Windows startup crash,
 the launcher uses the SD card's derived node identities and skips the live
 firmware scan. The launcher matches the game and executable hash to apply
-this automatically.
+this automatically, and restricts `swstruct` switch-table globals to ELFs with
+writable segments of 64 MiB or larger so D&D LE uses the shim's switch finder.
 
 ## SPIKE 2 games with no known public VPX table
 

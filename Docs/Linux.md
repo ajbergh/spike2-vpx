@@ -25,7 +25,7 @@ distribution release or a VPX built for yours.
   (`padcontroller.Bridge`): the table maps, switch delivery, coil and lamp
   decoding, and starting and stopping the game.
 - **The game** runs in the emulator on this machine (qemu-user, the rig in
-  `tools/spike2_emu`). On Windows, 0.8.2 runs it in the UnSpike engine; on
+  `tools/spike2_emu`). On Windows, `0.8.x` runs it in the UnSpike engine; on
   Linux, `tools/spike2_emu/linux-engine/s2v-engine` takes UnSpike's command
   line and runs the rig, so the session code (`native_session.py`) is the
   same on both. Its window stays hidden. Each LCD frame goes to the plugin

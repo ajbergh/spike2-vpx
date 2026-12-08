@@ -2,16 +2,43 @@
 
 ## Windows-native runtime and compatibility
 
-- **Dungeons & Dragons LE startup fix.** Added the D&D LE card ELF hash in
-  `native_card.py` and forced `PAD_NB_HEXREG=0` for that build so the Windows
-  launcher uses SD-card-derived node identities and avoids a startup crash.
+- **Dungeons & Dragons LE startup and switch-table fixes.** Added the D&D LE
+  card ELF hash in `native_card.py` and forced `PAD_NB_HEXREG=0` for that
+  build so the Windows launcher uses SD-card-derived node identities and avoids
+  a startup crash (`f58e042`). Restricted `swstruct` `PAD_SW_STRUCT` /
+  `PAD_SW_COUNT` switch-table globals to ELFs with writable segments of
+  64 MiB or larger (`PR #53` / `01c2f4f`), so D&D LE uses the shim's
+  by-shape switch finder and delivers playfield and trough switches cleanly.
   Updated [Supported Tables](Supported-Tables.md) and regression coverage.
 - **Renderer buffer safety.** Fixed a stack buffer overrun in
-  `tools/spike2_emu/glbridge.c` when formatting the one-time
-  `glTexDirectVIV` unsupported-format message.
-- **VBScript error handling.** Updated `PADSPIKE2.vbs` to clear `Err` on
-  return from `PadLog` and capture `Err` before logging, preventing latent
-  error-state leaks across Windows and Wine VBScript engines.
+  `tools/spike2_emu/glbridge.c` (`PR #50` / `fc1b80e`) when formatting the
+  one-time `glTexDirectVIV` unsupported-format message.
+- **VBScript error handling.** Updated `PADSPIKE2.vbs` (`PR #51`) to clear
+  `Err` on return from `PadLog` and capture `Err` before logging, preventing
+  latent error-state leaks across Windows and Wine VBScript engines.
+
+## Table fidelity and lighting backports
+
+Existing prepared tables for these titles should be repatched from their
+original `.vpx` files to pick up the updated scripts and objects:
+
+- **Teenage Mutant Ninja Turtles LE and Pro (`PR #54` / `43d8352`).**
+  Added ramp sign clear-dome overlays (`PadDomeTrainingLeft` /
+  `PadDomeTrainingRight`), the pizza disc magnet (`PadPizzaMagnet` +
+  `PizzaTrigger`), Pro independent upper-left flipper (`SolULFlipper`) and
+  left-orbit lock exit (`PadVanExit`), independent orbit flasher routing, and
+  lamp-tick ball-lock and lair-post recovery (`PadVanHeal`).
+- **John Wick LE and Pro (`PR #55` / `1b06dbd`).** Added full-car collision
+  coverage and deflection (`PadCarHome` / `PadCarOut` / `PadCarTimer_Timer`),
+  open-crate-to-VUK physics (`Kexitcoffre` -> `Krampcoude`, `kickz`),
+  suppression of conflicting table rain/spotlights/GI tint, visible arch-lane
+  ball locks via `replaced_subs` (`Karche_Hit`), and `full_colour` RGB arrows.
+- **Rush LE (`PR #56` / `5f388df`).** Mapped Cygnus X-1 books (`I001` /
+  `I004`), multiball (`I022`), extra ball (`I020`), Super Jackpot sign (`Fl7`),
+  Rush ramp decal (`I099`), corner flashers, and numbered combo inserts
+  (`PAD-1953`); added action-button ramp diverter (`PadRampEnter` /
+  `PadRampDiverter` / `PadRdvCatch`) and table-added GI ownership (`PadRdvOwnGI`)
+  (`PAD-1984`); and added `PadLampHome` WRB GI color restoration (`PAD-1714`).
 
 ## Native Linux port (VPX 10.9)
 
@@ -32,9 +59,11 @@
 
 ## Contributor documentation and policies
 
-- Added [CONTRIBUTING.md](../CONTRIBUTING.md), issue/PR templates, AI
-  contributor instructions, [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md),
-  [SECURITY.md](../SECURITY.md), and [Upstream-Integration.md](Upstream-Integration.md).
+- Added [CONTRIBUTING.md](../CONTRIBUTING.md) (`PR #47` / `560ba96`,
+  refreshed for `0.8.x` and Linux CI), issue/PR templates, AI contributor
+  instructions, [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md),
+  [SECURITY.md](../SECURITY.md), and
+  [Upstream-Integration.md](Upstream-Integration.md).
 
 ## Install or upgrade
 
