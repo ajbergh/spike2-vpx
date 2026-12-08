@@ -241,6 +241,101 @@ class StandaloneSetupTest(unittest.TestCase):
             self.app.controller("register")
         self.assertIn("--per-user", run.call_args.args[0])
 
+    def test_controller_repair_checks_activation_after_replacing_verified_install(self):
+        old = str(self.app.data / "Previous Install")
+        probe = result(output=setup.json.dumps(
+            ["Needs attention", "Controller files are missing.", ["repair", old]]).encode())
+        with patch.object(setup, "run", return_value=probe):
+            check = self.app.check_controller()
+        self.assertEqual((check.action, check.controller_install), ("repair_controller", old))
+
+        ready = {"controller": setup.Check("Ready", "Activated")}
+        with patch.object(setup, "run", return_value=result()) as run, \
+                patch.object(self.app, "checks", return_value=ready) as verify:
+            self.assertEqual(self.app.repair("controller", check.action, controller_install=old), ready)
+        self.assertEqual(run.call_args.args[0][-4:], [str(self.app.controller_log), "repair", old, "--per-user"])
+        verify.assert_called_once_with()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows desktop setup")
+    def test_switch_controller_requires_confirmation_for_the_displayed_install(self):
+        desktop = runpy.run_path(str(setup.APP / "Spike2Vpx.pyw"))
+        player = desktop["PlayerWindow"]
+        old = str(self.app.data / "Previous Install")
+        checks = {"controller": setup.Check("Needs attention", "", "switch_controller", old)}
+        self.assertIsNone(player.next_step(checks))
+        window = Mock(checks=checks, setup=self.app)
+        with patch.object(desktop["messagebox"], "askyesno", side_effect=[False, True]) as confirm, \
+                patch.object(self.app, "repair") as repair:
+            player.fix_setup_item(window, "controller")
+            window.start.assert_not_called()
+            player.fix_setup_item(window, "controller")
+            self.assertIn(old, confirm.call_args.args[1])
+            window.start.call_args.args[0]()
+        repair.assert_called_once_with("controller", "switch_controller", progress=window.report_activity,
+                                       controller_install=old)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows registry")
+    def test_controller_replacement_requires_matching_per_user_identity_and_paths(self):
+        import standalone_controller as controller
+        import winreg
+
+        old = self.app.data / "Previous Install"
+        kit = old / "tools" / "spike2_emu" / "vpx"
+        exe = old / "python" / "pythonw.exe"
+        clsid = controller.controller_id.CLSID
+        keys = {
+            r"Spike2Vpx.Controller\CLSID": clsid,
+            rf"CLSID\{clsid}\PythonCOM": "padcontroller.PadController",
+            rf"CLSID\{clsid}\PythonCOMPath": str(kit),
+            rf"CLSID\{clsid}\LocalServer32": f'"{exe}" "localserver.py" {clsid}',
+        }
+
+        def user_value(root, key):
+            self.assertEqual(root, winreg.HKEY_CURRENT_USER)
+            try:
+                return keys[key.removeprefix(controller.CLASSES)]
+            except KeyError as exc:
+                raise FileNotFoundError(key) from exc
+
+        with patch.object(winreg, "QueryValue", side_effect=user_value), \
+                patch.object(winreg, "OpenKey", side_effect=FileNotFoundError) as machine:
+            self.assertEqual(controller.replacement_candidate(), ("repair", old))
+            kit.mkdir(parents=True)
+            exe.parent.mkdir()
+            exe.touch()
+            (kit / "padcontroller.py").touch()
+            self.assertEqual(controller.replacement_candidate(), ("switch", old))
+
+            machine.side_effect = None
+            self.assertIsNone(controller.replacement_candidate())
+            machine.side_effect = FileNotFoundError
+            keys[rf"CLSID\{clsid}\LocalServer32"] = str(self.app.data / "elsewhere" / "pythonw.exe")
+            self.assertIsNone(controller.replacement_candidate())
+            keys[rf"CLSID\{clsid}\LocalServer32"] = str(exe)
+            keys[rf"CLSID\{clsid}\PythonCOM"] = "other.Controller"
+            self.assertIsNone(controller.replacement_candidate())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows registry")
+    def test_controller_replacement_revalidates_owner_and_requires_live_switch(self):
+        import ctypes
+        import standalone_controller as controller
+        import winreg
+
+        old = self.app.data / "Previous Install"
+        with patch.object(controller, "registration", side_effect=["foreign", "absent"] * 3), \
+                patch.object(controller, "replacement_candidate", return_value=("switch", old)), \
+                patch.object(winreg, "CreateKeyEx") as registry, \
+                patch.object(ctypes, "WinDLL") as dll, patch.object(controller.padcontroller, "main") as change:
+            for request in (("repair", old), ("switch", old.with_name("Another Install"))):
+                with self.assertRaises(controller.RegistrationChanged):
+                    controller.change_user("register", replacement=request)
+            change.assert_not_called()
+            registry.assert_not_called()
+            registry.return_value.__enter__.return_value = 123
+            dll.return_value.RegOverridePredefKey.return_value = 0
+            controller.change_user("register", replacement=("switch", old))
+        change.assert_called_once_with(["--register"])
+
     @unittest.skipUnless(sys.platform == "win32", "Windows registry")
     def test_controller_mutations_refuse_foreign_machine_registration(self):
         import standalone_controller as controller

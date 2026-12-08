@@ -63,6 +63,14 @@ needed. When the installer opens the app, setup checks the Windows-native
 registration. Select **Set up** to register the controller if needed, or
 **Check again** to refresh the checklist after making a change.
 
+If **Table controller** points to a previous copy whose controller files are
+missing, select **Repair table controller** to register this copy. If the
+previous copy still has its controller files, select **Switch table controller…**,
+review the old install path, and confirm the switch. Close VPX before switching.
+The repair keeps your library, settings, and saves. For a machine-wide or
+unrecognized registration, use the owning installation to unregister it and
+select **Check again**.
+
 ![Completed Setup checklist with VPX 10.9 BGFX selected](../assets/screenshots/setup.png)
 
 ### Upgrade an existing native installation

@@ -37,6 +37,7 @@ class Check:
     state: str
     detail: str
     action: str = ""
+    controller_install: str = ""
 
 
 def run(command, timeout=30):
@@ -393,20 +394,25 @@ class Setup:
     def check_controller(self):
         return self.controller("check")
 
-    def controller(self, action):
+    def controller(self, action, *, replacement=()):
         exe = Path(sys.executable).with_name("python.exe")
         if not exe.is_file():
             exe = Path(sys.executable)
         args = [str(KIT / "standalone_controller.py"), action]
-        if action == "register":
-            out = run([str(exe), *args, str(self.controller_log), "--per-user"], timeout=30)
+        if action in ("register", "replace"):
+            out = run([str(exe), *args, str(self.controller_log), *replacement, "--per-user"], timeout=30)
             if out.returncode:
+                if action == "replace" and out.returncode == 2:
+                    raise RuntimeError("The table controller registration changed. Select Check again and retry.")
                 raise RuntimeError(f"Controller registration failed. Details in {self.controller_log}.")
             return
         out = run([str(exe), *args], timeout=30)
         if out.returncode:
             raise RuntimeError(_error_text(out))
-        state, detail = json.loads(out.stdout)
+        state, detail, *replacement_info = json.loads(out.stdout)
+        if replacement_info:
+            (mode, install), = replacement_info
+            return Check(state, detail, f"{mode}_controller", install)
         return Check(state, detail, "register_controller" if state in ("Missing", "Repair needed") else "")
 
     def probe(self, name, fn):
@@ -423,7 +429,7 @@ class Setup:
                 self.save()
             else:
                 return Check("Setup failed", f"{failure['detail']} {check.detail} See the setup log.",
-                             check.action)
+                             check.action, check.controller_install)
         return check
 
     def checks(self):
@@ -437,8 +443,12 @@ class Setup:
             "dof": self.probe("dof", self.check_dof),
         }
 
-    def repair(self, key, action, *, progress=None):
-        steps = {"register_controller": lambda: self.controller("register")}
+    def repair(self, key, action, *, progress=None, controller_install=""):
+        steps = {
+            "register_controller": lambda: self.controller("register"),
+            "repair_controller": lambda: self.controller("replace", replacement=("repair", controller_install)),
+            "switch_controller": lambda: self.controller("replace", replacement=("switch", controller_install)),
+        }
         self.settings.pop("failure", None)
         self.save()
         self.log.info("Setting up %s", ROWS[key])
