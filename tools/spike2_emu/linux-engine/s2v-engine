@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""s2v-engine - the SPIKE 2 engine on Linux: the rig, behind UnSpike's command line.
+
+On Windows, native_session.NativeLaunch starts UnSpike (s2v-engine.exe), which
+runs the game's ARM Linux userland by translating its system calls to Win32.
+On Linux the rig already runs it natively: qemu-user in an ARM chroot, with
+the same guest shim (hwshim.so). This program takes the command line
+native_card.py builds for UnSpike and runs the rig with it, so the session
+around it - the card profile, the scratch tree, the readiness rules and the
+Bridge - is upstream's own code on both systems.
+
+    s2v-engine --inspect-card <card> <partition> list|link|read <path>
+    s2v-engine --card <card> ... --volatile <dir> ... -- ./game
+
+--inspect-card answers native_card.CardReader through debugfs (no root, no
+mount): `list` prints NUL-separated entries, each a tar type flag (5 dir,
+2 link, 0 anything else) then the name; `link` prints a link's target;
+`read` prints a file. Exit 3: no such path; 4: not a link.
+
+A run starts watch.sh on the rig's slot (PAD_SLOT, default 0) and links the
+files the session reads into its volatile tree: dev/shm/padsw and
+dev/shm/padled (the shim's switch and LED blocks) and dump/ (the game's
+tables). The rig's game log is copied to stdout, where NativeLaunch reads the
+switch table rows. SIGTERM stops the game (killgame.sh) and releases the
+slot. The rig makes its own card analysis, NVRAM and boot switches, so the
+--upper and --switches values are only logged, and of --env only the rig
+settings in RIG_SETTINGS are taken.
+
+VPX plays the table: its physics moves the balls and presses the buttons,
+so the rig's helpers that do either without a table (the ball feeder,
+autoattract) stay off, as upstream's --env asks, and so do the ones a VPX
+run has no use for (VPX_RUN), as on the 0.7 Windows launcher.
+"""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+RIG = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RIG))
+
+LABEL = "PAD-VPX"
+#: rig settings upstream's --env carries, taken as given
+RIG_SETTINGS = ("PAD_BALL_FEED", "PAD_AUTO_ATTRACT")
+#: and the rest of what a VPX run turns off (padlaunch.Launch.env in 0.7)
+VPX_RUN = {"PAD_BALL_FEED": "0", "PAD_AUTO_ATTRACT": "0", "PAD_SELECT": "0", "PAD_TOPPER": "0",
+           "PAD_RECORD": "0", "PAD_SAVESTATES": "0", "PAD_PIVOT": ""}
+MINUTES = "240"
+
+
+def say(text):
+    sys.stdout.write("[s2v-engine] %s\n" % text)
+    sys.stdout.flush()
+
+
+# -- --inspect-card
+
+TYPE_DIR, TYPE_LINK, TYPE_FILE = "5", "2", "0"
+
+
+def _debugfs(card, offset, request, stdout=subprocess.PIPE):
+    return subprocess.run(["debugfs", "-R", request, "%s?offset=%d" % (card, offset)],
+                          stdout=stdout, stderr=subprocess.DEVNULL, timeout=90)
+
+
+def _stat(card, offset, path):
+    text = _debugfs(card, offset, 'stat "%s"' % path).stdout.decode("utf-8", "replace")
+    return text if "Inode:" in text else None
+
+
+def inspect(card, partition, action, path):
+    import parts
+
+    offset = parts.part_offset(card, int(partition))
+    if offset is None:
+        sys.stderr.write("No partition %s on %s\n" % (partition, card))
+        return 2
+    out = sys.stdout.buffer
+    if action == "list":
+        entries = parts._entries(card, offset, path)
+        if entries is None:
+            return 3
+        for name, mode in entries:
+            if name in (".", ".."):
+                continue
+            kind = {0o040000: TYPE_DIR, 0o120000: TYPE_LINK}.get(mode & 0o170000, TYPE_FILE)
+            out.write(kind.encode() + name.encode("latin-1") + b"\0")
+        return 0
+    if action == "link":
+        if _stat(card, offset, path) is None:
+            return 3
+        target = parts._readlink(card, offset, path)
+        if target is None:
+            return 4
+        out.write(target.encode("utf-8", "surrogateescape"))
+        return 0
+    if action == "read":
+        stat = _stat(card, offset, path)
+        if stat is None:
+            return 3
+        out.flush()
+        return _debugfs(card, offset, 'cat "%s"' % path, stdout=sys.stdout.fileno()).returncode
+    sys.stderr.write("Unknown action %s\n" % action)
+    return 2
+
+
+# -- the run
+
+def rig_env(card, volatile, given=()):
+    env = dict(os.environ)
+    env.update(VPX_RUN)
+    for item in given:
+        key, _, value = item.partition("=")
+        if key in RIG_SETTINGS:
+            env[key] = value
+    env.update({"PAD_SLOT": env.get("PAD_SLOT") or "0", "PAD_LABEL": LABEL,
+                "PAD_BOARD": env.get("PAD_BOARD") or str(Path.home() / ".pad-rig"),
+                "PAD_HIDDEN": "0", "PAD_AUDIO": "1", "PAD_PLAYFIELD": "0",
+                # the LCD window must not take VPX's focus: VPX pauses without it
+                "PAD_NO_FOCUS": "1",
+                "PAD_CARD": str(card), "LOG": str(volatile / "rig-game.log")})
+    # the VPX plugin's LCD frame file, which the session renamed for UnSpike
+    if env.get("PAD_VPX_LCD"):
+        env["PAD_NATIVE_LCD"] = env["PAD_VPX_LCD"]
+    return env
+
+
+def rig_root(env):
+    out = subprocess.run(["bash", "-c", '. "$1/padpath.sh" && printf %s "$ROOT"', "-", str(RIG)],
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True)
+    return Path(out.stdout.decode())
+
+
+def link_session(volatile, dump):
+    """The session's paths, pointing at the rig's. A switch table the session
+    staged for the game goes into the rig's dump first, unless it has one."""
+    staged = volatile / "dump"
+    if staged.is_dir() and not staged.is_symlink():
+        for path in staged.rglob("*"):
+            if path.is_file():
+                target = dump / path.relative_to(staged)
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(path, target)
+        shutil.rmtree(staged)
+    elif staged.is_symlink():
+        staged.unlink()
+    staged.symlink_to(dump)
+    shm = volatile / "dev" / "shm"
+    shm.mkdir(parents=True, exist_ok=True)
+    for name in ("padsw", "padled"):
+        (shm / name).unlink(missing_ok=True)
+        (shm / name).symlink_to(dump / name)
+
+
+def follow(path, stop):
+    """Copy the rig's game log to stdout, line by line, until stop is set."""
+    while not path.exists() and not stop.is_set():
+        time.sleep(0.1)
+    with path.open("rb") as log:
+        partial = b""
+        while True:
+            chunk = log.readline()
+            if chunk:
+                partial += chunk
+                if partial.endswith(b"\n"):
+                    sys.stdout.buffer.write(partial)
+                    sys.stdout.flush()
+                    partial = b""
+                continue
+            if stop.is_set():
+                return
+            # the rig truncates the log when the game starts
+            if log.tell() > path.stat().st_size:
+                log.seek(0)
+            time.sleep(0.05)
+
+
+def run(args):
+    card = Path(args.card).resolve()
+    volatile = Path(args.volatile).resolve()
+    volatile.mkdir(parents=True, exist_ok=True)
+    env = rig_env(card, volatile, args.env or ())
+    root = rig_root(env)
+    dump = root / "dump"
+    dump.mkdir(parents=True, exist_ok=True)
+    for name in ("padsw", "padled"):        # a stale block would read as this run's
+        (dump / name).unlink(missing_ok=True)
+    link_session(volatile, dump)
+    say("rig %s, slot %s, root %s" % (RIG, env["PAD_SLOT"], root))
+    say("card %s; the rig derives its own profile (given: %d env values, switches %r, upper %s)"
+        % (card, len(args.env or ()), args.switches or "", args.upper))
+
+    watch = subprocess.Popen(["bash", str(RIG / "watch.sh"), MINUTES], env=env,
+                             stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stdout)
+    stop = threading.Event()
+    stopping = threading.Event()
+    tail = threading.Thread(target=follow, args=(Path(env["LOG"]), stop), daemon=True)
+    tail.start()
+
+    def end(_signum, _frame):
+        if stopping.is_set():
+            return
+        stopping.set()
+        say("stopping the game")
+        subprocess.run(["bash", str(RIG / "killgame.sh")], env=env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        subprocess.run(["bash", str(RIG / "riglock.sh"), "release", env["PAD_SLOT"], LABEL],
+                       env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30)
+
+    signal.signal(signal.SIGTERM, end)
+    signal.signal(signal.SIGINT, end)
+    while True:
+        try:
+            code = watch.wait()
+            break
+        except InterruptedError:
+            continue
+    stop.set()
+    tail.join(timeout=2)
+    say("watch.sh exited with %d" % code)
+    return 0 if stopping.is_set() else (code or 1)
+
+
+def main(argv):
+    if argv[:1] == ["--inspect-card"]:
+        if len(argv) != 5:
+            sys.stderr.write(__doc__)
+            return 2
+        return inspect(*argv[1:])
+    ap = argparse.ArgumentParser(prog="s2v-engine")
+    ap.add_argument("--card", required=True)
+    ap.add_argument("--volatile", required=True)
+    ap.add_argument("--upper")
+    ap.add_argument("--switches")
+    ap.add_argument("--env", action="append")
+    for name in ("--root-part", "--boot-part", "--part", "--overlay", "--mains-hz", "--cwd"):
+        ap.add_argument(name)
+    for flag in ("--clearenv", "--display", "--no-activate"):
+        ap.add_argument(flag, action="store_true")
+    ap.add_argument("program", nargs=argparse.REMAINDER)
+    return run(ap.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

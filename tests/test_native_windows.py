@@ -48,7 +48,7 @@ def test_command_keeps_unicode_windows_paths_and_partition_mounts(tmp_path):
     profile = native_card.CardProfile("godzilla_le", 2, 1, 5, "/img2/godzilla_le", "hash",
                                       {"PAD_GAME": "godzilla_le", "PAD_NB_OBJS": "0x007bceb0"}, "", False)
     args = native_card.engine_command(runtime, card, profile, tmp_path / "save", tmp_path / "tmp", 50)
-    assert args[0] == str(runtime / "s2v-engine.exe")
+    assert args[0] == str(runtime / native_card.ENGINE_EXE)
     assert args[args.index("--card") + 1] == str(card)
     assert args[args.index("--part") + 1] == "5:/img2/godzilla_le:/games/godzilla_le"
     assert args[args.index("--mains-hz") + 1] == "50"

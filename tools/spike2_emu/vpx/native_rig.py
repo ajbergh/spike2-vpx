@@ -17,6 +17,12 @@ def _identity(stat):
 
 class _Block:
     def __init__(self, path, size, magic, write=False):
+        if os.name != "nt":
+            import native_posix
+
+            self.path = path
+            self.identity, self.view = native_posix.map_block(path, size, magic, write)
+            return
         import msvcrt
 
         import win32file
@@ -86,8 +92,6 @@ class NativeRig:
             raise
 
     def __init__(self, record, *, map_blocks=True):
-        import win32api
-
         self.session = Path(record["session"])
         self.dump = str(self.session / "volatile" / "dump")
         self.logfile = Path(record["log"])
@@ -95,7 +99,14 @@ class NativeRig:
         self.original_table = record.get("original_table", "")
         strips = record.get("dof_strips")
         self.dof_strips = tuple(strips) if strips is not None else None
-        self.process = win32api.OpenProcess(0x101000, False, record["pid"])  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+        if os.name != "nt":
+            import native_posix
+
+            self.process = native_posix.open_process(record["pid"])
+        else:
+            import win32api
+
+            self.process = win32api.OpenProcess(0x101000, False, record["pid"])  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
         self.lock = threading.RLock()
         self.write_lock = threading.Lock()
         self.held = {}

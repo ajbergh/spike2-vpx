@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass
 from hashlib import file_digest, md5, sha256
 import json
+import os
 from pathlib import Path
 import posixpath
 import re
@@ -164,7 +165,7 @@ def engine_environment(profile):
     return env
 
 
-ENGINE_EXE = "s2v-engine.exe"
+ENGINE_EXE = "s2v-engine.exe" if os.name == "nt" else "s2v-engine"   # Linux: linux-engine/
 
 
 def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):

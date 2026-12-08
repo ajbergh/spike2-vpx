@@ -2821,7 +2821,16 @@ class Bridge:
         self.rig = NativeRig.discover(self.native_title, getattr(self, "player_hwnd", 0))
         native = configured_runtime()
         direct = self.rig is None
-        if direct:
+        if direct and native is not None and sys.platform != "win32":
+            # Linux (the VPX plugin's sidecar): no player window to check;
+            # the session ends with Visual Pinball, the sidecar's parent
+            import native_posix
+
+            card = registered_card(self.title)
+            if not card:
+                raise RuntimeError(f"No SPIKE 2 card is known for {self.native_title}: padvpx card <title> <image>.")
+            direct_launch = NativeLaunch(self.title, card, runtime=native, owner=native_posix.owner())
+        elif direct:
             if native is None:
                 raise RuntimeError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
             from padvpx import require_table_player
