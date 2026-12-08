@@ -57,6 +57,8 @@ The PowerShell launcher accepts `-Card` or uses the card registered for the tabl
 
 ## Documentation
 
+- [Community developer and contribution guide](CONTRIBUTING.md) — from GitHub signup to a tested pull request.
+
 - [User guide](Docs/User-Guide.md) for setup, game preparation, cabinet
   displays, DOF, VR, settings, and front-end exports.
 - [VPX 10.9 native DOF setup & migration guide](Docs/DOF-Migration-Guide.md)
