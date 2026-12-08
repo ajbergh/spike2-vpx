@@ -70,6 +70,7 @@
 - [ ] **10. `cfbwrite.py` writes `END` (`0xFFFFFFFE`) instead of `0` for a storage's starting sector**
   - **Location:** [`tools/spike2_emu/vpx/cfbwrite.py`](../tools/spike2_emu/vpx/cfbwrite.py) (`write`, directory-entry packing, line 178: `node.start if node.size or node.kind == 5 else END`)
   - **Details:** Storage entries (`node.kind == 1`, e.g. `GameStg`) have `node.size == 0` and get `END` as their starting sector, where MS-CFB requires zero for storage objects. Zero-length streams also get `END`, which is the common convention and not part of this issue. `olefile` and `POLE` accept the current output. This is the non-Windows rebuild path only; Windows uses `pythoncom.StgOpenStorage`.
+  - **Patch:** Prepared on `fix/cfb-storage-start-sector`; keep open until merged.
 
 - [ ] **11. `vpxfile.write_patched` `pythoncom` handles rely on CPython refcounting**
   - **Location:** [`tools/spike2_emu/vpx/vpxfile.py`](../tools/spike2_emu/vpx/vpxfile.py) (`write_patched`, lines 363–371; caller `patch_in_place`, line 380)
