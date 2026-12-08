@@ -27,6 +27,7 @@
 #include "ControllerPlugin.h"
 #include "LoggingPlugin.h"
 #include "ScriptablePlugin.h"
+#include "VPXPlugin.h"
 #include "padlcdframe.h"     // tools/spike2_emu: the frames padglhost publishes
 
 #include <array>
@@ -73,6 +74,10 @@ PSC_USE_ERROR();
 
 // What core.vbs compares Controller.Version with; padcontroller.py's VERSION.
 constexpr const char* kVersion = "03060000";
+
+// VPX's own folders (VPXInfo), for the sidecar's DOF: libdof.so ships in
+// <path>/plugins/dof, and VPX's DOF plugin reads its config from prefPath
+static string vpxPath, vpxPrefPath;
 
 MSGPI_FOLDER_VAL_SETTING(rigFolderProp, "RigFolder", "SPIKE 2 rig folder",
    "The rig's tools/spike2_emu folder (watch.sh, vpx/padsidecar.py)", true, "", 1024);
@@ -316,6 +321,10 @@ public:
       env.push_back("PAD_NATIVE_LCD_FPS=60"s);
       if (!showGameWindowProp_Val)
          env.push_back("PAD_GL_WINDOW_UNMAPPED=1"s);
+      if (!vpxPath.empty())
+         env.push_back("PAD_VPX_DIR="s + vpxPath);
+      if (!vpxPrefPath.empty())
+         env.push_back("PAD_VPX_PREF="s + vpxPrefPath);
       std::vector<char*> envp;
       for (auto& kv : env)
          envp.push_back(kv.data());
@@ -480,6 +489,20 @@ static string OneLine(string s)
       if (c == '\n' || c == '\r')
          c = ' ';
    return s;
+}
+
+// A tab-separated request, for text that may hold spaces (a table's path)
+static string Fields(std::initializer_list<string> fields)
+{
+   string line;
+   for (string f : fields)
+   {
+      for (char& c : f)
+         if (c == '\t' || c == '\n' || c == '\r')
+            c = ' ';
+      line += (line.empty() ? "" : "\t") + f;
+   }
+   return line;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -774,12 +797,31 @@ public:
    std::vector<uint8_t> GetRawDmdPixels() const { return {}; }
    std::vector<int32_t> GetRawDmdColoredPixels() const { return {}; }
 
-   // ---- SPIKE 2 VPX's own (PADSPIKE2.vbs): DOF and the B2S backglass. On
-   // Linux both are VPX's own plugins, so the controller declines; the script
-   // calls these under On Error Resume Next and carries on without.
-   bool PadDOFInit(const string&, const string&) { return false; }
-   void PadDOF(const string&, int32_t, int32_t) { }
-   void PadDOFFinish() { }
+   // ---- SPIKE 2 VPX's own: DOF (PADSPIKE2.vbs, and a prepared table's
+   // shadow script) and the B2S backglass. The sidecar hosts DOF through
+   // VPX's libdof.so, as padcontroller.py does with dof64.dll on Windows;
+   // VPX's own DOF plugin only drives controllers it is told about, and this
+   // one tells it nothing, so the two never share the devices.
+   static constexpr int kDofInitMs = 60000;   // past DofHost.INIT_WAIT_S: a late reply drops the sidecar
+   bool PadDOFInit(const string& rom, const string& table) { return PadDOFInit(rom, table, ""s); }
+   bool PadDOFInit(const string& rom, const string& table, const string& nativeRun)
+   {
+      return m_sidecar.Ask(Fields({ "dofinit"s, rom, table, nativeRun }), kDofInitMs, "0"s) == "1";
+   }
+   bool PadShadowDOFInit(const string& nativeRun, bool legacyPlayer) { return PadShadowDOFInit(nativeRun, legacyPlayer, ""s); }
+   bool PadShadowDOFInit(const string& nativeRun, bool legacyPlayer, const string& rom)
+   {
+      return m_sidecar.Ask(Fields({ "shadowdofinit"s, nativeRun, legacyPlayer ? "1"s : "0"s, rom }), kDofInitMs, "0"s) == "1";
+   }
+   void PadDOF(const string& kind, int32_t number, int32_t value)
+   {
+      m_sidecar.Tell("dof "s + (kind.empty() || kind[0] <= ' ' ? 'E' : kind[0]) + ' ' + std::to_string(number) + ' ' + std::to_string(value));
+   }
+   void PadDOFFinish() { m_sidecar.Tell("doffinish"s); }
+   void PadB2SDOF(int32_t number, int32_t value) { m_sidecar.Tell("b2sdof "s + std::to_string(number) + ' ' + std::to_string(value)); }
+   // True while DOF is up here: the table's B2S DOF route then comes to
+   // PadB2SDOF instead of the backglass
+   bool GetPadManagedB2SDOF() { return AskInt(m_sidecar, "manageddof"s) != 0; }
    // No PadB2S: PADSPIKE2.vbs passes it the B2S.Server object, and VPX would
    // convert that object to the declared argument type by calling its default
    // member, which recurses in Wine's vbscript until the stack overflows. The
@@ -878,8 +920,13 @@ PSC_CLASS_START(Spike2_Controller, Controller)
    PSC_PROP_R(Spike2_IntArray, RawDmdColoredPixels)
    // SPIKE 2 VPX's own
    PSC_FUNCTION2(bool, PadDOFInit, string, string)
+   PSC_FUNCTION3(bool, PadDOFInit, string, string, string)
+   PSC_FUNCTION2(bool, PadShadowDOFInit, string, bool)
+   PSC_FUNCTION3(bool, PadShadowDOFInit, string, bool, string)
    PSC_FUNCTION3(void, PadDOF, string, int32, int32)
    PSC_FUNCTION0(void, PadDOFFinish)
+   PSC_FUNCTION2(void, PadB2SDOF, int32, int32)
+   PSC_PROP_R(bool, PadManagedB2SDOF)
    PSC_FUNCTION0(void, PadB2SFinish)
    PSC_PROP_W(string, PadNote)
    PSC_PROP_R(string, PadStatus)
@@ -981,6 +1028,17 @@ MSGPI_EXPORT void MSGPIAPI Spike2PluginLoad(const uint32_t sessionId, const MsgP
    {
       LOGE("no scriptable API from the host: Spike2Vpx.Controller is not available"s);
       return;
+   }
+   VPXPluginAPI* vpxApi = nullptr;
+   const unsigned int getVpxApiId = msgApi->GetMsgID(VPXPI_NAMESPACE, VPXPI_MSG_GET_API);
+   msgApi->BroadcastMsg(endpointId, getVpxApiId, &vpxApi);
+   msgApi->ReleaseMsgID(getVpxApiId);
+   if (vpxApi != nullptr)
+   {
+      VPXInfo info {};
+      vpxApi->GetVpxInfo(&info);
+      vpxPath = info.path ? info.path : "";
+      vpxPrefPath = info.prefPath ? info.prefPath : "";
    }
    RegisterTypes(scriptApi, true);
    Spike2_Controller_SCD->CreateObject = []() { return static_cast<void*>(new Controller()); };

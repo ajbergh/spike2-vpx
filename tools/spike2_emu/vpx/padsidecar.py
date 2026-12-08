@@ -72,7 +72,9 @@ def serve(inp, out, bridge, log):
         out.flush()
 
     for line in inp:
-        words = line.rstrip("\r\n").split(" ")
+        line = line.rstrip("\r\n")
+        # text that may hold spaces (a table's path) comes tab-separated
+        words = line.split("\t") if "\t" in line else line.split(" ")
         cmd, args = words[0], words[1:]
         try:
             if cmd == "sw":
@@ -116,6 +118,22 @@ def serve(inp, out, bridge, log):
                 reply("%d" % bool(bridge.running))
             elif cmd == "status":
                 reply(json.dumps(bridge.status()))
+            # DOF (PADSPIKE2.vbs's PadDOFInit, a shadow script's
+            # PadShadowDOFInit): the Bridge hosts it, as under COM
+            elif cmd == "dofinit":
+                rom, table, native_run = (args + ["", "", ""])[:3]
+                reply("%d" % bool(bridge.dof_init(rom, table, native_run=native_run)))
+            elif cmd == "shadowdofinit":
+                native_run, legacy, rom = (args + ["", "0", ""])[:3]
+                reply("%d" % bool(bridge.shadow_dof_init(native_run, legacy_player=legacy == "1", rom=rom)))
+            elif cmd == "dof":
+                bridge.dof_send((args[0] or "E")[:1], int(args[1]), int(args[2]))
+            elif cmd == "doffinish":
+                bridge.dof_finish()
+            elif cmd == "b2sdof":
+                bridge.b2s_dof(int(args[0]), int(args[1]))
+            elif cmd == "manageddof":
+                reply("%d" % bool(bridge.dof and bridge.dof.up))
             elif cmd == "run":
                 try:
                     bridge.run()
@@ -134,7 +152,8 @@ def serve(inp, out, bridge, log):
             log("sidecar: %r failed: %s" % (line.strip(), exc))
             if cmd in ("lamps", "sols", "lampframe"):
                 reply("")
-            elif cmd in ("getsw", "lamp", "sol", "mech", "paused", "running"):
+            elif cmd in ("getsw", "lamp", "sol", "mech", "paused", "running",
+                         "dofinit", "shadowdofinit", "manageddof"):
                 reply("0")
             elif cmd == "getsws":
                 reply(" ".join("0" for _ in args))

@@ -153,13 +153,53 @@ These go in `VPinballX.ini`, under `[Plugin.Spike2]`:
 - `~/.local/share/VPinballX/10.9/vpinball.log`: VPX. The plugin's lines start with `Spike2:`.
 - `bash tools/spike2_emu/alive.sh` lists any game processes still running.
 
+## DOF
+
+The controller hosts DOF itself through the `libdof.so` that VPX 10.9's Linux
+builds ship in `plugins/dof/`, as the Windows app does with `dof64.dll`. The
+table's own DOF calls go to it, and so do the coils and lamps the game sets, by
+the table map's DOF numbers. VPX's own DOF plugin only drives controllers that
+register with it, and the SPIKE 2 plugin doesn't, so the two never open the
+same device. `[Plugin.DOF]` can stay on or off.
+
+> **Tested with a virtual cabinet only.** The code path was checked against
+> libdof's `NullOutputController`, with no real hardware. If you have a
+> cabinet, please report what works and what doesn't.
+
+1. Put your DOF configuration in VPX's preferences folder,
+   `~/.local/share/VPinballX/10.9/directoutputconfig/`, or in the folder that
+   `[Plugin.DOF]`'s `DOFPath` names. The files are the same as on Windows:
+   `GlobalConfig_B2SServer.xml`, `Cabinet.xml` and the
+   `directoutputconfig<n>.ini` files from the DOF Config Tool. Paths inside
+   `GlobalConfig_B2SServer.xml` must be Linux paths.
+2. Let your user open the devices. Serial devices (such as a Teensy or a
+   WS2811 controller) need the `dialout` group:
+   `sudo usermod -aG dialout $USER`, then log in again. USB HID devices need
+   a udev rule for their vendor ID (shown by `lsusb`). For an LedWiz, for
+   example, put this in `/etc/udev/rules.d/70-dof.rules`:
+
+   ```
+   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="fafa", MODE="0660", TAG+="uaccess"
+   ```
+
+   Then run `sudo udevadm control --reload` and plug the device in again.
+3. Play. `controller.log` shows `DOF for <rom>: up (VPX 10.9 libdof (...))`
+   or the reason it's off.
+
+For libdof's own log, start VPX with `PAD_LIBDOF_LOG=/path/to/libdof.log`.
+Add `PAD_LIBDOF_DEBUG=1` for its debug lines.
+
+On Windows, a SPIKE 2 launch stages a per-session copy of the DOF
+configuration with the cabinet's SPIKE 2 bindings. On Linux the run starts
+after the table has started DOF, so your configuration is used as it is.
+
 ## Not done on Linux yet
 
 - **Backbox lights on a B2S backglass.** The table's `Controller.PadB2S` call
   isn't answered, because Linux VPX crashes when an object is passed to a
   plugin member. VPX logs one error at start, and titles whose map has
   backbox GI bulbs don't light them.
-- **DOF** is turned off.
+- **DOF** is untested on real cabinet hardware (see [DOF](#dof)).
 - **A second display** (such as Metallica's topper) isn't passed to VPX.
 - **The 800×480 cabinets** (Home Edition, 60th Anniversary, The Pin) are
   untested. The LCD frame is 640×360 (16:9).

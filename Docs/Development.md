@@ -135,8 +135,13 @@ On Linux, the tests for the native VPX plugin's Python side run without
 pytest:
 
 ```sh
-python3 -m unittest tests.test_cfbwrite tests.test_linux_engine tests.test_padsidecar_linux tests.test_padvpx_prepare
+python3 -m unittest tests.test_cfbwrite tests.test_linux_engine tests.test_padsidecar_linux tests.test_padvpx_prepare tests.test_dof_linux
 ```
+
+`tests/test_dof_linux.py` also drives the real `libdof.so` against a virtual
+`NullOutputController` when it finds a VPX 10.9 Linux build under `~/VPX/`.
+Set `PAD_TEST_LIBDOF` to the library's path to use another build. Without one,
+those tests are skipped.
 
 ## Monitor coil and switch activity in the previous WSL release
 

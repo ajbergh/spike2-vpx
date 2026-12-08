@@ -111,7 +111,8 @@ VPX 0.8.2:
 - **The backbox GI bulbs on a B2S backglass.** Linux VPX crashes when a
   table passes an object to a plugin, so `PadB2S` isn't supported. None of
   the three tested tables has these bulbs.
-- **DOF**, the cabinet feedback devices.
+- **DOF on real hardware.** DOF runs through VPX's Linux `libdof.so`, but it
+  has only been tested against libdof's virtual `NullOutputController`.
 - **A second display**, such as Metallica's topper.
 - **The 800×480 cabinets** (Home Edition, 60th Anniversary, The Pin) are
   untested.
