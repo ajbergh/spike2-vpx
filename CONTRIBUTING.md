@@ -3,7 +3,7 @@
 **From your first GitHub account to your first pull request.**  
 Windows x64 • Beginner friendly • AI-assisted or traditional development
 
-Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide is based on the main branch at version 0.7.4; use the current branch's development docs and VERSION if they change.
+Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide targets the 0.8.x series (current VERSION 0.8.2); use the current branch's development docs and VERSION if they change.
 
 ![The contribution lifecycle: account, tools, fork, clone, branch, code, test, commit, push and PR](assets/contributing/workflow.svg)
 
@@ -147,7 +147,7 @@ Install official extensions: Python, Pylance, PowerShell, C/C++, CMake Tools (Mi
 | spike2_vpx_setup.py / spike2_vpx_uninstall.py | Setup and removal |
 | Play-Spike2Vpx.ps1 | PowerShell launcher |
 | tools/ | Runtime and emulation integration |
-| plugins/spike2lcd/ | Native LCD plugin |
+| plugins/ | Native Windows LCD plugin (`spike2lcd/`) and Linux VPX plugin (`spike2/`) |
 | installer/ | Installer configuration and native build |
 | scripts/ | Build automation |
 | assets/ | Graphics and artwork |
@@ -177,7 +177,7 @@ If py is not available, use python -m venv .venv after verifying Python 3.13 x64
 .\.venv\Scripts\python.exe Spike2Vpx.pyw
 ```
 
-Run directly from source for quick UI and application tests; no installer is required for every Python edit. Source execution still needs the project's runtime, WSL 2 and compatible VPX for gameplay. Follow the user guide; use your own lawful game images and tables. Do not use an experimental build on a production cabinet without backups.
+Run directly from source for quick UI and application tests; no installer is required for every Python edit. Source execution still needs the Windows-native runtime (see [Development.md](Docs/Development.md)) and compatible VPX (10.8 x64 or 10.9 BGFX x64) for gameplay. Follow the user guide; use your own lawful game images and tables. Do not use an experimental build on a production cabinet without backups.
 
 ## 8. Create a development branch
 
@@ -257,10 +257,10 @@ Output: **installer\Output\SPIKE2-VPX-Setup.exe**. Copy it to a test system. It 
 For a locally distinguishable build without editing VERSION:
 
 ```powershell
-.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 0.7.4-beta
+.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 0.8.3-beta
 ```
 
-Valid versions: MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta. Do not change VERSION or create release tags without maintainer agreement. Local output is unsigned; only run trusted builds. Do not disable security features. Back up configuration, WSL and game data. Separate install directories alone do not isolate shared state.
+Valid versions: MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta. Do not change VERSION or create release tags without maintainer agreement. Local output is unsigned; only run trusted builds. Do not disable security features. Back up configuration, saves and game data (and any legacy WSL setup if migrating from 0.7.x). Separate install directories alone do not isolate shared state.
 
 ### Build troubleshooting
 
@@ -383,10 +383,10 @@ Describe significant AI assistance, if applicable.
 | Workflow | Trigger and purpose |
 |---|---|
 | SPIKE 2 VPX tests / test | Push and PR: Windows Python tests + pinned SDK. |
-| SPIKE 2 VPX tests / Linux runtime | Push and PR: Linux runtime tests and renderer. |
-| Windows installer | Manual dispatch or v* tag: installer and installed-app smoke tests. |
+| SPIKE 2 VPX tests / Linux runtime | Push and PR: Linux runtime tests, ARM guest compile check and LCD renderer. |
+| Windows installer / build & Linux build | PR, manual dispatch or v* tag: Windows installer (with native engine and smoke tests) and Linux release archive (`draft-release` runs on `v*` tags). |
 
-A green PR does not imply the installer was compiled. First-time external contributors may need maintainer approval before workflows run. On the PR, open failed Checks > Details, inspect logs and fix the root cause; do not disable tests. [Actions](https://github.com/ajbergh/spike2-vpx/actions).
+Check both workflow suites on a PR before merging. First-time external contributors may need maintainer approval before workflows run. On the PR, open failed Checks > Details, inspect logs and fix the root cause; do not disable tests. [Actions](https://github.com/ajbergh/spike2-vpx/actions).
 
 ```powershell
 gh pr checks PR-NUMBER --repo ajbergh/spike2-vpx
