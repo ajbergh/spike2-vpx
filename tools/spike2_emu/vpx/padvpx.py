@@ -3,6 +3,7 @@
 
     padvpx tables
     padvpx patch <table.vpx> [--out <folder>] [--card <image>] [--title <title>] [--vpx-exe <player>]
+    padvpx prepare <table.vpx>...
     padvpx card [<title> <image>]
     padvpx library <folder>
     padvpx lcd <layout>
@@ -304,8 +305,45 @@ def patch(table_path, outdir=None, card=None, title=None, log=None, *,
                 for line in cabinet_res(out):
                     print(line)
         remember_patch(out, table_path, title)
+        if sys.platform != "win32":
+            for line in prepare(out):
+                print(line)
         print("open \"%s\" in Visual Pinball; the game starts with it when its card is known" % out)
     return r.returncode
+
+
+def prepare(path):
+    """Make the patched table at *path* ready to open in VPX itself, where it
+    is. On Windows play_spike2 does this before every launch; on Linux
+    nothing stands between VPX and the table, so `patch` does it once (and
+    `padvpx prepare` does it again for a table patched before): this app's
+    controller (padmigrate), the table's own score display hidden because the
+    Stern LCD replaces it (scoredisplay), and the PADSPIKE2.vbs its script
+    loads beside it. Returns report lines. Raises OSError when it can't be
+    written."""
+    import padmigrate
+    import scoredisplay
+
+    table = vpxfile.VpxTable(path)
+    try:
+        script = table.script()
+    finally:
+        table.ole.close()
+    rep = padmigrate.controller_in_place(path, script)
+    rep += scoredisplay.hide_in_place(path, script)
+    helper = os.path.join(os.path.dirname(os.path.abspath(path)), padmigrate.HELPER)
+    if padmigrate.HELPER.lower() in script.lower():
+        ours = os.path.join(HERE, padmigrate.HELPER)
+        with open(ours, "rb") as f:
+            want = f.read()
+        have = None
+        if os.path.isfile(helper):
+            with open(helper, "rb") as f:
+                have = f.read()
+        if have != want:
+            shutil.copyfile(ours, helper)
+            rep.append("%s %s beside it" % ("updated" if have is not None else "put", padmigrate.HELPER))
+    return rep
 
 
 def patch_record_path(out_vpx):
@@ -534,6 +572,15 @@ def main(argv):
             print("Choose an existing player with --vpx-exe.", file=sys.stderr)
             return 2
         return patch(args[0], outdir, card, title, vpx_exe=vpx_exe)
+    if cmd == "prepare" and rest:
+        for path in rest:
+            try:
+                lines = prepare(path)
+            except (OSError, ValueError) as exc:
+                print("%s: %s" % (path, exc))
+                return 1
+            print("%s: %s" % (os.path.basename(path), "; ".join(lines) or "ready, nothing to change"))
+        return 0
     if cmd == "card":
         if len(rest) == 2:
             padlaunch.remember_card(rest[0], os.path.abspath(rest[1]))
