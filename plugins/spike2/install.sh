@@ -73,6 +73,7 @@ if [ -z "$plugin" ]; then
     echo "install: built for VPX $rev"
 fi
 
+mkdir -p "$vpx/plugins"
 dest=$vpx/plugins/spike2
 if [ -L "$dest" ]; then
     rm "$dest"

@@ -50,7 +50,7 @@ ok "plugin exports and libraries ($(ldd "$so" | grep -o 'libstdc++[^ ]*' | head 
 
 # A stand-in for VPX: install.sh only needs the executable and the folder name.
 vpx=$work/VPX/VPinballX_BGFX-10.9.0-7175-$pinned-linux-x64-Release
-mkdir -p "$vpx/plugins"
+mkdir -p "$vpx"
 printf '#!/bin/sh\n' > "$vpx/VPinballX_BGFX"
 chmod +x "$vpx/VPinballX_BGFX"
 ini=$work/VPinballX.ini
