@@ -131,14 +131,15 @@ class EngineTest(unittest.TestCase):
             os.environ.update(PAD_BALL_FEED="1", PAD_AUTO_ATTRACT="1", PAD_SELECT="1")
             env = self.engine.rig_env(Path("/c.raw"), self.tmp)
             self.assertEqual((env["PAD_BALL_FEED"], env["PAD_AUTO_ATTRACT"], env["PAD_SELECT"]), ("0", "0", "0"))
-            given = ["PAD_BALL_FEED=1", "LD_PRELOAD=/opt/unspike/lib/hwshim.so", "HOME=/root"]
+            # UnSpike's own HOME, never the runner's (which is /root as root)
+            given = ["PAD_BALL_FEED=1", "LD_PRELOAD=/opt/unspike/lib/hwshim.so", "HOME=/opt/unspike/home"]
             env = self.engine.rig_env(Path("/c.raw"), self.tmp, given)
         finally:
             os.environ.clear()
             os.environ.update(old)
         self.assertEqual(env["PAD_BALL_FEED"], "1")       # upstream's own value wins
         self.assertNotEqual(env.get("LD_PRELOAD"), "/opt/unspike/lib/hwshim.so")
-        self.assertNotEqual(env.get("HOME"), "/root")
+        self.assertEqual(env.get("HOME"), old.get("HOME"))
 
     def test_list_prints_type_flags_and_names(self):
         import parts
