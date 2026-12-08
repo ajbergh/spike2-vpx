@@ -1,6 +1,6 @@
 # SPIKE 2 VPX — Upstream integration review and roadmap
 
-**Review date:** 2026-12-08  
+**Review date:** 2026-12-08 (revalidated against current sources the same day; see [post-watermark updates](#post-watermark-updates))  
 **Status:** Proposed engineering roadmap; no backports implemented by this report  
 **Downstream:** [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx), 0.8.2, main at [1fbb8cd](https://github.com/ajbergh/spike2-vpx/commit/1fbb8cdbc9fdd1bd4198e7b1fd7eb31356ff33d4)  
 **Upstream:** [Pinball Asset Decryptor (PAD)](https://github.com/davidvanderburgh/pinball-asset-decryptor), 1.742.0, main at [e89d7da](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/e89d7da0216b65e85f78bdc696514e38f6e77eb3)
@@ -15,10 +15,10 @@ Do **not** perform a blanket upstream merge. SPIKE 2 VPX 0.8.x is a purpose-buil
 | --- | --- | --- | --- |
 | TMNT mechanics and lighting | P1 | Port coordinated series | 0.8.3 |
 | John Wick mechanics and lighting | P1 | Port maps/patcher; adapt motor behavior separately | 0.8.3 |
-| Rush inserts and flashers | P1 | Port | 0.8.3 |
+| Rush inserts, flashers, ramp diverter and GI | P1 | Port PAD-1953 and the post-watermark PAD-1984 together | 0.8.3 |
 | LCD positioning and focus | P1 | Adapt | 0.8.3 |
 | VPX 10.8/10.9 configuration isolation | P1 | Reconcile partial overlap | 0.8.3 |
-| King Kong game-start stability | P1 | Reproduce and adapt only if necessary | 0.8.3 / 0.9.0 |
+| King Kong game-start stability | P1 | Reproduce and adapt only if necessary (a D&D LE native startup workaround already exists downstream) | 0.8.3 / 0.9.0 |
 | Rush directory-entry handling | P2 | Investigate native equivalent | 0.9.0 |
 | Automated game qualification | P2 | Adapt route data and testing | 0.9.0 |
 | Large-card I/O | P2 | Benchmark and adapt | 0.9.0 |
@@ -36,6 +36,14 @@ P1 = maintenance-release candidate; P2 = follow-on engineering work; P3 = option
 - Source findings below distinguish verified missing symbols or mappings from candidate behaviors requiring reproduction. Upstream test results are attributed to upstream and are not downstream certification.
 - No native builds, game cards, real PinCab tests, headless VPX sessions, or regression suites were executed as part of the review. No claims of downstream runtime correctness are made.
 - The downstream source links in this report refer to the reviewed snapshot where possible. Recheck current branch state and intervening changes before implementing.
+- Findings were revalidated against current downstream `main` (ee1b08d64) and against upstream commit messages and file lists. All cited upstream commit SHAs, PAD ticket assignments, downstream commit SHAs and relative links were confirmed to exist; the review watermark itself is deliberately unchanged.
+
+### Post-watermark updates
+
+Both repositories moved after the review watermark. None of the changes below alters a P1/P2 decision except where stated.
+
+- **Downstream (1fbb8cd → ee1b08d):** [f58e042](https://github.com/ajbergh/spike2-vpx/commit/f58e042c5) fixed a Windows startup crash for the Dungeons & Dragons LE card build. It adds a D&D LE ELF hash in [native_card.py](../tools/spike2_emu/vpx/native_card.py), forces `PAD_NB_HEXREG=0` for that build so the launcher uses SD-card-derived node identities instead of live firmware discovery (the same approach already used for other builds), extends `tests/test_native_reference.py`, and updates [Supported Tables](Supported-Tables.md). This is a downstream workaround, not an upstream port; it is relevant to sections 4.1 and 4.2. VERSION is still 0.8.2.
+- **Upstream (e89d7da, 1.742.0 → 3492109, 1.745.0):** 18 further commits through 2026-12-08 17:40 UTC. The Rush-relevant ones are PAD-1984 ([9afb9bd](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/9afb9bda9), [a7340ff](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/a7340ff00), [2dda380](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/2dda3802e)); all three change only `rush_le.shadow.json`. They are folded into section 3.3 and the ledger. The rest (JJP model picker, JJP cabinet/topper lamps, JJP music-dip setting, and PAD-1985/1986 merges) are JJP-only and out of scope under section 8. They were screened by commit message only.
 
 ## 2. Architecture and integration boundaries
 
@@ -71,14 +79,14 @@ Protect existing downstream functionality:
 | [6b09eb3](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/6b09eb342a) | Training domes rather than incorrect sign effects | Port final behavior |
 | [9fbd3fa](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/9fbd3facbe) | Pizza disc magnet (PAD-1950) | Port |
 | [9a0c55f](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/9a0c55f1c4) | Pro lock release and independent upper-left flipper (PAD-1952) | Port |
-| [bebef3e](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/bebef3ed59) | Independent orbit flashers (PAD-1963) | Port |
+| [bebef3e](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/bebef3ed59) | Independent orbit flashers (PAD-1963; Pro lamp 61/24 remapped onto 8/63) | Port |
 | [d4ab6d6](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/d4ab6d69aa) | Recover balls left in locks between games (PAD-1963) | Port |
 
 #### Findings
 
-- **Pizza magnet:** Upstream connects the game-controlled PIZZA MAGNET (node 9, coil 6) to a VPX magnet callback and avoids competing turntable forces while it holds a ball. Upstream reports three balls held for seven seconds in headless VPX and released normally. Downstream maps identify PIZZA MAGNET, but the inspected patcher lacks the new PadPizzaMagnet implementation.
-- **Ball lock recovery:** A lost timer callback can leave a ball between switches when a game ends, causing an extra release during the next multiball. Downstream already has PadVanHeal; upstream additionally calls recovery on the lamp tick so recovery does not depend on another lock-coil event. Upstream reports recovery to LOWER LOCK 1 in about 1.5 seconds in headless testing.
-- **Flippers and lock release:** Reconcile independent Pro upper-left flipper control, left-orbit release routing, and LE/Pro differences.
+- **Pizza magnet:** Upstream connects the game-controlled PIZZA MAGNET (node 9, coil 6) to a VPX magnet callback and avoids competing turntable forces while it holds a ball. Upstream reports three balls held clustered on the disc for seven seconds in headless VPX, then thrown by the turntable on release. Upstream adds a `cvpmMagnet` on `PizzaTrigger` (strength 25, no centre grab) switched by `SolCallback(8) PadPizzaMagnet`, on both the LE and Pro maps. Downstream maps identify PIZZA MAGNET, but the inspected patcher lacks the new PadPizzaMagnet implementation.
+- **Ball lock recovery:** A roll-down step lost from core.vbs's timer queue can leave a ball on no switch when a game ends, causing an extra release (and a miscounted ball) in the next Ninja Pizza Multiball. Downstream already has PadVanHeal; upstream additionally calls recovery on the lamp tick so recovery does not depend on another lock-coil event, and takes a lost LAIR post disarm the same way. Upstream reports recovery to LOWER LOCK 1 in about 1.5 seconds in headless testing.
+- **Flippers and lock release:** Reconcile independent Pro upper-left flipper control (SolULFlipper follows the machine's UPPER LEFT FLIPPER coil, 8/6, rather than the left flipper coil), the Pro lock's new hidden-kicker exit at the top of the left orbit (map key `van_exit`), and LE/Pro differences. With the flipper held, lock balls spill onto the pizza disc magnet.
 - **Lamp ownership:** Upstream introduces lamp_flasher_objects to separate physical flasher objects that previously shared a lamp block. The inspected downstream maps lack this key. Preserve independent left/right orbit behavior and Training/Glider effects rather than reverting to a static sign.
 
 #### Downstream touch points
@@ -114,7 +122,7 @@ Protect existing downstream functionality:
 
 #### Findings
 
-- **Car:** Improve collision coverage and switch behavior for home/away states, including the later LE-specific parked-car correction and ball deflection. Upstream reports that corrected native-game motor status allows away-position hits to score. The upstream status change is in the Linux hardware shim, not the downstream Windows runtime.
+- **Car:** Improve collision coverage and switch behavior for home/away states, including the later LE-specific parked-car correction and ball deflection. Upstream reports that corrected native-game motor status allows away-position hits to score. The upstream status change (e2190c7: home 0x08, out 0x10, nothing while travelling; previously the game saw node 9's switch byte 0xeb at home and dropped every hit) is in the Linux hardware shim, hwshim.c, not the downstream Windows runtime.
 - **Crate/VUK:** The open crate should allow balls to roll into the small VUK above it. Its own kicker must not capture balls merely passing through an open crate. The closed crate can still capture a ball when appropriate.
 - **Continental lock:** Upstream keeps the same physical balls visible in the arch lane, with LOCK 1–3 switches reflecting actual held balls. The release post lets them roll out, avoiding disappearance/recreation artifacts.
 - **Shadow-game effects:** Suppress the original table's rain overlay, spotlights, return-lane posts, and GI coloration where the emulated game owns those outputs. This is an ownership correction, not a blanket removal of table lighting.
@@ -143,13 +151,19 @@ Protect existing downstream functionality:
 | Upstream commit | Change | Decision |
 | --- | --- | --- |
 | [dbf4233](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/dbf4233a62) | Inserts, Super Jackpot sign, and flashers follow game (PAD-1953) | Port |
+| [9afb9bd](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/9afb9bda9) | Action button picks the ramp side; a table's own ramp diverter follows (PAD-1984, post-watermark) | Port after PAD-1953 |
+| [a7340ff](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/a7340ff00) | Table-added GI bulbs (RushGIUpper/Flippers/Back/Scoop) follow machine GI after repatch (PAD-1984, post-watermark) | Port |
+| [2dda380](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/2dda3802e) | Diverter flap moves with each action press (PAD-1984, post-watermark) | Port; supersedes the ramp-entry guess in 9afb9bd |
 | [8df336e](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/8df336ec036844cfa3b57698b2407f70b2810a94) | Filesystem directory-entry type correction (PAD-1976) | Investigate native behavior |
 
-The new Rush lamp mapping and its repatch marker are absent from the inspected downstream [rush_le.shadow.json](../tools/spike2_emu/vpx/rush_le.shadow.json). Port the mapping while preserving downstream-specific metadata and controller behavior.
+The downstream [rush_le.shadow.json](../tools/spike2_emu/vpx/rush_le.shadow.json) still carries the pre-PAD-1953 guessed lamp layout: it has a lamps block and repatch entries, but the combo inserts remain marked GUESS (for example I028, I023 and Fl7 at their old LED positions), the Cygnus X-1 books (I001/I004), multiball (I022), upper-scoop extra ball (I020) and Rush ramp decal (I099) are not mapped, and the PAD-1953 repatch marker (`PadLamps.Add "1817", Array(I001)`) is absent. Port the mapping while preserving downstream-specific metadata and controller behavior.
 
-Upstream's second fix is not a direct table change: the WSL filesystem layer returned unknown directory-entry types, so the game did not discover alternative album covers. Upstream reports varied startup cover images following a Linux shim correction. Test native enumeration independently before changing the engine.
+PAD-1984 builds on that map: with rush_le 1.19, the game pulses RAMP DIVERTER (node 9, coil 6; downstream currently lists it with no callback) and lights LOWER LEFT/RIGHT FLASH for the picked side, and the three PAD-1984 commits are the final form (the last one drops the ramp-entry guess). Tables without the fork are unchanged upstream. Land it in the same PR as PAD-1953 since both rewrite the same file.
 
-- [ ] Correct Cygnus X-1 inserts, Super Jackpot sign, and flashers follow the game.
+Upstream's second fix is not a direct table change: the Linux emulator's fuse2fs mount reported every directory entry as DT_UNKNOWN, so Rush (which counts only DT_REG entries under assets/lcd/GameLogos) always fell back to one cover. Upstream reports varied startup cover images following a Linux shim correction. Test native enumeration independently before changing the engine.
+
+- [ ] Correct Cygnus X-1 inserts, Super Jackpot sign, Rush ramp decal and flashers follow the game.
+- [ ] Action button changes the ramp-diverter side; the diverter flap and LOWER LEFT/RIGHT flashers agree; tables without the fork are unaffected; table-added GI bulbs survive repatch.
 - [ ] Repatch marker identifies stale prepared tables.
 - [ ] Native cold boots are sampled for startup artwork variation and directory enumeration behavior; no unnecessary engine change if already correct.
 - [ ] Verify native firmware-title discovery if relevant to the reported directory-entry issue.
@@ -163,10 +177,12 @@ Upstream's second fix is not a direct table change: the WSL filesystem layer ret
 | Upstream cause | Native applicability |
 | --- | --- |
 | Shared card store unmounted after WSL restart; overloaded 9p access | Skip WSL mount fix |
-| Race involving a growing game-code list during King Kong start | Potentially applicable; reproduce first |
-| Automated test inserted too little credit for King Kong | Adapt test setup |
+| King Kong LE/Pro crash in the game's own code: an event handler walks an unlocked global list while the main thread grows it and reads the freed block; upstream's hwshim gives the list room at the first pthread_create | Potentially applicable to a native engine only if the same fault reproduces; reproduce first |
+| King Kong charges $1.00 per credit but the automated test dropped a quarter | Adapt test setup |
 
-Upstream reports 22/22 successful start checks after fixes, including King Kong, Avengers, D&D, Star Wars and Stranger Things. This does not establish native-engine correctness.
+Upstream reports 22/22 successful start checks after fixes (11 King Kong LE, 5 King Kong Pro, Avengers LE/Pro, D&D LE, Star Wars LE, Stranger Things/LE). This does not establish native-engine correctness.
+
+Downstream already has one native start-stability workaround that postdates the review watermark: f58e042c5 (see [post-watermark updates](#post-watermark-updates)) addresses a Windows startup crash for the D&D LE build by using derived node identities. Treat it as existing evidence for the baseline in the first checklist item below, not as a port of PAD-1979.
 
 - [ ] Establish repeated native cold-start/game-start baseline with legally supplied local cards; record firmware and engine versions.
 - [ ] Separate credit/setup failures from hangs and crashes.
@@ -187,11 +203,11 @@ Existing downstream commits to preserve and reconcile:
 
 These commits establish existing downstream work, not proof that every change is active in the Windows-native execution path.
 
-Acceptance: validate home/away/in-motion transitions, valid hits, and reset behavior. Include D&D and Batman or other relevant motor-bearing titles in regression testing where fixtures are available.
+Acceptance: validate home/away/in-motion transitions, valid hits, and reset behavior. Include D&D and Batman or other relevant motor-bearing titles in regression testing where fixtures are available. Upstream's e2190c7 regression-checked Batman 1.14's motors; note the D&D LE build now takes the derived-identity startup path (f58e042c5), so motor behavior there should be validated on that path.
 
 ### 4.3 Rush directory enumeration
 
-[PAD-1976 / 8df336e](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/8df336ec036844cfa3b57698b2407f70b2810a94) corrects Linux directory-entry metadata and firmware-title name handling. Verify native guest filesystem semantics first. Treat existing downstream hwshim.c as legacy/reference code unless its active use is established. Do not change proprietary firmware or distribute game assets.
+[PAD-1976 / 8df336e](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/8df336ec036844cfa3b57698b2407f70b2810a94) corrects Linux directory-entry metadata and firmware-title name handling. Verify native guest filesystem semantics first; the upstream root cause is the fuse2fs mount returning DT_UNKNOWN, which may not exist in the native engine. The same commit also fixes `nb_fw_title` reading `d_name` at the wrong offset (readdir64 +19 vs readdir +11), which truncated the name's first eight characters. Treat existing downstream hwshim.c as legacy/reference code unless its active use is established. Do not change proprietary firmware or distribute game assets.
 
 ## 5. P1 — Window management and VPX configuration
 
@@ -201,9 +217,9 @@ Acceptance: validate home/away/in-motion transitions, valid hits, and reset beha
 | --- | --- |
 | [0efd248](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/0efd2483a6) | Keep LCD above player (PAD-1912) |
 | [fc0204a](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/fc0204a538) | Detect exclusive fullscreen and support borderless |
-| [2c419eb](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/2c419ebc50) | Only raise when necessary; bound retries |
+| [2c419eb](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/2c419ebc50) | Only raise when necessary; bound retries (PAD-1963) |
 
-Upstream observed repeated window raises roughly four times per second. Its solution checks actual overlap, relative stacking, and repeated failures, backing off for 30 seconds after repeated unsuccessful attempts.
+Upstream observed repeated window raises roughly four times per second. Its solution raises only when the table window really overlaps the game screen (a table on another monitor hides nothing), and after four consecutive undone raises backs off for 30 seconds and logs once. Note that 0efd248 and fc0204a are changes to PAD's Visual Pinball tab and bridge; downstream's equivalents live in its launcher and controller, so adapt behavior rather than code.
 
 The inspected downstream [padcontroller.py](../tools/spike2_emu/vpx/padcontroller.py) has its own native LCD identification and foreground handling, but lacks upstream windows_overlap and _keep_on_top implementations. This is a candidate for behavioral adaptation, not proof the same defect occurs in 0.8.2.
 
@@ -215,7 +231,7 @@ The inspected downstream [padcontroller.py](../tools/spike2_emu/vpx/padcontrolle
 
 ### 5.2 VPX 10.8/10.9 side-by-side settings
 
-[PAD-1964 / 191d17c](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/191d17c08d) adds player discovery and version-aware INI resolution. [b15f280](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/b15f280101) fixes cross-platform test mocking.
+[PAD-1964 / 191d17c](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/191d17c08d) adds player discovery and version-aware INI resolution. Upstream's motivation: 10.9 ships its BGFX, OpenGL and DirectX players as separate downloads (BGFX default), so a 10.9 folder may lack VPinballX64.exe; PAD now finds any of the three, prefers BGFX then OpenGL for 10.9, and skips the DirectX runtime check for 10.9. [b15f280](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/b15f280101) fixes cross-platform test mocking.
 
 Downstream already implements VPX 10.8 DX9/OpenGL and 10.9 BGFX selection, player-build identification, per-table compatibility metadata, native DOF and VR. Do not replace these with upstream's broader but different support policy.
 
@@ -224,9 +240,9 @@ The inspected [padvpx.py](../tools/spike2_emu/vpx/padvpx.py) exposes a parameter
 | Config scenario | Expected outcome |
 | --- | --- |
 | 10.8 shared configuration | Selected 10.8 instance only |
-| 10.9 per-version directory (%APPDATA%/VPinballX/10.9) | Resolve selected 10.9 config |
+| 10.9 per-version directory (`%APPDATA%\VPinballX\10.9`) | Resolve selected 10.9 config |
 | Executable-local/legacy INI | Respect actual player layout |
-| First-run 10.9, no version folder yet | Match VPX's initialization semantics; avoid unintended 10.8 writes |
+| First-run 10.9, no version folder yet | Decide deliberately: upstream writes the shared INI until 10.9 creates its own folder. Confirm VPX 10.9's actual initialization before copying this; avoid unintended 10.8 writes |
 | Side-by-side 10.8 and 10.9 | Preserve independent configuration and DOF migration rules |
 
 Touch points: [padvpx.py](../tools/spike2_emu/vpx/padvpx.py), [vpxsetup.py](../tools/spike2_emu/vpx/vpxsetup.py), [player.py](../spike2_vpx/player.py), [test_vpx_ini.py](../tests/test_vpx_ini.py), and setup/DOF paths as indicated by caller audit.
@@ -284,13 +300,13 @@ Upstream's latest timing change covers 32 SPIKE 2 route files. Evaluate autoplay
 
 ### 7.1 Pace large card-image writes
 
-[593a306](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/593a306a5da8cae685d9654fbbb0c99ea8121f08) and [d333d21](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/d333d21417ad910d5de82c2482022d9354b2d580) introduce periodic flushing around 256 MB in upstream sparse/full copies and imports. Upstream reported write waits of 15, 14, and 18 seconds before and zero afterward on three runs of its project workflow. These are upstream measurements, not SPIKE 2 VPX benchmarks.
+[593a306](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/593a306a5da8cae685d9654fbbb0c99ea8121f08) and [d333d21](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/d333d21417ad910d5de82c2482022d9354b2d580) introduce periodic flushing every 256 MB in upstream sparse/full copies, card import and in-place expand. Upstream reported unwritten data of up to 6 GB sitting in the Windows cache and build-thread write waits of 15, 14, and 18 seconds before and zero afterward on three runs of its project workflow. These are upstream measurements, not SPIKE 2 VPX benchmarks.
 
 Downstream touch points:
 
 - [player.py](../spike2_vpx/player.py), copy_card(), archive extraction and preparation.
 - [native_cache.py](../spike2_vpx/native_cache.py), which already contains flush/fsync logic.
-- [cardcopy.py](../tools/spike2_emu/cardcopy.py), inherited legacy card-copy code; confirm whether any native path uses it.
+- [cardcopy.py](../tools/spike2_emu/cardcopy.py), inherited legacy card-copy code; currently imported only by [import_vpx_card.py](../tools/spike2_emu/import_vpx_card.py) (it uses `cardcopy.unused_ranges`). Confirm whether that importer is on any native path before treating cardcopy as relevant. Upstream's change is to its `sparse_copy`, which flushes every `FLUSH_EVERY` (256 MB).
 
 Benchmark SATA SSD, NVMe, and external USB where available. Measure wall time, UI responsiveness, write latency, output integrity, cancellation and cleanup. A Python buffer flush is not equivalent to durable OS synchronization; choose the correct operation based on actual contention, platform and durability requirements. Do not apply fsync indiscriminately. Preserve sparse behavior, source-card immutability, atomic publication and hash verification.
 
@@ -334,7 +350,7 @@ Use one focused PR per workstream, branched from current main and reconciled wit
 | --- | --- | --- | --- | --- |
 | 1 | TMNT coordinated mechanics/lighting backport | Medium | Current maps and tests | 0.8.3 |
 | 2 | John Wick table fidelity and replaced_subs | Medium–high | Script generator compatibility | 0.8.3 |
-| 3 | Rush mapping and repatch | Low–medium | Current Rush map | 0.8.3 |
+| 3 | Rush mapping, ramp diverter, GI and repatch (PAD-1953 + PAD-1984) | Medium | Current Rush map; PAD-1953 before PAD-1984 | 0.8.3 |
 | 4 | LCD focus, overlap and VPX config isolation | Medium | Native controller and player paths | 0.8.3 |
 | 5 | Native runtime compatibility | High | Reproduction; pinned engine contract | 0.8.3 / 0.9.0 |
 | 6 | Automated gameplay qualification | High | Native test adapter; local fixtures | 0.9.0 |
@@ -359,10 +375,11 @@ All entries below are review decisions, not implementation status. Mark as porte
 | PAD-1935 / da401b1 | John Wick lighting ownership | Port | Pending | — |
 | PAD-1945 / f2f070b | John Wick locks/replaced_subs | Port | Pending | — |
 | PAD-1953 / dbf4233 | Rush lighting | Port | Pending | — |
+| PAD-1984 / 9afb9bd, a7340ff, 2dda380 | Rush ramp diverter and GI (post-watermark) | Port with PAD-1953 | Pending | — |
 | PAD-1912/1963 / 0efd248, fc0204a, 2c419eb | LCD windows | Adapt | Pending | — |
 | PAD-1964 / 191d17c, b15f280 | VPX support/INI | Partial overlap; audit | Pending | — |
 | PAD-1976 / 8df336e | Directory entries | Investigate | Pending | — |
-| PAD-1979 / ac051a4 | Runtime start stability | Reproduce/adapt | Pending | — |
+| PAD-1979 / ac051a4 | Runtime start stability | Reproduce/adapt | Pending | Related but separate: downstream f58e042c5 (D&D LE native startup workaround) |
 | PAD-1975 / 0d0c3be, 62f3038 | Routes | Adapt | Pending | — |
 | PAD-1978 / 057bb5c | Autoplay/film | Adapt testing; defer film | Pending | — |
 | PAD-1982 / 4fd7e07 | Route timing | Adapt SPIKE 2 portion | Pending | — |
@@ -412,6 +429,7 @@ The goal is not to keep SPIKE 2 VPX identical to PAD. The goal is to continuousl
 ## References
 
 - [Upstream reviewed main snapshot](https://github.com/davidvanderburgh/pinball-asset-decryptor/tree/e89d7da0216b65e85f78bdc696514e38f6e77eb3)
+- [Upstream main at revalidation (1.745.0)](https://github.com/davidvanderburgh/pinball-asset-decryptor/tree/3492109909c1c690aae8789f4f75e73270fc8fe1)
 - [Downstream reviewed main snapshot](https://github.com/ajbergh/spike2-vpx/tree/1fbb8cdbc9fdd1bd4198e7b1fd7eb31356ff33d4)
 - [Upstream MIT license](https://github.com/davidvanderburgh/pinball-asset-decryptor/blob/main/LICENSE)
 - [Downstream native engine build guide](../tools/native-engine/README.md)
