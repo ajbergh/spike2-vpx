@@ -5,6 +5,8 @@ playfield and the SPIKE 2 runtime runs the game, LCD, and audio. The bundled
 `Spike2Vpx.Controller` connects them. It has its own name, so SPIKE 2 VPX and
 Pinball Asset Decryptor can be installed side by side.
 
+## [Download SPIKE 2 VPX 0.8.2 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.2/SPIKE2-VPX-Setup-0.8.2-x64.exe)
+
 ## Credits
 
 **SPIKE 2 VPX** is a heavily modified fork of
