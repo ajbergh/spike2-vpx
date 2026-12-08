@@ -1,0 +1,28 @@
+#!/bin/bash
+# arm-linux-gnueabihf-gcc - the Debian cross compiler's name, answered by
+# Fedora's (gcc-arm-linux-gnu, installed as arm-linux-gnu-gcc).
+#
+# padpath.sh puts this directory on PATH only when the real Debian compiler is
+# absent and Fedora's is present, so every build script in the rig keeps the
+# one spelling it already uses.
+#
+# FEDORA'S CROSS GCC HAS NO ARM C LIBRARY. That is fine for what the rig
+# builds: every guest object links with -nostdlib against the card's own
+# libc.so.6, and the sources include compiler headers only (stdarg.h,
+# stddef.h), with one exception, <setjmp.h> in hwshim.c. ./include supplies
+# that one header. A build that brings its own headers with -nostdinc (the
+# code selector, which uses the card's /usr/include) gets nothing added.
+#
+# THE ABI IS STATED, not trusted to the default. Fedora's build targets
+# armv7-a, hard float, vfpv3-d16 today, which is what the card's armhf libc
+# needs; a soft-float object would link and then pass every float in the wrong
+# registers.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cc=${PAD_FEDORA_ARM_CC:-arm-linux-gnu-gcc}
+
+inc=(-isystem "$here/include")
+for a in "$@"; do
+    case $a in -nostdinc|-print-*|-dump*|--version|-v) inc=(); break ;; esac
+done
+
+exec "$cc" -march=armv7-a -mfloat-abi=hard -mfpu=vfpv3-d16 "${inc[@]}" "$@"

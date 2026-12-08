@@ -37,6 +37,7 @@ Sub PadLog(msg)
 	Set f = fso.OpenTextFile(fso.GetSpecialFolder(2) & "\padspike2.log", 8, True)
 	f.WriteLine Now & " " & msg
 	f.Close
+	Err.Clear   ' Windows clears Err when a Sub returns, Wine's vbscript (VPX on Linux) doesn't
 End Sub
 
 ' core.vbs is loaded from LoadVPM, NOT here. This file runs at the top of the
@@ -46,19 +47,22 @@ End Sub
 ' redefined", and with it everything after it. controller.vbs + SEGA.VBS
 ' load core.vbs from LoadVPM for the same reason.
 Private Sub LoadCore
-	Dim t
+	Dim t, e, d   ' Err is read before PadLog, whose return clears it
 	On Error Resume Next
 	t = GetTextFile("core.vbs")
-	PadLog "GetTextFile(core.vbs): err=" & Err.Number & " " & Err.Description & " len=" & Len(t) & " head=" & Replace(Left(t, 80), vbCrLf, "|")
-	If Err Then MsgBox "PADSPIKE2.vbs: GetTextFile(core.vbs) failed: " & Err.Description : Exit Sub
+	e = Err.Number : d = Err.Description
+	PadLog "GetTextFile(core.vbs): err=" & e & " " & d & " len=" & Len(t) & " head=" & Replace(Left(t, 80), vbCrLf, "|")
+	If e Then MsgBox "PADSPIKE2.vbs: GetTextFile(core.vbs) failed: " & d : Exit Sub
 	ExecuteGlobal t
-	PadLog "core.vbs executed: err=" & Err.Number & " " & Err.Description
-	If Err Then MsgBox "PADSPIKE2.vbs: core.vbs raised " & Err.Number & ": " & Err.Description & " (" & Err.Source & ")" : Exit Sub
+	e = Err.Number : d = Err.Description & " (" & Err.Source & ")"
+	PadLog "core.vbs executed: err=" & e & " " & d
+	If e Then MsgBox "PADSPIKE2.vbs: core.vbs raised " & e & ": " & d : Exit Sub
 	t = GetTextFile("VPMKeys.vbs")
 	If Err Then MsgBox "PADSPIKE2.vbs: GetTextFile(VPMKeys.vbs) failed: " & Err.Description : Exit Sub
 	ExecuteGlobal t
-	PadLog "VPMKeys.vbs executed: err=" & Err.Number & " " & Err.Description
-	If Err Then MsgBox "PADSPIKE2.vbs: VPMKeys.vbs raised " & Err.Number & ": " & Err.Description : Exit Sub
+	e = Err.Number : d = Err.Description
+	PadLog "VPMKeys.vbs executed: err=" & e & " " & d
+	If e Then MsgBox "PADSPIKE2.vbs: VPMKeys.vbs raised " & e & ": " & d : Exit Sub
 End Sub
 
 ' ---- what controller.vbs would have defined (the table uses SoundFX and the
@@ -152,10 +156,11 @@ Sub LoadVPM(VPMver, VBSfile, VBSver)
 	Set vpmShowDips = GetRef("padNoDips")
 	On Error Resume Next
 	Set Controller = CreateObject("Spike2Vpx.Controller")
-	PadLog "CreateObject(Spike2Vpx.Controller): err=" & Err.Number & " " & Err.Description & " IsObject=" & IsObject(Controller)
-	If Err Then MsgBox "Can't load Spike2Vpx.Controller: open SPIKE 2 VPX Setup to register it." & _
-		vbNewLine & Err.Description
-	If VPinMAMEDriverVer < VBSver Or Err Then MsgBox "PADSPIKE2.vbs ver " & VBSver & " or higher required."
+	Dim e, d : e = Err.Number : d = Err.Description   ' before PadLog clears Err
+	PadLog "CreateObject(Spike2Vpx.Controller): err=" & e & " " & d & " IsObject=" & IsObject(Controller)
+	If e Then MsgBox "Can't load Spike2Vpx.Controller: open SPIKE 2 VPX Setup to register it." & _
+		vbNewLine & d
+	If VPinMAMEDriverVer < VBSver Or e Then MsgBox "PADSPIKE2.vbs ver " & VBSver & " or higher required."
 	PadStartDOF
 	PadStartB2S
 	vpmSystemHelp = "Stern Spike 2 (PAD emulator) keys:" & vbNewLine &_

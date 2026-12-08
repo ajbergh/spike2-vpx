@@ -67,6 +67,8 @@ The PowerShell launcher accepts `-Card` or uses the card registered for the tabl
   Stern game and edition.
 - [Command line and development](Docs/Development.md) for PowerShell launches,
   installer builds, and tests.
+- [Linux](Docs/Linux.md) for playing in the native Linux build of VPX 10.9,
+  without Windows or WSL, through a VPX plugin.
 
 ![Games tab with a sample Godzilla LE pairing ready to play](assets/screenshots/games.png)
 

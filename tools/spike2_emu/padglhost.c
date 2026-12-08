@@ -48,6 +48,7 @@ extern EGLSurface eglCreatePbufferSurface(EGLDisplay, EGLConfig, const EGLint *)
 extern EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
 extern void (*eglGetProcAddress(const char *))(void);
 extern EGLint eglGetError(void);
+extern EGLBoolean eglGetConfigAttrib(EGLDisplay, EGLConfig, EGLint, EGLint *);
 
 static const unsigned char *(*p_glGetString)(unsigned);
 static void (*p_glViewport)(int,int,int,int);
@@ -665,6 +666,8 @@ typedef struct XDisplay XDisplay;
 extern XDisplay *XOpenDisplay(const char *);
 extern int XCloseDisplay(XDisplay *);
 extern int XDefaultScreen(XDisplay *);
+extern void *XDefaultVisual(XDisplay *, int);
+extern unsigned long XVisualIDFromVisual(void *);
 extern unsigned long XRootWindow(XDisplay *, int);
 extern unsigned long XBlackPixel(XDisplay *, int);
 extern unsigned long XCreateSimpleWindow(XDisplay *, unsigned long, int, int,
@@ -879,6 +882,13 @@ static void d2_upload_note(const char *how, unsigned w, unsigned h,
 }
 
 static int win_on;                       /* PAD_GL_WINDOW=1                  */
+/* PAD_GL_WINDOW_UNMAPPED=1: the windows exist (win_open's switch setup, the
+ * EGL window surface) but are never shown, and nothing is presented to them.
+ * For a Visual Pinball on the same desktop that shows the LCD itself through
+ * the native LCD frames (PAD_NATIVE_LCD): a second copy on the desktop would
+ * only sit behind it, and presenting to it ties the game's frame rate to the
+ * desktop's vsync (1 fps with the monitor asleep). */
+static int win_unmapped;
 static XDisplay *xdpy;
 static unsigned long xwin, wm_delete;
 static int win_w, win_h;                 /* current drawable size            */
@@ -925,6 +935,24 @@ static void win_brand(unsigned long w)
     XChangeProperty(xdpy, w, XInternAtom(xdpy, "_NET_WM_ICON", 0),
                     6 /* XA_CARDINAL */, 32, 0 /* PropModeReplace */,
                     (const unsigned char *)icon, N);
+    /* PAD_NO_FOCUS=1: a display only, beside a Visual Pinball that runs on
+     * the same desktop (padlaunch.LinuxLaunch). VPX pauses the table when its
+     * window loses the focus, and this window opening took it: the table sat
+     * paused from the game's first frame. WM_HINTS input=False says the window
+     * takes no keyboard focus, and _NET_WM_USER_TIME 0 says it was not opened
+     * by the user, so the window manager does not activate it either. The
+     * keys are VPX's then. */
+    {
+        const char *nf = getenv("PAD_NO_FOCUS");
+        if (nf && strcmp(nf, "1") == 0) {
+            unsigned long hints[9] = { 1 /* InputHint */, 0 /* input: False */ };
+            unsigned long zero = 0;
+            XChangeProperty(xdpy, w, 35 /* XA_WM_HINTS */, 35 /* XA_WM_HINTS */, 32,
+                            0 /* PropModeReplace */, (const unsigned char *)hints, 9);
+            XChangeProperty(xdpy, w, XInternAtom(xdpy, "_NET_WM_USER_TIME", 0),
+                            6 /* XA_CARDINAL */, 32, 0, (const unsigned char *)&zero, 1);
+        }
+    }
 }
 
 static unsigned blit_prog, blit_vao;
@@ -1118,6 +1146,12 @@ struct keybind {
  * varies, the match is case-insensitive). */
 #define MAXBINDS 64
 static struct keybind binds[MAXBINDS] = {
+    /* Service Select is 0, as on VPX's coin door (7 8 9 0 = Back Minus Plus
+     * Select, vpx/vpxshadow.py SERVICE_KEYS), and still Enter, the key this
+     * window always had. Enter is VPX's plunger, but this window takes no
+     * keys while VPX plays (PAD_NO_FOCUS), so the two never meet. */
+    { 0x0030, "0",      "Service Select",      { 25, 0 }, 0, 1, { 0 } },
+    { 0xffb0, "KP 0",   "Service Select",      { 25, 0 }, 0, 1, { 0 } },
     { 0xff0d, "Enter",  "Service Select",      { 25, 0 }, 0, 1, { 0 } },
     { 0xff8d, "KP Ent", "Service Select",      { 25, 0 }, 0, 1, { 0 } },
     { 0x003d, "=",      "Service Plus",        { 26, 0 }, 0, 1, { 0 } },
@@ -1537,7 +1571,7 @@ static int binds_resolve(void)
     }
 
     /* ★ ITEM 73: the cabinet head takes the title's own ids first - by
-     * wire, see cab_wire[] - so Enter is Service Select on every
+     * wire, see cab_wire[] - so 0 and Enter are Service Select on every
      * generation, not only godzilla's. */
     binds_cabinet(n);
 
@@ -1912,7 +1946,7 @@ static void sw_publish(void)
  * INDEPENDENT OF binds[] ON PURPOSE: the same Left arrow is also a playfield
  * row that the title's list rebuilds, and this must not care which state that
  * row is in. The keys are the ones the compiled binds[] already gives the same
- * buttons (Enter = Service Select, 1 = Start, Space = Action...) and
+ * buttons (0 or Enter = Service Select, 1 = Start, Space = Action...) and
  * keybinds.py's CABINET_KEYS is the playfield window's copy of this table - a
  * test holds the two together. Two keys can be one button (Enter/KP Enter,
  * Bksp/Esc), so the state is per KEY and the byte is the OR of its keys. */
@@ -1921,6 +1955,8 @@ static const struct { unsigned long sym; int cab; } cab_keys[] = {
     { 0xff53, PADSW_CAB_RIGHT  },      /* Right arrow */
     { 0x0031, PADSW_CAB_START  },      /* 1           */
     { 0x0020, PADSW_CAB_ACTION },      /* Space       */
+    { 0x0030, PADSW_CAB_SELECT },      /* 0           */
+    { 0xffb0, PADSW_CAB_SELECT },      /* KP 0        */
     { 0xff0d, PADSW_CAB_SELECT },      /* Enter       */
     { 0xff8d, PADSW_CAB_SELECT },      /* KP Enter    */
     { 0x003d, PADSW_CAB_PLUS   },      /* =           */
@@ -2317,7 +2353,8 @@ static void legend_open(int scr)
      * FocusChange (1<<21): losing the focus lets go of held keys (PAD-891). */
     XSelectInput(xdpy, legend_win, 1L | 2L | (1L << 15) | (1L << 17) | (1L << 21));
     XSetWMProtocols(xdpy, legend_win, &wm_delete, 1);
-    XMapWindow(xdpy, legend_win);
+    if (!win_unmapped)
+        XMapWindow(xdpy, legend_win);
     legend_gc = XCreateGC(xdpy, legend_win, 0, 0);
     /* Any of these may be absent; the error handler makes that harmless and the
      * server default font still draws. */
@@ -2398,6 +2435,7 @@ static int win_open(void)
     if ((e = getenv("PAD_GL_FLIP")))     win_flip  = e[0] == '1';
     if ((e = getenv("PAD_GL2_MIRROR")))  d2_mirror = e[0] == '1';   /* item 67 */
     if ((e = getenv("PAD_GL_WIN_EVERY")) && atoi(e) > 0) win_every = atoi(e);
+    win_unmapped = (e = getenv("PAD_GL_WINDOW_UNMAPPED")) && e[0] == '1';
 
     xdpy = XOpenDisplay(0);
     if (!xdpy) {
@@ -2533,7 +2571,10 @@ static int win_open(void)
                  (1L << 21));
     wm_delete = XInternAtom(xdpy, "WM_DELETE_WINDOW", 0);
     XSetWMProtocols(xdpy, xwin, &wm_delete, 1);
-    XMapWindow(xdpy, xwin);
+    if (!win_unmapped)
+        XMapWindow(xdpy, xwin);
+    else
+        fprintf(stderr, "[padglhost] PAD_GL_WINDOW_UNMAPPED=1: the window is kept off the desktop\n");
     XFlush(xdpy);
     win_on = 1;
 
@@ -2879,7 +2920,9 @@ static void disp_set_border(int border)
 {
     if (border == disp_cur_border) return;
     disp_border(xwin, border);
-    XUnmapWindow(xdpy, xwin); XSync(xdpy, 0); XMapWindow(xdpy, xwin);
+    if (!win_unmapped) {
+        XUnmapWindow(xdpy, xwin); XSync(xdpy, 0); XMapWindow(xdpy, xwin);
+    }
     disp_cur_border = border;
 }
 
@@ -3514,6 +3557,20 @@ static void win_pump(void)
             }
             {
                 unsigned long sym = XLookupKeysym(&ev, 0);
+                /* SERVICE PLUS/MINUS ON ANY LAYOUT. The lookup is the key's
+                 * UNSHIFTED symbol, and '=' is unshifted only on US-style
+                 * layouts: on a Swedish (Nordic, German...) keyboard it is
+                 * Shift+0, and the key in US '=''s place is a dead accent,
+                 * so no key reached Service Plus and a volume once lowered
+                 * could not be raised again. '+' (unshifted beside 0 there)
+                 * and the keypad's + and - are the same two buttons. */
+                if (sym == 0x002b || sym == 0xffab) sym = 0x003d;      /* plus, KP_Add */
+                else if (sym == 0xffad) sym = 0x002d;                  /* KP_Subtract */
+                /* ...and VPX's coin door keys, 7 8 9 (0 is Select's own row):
+                 * the same digits on every layout, unshifted. */
+                else if (sym == 0x0037) sym = 0xff08;                  /* 7: Back  */
+                else if (sym == 0x0038) sym = 0x002d;                  /* 8: Minus */
+                else if (sym == 0x0039) sym = 0x003d;                  /* 9: Plus  */
                 /* PAD-204: Pause / F9 freeze and resume; they press nothing */
                 if (sym == 0xff13 || sym == 0xffc6) {
                     if (press) pause_toggle();
@@ -3580,6 +3637,7 @@ static void win_present(void)
 
     if (!win_on) return;
     win_pump();
+    if (win_unmapped) return;
     if (win_every > 1 && (frames_done % win_every)) return;
 
     /* Ask EGL how big the drawable actually is, rather than trusting that a
@@ -3803,7 +3861,8 @@ static void win2_open(int disp)
      * keys_let_go (PAD-891). */
     XSelectInput(xdpy, xwin2, (1L << 17) | 1L | 2L | (1L << 21));
     XSetWMProtocols(xdpy, xwin2, &wm_delete, 1);
-    XMapWindow(xdpy, xwin2);
+    if (!win_unmapped)
+        XMapWindow(xdpy, xwin2);
     /* MEASURED, and it is why this window is not created the way the main
      * one is: creating the EGL surface microseconds after XMapWindow left a
      * window whose swaps SUCCEEDED into a swapchain nothing ever composited
@@ -5389,7 +5448,17 @@ static void publish_lcd_frame(void)
     lcd_poll_readback();
     if (lcd_fence || now < next)
         return;
-    next = now + 0.047; /* About 20 fps, skipping capture while the GPU is busy. */
+    {   /* About 20 fps by default, skipping capture while the GPU is busy;
+         * PAD_NATIVE_LCD_FPS for a viewer that wants more (VPX on Linux reads
+         * a frame in shared memory, not over WSL's loopback). */
+        static double interval = -1;
+        if (interval < 0) {
+            const char *fps = getenv("PAD_NATIVE_LCD_FPS");
+            const double f = fps ? atof(fps) : 0;
+            interval = f >= 1 && f <= 240 ? 1.0 / f - 0.003 : 0.047;
+        }
+        next = now + interval;
+    }
     if (!lcd_async && (size_t)fb_w * fb_h * 4 > capacity) {
         size_t bytes = (size_t)fb_w * fb_h * 4;
         unsigned char *larger = realloc(rgba, bytes);
@@ -6751,8 +6820,15 @@ int main(int argc, char **argv)
      * ask for PBUFFER-only: it is what the code already falls back to a line
      * below, it matches on both windowed and surfaceless displays, and the
      * windowed path (win_on==1) is byte-for-byte unchanged. */
+    /* NO ALPHA IN THE WINDOW CONFIG. Guest FBO 0 is a texture-backed FBO (see
+     * the top of this file), so the window only ever receives the finished
+     * picture and its own alpha is never read. Asking for 8 bits of it left
+     * NVIDIA's EGL nothing but 32-bit ARGB configs, none of which can render
+     * into a default-visual (24-bit) window: EGL_BAD_CONFIG, then llvmpipe.
+     * The visual match after eglChooseConfig below picks among what this
+     * returns. */
     static const EGLint cfgattr_win[] = { 0x3033,0x0005, 0x3040,0x0040,
-        0x3024,8, 0x3023,8, 0x3022,8, 0x3021,8, 0x3038 };
+        0x3024,8, 0x3023,8, 0x3022,8, 0x3021,0, 0x3038 };
     static const EGLint cfgattr_hl[]  = { 0x3033,0x0001, 0x3040,0x0040,
         0x3024,8, 0x3023,8, 0x3022,8, 0x3021,8, 0x3038 };
     const EGLint *cfgattr;
@@ -6884,6 +6960,27 @@ int main(int argc, char **argv)
     cfgattr = win_on ? cfgattr_win : cfgattr_hl;
     if (!eglChooseConfig(dpy, cfgattr, &cfg, 1, &n) || n < 1) {
         fprintf(stderr, "no ES3 config\n"); return 1; }
+    /* THE CONFIG MUST MATCH THE WINDOW'S VISUAL. win_open() made the window
+     * with the screen's default visual (24-bit, no alpha on XWayland), and the
+     * request above asks for 8 bits of alpha, so a driver may rank a 32-bit
+     * ARGB config first. Mesa renders into the window anyway; NVIDIA's EGL
+     * refuses with EGL_BAD_CONFIG (0x3005) and the run fell back to llvmpipe
+     * on an RTX card. Of the configs that match, take the one whose native
+     * visual IS the window's; keep the first when none says so. */
+    if (win_on) {
+        EGLConfig all[256];
+        EGLint na = 0, i, vid;
+        unsigned long want = XVisualIDFromVisual(XDefaultVisual(xdpy, XDefaultScreen(xdpy)));
+        if (eglChooseConfig(dpy, cfgattr, all, 256, &na))
+            for (i = 0; i < na; i++)
+                if (eglGetConfigAttrib(dpy, all[i], 0x302E /* NATIVE_VISUAL_ID */, &vid)
+                    && (unsigned long)vid == want) {
+                    if (i) fprintf(stderr, "[padglhost] EGL config %d of %d matches "
+                                           "the window's visual 0x%lx\n", i, na, want);
+                    cfg = all[i];
+                    break;
+                }
+    }
     if (win_on) {
         surf = eglCreateWindowSurface(dpy, cfg, xwin, 0);
         if (!surf) {

@@ -30,12 +30,16 @@ SESSION_PREFIX = "spike2-"
 CABINET_TABLES = "cabinet-tables"
 SESSION_RECORD = "session.json"
 DEFAULT_RUNTIME = Path(padlaunch.RIG).parents[1] / "native-engine"
+#: On Linux the engine is the rig itself, behind UnSpike's command line.
+LINUX_RUNTIME = Path(padlaunch.RIG) / "linux-engine"
 
 
 def configured_runtime():
     configured = padlaunch.kit_load().get("native_runtime")
     if configured:
         return Path(configured).resolve()
+    if os.name != "nt":
+        return LINUX_RUNTIME
     installed = (DEFAULT_RUNTIME.parent / "native-install.txt").is_file()
     return DEFAULT_RUNTIME if installed or DEFAULT_RUNTIME.is_dir() else None
 
@@ -464,6 +468,9 @@ class NativeLaunch:
 
     @staticmethod
     def _close_engine(job, process):
+        if os.name != "nt":
+            native_posix.close_engine(job, process)
+            return
         import win32event
 
         try:
@@ -481,6 +488,8 @@ class NativeLaunch:
     def exit_code(self):
         if self.process is None or self.alive():
             return None
+        if os.name != "nt":
+            return native_posix.exit_code(self.process)
         try:
             import win32process
 
@@ -631,3 +640,11 @@ class NativeLaunch:
         finally:
             self.process = None
             self.owner = None
+
+
+if os.name != "nt":
+    # Linux: the same session through a process group, /proc and flock.
+    import native_posix
+    from native_posix import (process_alive, process_stamp, player_matches,  # noqa: F811
+                              session_lock, start_engine)
+    _process_stopped = native_posix.process_stopped  # noqa: F811

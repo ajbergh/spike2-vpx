@@ -1035,6 +1035,9 @@ def _vpx_10_9_info():
     if not legacy_selected and setup_data.get("vpx_dir"):
         add_dir(setup_data.get("vpx_dir"))
         explicit_selected = True
+    if not explicit_selected and sys.platform != "win32" and os.environ.get("PAD_VPX_DIR"):
+        add_dir(os.environ["PAD_VPX_DIR"])      # Linux: the VPX the plugin runs in
+        explicit_selected = True
     if not explicit_selected:
         try:
             kit_vpx = padlaunch.kit_load().get("vpx")
@@ -1054,8 +1057,7 @@ def _vpx_10_9_info():
 
     if legacy_selected:
         vpx_dirs = [d for d in vpx_dirs if os.path.isfile(os.path.join(d, vpxsetup.VPX_BGFX))]
-    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
-    prefs_ini = os.path.join(appdata, "VPinballX", "10.9", "VPinballX.ini")
+    prefs_ini = os.path.join(_vpx_10_9_pref_dir(), "VPinballX.ini")
     ini_path = ""
     if isinstance(vpx_args, str) and vpx_args.strip() and dof_migration is not None:
         cli_ini = dof_migration.extract_cli_ini_override(vpx_args)
@@ -1094,6 +1096,12 @@ def _normalize_dof_base(raw_path):
 
 
 def _vpx_10_9_pref_dir():
+    if sys.platform != "win32" and not os.environ.get("APPDATA"):
+        # Linux: the folder the VPX plugin reports, else VPX's default
+        pref = os.environ.get("PAD_VPX_PREF") or os.path.join(
+            os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"),
+            "VPinballX", "10.9")
+        return os.path.normpath(pref)
     appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.path.normpath(os.path.join(appdata, "VPinballX", "10.9"))
 
@@ -1222,8 +1230,12 @@ def _isolated_dof_dirs(backend=None):
     return legacy_dirs, None, _dof_allow_legacy_writes()
 
 
+# VPX's libdof: Linux's builds ship libdof.so, Windows' dof64.dll
+LIBDOF_FILES = ("dof64.dll",) if sys.platform == "win32" else ("libdof.so", "dof64.dll")
+
+
 def libdof_dll_candidates(dirs=None):
-    """VPX 10.9's bundled libdof (plugins/dof/dof64.dll) candidates."""
+    """VPX 10.9's bundled libdof (plugins/dof/dof64.dll; libdof.so on Linux) candidates."""
     search = []
     if dirs is not None:
         search.extend(dirs)
@@ -1240,9 +1252,9 @@ def libdof_dll_candidates(dirs=None):
         if not d:
             continue
         for candidate in (
-            os.path.join(d, "plugins", "dof", "dof64.dll"),
-            os.path.join(d, "dof", "dof64.dll"),
-            os.path.join(d, "dof64.dll"),
+            os.path.join(folder, name)
+            for name in LIBDOF_FILES
+            for folder in (os.path.join(d, "plugins", "dof"), os.path.join(d, "dof"), d)
         ):
             key = candidate.lower()
             if key not in seen and os.path.isfile(candidate):
@@ -1510,31 +1522,71 @@ try:
     if hasattr(os, "add_dll_directory"):
         os.add_dll_directory(os.path.dirname(dll))
     lib = ctypes.CDLL(dll)
-    get_inst = lib["?GetInstance@Config@DOF@@SAPEAV12@XZ"]
+    windows = os.name == "nt"
+    text = "mbcs" if windows else "utf-8"
+    names = ({"get_inst": "?GetInstance@Config@DOF@@SAPEAV12@XZ",
+              "set_base": "?SetBasePath@Config@DOF@@QEAAXPEBD@Z",
+              "ctor": "??0DOF@0@QEAA@XZ", "dtor": "??1DOF@0@QEAA@XZ",
+              "init": "?Init@DOF@1@QEAAXPEBD0@Z", "recv": "?DataReceive@DOF@1@QEAAXDHH@Z",
+              "finish": "?Finish@DOF@1@QEAAXXZ"} if windows else
+             {"get_inst": "_ZN3DOF6Config11GetInstanceEv",
+              "ctor": "_ZN3DOF3DOFC1Ev", "dtor": "_ZN3DOF3DOFD1Ev",
+              "init": "_ZN3DOF3DOF4InitEPKcS2_", "recv": "_ZN3DOF3DOF11DataReceiveEcii",
+              "finish": "_ZN3DOF3DOF6FinishEv"})
+    get_inst = lib[names["get_inst"]]
     get_inst.restype = ctypes.c_void_p
-    set_base = lib["?SetBasePath@Config@DOF@@QEAAXPEBD@Z"]
+    if windows:
+        set_base = lib[names["set_base"]]
+    else:
+        # DOF/Config.h: SetBasePath is inline (m_basePath = basePath), so
+        # Linux's libdof.so has no symbol for it. m_basePath is Config's first
+        # member, a std::string: assign it through libstdc++, which is what
+        # the inline function compiles to.
+        set_base = ctypes.CDLL("libstdc++.so.6")[
+            "_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEPKc"]
     set_base.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     set_base.restype = None
-    ctor = lib["??0DOF@0@QEAA@XZ"]
+    log_path = os.environ.get("PAD_LIBDOF_LOG", "")
+    if log_path and not windows:
+        # libdof's own log (DOF/Config.h's m_logLevel and m_logCallback,
+        # after m_basePath): the callback gets a va_list, which on x86-64
+        # Linux is a pointer vsnprintf takes as it is
+        libc = ctypes.CDLL(None)
+        vsnprintf = libc.vsnprintf
+        vsnprintf.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_void_p]
+        log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+        LEVELS = ("INFO", "WARN", "ERROR", "DEBUG")
+        def on_log(level, fmt, args):
+            text = ctypes.create_string_buffer(2048)
+            vsnprintf(text, len(text), fmt, args)
+            log_file.write("%s %s\n" % (LEVELS[level] if 0 <= level < 4 else level,
+                                        text.value.decode("utf-8", "replace")))
+        LOG_CB = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p)(on_log)
+        class _Config(ctypes.Structure):
+            _fields_ = [("base", ctypes.c_char * 32), ("level", ctypes.c_int), ("callback", ctypes.c_void_p)]
+        config = _Config.from_address(get_inst())
+        config.level = 3 if os.environ.get("PAD_LIBDOF_DEBUG") == "1" else 0
+        config.callback = ctypes.cast(LOG_CB, ctypes.c_void_p).value
+    ctor = lib[names["ctor"]]
     ctor.argtypes = [ctypes.c_void_p]
     ctor.restype = ctypes.c_void_p
-    dtor = lib["??1DOF@0@QEAA@XZ"]
+    dtor = lib[names["dtor"]]
     dtor.argtypes = [ctypes.c_void_p]
     dtor.restype = None
-    init_fn = lib["?Init@DOF@1@QEAAXPEBD0@Z"]
+    init_fn = lib[names["init"]]
     init_fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
     init_fn.restype = None
-    recv_fn = lib["?DataReceive@DOF@1@QEAAXDHH@Z"]
+    recv_fn = lib[names["recv"]]
     recv_fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_int]
     recv_fn.restype = None
-    finish_fn = lib["?Finish@DOF@1@QEAAXXZ"]
+    finish_fn = lib[names["finish"]]
     finish_fn.argtypes = [ctypes.c_void_p]
     finish_fn.restype = None
     if base:
-        set_base(get_inst(), base.encode("mbcs", errors="replace"))
+        set_base(get_inst(), base.encode(text, errors="replace"))
     buf = ctypes.create_string_buffer(64)
     ctor(buf)
-    init_fn(buf, table_file.encode("mbcs", errors="replace"), rom.encode("mbcs", errors="replace"))
+    init_fn(buf, table_file.encode(text, errors="replace"), rom.encode(text, errors="replace"))
 except Exception as exc:
     reply.write("PADDOF ERR " + str(exc).replace("\r", " ").replace("\n", " ") + "\n")
     reply.flush()
@@ -2821,7 +2873,16 @@ class Bridge:
         self.rig = NativeRig.discover(self.native_title, getattr(self, "player_hwnd", 0))
         native = configured_runtime()
         direct = self.rig is None
-        if direct:
+        if direct and native is not None and sys.platform != "win32":
+            # Linux (the VPX plugin's sidecar): no player window to check;
+            # the session ends with Visual Pinball, the sidecar's parent
+            import native_posix
+
+            card = registered_card(self.title)
+            if not card:
+                raise RuntimeError(f"No SPIKE 2 card is known for {self.native_title}: padvpx card <title> <image>.")
+            direct_launch = NativeLaunch(self.title, card, runtime=native, owner=native_posix.owner())
+        elif direct:
             if native is None:
                 raise RuntimeError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
             from padvpx import require_table_player
