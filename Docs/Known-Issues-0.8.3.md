@@ -1,21 +1,22 @@
 # SPIKE 2 VPX 0.8.3 — Audit & Known Issues Tracker
 
 **Audit date:** 2026-12-08  
-**Branch / commit audited:** `release/0.8.3` at `21457fe9e`  
-**Re-verified:** 2026-12-08 against `59c364d82` (current `HEAD`). Every item below was checked against the source, and file/line references were refreshed. Line numbers drift, so search for the named function if one no longer matches.  
-**Status:** Open tracking list (no code fixes applied by this audit)  
+- **Initial audit:** `release/0.8.3` at `21457fe9e`
+- **Status updated:** 2026-12-08 against `faab82581` (`release/0.8.3` after PRs #59–#63 merged).
+- **Status:** Resolved (merged): items 1, 3, 6, 10, and 11. Remaining open: items 2, 4, 5, 7, 8, and 9.
+
 **Not covered:** `59c364d82` (table controller repair/switch in `standalone_controller.py`, `spike2_vpx_setup.py` and `Spike2Vpx.pyw`) landed after the original audit. Its diff was read but not audited in depth.
 
 ---
 
 ## High Priority
 
-- [ ] **1. VPX 10.9 BGFX ignores custom `data` / `rig-board` path in `play_native`**
+- [x] **1. VPX 10.9 BGFX ignores custom `data` / `rig-board` path in `play_native`**
   - **Locations:** [`tools/spike2_emu/vpx/play_spike2.py`](../tools/spike2_emu/vpx/play_spike2.py) (`play_native`, line 638) and [`tools/spike2_emu/vpx/vpx_lcd.py`](../tools/spike2_emu/vpx/vpx_lcd.py) (`placement_target`, line 10)
   - **Details:** For VPX 10.8, `play_native` calls `vpx_lcd.legacy_native_target(launch.data / "rig-board")` (line 643). For VPX 10.9 BGFX, it calls `vpx_lcd.placement_target()` with no argument (line 638), falling back to `padlaunch.BOARD` (`DATA_ROOT/rig-board`, `%LOCALAPPDATA%\Spike2Vpx\rig-board` by default).
   - **Impact:** Default installs resolve to the same path, but any `NativeLaunch(..., data=...)` or `Setup(data=...)` override reads the wrong `display.conf` and ignores **Borderless fullscreen** / **Borderless region** Stern LCD assignments on VPX 10.9 BGFX. The GUI path is affected because [`spike2_vpx/player.py`](../spike2_vpx/player.py) (line 870) passes `data=self.setup.data` to `NativeLaunch`.
   - **Suggested fix:** Call `vpx_lcd.placement_target(launch.data / "rig-board")`. Update the two zero-argument monkeypatches (`lambda: None` and `lambda: (0, 0, 1280, 720)`, lines 432 and 489) in [`tests/test_native_windows.py`](../tests/test_native_windows.py) to accept the board argument. Add a regression test that asserts the board path is passed.
-  - **Patch:** Prepared on `fix/bgfx-custom-board-path`; keep open until merged.
+  - **Patch:** Fixed and merged to `release/0.8.3` in [PR #61](https://github.com/ajbergh/spike2-vpx/pull/61).
   - **Related:** The Bridge-started direct launch in [`padcontroller.py`](../tools/spike2_emu/vpx/padcontroller.py) (line 2956) also calls `legacy_native_target()` with no board. It uses the default data root, so it is only affected if that path gains a data override.
 
 - [ ] **2. Linux `Sidecar::Close` and `s2v-engine` `SIGTERM` shutdown race / orphan risk**
@@ -30,10 +31,10 @@
 
 ## Medium Priority
 
-- [ ] **3. Linux `plugins/spike2/install.sh` fails when `<vpx>/plugins` is absent**
+- [x] **3. Linux `plugins/spike2/install.sh` fails when `<vpx>/plugins` is absent**
   - **Location:** [`plugins/spike2/install.sh`](../plugins/spike2/install.sh) (lines 38–41 and 76–83)
   - **Details:** `ln -s "$plugin" "$dest"` (line 83) fails under `set -e` if `$vpx/plugins` does not exist yet, because `mkdir -p "$vpx/plugins"` is missing. The VPX commit (`rev`) is parsed only from the folder name (line 40). A renamed VPX directory exits with `can't read VPX's commit from the folder name`, and there is no CLI override. The failure is explicit, not silent.
-  - **Patch:** Prepared on `fix/linux-plugin-install-dir`; keep open until merged.
+  - **Patch:** Fixed and merged to `release/0.8.3` in [PR #59](https://github.com/ajbergh/spike2-vpx/pull/59).
 
 - [ ] **4. `hwshim.c` `nb_fw_title` `d_name` offset and `DT_UNKNOWN` handling not ported on Linux (`PAD-1976`)**
   - **Location:** [`tools/spike2_emu/hwshim.c`](../tools/spike2_emu/hwshim.c) (`nb_fw_title`, line 5654; the `+19` read, line 5673)
@@ -44,11 +45,11 @@
   - **Location:** [`tools/spike2_emu/vpx/padcontroller.py`](../tools/spike2_emu/vpx/padcontroller.py) (`Bridge.stop`, line 3267; `_poll_loop`, line 3642)
   - **Details:** When `direct` (`NativeLaunch`) is active and `self._thread.join(timeout=2)` leaves the thread alive (`pending = True`), `Bridge.stop()` skips `self.launch.stop()` and sets `self.launch = None`. It relies on `_poll_loop`'s `finally:` block (`direct.stop()`) to stop the engine. This is deliberate: it avoids a double stop, and `running = False` makes the loop exit. If `_poll_loop` is blocked in a slow I/O or `DofHost` call, `Bridge.stop()` returns while the engine is still running, and nothing else stops it.
 
-- [ ] **6. `padmigrate.companion_in_place` only refreshes `PADSPIKE2.vbs` when it still holds the legacy `PAD.Controller` ProgID**
+- [x] **6. `padmigrate.companion_in_place` only refreshes `PADSPIKE2.vbs` when it still holds the legacy `PAD.Controller` ProgID**
   - **Locations:** [`tools/spike2_emu/vpx/padmigrate.py`](../tools/spike2_emu/vpx/padmigrate.py) (`companion_in_place`, line 305; `_LEGACY`, line 32) vs [`tools/spike2_emu/vpx/padvpx.py`](../tools/spike2_emu/vpx/padvpx.py) (`prepare`, line 347)
   - **Details:** Linux `padvpx.prepare` compares bytes (`have != want`) to keep `PADSPIKE2.vbs` current. Windows `padmigrate.companion_in_place` (reached through `controller_in_place` and the native table-cache path in `play_spike2.py`) only replaces it if the file matches the legacy `CreateObject("PAD.Controller` regex. A helper copied by 0.8.0–0.8.2 already uses the new ProgID, so it is never refreshed.
   - **Impact:** `PADSPIKE2.vbs` changed after `v0.8.2` (`2b4229673`, clear `Err` after `PadLog` for Wine's VBScript). Tables prepared under 0.8.x keep the older copy unless repatched from the original `.vpx`. That fix targets Wine's VBScript, so the practical Windows impact is probably small, but any future helper change would not propagate either.
-  - **Patch:** Prepared on `fix/refresh-companion-helper`; keep open until merged.
+  - **Patch:** Fixed and merged to `release/0.8.3` in [PR #62](https://github.com/ajbergh/spike2-vpx/pull/62).
 
 - [ ] **7. Hardware & live PinCab validation pending for `0.8.3` changes (`#53`–`#57`)**
   - **Locations:** [`Docs/Upstream-Integration.md`](./Upstream-Integration.md) and [`Docs/Supported-Tables.md`](./Supported-Tables.md)
@@ -69,15 +70,15 @@
   - **Location:** [`tests/test_spike2_vpx_setup.py`](../tests/test_spike2_vpx_setup.py) (`Tk()` at lines 408 and 435, in `UnsavedChangesTest`; line 475, in `test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode`)
   - **Details:** Intermittent `TclError` reading `init.tcl` / `button.tcl` / `en.msg`, reported on GitHub `windows-2025` (Python 3.13.17) and locally under Python 3.14.6 when running consecutive `Tk()` calls or parallel test runs. It passes on a clean rerun. The CI observation was not reproduced in this re-verification. The local interpreter here is 3.14.6, while `AGENTS.md` specifies 3.13 to match CI, so reproduce under 3.13 first.
 
-- [ ] **10. `cfbwrite.py` writes `END` (`0xFFFFFFFE`) instead of `0` for a storage's starting sector**
+- [x] **10. `cfbwrite.py` writes `END` (`0xFFFFFFFE`) instead of `0` for a storage's starting sector**
   - **Location:** [`tools/spike2_emu/vpx/cfbwrite.py`](../tools/spike2_emu/vpx/cfbwrite.py) (`write`, directory-entry packing, line 178: `node.start if node.size or node.kind == 5 else END`)
   - **Details:** Storage entries (`node.kind == 1`, e.g. `GameStg`) have `node.size == 0` and get `END` as their starting sector, where MS-CFB requires zero for storage objects. Zero-length streams also get `END`, which is the common convention and not part of this issue. `olefile` and `POLE` accept the current output. This is the non-Windows rebuild path only; Windows uses `pythoncom.StgOpenStorage`.
-  - **Patch:** Prepared on `fix/cfb-storage-start-sector`; keep open until merged.
+  - **Patch:** Fixed and merged to `release/0.8.3` in [PR #60](https://github.com/ajbergh/spike2-vpx/pull/60).
 
-- [ ] **11. `vpxfile.write_patched` `pythoncom` handles rely on CPython refcounting**
+- [x] **11. `vpxfile.write_patched` `pythoncom` handles rely on CPython refcounting**
   - **Location:** [`tools/spike2_emu/vpx/vpxfile.py`](../tools/spike2_emu/vpx/vpxfile.py) (`write_patched`, lines 363–371; caller `patch_in_place`, line 380)
   - **Details:** The `StgOpenStorage` COM handles (`root`, `stg`, `stm`) are opened with `STGM_SHARE_EXCLUSIVE` and released only when the function scope exits. They are not explicitly set to `None` (or the objects otherwise released) before `patch_in_place` reopens the temp file with `VpxTable(tmp).verify()`. On the success path this works because CPython drops the locals on return. If `write_patched` raises, the traceback keeps its frame, and the handles, alive. The `finally` in `patch_in_place` then calls `os.remove(tmp)` against a file that may still be open exclusively, which can fail on Windows and mask the original error.
-  - **Patch:** Prepared on `fix/release-com-storage-handles`; keep open until merged.
+  - **Patch:** Fixed and merged to `release/0.8.3` in [PR #63](https://github.com/ajbergh/spike2-vpx/pull/63).
 
 ---
 
