@@ -1317,7 +1317,7 @@ void glTexDirectVIV(unsigned int target, int w, int h, unsigned int fmt,
         static int moaned;
         if (!moaned) {
             static const char hx[] = "0123456789abcdef";
-            char m[64];
+            char m[96];     /* 46 + 8 hex + 18 + NUL = 73: 64 overran */
             int i = 0, k;
             const char *p = "[bridge] glTexDirectVIV: unsupported format 0x";
             moaned = 1;
