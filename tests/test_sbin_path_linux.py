@@ -34,9 +34,14 @@ class SbinPathTest(unittest.TestCase):
         out = subprocess.run(
             ["bash", "-c", '. "$1" >/dev/null 2>&1; printf %s "$PATH"', "-", str(RIG / "padpath.sh")],
             env={"HOME": os.environ.get("HOME", "/tmp"), "PATH": DEBIAN_USER_PATH},
-            stdout=subprocess.PIPE, text=True, timeout=60, check=True).stdout
-        dirs = out.split(":")
-        self.assertEqual(dirs[:5], DEBIAN_USER_PATH.split(":"))   # the user's own come first
+            # No stdin: bash reads ~/.bashrc when its stdin is a socket (as
+            # over ssh), and that would add the runner's own PATH.
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=60,
+            check=True).stdout
+        # Where only Fedora's cross compiler is installed, padpath.sh puts the
+        # rig's xcc/ wrappers first; the user's own folders follow, unchanged.
+        dirs = [d for d in out.split(":") if d != str(RIG / "xcc")]
+        self.assertEqual(dirs[:5], DEBIAN_USER_PATH.split(":"))
         for d in SBIN:
             self.assertEqual(dirs.count(d), 1)
 
