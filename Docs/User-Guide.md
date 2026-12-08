@@ -2,7 +2,7 @@
 
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet, or VR play. This guide covers the current source. See the
-[0.8.2 development notes](Release-Notes-0.8.2.md) for installation and upgrade details.
+[0.8.3 release notes](Release-Notes-0.8.3.md) for installation and upgrade details.
 
 - [Set up](#set-up)
 - [Prepare and play](#prepare-and-play)

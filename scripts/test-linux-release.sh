@@ -2,7 +2,7 @@
 # test-linux-release.sh <archive> - smoke test a Linux release archive, the
 # counterpart of installer/Test-NativeInstaller.ps1.
 #
-#   scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.2-Linux-x64.tar.gz
+#   scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.3-Linux-x64.tar.gz
 #
 # Checks the checksum and contents, that the prebuilt plugin exports its entry
 # points and finds every library it needs, then installs it with the

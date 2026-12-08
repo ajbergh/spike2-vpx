@@ -62,7 +62,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.8.2`. You can enter another version for a
+`VERSION` file, currently `0.8.3`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -75,9 +75,9 @@ The same workflow builds the Linux release archive on Ubuntu 24.04 (see
 **Artifacts** section has it too.
 
 Pushing a version tag uses the tag's version and attaches the installer,
-the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.2`
+the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.3-beta`
 create an unsigned prerelease draft with the matching release notes;
-stable tags such as `v0.8.0` create a normal draft release.
+stable tags such as `v0.8.3` create a normal draft release.
 [0.8.1-beta development notes](Release-Notes-0.8.1-beta.md)
 
 ### Build locally
@@ -131,7 +131,7 @@ To build and check one on Linux (needs git, cmake, g++ and curl):
 
 ```sh
 scripts/build-linux-release.sh            # VERSION, into dist/
-scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.2-Linux-x64.tar.gz
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.3-Linux-x64.tar.gz
 ```
 
 The archive is built from the commit, so uncommitted changes aren't in it.
