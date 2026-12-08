@@ -457,8 +457,10 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from unittest.mock import Mock
 
-    win32event = pytest.importorskip("win32event")
-    import win32process
+    win32event = SimpleNamespace(WaitForSingleObject=lambda *_: None)
+    win32process = SimpleNamespace(GetExitCodeProcess=lambda _: 0)
+    monkeypatch.setitem(sys.modules, "win32event", win32event)
+    monkeypatch.setitem(sys.modules, "win32process", win32process)
     import padvpx
     import play_spike2 as play
     import vpxsetup
@@ -471,7 +473,8 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     exe = tmp_path / "VPinballX_BGFX64.exe"
     exe.touch()
 
-    launch = Mock(ready=True, session=tmp_path, native_lcd=tmp_path / "lcd.rgb")
+    launch = Mock(ready=True, data=tmp_path / "custom-data", session=tmp_path,
+                  native_lcd=tmp_path / "lcd.rgb")
     launch.alive.return_value = True
 
     @contextmanager
