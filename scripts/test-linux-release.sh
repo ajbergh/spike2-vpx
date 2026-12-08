@@ -64,7 +64,7 @@ for t in bash sh sed python3 dirname basename cat rm ln mkdir cp; do
 done
 VPX_INI=$ini PATH=$bin bash "$plugin/install.sh" "$vpx" > "$log" 2>&1 \
     || { cat "$log" >&2; fail "install.sh failed"; }
-grep -q "using the plugin prebuilt" "$log" || { cat "$log" >&2; fail "install.sh did not use the prebuilt plugin"; }
+grep -q "using the prebuilt plugin" "$log" || { cat "$log" >&2; fail "install.sh did not use the prebuilt plugin"; }
 [ "$(readlink "$vpx/plugins/spike2")" = "$plugin/prebuilt/$pinned/spike2" ] || fail "plugins/spike2 does not point at the prebuilt plugin"
 grep -qx 'Enable = 1' "$ini" && grep -qx '\[Plugin.Spike2\]' "$ini" || fail "the ini does not enable the plugin"
 cmp -s "$ini.before-spike2" <(printf '[Player]\nBGSet = 0\n') || fail "the ini's backup is not the original"
@@ -72,15 +72,28 @@ VPX_INI=$ini PATH=$bin bash "$plugin/install.sh" "$vpx" > "$log" 2>&1 || fail "a
 grep -q "already enabled" "$log" || fail "a second install.sh changed the ini again"
 ok "install.sh with the prebuilt plugin (twice)"
 
+# Another VPX build fetch-sdk.sh knows to have the same plugin headers.
+known=$("$plugin/fetch-sdk.sh" --list-known | awk -v p="$pinned" '$1 != p {print $2 " " $1; exit}')
+if [ -n "$known" ]; then
+    newer=$work/VPX/VPinballX_BGFX-${known% *}-${known#* }-linux-x64-Release
+    mkdir -p "$newer/plugins"
+    cp "$vpx/VPinballX_BGFX" "$newer/"
+    VPX_INI=$ini PATH=$bin bash "$plugin/install.sh" "$newer" > "$log" 2>&1 \
+        || { cat "$log" >&2; fail "install.sh failed for VPX ${known% *}"; }
+    [ "$(readlink "$newer/plugins/spike2")" = "$plugin/prebuilt/$pinned/spike2" ] \
+        || { cat "$log" >&2; fail "VPX ${known% *} did not get the prebuilt plugin"; }
+    ok "install.sh with the prebuilt plugin for VPX ${known% *}, offline"
+fi
+
 other=$work/VPX/VPinballX_BGFX-10.9.0-7000-0123456789-linux-x64-Release
 mkdir -p "$other/plugins"
 cp "$vpx/VPinballX_BGFX" "$other/"
 if VPX_INI=$ini PATH=$bin bash "$plugin/install.sh" "$other" > "$log" 2>&1; then
-    fail "install.sh installed the prebuilt plugin into another VPX build"
+    fail "install.sh installed a plugin for an unknown VPX build without its headers"
 fi
-grep -q "give a vpinball checkout" "$log" || { cat "$log" >&2; fail "install.sh did not explain the commit mismatch"; }
-[ ! -e "$other/plugins/spike2" ] || fail "install.sh left a plugin in another VPX build"
-ok "install.sh refuses another VPX build"
+grep -q "give a vpinball checkout" "$log" || { cat "$log" >&2; fail "install.sh did not explain what an unknown VPX build needs"; }
+[ ! -e "$other/plugins/spike2" ] || fail "install.sh left a plugin in an unknown VPX build"
+ok "install.sh stops for an unknown VPX build it can't get headers for (offline)"
 
 (cd "$tree" && python3 -m unittest -q tests.test_cfbwrite tests.test_linux_engine \
     tests.test_padsidecar_linux tests.test_padvpx_prepare tests.test_dof_linux \

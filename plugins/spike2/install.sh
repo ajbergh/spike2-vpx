@@ -5,13 +5,16 @@
 #   ./install.sh ~/VPX/VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release
 #   ./install.sh ~/VPX/VPinballX_BGFX-10.9.0-<build>-<commit>-linux-x64-Release ~/src/vpinball
 #
-# 1. The plugin must match the VPX it goes into: the plugin API is not stable
-#    between commits, so the commit in the VPX folder's name decides.
-#    - A Linux release ships the plugin prebuilt for the VPX build it was
-#      made for (prebuilt/<commit>/spike2), used when that commit matches.
-#    - Otherwise it is built here (needs cmake and g++). The SDK headers for
-#      the release's VPX build are downloaded (fetch-sdk.sh --pinned); for
-#      any other VPX build, give a vpinball checkout to take them from.
+# 1. The plugin must be built against the plugin headers of the VPX it goes
+#    into: VPX's plugin API is not stable between builds. The commit in the
+#    VPX folder's name says which build it is (fetch-sdk.sh).
+#    - A Linux release ships the plugin prebuilt (prebuilt/<commit>/spike2).
+#      It is used for every VPX build with the same headers: the builds
+#      fetch-sdk.sh knows, with no network, and any other whose headers,
+#      downloaded from GitHub, turn out to be the same.
+#    - Otherwise it is built here (needs cmake and g++) against that build's
+#      headers, downloaded from GitHub, or taken from a vpinball checkout
+#      when one is given.
 # 2. The plugin folder (the library and plugin.cfg) is linked into the VPX
 #    folder's plugins/spike2, so a rebuild needs no reinstall.
 # 3. [Plugin.Spike2] Enable = 1 is set in VPinballX.ini (VPX_INI, or VPX's
@@ -26,7 +29,9 @@ vpx=${1:?$usage}
 src=${2:-}
 vpx=$(cd "$vpx" && pwd)
 ini=${VPX_INI:-$HOME/.local/share/VPinballX/10.9/VPinballX.ini}
-pinned=$("$here/fetch-sdk.sh" --print-pinned)
+sdk_tool=$here/fetch-sdk.sh
+pinned=$("$sdk_tool" --print-pinned)
+prebuilt=$here/prebuilt/$pinned/spike2
 
 [ -x "$vpx/VPinballX_BGFX" ] || [ -x "$vpx/VPinballX_GL" ] \
     || { echo "install: $vpx has no VPinballX_BGFX or VPinballX_GL" >&2; exit 1; }
@@ -34,26 +39,34 @@ pinned=$("$here/fetch-sdk.sh" --print-pinned)
 # hex field after the build number
 rev=$(basename "$vpx" | sed -nE 's/^VPinballX_[A-Za-z]+-[0-9.]+-[0-9]+-([0-9a-f]{7,40})-.*/\1/p')
 [ -n "$rev" ] || { echo "install: can't read VPX's commit from the folder name $(basename "$vpx")" >&2; exit 1; }
-# Short and long forms of one commit name the same build.
-same_commit() { case $1 in "$2"*) return 0 ;; esac; case $2 in "$1"*) return 0 ;; esac; return 1; }
-
-if [ -z "$src" ] && same_commit "$rev" "$pinned" && [ -f "$here/prebuilt/$pinned/spike2/plugin-spike2.so" ]; then
-    plugin=$here/prebuilt/$pinned/spike2
-    echo "install: using the plugin prebuilt for VPX $pinned"
-else
-    if [ -n "$src" ]; then
-        if ! git -C "$src" cat-file -e "$rev^{commit}" 2>/dev/null; then
-            echo "install: fetching $rev in $src"
-            git -C "$src" fetch --quiet origin
-        fi
-        sdk=$("$here/fetch-sdk.sh" "$src" "$rev")
-    elif same_commit "$rev" "$pinned"; then
-        sdk=$("$here/fetch-sdk.sh" --pinned)
+plugin=
+if [ -n "$src" ]; then
+    if ! git -C "$src" cat-file -e "$rev^{commit}" 2>/dev/null; then
+        echo "install: fetching $rev in $src"
+        git -C "$src" fetch --quiet origin
+    fi
+    sdk=$("$sdk_tool" "$src" "$rev")
+elif "$sdk_tool" --known "$rev"; then
+    if [ -f "$prebuilt/plugin-spike2.so" ]; then
+        plugin=$prebuilt
+        echo "install: using the prebuilt plugin (VPX $rev is known to have its plugin headers)"
     else
-        echo "install: this VPX is commit $rev; the plugin headers known here are $pinned's." >&2
-        echo "install: give a vpinball checkout to build for $rev: $usage" >&2
+        sdk=$("$sdk_tool" --pinned)
+    fi
+else
+    echo "install: VPX $rev isn't a build known here; downloading its plugin headers"
+    if ! sdk=$("$sdk_tool" --for "$rev"); then
+        echo "install: no plugin headers for VPX $rev. Connect to the network, or give a vpinball checkout: $usage" >&2
         exit 1
     fi
+    if "$sdk_tool" --matches "$sdk" && [ -f "$prebuilt/plugin-spike2.so" ]; then
+        plugin=$prebuilt
+        echo "install: using the prebuilt plugin (VPX $rev has the same plugin headers)"
+    fi
+fi
+if [ -z "$plugin" ]; then
+    command -v cmake >/dev/null && command -v g++ >/dev/null \
+        || { echo "install: building the plugin for VPX $rev needs cmake and g++" >&2; exit 1; }
     cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release -DVPX_PLUGIN_SDK="$sdk" >/dev/null
     cmake --build "$here/build" --parallel
     plugin=$here/build/spike2
