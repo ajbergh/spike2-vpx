@@ -72,6 +72,11 @@ has no patcher; it is not listed in the app's Tables tab. The map covers the
 coils, lamps, trough switches and stepper positions (`GetMech`). It is bundled
 so such a table can run, not as a supported public release.
 
+For the Dungeons & Dragons LE card build affected by a Windows startup crash,
+the launcher uses the SD card's derived node identities and skips the live
+firmware scan. The launcher matches the game and executable hash to apply
+this automatically.
+
 ## SPIKE 2 games with no known public VPX table
 
 As of November 24, 2026, these titles had no public VPX table located for

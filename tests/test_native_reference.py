@@ -97,11 +97,14 @@ def test_engine_command_carries_the_upstream_launcher_env(profile_id, tmp_path):
     ("avengers_infinity_le", native_card.AVENGERS_1_12_0_ELF_SHA256, "0"),
     ("avengers_infinity_le", "a" * 64, None),
     ("batman66", native_card.AVENGERS_1_12_0_ELF_SHA256, None),
+    ("dungeons_and_dragons_le", native_card.DUNGEONS_AND_DRAGONS_LE_ELF_SHA256, "0"),
+    ("dungeons_and_dragons_le", "a" * 64, None),
+    ("batman66", native_card.DUNGEONS_AND_DRAGONS_LE_ELF_SHA256, None),
 ])
-def test_engine_command_uses_derived_firmware_identity_for_avengers_1_12_0(
+def test_engine_command_uses_derived_firmware_identity_for_affected_builds(
     game, elf_sha256, expected, tmp_path,
 ):
-    profile = native_card.CardProfile(game, 2, 1, 3, f"/{game}", elf_sha256, {}, "", False)
+    profile = native_card.CardProfile(game, 2, 1, 3, f"/{game}", elf_sha256, {}, "node=1\n", False)
     args = native_card.engine_command(tmp_path, tmp_path / "card.raw", profile,
                                       tmp_path / "upper", tmp_path / "volatile")
     env = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "--env")

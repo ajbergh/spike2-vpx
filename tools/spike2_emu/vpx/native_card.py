@@ -27,6 +27,7 @@ import valsite
 
 TESTED_BUILDS = Path(__file__).with_name("native-tested-builds.json")
 AVENGERS_1_12_0_ELF_SHA256 = "60b34adb52bad5589ff6c4e3578df7dd59060f085a476b055048041c2ad9f053"
+DUNGEONS_AND_DRAGONS_LE_ELF_SHA256 = "2696f6800b4f192bf3edb5d5978a0bcd5bce474ea02f2952deeace5d90926a64"
 METALLICA_1_05_0_ELF_SHA256 = "164b7f3f45e9e2a7a5e36e7a7f84c2e53da1c9d366f92c21eb5b1f8ceedb7550"
 UNTESTED_CARD_BUILD = "Untested card build"
 PROFILE_SCHEMA = 10
@@ -156,6 +157,9 @@ def engine_environment(profile):
     if profile.game == "avengers_infinity_le" and profile.elf_sha256 == AVENGERS_1_12_0_ELF_SHA256:
         # Registry autodetection reports 128.1.64 for node 1 on this build.
         # Keep its derived 1.42.0 identity to avoid the crashing firmware-update path.
+        env["PAD_NB_HEXREG"] = "0"
+    if profile.game == "dungeons_and_dragons_le" and profile.elf_sha256 == DUNGEONS_AND_DRAGONS_LE_ELF_SHA256:
+        # Live firmware discovery can crash during startup. Use the SD-card identities.
         env["PAD_NB_HEXREG"] = "0"
     if profile.game == "metallica_spike" and profile.elf_sha256 == METALLICA_1_05_0_ELF_SHA256:
         # The game populates these globals at boot. The shim reads and validates
