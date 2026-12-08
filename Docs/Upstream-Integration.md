@@ -16,7 +16,7 @@ Do **not** perform a blanket upstream merge. SPIKE 2 VPX 0.8.x is a purpose-buil
 | ~~TMNT mechanics and lighting~~ | P1 | ~~Port coordinated series~~ (Merged in `PR #54`) | 0.8.3 |
 | John Wick mechanics and lighting | P1 | ~~Port maps/patcher~~ (Merged in `PR #55`); adapt motor behavior separately | 0.8.3 |
 | ~~Rush inserts, flashers, ramp diverter and GI~~ | P1 | ~~Port PAD-1953 and the post-watermark PAD-1984 together~~ (Merged in `PR #56`) | 0.8.3 |
-| LCD positioning and focus | P1 | Adapt | 0.8.3 |
+| ~~LCD positioning and focus~~ | P1 | ~~Adapt~~ (Overlap-aware `_keep_on_top` adapted in `fix/lcd-keep-on-top`) | 0.8.3 |
 | VPX 10.8/10.9 configuration isolation | P1 | Reconcile partial overlap | 0.8.3 |
 | King Kong game-start stability | P1 | Reproduce and adapt only if necessary (a D&D LE native startup workaround already exists downstream) | 0.8.3 / 0.9.0 |
 | Rush directory-entry handling | P2 | Investigate native equivalent | 0.9.0 |
@@ -351,7 +351,7 @@ Use one focused PR per workstream, branched from current main and reconciled wit
 | 1 | TMNT coordinated mechanics/lighting backport | Medium | Current maps and tests | 0.8.3 | Merged (`PR #54` / `43d835272`; live table/PinCab pending) |
 | 2 | John Wick table fidelity and replaced_subs | Medium–high | Script generator compatibility | 0.8.3 | Merged (`PR #55` / `1b06dbdee`; live table/PinCab pending) |
 | 3 | Rush mapping, ramp diverter, GI and repatch (PAD-1953 + PAD-1984) | Medium | Current Rush map; PAD-1953 before PAD-1984 | 0.8.3 | Merged (`PR #56` / `5f388df72`; live table/PinCab pending) |
-| 4 | LCD focus, overlap and VPX config isolation | Medium | Native controller and player paths | 0.8.3 | Pending audit/reproduction (`0.8.x` already separates 10.8/10.9 INIs and uses `plugins/spike2lcd`) |
+| 4 | LCD focus, overlap and VPX config isolation | Medium | Native controller and player paths | 0.8.3 | LCD `_keep_on_top` adapted (`fix/lcd-keep-on-top`); `0.8.x` already separates 10.8/10.9 INIs |
 | 5 | Native runtime compatibility | High | Reproduction; pinned engine contract | 0.8.3 / 0.9.0 | Pending reproduction (D&D LE `f58e042` & `PR #53` landed separately) |
 | 6 | Automated gameplay qualification | High | Native test adapter; local fixtures | 0.9.0 | Pending |
 | 7 | I/O and async progress/logging | Medium | Benchmarks and responsiveness baseline | 0.9.0 | Pending |
@@ -376,7 +376,7 @@ Entries marked **Ported (code/maps)** have been merged into `release/0.8.3` with
 | PAD-1945 / f2f070b | John Wick locks/replaced_subs | Port | Ported (code/maps) | PR `#55` (`1b06dbdee`), `tests/test_john_wick_backport.py`; live table/PinCab pending |
 | PAD-1953 / dbf4233 | Rush lighting | Port | Ported (code/maps) | PR `#56` (`5f388df72`), `tests/test_rush_backport.py`; live table/PinCab pending |
 | PAD-1984 / 9afb9bd, a7340ff, 2dda380 | Rush ramp diverter and GI (post-watermark) | Port with PAD-1953 | Ported (code/maps) | PR `#56` (`5f388df72`), `tests/test_rush_backport.py`; live table/PinCab pending |
-| PAD-1912/1963 / 0efd248, fc0204a, 2c419eb | LCD windows | Adapt | Pending | — |
+| PAD-1912/1963 / 0efd248, fc0204a, 2c419eb | LCD windows | Adapt | Adapted (`0efd248` + `2c419eb`) | `fix/lcd-keep-on-top`, `tests/test_lcd_keep_on_top.py` (`fc0204a` not needed: `0.8.x` already sets `-DisableTrueFullscreen` for 10.8); live VPX 10.8 check pending |
 | PAD-1964 / 191d17c, b15f280 | VPX support/INI | Partial overlap; audit | Pending | — |
 | PAD-1976 / 8df336e | Directory entries | Investigate | Pending | — |
 | PAD-1979 / ac051a4 | Runtime start stability | Reproduce/adapt | Pending | Related but separate: downstream `f58e042c5` (D&D LE startup) and PR `#53` / `01c2f4f96` (D&D LE switch-table discovery) |

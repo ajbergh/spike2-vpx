@@ -331,6 +331,53 @@ def kit_window_in_front():
         return False
 
 
+def windows_overlap(a, b):
+    """Whether two windows' rectangles share any of the screen (one on
+    another monitor hides nothing of the other, whatever the z-order)."""
+    import ctypes
+    import ctypes.wintypes as wt
+    ra, rb = wt.RECT(), wt.RECT()
+    u = ctypes.windll.user32
+    if not (u.GetWindowRect(ctypes.c_void_p(a), ctypes.byref(ra))
+            and u.GetWindowRect(ctypes.c_void_p(b), ctypes.byref(rb))):
+        return True                       # unknown: treat as covering
+    return ra.left < rb.right and rb.left < ra.right and ra.top < rb.bottom and rb.top < ra.bottom
+
+
+def is_topmost(hwnd):
+    """Whether a window has the WS_EX_TOPMOST extended style."""
+    import ctypes
+    return bool(ctypes.windll.user32.GetWindowLongW(ctypes.c_void_p(hwnd), -20) & 0x8)
+
+
+def window_above(a, b):
+    """Whether window `a` is above window `b` in the z-order: `a` is met
+    walking up from `b` (GW_HWNDPREV)."""
+    import ctypes
+    u = ctypes.windll.user32
+    u.GetWindow.restype = ctypes.c_void_p
+    h = b
+    for _ in range(4096):
+        h = u.GetWindow(ctypes.c_void_p(h), 3)
+        if not h:
+            return False
+        if h == a:
+            return True
+    return False
+
+
+def mouse_held():
+    """Whether a mouse button (left, right, middle) is down right now."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        return any(u.GetAsyncKeyState(vk) & 0x8000 for vk in (0x01, 0x02, 0x04))
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def dpi_aware():
     """Use physical coordinates for Windows display placement."""
     try:
@@ -2930,6 +2977,9 @@ class Bridge:
         self.front_done = False            # the LCD window's first grab is undone once, never again
         self.b2s_handed = set()            # backglass windows whose first grab was undone (PAD-893)
         self.front_tries = {}
+        self._on_top = None
+        self._top_hwnd = 0
+        self._top_fight = {}
         self.lcd_placed = False
         self.lcd_tries = 0
         self.lcd_stable = 0
@@ -3683,9 +3733,56 @@ class Bridge:
         if getattr(self, "_player_front", True) and not front:
             self._release_buttons()
         self._player_front = front
+        self._keep_on_top()
 
-    #: the kit's windows a started run opens, by the word in their title,
-    #: and the kit setting that places each
+    TOP_UNDONE_S = 1.0
+    TOP_TRIES = 4
+    TOP_PAUSE_S = 30
+
+    def _keep_on_top(self):
+        """PAD-1912 / PAD-1963: keep the separate LCD window (VPX 10.8 /
+        non-in-table LCD) above Visual Pinball's playfield when they overlap
+        and Always on top is enabled, without stealing keyboard focus, never
+        during a mouse drag, and backing off after TOP_TRIES undone raises."""
+        if sys.platform != "win32" or (self.launch is None and not self.external_start) or mouse_held():
+            return
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            if getattr(self, "_on_top", None) is None:
+                kit = padlaunch.kit_load()
+                self._on_top = bool((kit.get("lcd") or {}).get("topmost", True))
+                self._top_hwnd = 0
+                self._top_fight = {}
+            if not self._on_top:
+                return
+            player = getattr(self, "player_hwnd", 0) or find_player_window()
+            if not player:
+                return
+            hwnd = getattr(self, "_top_hwnd", 0)
+            if not hwnd or not u.IsWindow(ctypes.c_void_p(hwnd)):
+                hwnd = self._top_hwnd = find_lcd_window()
+            if not hwnd:
+                return
+            if is_topmost(hwnd) and not (window_above(player, hwnd) and windows_overlap(player, hwnd)):
+                self._top_fight.pop("lcd", None)
+                return
+            now = time.monotonic()
+            n, last, paused = self._top_fight.get("lcd", (0, 0.0, 0.0))
+            if now < paused:
+                return
+            n = n + 1 if now - last < self.TOP_UNDONE_S else 1
+            if n > self.TOP_TRIES:
+                self._top_fight["lcd"] = (0, now, now + self.TOP_PAUSE_S)
+                log("lcd window: Visual Pinball keeps covering it, so it is raised again only every %d s"
+                    % self.TOP_PAUSE_S)
+                return
+            self._top_fight["lcd"] = (n, now, 0.0)
+            raise_window(hwnd, True)
+            if n == 1:
+                log("lcd window back on top of the table")
+        except Exception as exc:                            # noqa: BLE001
+            log("keeping the lcd window on top failed: %s" % exc)
 
     def _place_player(self):
         """Visual Pinball's own playfield window, where the kit's `player`
@@ -3901,6 +3998,7 @@ class Bridge:
             self._handed_back(fg, buf.value, ok)
             if ok:
                 log("foreground: [%s] -> the player again" % buf.value)
+                self._keep_on_top()
             else:
                 log("foreground: [%s] kept it, Windows refused the player (try %d of %d)"
                     % (buf.value, self.front_tries.get(fg, 0), FRONT_TRIES))
