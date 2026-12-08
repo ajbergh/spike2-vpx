@@ -55,6 +55,35 @@ class IdentityTest(unittest.TestCase):
 
 
 class MoveTest(unittest.TestCase):
+    def test_beatles_init_passes_the_hidden_playfield_handle(self):
+        import padlaunch
+        import patch_beatles
+
+        mapping = padlaunch.read_table_map(KIT / "beatles.vpxmap.json")
+        source = """Sub Table1_Init
+    With Controller
+        With Other
+            .Run
+        End With
+        .Run ' launch the controller
+    End With
+End Sub
+
+Sub Unrelated
+    Controller.Run
+End Sub
+"""
+        prepared, _ = patch_beatles.patch_script(source, mapping)
+        self.assertIn("        .Run GetPlayerHWnd ' launch the controller", prepared)
+        self.assertIn("            .Run\n        End With", prepared)
+        self.assertIn("Sub Unrelated\n    Controller.Run\nEnd Sub", prepared)
+
+        old = prepared.replace(".Run GetPlayerHWnd '", ".Run '").replace("\n", "\r\n")
+        expected = prepared.replace("\n", "\r\n")
+        self.assertEqual(padmigrate.moved(old), expected)
+        self.assertEqual(padmigrate.moved(expected), expected)
+        self.assertEqual(padmigrate.moved(source), source)
+
     def test_metallica_cabinet_lamps_stay_out_of_the_vpx_script(self):
         import padcontroller
         import padlaunch

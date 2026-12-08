@@ -210,7 +210,7 @@ def _shadow_native_dof(script):
 
 
 def _stage_native_dof_scripts(table, *, use_native=True):
-    """Update DOF routing in the disposable Windows launch files."""
+    """Update compatibility and DOF routing in the disposable Windows launch files."""
     sidecar = table.with_suffix(".vbs")
     for candidate in (sidecar, table.parent / "user" / sidecar.name,
                       table.parent / "scripts" / sidecar.name,
@@ -225,11 +225,12 @@ def _stage_native_dof_scripts(table, *, use_native=True):
     else:
         script = embedded_script(table)
     updated = padmigrate.metallica_lamp_script(padmigrate.shadow_dof_script(script))
+    updated = padmigrate.beatles_player_script(updated)
     if use_native:
         updated = _shadow_native_dof(updated)
     if updated != script:
         sidecar.write_bytes(updated.encode("utf-8-sig"))
-        padlaunch.log("DOF: updated scripted table routing for this session")
+        padlaunch.log("Updated the table script for this session")
 
     companion = table.with_name(padmigrate.HELPER)
     if not use_native or not companion.is_file() or padmigrate.HELPER.casefold() not in script.casefold():

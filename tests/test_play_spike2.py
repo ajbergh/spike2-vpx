@@ -15,6 +15,30 @@ import padvpx  # noqa: E402
 import play_spike2 as play  # noqa: E402
 
 
+def test_staged_beatles_script_passes_the_player_handle_with_legacy_dof(tmp_path, monkeypatch):
+    original = tmp_path / "The Beatles.vbs"
+    script = ("Sub Table1_Init\r\n"
+              "    Controller.Run ' start the controller\r\n"
+              "End Sub\r\n"
+              "'==== PAD: the Spike 2 emulator drives this table (patch_beatles.py)\r\n")
+    original.write_bytes(script.encode("utf-8-sig"))
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    table = stage / "The Beatles.vpx"
+    staged_script = table.with_suffix(".vbs")
+    staged_script.write_bytes(original.read_bytes())
+
+    def unexpected_embed(_):
+        raise AssertionError("The active VPX sidecar must take precedence")
+
+    monkeypatch.setattr(play, "embedded_script", unexpected_embed)
+    play._stage_native_dof_scripts(table, use_native=False)
+
+    assert staged_script.read_bytes() == script.replace(
+        "Controller.Run ", "Controller.Run GetPlayerHWnd ").encode("utf-8-sig")
+    assert original.read_bytes() == script.encode("utf-8-sig")
+
+
 class ResolveVpxTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows launcher")
     def test_missing_runtime_fails_before_preparing_or_opening_a_table(self):

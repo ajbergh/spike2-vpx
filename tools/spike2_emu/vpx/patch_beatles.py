@@ -50,6 +50,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import padmigrate  # noqa: E402
 import vpxfile  # noqa: E402
 import vpxshadow  # noqa: E402
 import vpxsounds  # noqa: E402
@@ -403,7 +404,7 @@ def patch_script(src, m):
     missing = [s for s in quiet | set(subs_by) if s not in seen_subs]
     if missing:
         rep.append("WARNING: the map names subs the script has none of: %s" % ", ".join(sorted(missing)))
-    return "\n".join(out + tail) + "\n", rep
+    return padmigrate.beatles_player_script("\n".join(out + tail) + "\n"), rep
 
 
 def retrofit_items(table, m):

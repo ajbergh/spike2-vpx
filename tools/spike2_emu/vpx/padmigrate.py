@@ -37,11 +37,37 @@ _LEGACY = re.compile(r'(CreateObject\(\s*"|Can\'t load )%s\b' % re.escape(contro
 def moved(script):
     """Apply compatibility fixes to the prepared table script."""
     script = _LEGACY.sub(lambda m: m.group(1) + controller_id.PROGID, script)
-    return metallica_lamp_script(shadow_dof_script(script))
+    return beatles_player_script(metallica_lamp_script(shadow_dof_script(script)))
 
 
 def legacy(script):
     return bool(_LEGACY.search(script))
+
+
+def beatles_player_script(script):
+    """Pass the playfield handle before VPX 10.8 makes that window visible."""
+    if "'==== PAD: the Spike 2 emulator drives this table (patch_beatles.py)" not in script:
+        return script
+
+    init = re.search(r"(?ims)^[ \t]*(?:(?:Public|Private)[ \t]+)?Sub[ \t]+Table1_Init\b[^\r\n]*\r?\n"
+                     r"(.*?)^[ \t]*End[ \t]+Sub\b", script)
+    if not init:
+        return script
+
+    body = []
+    receivers = []
+    for line in init[1].splitlines(keepends=True):
+        statement = line.split("'", 1)[0].strip()
+        if with_block := re.fullmatch(r"With[ \t]+(.+)", statement, re.I):
+            receivers.append(with_block[1].casefold())
+        elif receivers and re.fullmatch(r"End[ \t]+With", statement, re.I):
+            receivers.pop()
+        else:
+            receiver = r"(?:Controller)?" if receivers and receivers[-1] == "controller" else "Controller"
+            line = re.sub(rf"(?i)^([ \t]*{receiver}\.Run)(?=[ \t]*(?:[':]|\r?$))",
+                          r"\1 GetPlayerHWnd", line)
+        body.append(line)
+    return script[:init.start(1)] + "".join(body) + script[init.end(1):]
 
 
 def metallica_lamp_script(script):
