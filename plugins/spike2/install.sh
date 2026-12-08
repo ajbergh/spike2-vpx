@@ -1,13 +1,18 @@
 #!/bin/bash
-# install.sh <VPX folder> <vpinball checkout> - build the SPIKE 2 plugin for
-# the Linux VPX 10.9 in <VPX folder> and install it there.
+# install.sh <VPX folder> [vpinball checkout] - install the SPIKE 2 plugin into
+# the Linux VPX 10.9 in <VPX folder>.
 #
-#   ./install.sh ~/VPX/VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release ~/src/vpinball
+#   ./install.sh ~/VPX/VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release
+#   ./install.sh ~/VPX/VPinballX_BGFX-10.9.0-<build>-<commit>-linux-x64-Release ~/src/vpinball
 #
-# 1. The SDK headers come from <vpinball checkout> at the commit in the VPX
-#    folder's name (fetch-sdk.sh): the plugin API is not stable between
-#    commits, so the plugin is built for the VPX it goes into.
-# 2. build/spike2 (the library and plugin.cfg) is linked into the VPX
+# 1. The plugin must match the VPX it goes into: the plugin API is not stable
+#    between commits, so the commit in the VPX folder's name decides.
+#    - A Linux release ships the plugin prebuilt for the VPX build it was
+#      made for (prebuilt/<commit>/spike2), used when that commit matches.
+#    - Otherwise it is built here (needs cmake and g++). The SDK headers for
+#      the release's VPX build are downloaded (fetch-sdk.sh --pinned); for
+#      any other VPX build, give a vpinball checkout to take them from.
+# 2. The plugin folder (the library and plugin.cfg) is linked into the VPX
 #    folder's plugins/spike2, so a rebuild needs no reinstall.
 # 3. [Plugin.Spike2] Enable = 1 is set in VPinballX.ini (VPX_INI, or VPX's
 #    default ~/.local/share/VPinballX/10.9/VPinballX.ini), after a copy of the
@@ -16,10 +21,12 @@
 # Run it again after updating VPX to a new build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-vpx=${1:?usage: install.sh <VPX folder> <vpinball checkout>}
-src=${2:?usage: install.sh <VPX folder> <vpinball checkout>}
+usage="usage: install.sh <VPX folder> [vpinball checkout]"
+vpx=${1:?$usage}
+src=${2:-}
 vpx=$(cd "$vpx" && pwd)
 ini=${VPX_INI:-$HOME/.local/share/VPinballX/10.9/VPinballX.ini}
+pinned=$("$here/fetch-sdk.sh" --print-pinned)
 
 [ -x "$vpx/VPinballX_BGFX" ] || [ -x "$vpx/VPinballX_GL" ] \
     || { echo "install: $vpx has no VPinballX_BGFX or VPinballX_GL" >&2; exit 1; }
@@ -27,15 +34,31 @@ ini=${VPX_INI:-$HOME/.local/share/VPinballX/10.9/VPinballX.ini}
 # hex field after the build number
 rev=$(basename "$vpx" | sed -nE 's/^VPinballX_[A-Za-z]+-[0-9.]+-[0-9]+-([0-9a-f]{7,40})-.*/\1/p')
 [ -n "$rev" ] || { echo "install: can't read VPX's commit from the folder name $(basename "$vpx")" >&2; exit 1; }
-if ! git -C "$src" cat-file -e "$rev^{commit}" 2>/dev/null; then
-    echo "install: fetching $rev in $src"
-    git -C "$src" fetch --quiet origin
-fi
+# Short and long forms of one commit name the same build.
+same_commit() { case $1 in "$2"*) return 0 ;; esac; case $2 in "$1"*) return 0 ;; esac; return 1; }
 
-sdk=$("$here/fetch-sdk.sh" "$src" "$rev")
-cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release -DVPX_PLUGIN_SDK="$sdk" >/dev/null
-cmake --build "$here/build" --parallel
-echo "install: built for VPX $rev"
+if [ -z "$src" ] && same_commit "$rev" "$pinned" && [ -f "$here/prebuilt/$pinned/spike2/plugin-spike2.so" ]; then
+    plugin=$here/prebuilt/$pinned/spike2
+    echo "install: using the plugin prebuilt for VPX $pinned"
+else
+    if [ -n "$src" ]; then
+        if ! git -C "$src" cat-file -e "$rev^{commit}" 2>/dev/null; then
+            echo "install: fetching $rev in $src"
+            git -C "$src" fetch --quiet origin
+        fi
+        sdk=$("$here/fetch-sdk.sh" "$src" "$rev")
+    elif same_commit "$rev" "$pinned"; then
+        sdk=$("$here/fetch-sdk.sh" --pinned)
+    else
+        echo "install: this VPX is commit $rev; the plugin headers known here are $pinned's." >&2
+        echo "install: give a vpinball checkout to build for $rev: $usage" >&2
+        exit 1
+    fi
+    cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release -DVPX_PLUGIN_SDK="$sdk" >/dev/null
+    cmake --build "$here/build" --parallel
+    plugin=$here/build/spike2
+    echo "install: built for VPX $rev"
+fi
 
 dest=$vpx/plugins/spike2
 if [ -L "$dest" ]; then
@@ -44,8 +67,8 @@ elif [ -e "$dest" ]; then
     echo "install: $dest exists and is not a link; move it away first" >&2
     exit 1
 fi
-ln -s "$here/build/spike2" "$dest"
-echo "install: $dest -> $here/build/spike2"
+ln -s "$plugin" "$dest"
+echo "install: $dest -> $plugin"
 
 if [ ! -f "$ini" ]; then
     echo "install: no $ini yet: run VPX once, then run this again (or set VPX_INI)" >&2
