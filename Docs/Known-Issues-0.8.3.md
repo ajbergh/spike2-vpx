@@ -32,6 +32,7 @@
 - [ ] **3. Linux `plugins/spike2/install.sh` fails when `<vpx>/plugins` is absent**
   - **Location:** [`plugins/spike2/install.sh`](../plugins/spike2/install.sh) (lines 38–41 and 76–83)
   - **Details:** `ln -s "$plugin" "$dest"` (line 83) fails under `set -e` if `$vpx/plugins` does not exist yet, because `mkdir -p "$vpx/plugins"` is missing. The VPX commit (`rev`) is parsed only from the folder name (line 40). A renamed VPX directory exits with `can't read VPX's commit from the folder name`, and there is no CLI override. The failure is explicit, not silent.
+  - **Patch:** Prepared on `fix/linux-plugin-install-dir`; keep open until merged.
 
 - [ ] **4. `hwshim.c` `nb_fw_title` `d_name` offset and `DT_UNKNOWN` handling not ported on Linux (`PAD-1976`)**
   - **Location:** [`tools/spike2_emu/hwshim.c`](../tools/spike2_emu/hwshim.c) (`nb_fw_title`, line 5654; the `+19` read, line 5673)
