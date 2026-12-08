@@ -48,6 +48,7 @@ extern EGLSurface eglCreatePbufferSurface(EGLDisplay, EGLConfig, const EGLint *)
 extern EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
 extern void (*eglGetProcAddress(const char *))(void);
 extern EGLint eglGetError(void);
+extern EGLBoolean eglGetConfigAttrib(EGLDisplay, EGLConfig, EGLint, EGLint *);
 
 static const unsigned char *(*p_glGetString)(unsigned);
 static void (*p_glViewport)(int,int,int,int);
@@ -665,6 +666,8 @@ typedef struct XDisplay XDisplay;
 extern XDisplay *XOpenDisplay(const char *);
 extern int XCloseDisplay(XDisplay *);
 extern int XDefaultScreen(XDisplay *);
+extern void *XDefaultVisual(XDisplay *, int);
+extern unsigned long XVisualIDFromVisual(void *);
 extern unsigned long XRootWindow(XDisplay *, int);
 extern unsigned long XBlackPixel(XDisplay *, int);
 extern unsigned long XCreateSimpleWindow(XDisplay *, unsigned long, int, int,
@@ -1118,6 +1121,12 @@ struct keybind {
  * varies, the match is case-insensitive). */
 #define MAXBINDS 64
 static struct keybind binds[MAXBINDS] = {
+    /* Service Select is 0, as on VPX's coin door (7 8 9 0 = Back Minus Plus
+     * Select, vpx/vpxshadow.py SERVICE_KEYS), and still Enter, the key this
+     * window always had. Enter is VPX's plunger, but this window takes no
+     * keys while VPX plays (PAD_NO_FOCUS), so the two never meet. */
+    { 0x0030, "0",      "Service Select",      { 25, 0 }, 0, 1, { 0 } },
+    { 0xffb0, "KP 0",   "Service Select",      { 25, 0 }, 0, 1, { 0 } },
     { 0xff0d, "Enter",  "Service Select",      { 25, 0 }, 0, 1, { 0 } },
     { 0xff8d, "KP Ent", "Service Select",      { 25, 0 }, 0, 1, { 0 } },
     { 0x003d, "=",      "Service Plus",        { 26, 0 }, 0, 1, { 0 } },
@@ -1537,7 +1546,7 @@ static int binds_resolve(void)
     }
 
     /* ★ ITEM 73: the cabinet head takes the title's own ids first - by
-     * wire, see cab_wire[] - so Enter is Service Select on every
+     * wire, see cab_wire[] - so 0 and Enter are Service Select on every
      * generation, not only godzilla's. */
     binds_cabinet(n);
 
@@ -1912,7 +1921,7 @@ static void sw_publish(void)
  * INDEPENDENT OF binds[] ON PURPOSE: the same Left arrow is also a playfield
  * row that the title's list rebuilds, and this must not care which state that
  * row is in. The keys are the ones the compiled binds[] already gives the same
- * buttons (Enter = Service Select, 1 = Start, Space = Action...) and
+ * buttons (0 or Enter = Service Select, 1 = Start, Space = Action...) and
  * keybinds.py's CABINET_KEYS is the playfield window's copy of this table - a
  * test holds the two together. Two keys can be one button (Enter/KP Enter,
  * Bksp/Esc), so the state is per KEY and the byte is the OR of its keys. */
@@ -1921,6 +1930,8 @@ static const struct { unsigned long sym; int cab; } cab_keys[] = {
     { 0xff53, PADSW_CAB_RIGHT  },      /* Right arrow */
     { 0x0031, PADSW_CAB_START  },      /* 1           */
     { 0x0020, PADSW_CAB_ACTION },      /* Space       */
+    { 0x0030, PADSW_CAB_SELECT },      /* 0           */
+    { 0xffb0, PADSW_CAB_SELECT },      /* KP 0        */
     { 0xff0d, PADSW_CAB_SELECT },      /* Enter       */
     { 0xff8d, PADSW_CAB_SELECT },      /* KP Enter    */
     { 0x003d, PADSW_CAB_PLUS   },      /* =           */
@@ -3514,6 +3525,20 @@ static void win_pump(void)
             }
             {
                 unsigned long sym = XLookupKeysym(&ev, 0);
+                /* SERVICE PLUS/MINUS ON ANY LAYOUT. The lookup is the key's
+                 * UNSHIFTED symbol, and '=' is unshifted only on US-style
+                 * layouts: on a Swedish (Nordic, German...) keyboard it is
+                 * Shift+0, and the key in US '=''s place is a dead accent,
+                 * so no key reached Service Plus and a volume once lowered
+                 * could not be raised again. '+' (unshifted beside 0 there)
+                 * and the keypad's + and - are the same two buttons. */
+                if (sym == 0x002b || sym == 0xffab) sym = 0x003d;      /* plus, KP_Add */
+                else if (sym == 0xffad) sym = 0x002d;                  /* KP_Subtract */
+                /* ...and VPX's coin door keys, 7 8 9 (0 is Select's own row):
+                 * the same digits on every layout, unshifted. */
+                else if (sym == 0x0037) sym = 0xff08;                  /* 7: Back  */
+                else if (sym == 0x0038) sym = 0x002d;                  /* 8: Minus */
+                else if (sym == 0x0039) sym = 0x003d;                  /* 9: Plus  */
                 /* PAD-204: Pause / F9 freeze and resume; they press nothing */
                 if (sym == 0xff13 || sym == 0xffc6) {
                     if (press) pause_toggle();
@@ -6751,8 +6776,15 @@ int main(int argc, char **argv)
      * ask for PBUFFER-only: it is what the code already falls back to a line
      * below, it matches on both windowed and surfaceless displays, and the
      * windowed path (win_on==1) is byte-for-byte unchanged. */
+    /* NO ALPHA IN THE WINDOW CONFIG. Guest FBO 0 is a texture-backed FBO (see
+     * the top of this file), so the window only ever receives the finished
+     * picture and its own alpha is never read. Asking for 8 bits of it left
+     * NVIDIA's EGL nothing but 32-bit ARGB configs, none of which can render
+     * into a default-visual (24-bit) window: EGL_BAD_CONFIG, then llvmpipe.
+     * The visual match after eglChooseConfig below picks among what this
+     * returns. */
     static const EGLint cfgattr_win[] = { 0x3033,0x0005, 0x3040,0x0040,
-        0x3024,8, 0x3023,8, 0x3022,8, 0x3021,8, 0x3038 };
+        0x3024,8, 0x3023,8, 0x3022,8, 0x3021,0, 0x3038 };
     static const EGLint cfgattr_hl[]  = { 0x3033,0x0001, 0x3040,0x0040,
         0x3024,8, 0x3023,8, 0x3022,8, 0x3021,8, 0x3038 };
     const EGLint *cfgattr;
@@ -6884,6 +6916,27 @@ int main(int argc, char **argv)
     cfgattr = win_on ? cfgattr_win : cfgattr_hl;
     if (!eglChooseConfig(dpy, cfgattr, &cfg, 1, &n) || n < 1) {
         fprintf(stderr, "no ES3 config\n"); return 1; }
+    /* THE CONFIG MUST MATCH THE WINDOW'S VISUAL. win_open() made the window
+     * with the screen's default visual (24-bit, no alpha on XWayland), and the
+     * request above asks for 8 bits of alpha, so a driver may rank a 32-bit
+     * ARGB config first. Mesa renders into the window anyway; NVIDIA's EGL
+     * refuses with EGL_BAD_CONFIG (0x3005) and the run fell back to llvmpipe
+     * on an RTX card. Of the configs that match, take the one whose native
+     * visual IS the window's; keep the first when none says so. */
+    if (win_on) {
+        EGLConfig all[256];
+        EGLint na = 0, i, vid;
+        unsigned long want = XVisualIDFromVisual(XDefaultVisual(xdpy, XDefaultScreen(xdpy)));
+        if (eglChooseConfig(dpy, cfgattr, all, 256, &na))
+            for (i = 0; i < na; i++)
+                if (eglGetConfigAttrib(dpy, all[i], 0x302E /* NATIVE_VISUAL_ID */, &vid)
+                    && (unsigned long)vid == want) {
+                    if (i) fprintf(stderr, "[padglhost] EGL config %d of %d matches "
+                                           "the window's visual 0x%lx\n", i, na, want);
+                    cfg = all[i];
+                    break;
+                }
+    }
     if (win_on) {
         surf = eglCreateWindowSurface(dpy, cfg, xwin, 0);
         if (!surf) {

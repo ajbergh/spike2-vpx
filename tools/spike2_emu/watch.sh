@@ -3090,7 +3090,7 @@ if [ "$PAD_HIDDEN" = 1 ]; then
 else
     echo "[watch] running. CLOSE THE WINDOW to stop (or press Ctrl-C here)."
     echo "[watch] CLICK the game window for keyboard play: arrows = flippers,"
-    echo "[watch] Enter/-/= = service. The playfield window lists every key."
+    echo "[watch] 7/8/9/0 = service Back/Minus/Plus/Select (as in VPX; Enter is Select too). The playfield window lists every key."
 fi
 [ "$MINS" != 0 ] && echo "[watch] backstop: will stop by itself after $MINS min."
 
