@@ -882,6 +882,13 @@ static void d2_upload_note(const char *how, unsigned w, unsigned h,
 }
 
 static int win_on;                       /* PAD_GL_WINDOW=1                  */
+/* PAD_GL_WINDOW_UNMAPPED=1: the windows exist (win_open's switch setup, the
+ * EGL window surface) but are never shown, and nothing is presented to them.
+ * For a Visual Pinball on the same desktop that shows the LCD itself through
+ * the native LCD frames (PAD_NATIVE_LCD): a second copy on the desktop would
+ * only sit behind it, and presenting to it ties the game's frame rate to the
+ * desktop's vsync (1 fps with the monitor asleep). */
+static int win_unmapped;
 static XDisplay *xdpy;
 static unsigned long xwin, wm_delete;
 static int win_w, win_h;                 /* current drawable size            */
@@ -928,6 +935,24 @@ static void win_brand(unsigned long w)
     XChangeProperty(xdpy, w, XInternAtom(xdpy, "_NET_WM_ICON", 0),
                     6 /* XA_CARDINAL */, 32, 0 /* PropModeReplace */,
                     (const unsigned char *)icon, N);
+    /* PAD_NO_FOCUS=1: a display only, beside a Visual Pinball that runs on
+     * the same desktop (padlaunch.LinuxLaunch). VPX pauses the table when its
+     * window loses the focus, and this window opening took it: the table sat
+     * paused from the game's first frame. WM_HINTS input=False says the window
+     * takes no keyboard focus, and _NET_WM_USER_TIME 0 says it was not opened
+     * by the user, so the window manager does not activate it either. The
+     * keys are VPX's then. */
+    {
+        const char *nf = getenv("PAD_NO_FOCUS");
+        if (nf && strcmp(nf, "1") == 0) {
+            unsigned long hints[9] = { 1 /* InputHint */, 0 /* input: False */ };
+            unsigned long zero = 0;
+            XChangeProperty(xdpy, w, 35 /* XA_WM_HINTS */, 35 /* XA_WM_HINTS */, 32,
+                            0 /* PropModeReplace */, (const unsigned char *)hints, 9);
+            XChangeProperty(xdpy, w, XInternAtom(xdpy, "_NET_WM_USER_TIME", 0),
+                            6 /* XA_CARDINAL */, 32, 0, (const unsigned char *)&zero, 1);
+        }
+    }
 }
 
 static unsigned blit_prog, blit_vao;
@@ -2328,7 +2353,8 @@ static void legend_open(int scr)
      * FocusChange (1<<21): losing the focus lets go of held keys (PAD-891). */
     XSelectInput(xdpy, legend_win, 1L | 2L | (1L << 15) | (1L << 17) | (1L << 21));
     XSetWMProtocols(xdpy, legend_win, &wm_delete, 1);
-    XMapWindow(xdpy, legend_win);
+    if (!win_unmapped)
+        XMapWindow(xdpy, legend_win);
     legend_gc = XCreateGC(xdpy, legend_win, 0, 0);
     /* Any of these may be absent; the error handler makes that harmless and the
      * server default font still draws. */
@@ -2409,6 +2435,7 @@ static int win_open(void)
     if ((e = getenv("PAD_GL_FLIP")))     win_flip  = e[0] == '1';
     if ((e = getenv("PAD_GL2_MIRROR")))  d2_mirror = e[0] == '1';   /* item 67 */
     if ((e = getenv("PAD_GL_WIN_EVERY")) && atoi(e) > 0) win_every = atoi(e);
+    win_unmapped = (e = getenv("PAD_GL_WINDOW_UNMAPPED")) && e[0] == '1';
 
     xdpy = XOpenDisplay(0);
     if (!xdpy) {
@@ -2544,7 +2571,10 @@ static int win_open(void)
                  (1L << 21));
     wm_delete = XInternAtom(xdpy, "WM_DELETE_WINDOW", 0);
     XSetWMProtocols(xdpy, xwin, &wm_delete, 1);
-    XMapWindow(xdpy, xwin);
+    if (!win_unmapped)
+        XMapWindow(xdpy, xwin);
+    else
+        fprintf(stderr, "[padglhost] PAD_GL_WINDOW_UNMAPPED=1: the window is kept off the desktop\n");
     XFlush(xdpy);
     win_on = 1;
 
@@ -2890,7 +2920,9 @@ static void disp_set_border(int border)
 {
     if (border == disp_cur_border) return;
     disp_border(xwin, border);
-    XUnmapWindow(xdpy, xwin); XSync(xdpy, 0); XMapWindow(xdpy, xwin);
+    if (!win_unmapped) {
+        XUnmapWindow(xdpy, xwin); XSync(xdpy, 0); XMapWindow(xdpy, xwin);
+    }
     disp_cur_border = border;
 }
 
@@ -3605,6 +3637,7 @@ static void win_present(void)
 
     if (!win_on) return;
     win_pump();
+    if (win_unmapped) return;
     if (win_every > 1 && (frames_done % win_every)) return;
 
     /* Ask EGL how big the drawable actually is, rather than trusting that a
@@ -3828,7 +3861,8 @@ static void win2_open(int disp)
      * keys_let_go (PAD-891). */
     XSelectInput(xdpy, xwin2, (1L << 17) | 1L | 2L | (1L << 21));
     XSetWMProtocols(xdpy, xwin2, &wm_delete, 1);
-    XMapWindow(xdpy, xwin2);
+    if (!win_unmapped)
+        XMapWindow(xdpy, xwin2);
     /* MEASURED, and it is why this window is not created the way the main
      * one is: creating the EGL surface microseconds after XMapWindow left a
      * window whose swaps SUCCEEDED into a swapchain nothing ever composited
@@ -5414,7 +5448,17 @@ static void publish_lcd_frame(void)
     lcd_poll_readback();
     if (lcd_fence || now < next)
         return;
-    next = now + 0.047; /* About 20 fps, skipping capture while the GPU is busy. */
+    {   /* About 20 fps by default, skipping capture while the GPU is busy;
+         * PAD_NATIVE_LCD_FPS for a viewer that wants more (VPX on Linux reads
+         * a frame in shared memory, not over WSL's loopback). */
+        static double interval = -1;
+        if (interval < 0) {
+            const char *fps = getenv("PAD_NATIVE_LCD_FPS");
+            const double f = fps ? atof(fps) : 0;
+            interval = f >= 1 && f <= 240 ? 1.0 / f - 0.003 : 0.047;
+        }
+        next = now + interval;
+    }
     if (!lcd_async && (size_t)fb_w * fb_h * 4 > capacity) {
         size_t bytes = (size_t)fb_w * fb_h * 4;
         unsigned char *larger = realloc(rgba, bytes);
