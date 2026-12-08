@@ -46,6 +46,7 @@
   - **Locations:** [`tools/spike2_emu/vpx/padmigrate.py`](../tools/spike2_emu/vpx/padmigrate.py) (`companion_in_place`, line 305; `_LEGACY`, line 32) vs [`tools/spike2_emu/vpx/padvpx.py`](../tools/spike2_emu/vpx/padvpx.py) (`prepare`, line 347)
   - **Details:** Linux `padvpx.prepare` compares bytes (`have != want`) to keep `PADSPIKE2.vbs` current. Windows `padmigrate.companion_in_place` (reached through `controller_in_place` and the native table-cache path in `play_spike2.py`) only replaces it if the file matches the legacy `CreateObject("PAD.Controller` regex. A helper copied by 0.8.0–0.8.2 already uses the new ProgID, so it is never refreshed.
   - **Impact:** `PADSPIKE2.vbs` changed after `v0.8.2` (`2b4229673`, clear `Err` after `PadLog` for Wine's VBScript). Tables prepared under 0.8.x keep the older copy unless repatched from the original `.vpx`. That fix targets Wine's VBScript, so the practical Windows impact is probably small, but any future helper change would not propagate either.
+  - **Patch:** Prepared on `fix/refresh-companion-helper`; keep open until merged.
 
 - [ ] **7. Hardware & live PinCab validation pending for `0.8.3` changes (`#53`–`#57`)**
   - **Locations:** [`Docs/Upstream-Integration.md`](./Upstream-Integration.md) and [`Docs/Supported-Tables.md`](./Supported-Tables.md)

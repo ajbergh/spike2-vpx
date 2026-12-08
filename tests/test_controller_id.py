@@ -250,6 +250,16 @@ End Sub
             self.assertEqual(helper.read_bytes(), (KIT / "PADSPIKE2.vbs").read_bytes())
             self.assertEqual(padmigrate.controller_in_place(str(table), script), [])
 
+    def test_a_rom_tables_current_prog_id_helper_is_refreshed(self):
+        script = 'LoadVPM "01000000","PADSPIKE2.vbs",3.10'
+        with TemporaryDirectory() as folder:
+            table = Path(folder) / "Godzilla (PAD).vpx"
+            helper = Path(folder) / "PADSPIKE2.vbs"
+            helper.write_text('Set Controller = CreateObject("%s")' % controller_id.PROGID, encoding="utf-8")
+            self.assertEqual(len(padmigrate.controller_in_place(str(table), script)), 1)
+            self.assertEqual(helper.read_bytes(), (KIT / "PADSPIKE2.vbs").read_bytes())
+            self.assertEqual(padmigrate.controller_in_place(str(table), script), [])
+
 
 @unittest.skipUnless(sys.platform == "win32", "Windows registry")
 class LegacyRegistrationTest(unittest.TestCase):
