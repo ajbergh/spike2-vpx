@@ -54,6 +54,69 @@ class PatchInPlaceTest(unittest.TestCase):
         self.assertEqual(self.table.read_bytes(), b"original")
         self.assertEqual(self.files(), [self.table])
 
+    def test_a_failed_structured_storage_write_releases_handles(self):
+        released = []
+
+        class Handle:
+            def __init__(self, name):
+                self.name = name
+
+            def __del__(self):
+                released.append(self.name)
+
+        class Stream(Handle):
+            def __init__(self):
+                super().__init__("stream")
+
+            def Write(self, _data):
+                raise OSError("structured storage write failed")
+
+            def Commit(self, _flags):
+                pass
+
+        class Storage(Handle):
+            def __init__(self):
+                super().__init__("storage")
+
+            def CreateStream(self, *_args):
+                return Stream()
+
+            def Commit(self, _flags):
+                pass
+
+        class Root(Handle):
+            def __init__(self):
+                super().__init__("root")
+
+            def OpenStorage(self, *_args):
+                return Storage()
+
+            def Commit(self, _flags):
+                pass
+
+        class Table:
+            gamedata = b"game data"
+            ole = SimpleNamespace(close=lambda: None)
+
+            def item_count(self):
+                return 0
+
+            def digest(self, _gamedata):
+                return b"mac"
+
+        storagecon = SimpleNamespace(
+            STGM_READWRITE=1, STGM_SHARE_EXCLUSIVE=2, STGM_TRANSACTED=4, STGM_CREATE=8)
+        pythoncom = SimpleNamespace(StgOpenStorage=lambda *_args: Root())
+        win32com = SimpleNamespace(storagecon=storagecon)
+        with patch.object(vpxfile, "VpxTable", lambda _path: Table()), \
+                patch.dict(sys.modules, {"pythoncom": pythoncom, "win32com": win32com}):
+            with self.assertRaisesRegex(OSError, "structured storage write failed"):
+                vpxfile.patch_in_place(str(self.table))
+
+        self.assertEqual(set(released), {"stream", "storage", "root"})
+        self.assertEqual(self.table.read_bytes(), b"original")
+        self.assertEqual(self.files(), [self.table])
+
 
 if __name__ == "__main__":
     unittest.main()
