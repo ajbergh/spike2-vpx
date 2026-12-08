@@ -360,15 +360,22 @@ def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=No
     table.ole.close()
     shutil.copyfile(src, dst)
     mode = sc.STGM_READWRITE | sc.STGM_SHARE_EXCLUSIVE | sc.STGM_TRANSACTED
-    root = pythoncom.StgOpenStorage(dst, None, mode, None, 0)
-    stg = root.OpenStorage("GameStg", None, mode, None, 0)
-    cmode = sc.STGM_CREATE | sc.STGM_READWRITE | sc.STGM_SHARE_EXCLUSIVE
-    for name, data in changed:
-        stm = stg.CreateStream(name, cmode, 0, 0)
-        stm.Write(data)
-        stm.Commit(0)
-    stg.Commit(0)
-    root.Commit(0)
+    root = stg = stm = None
+    try:
+        root = pythoncom.StgOpenStorage(dst, None, mode, None, 0)
+        stg = root.OpenStorage("GameStg", None, mode, None, 0)
+        cmode = sc.STGM_CREATE | sc.STGM_READWRITE | sc.STGM_SHARE_EXCLUSIVE
+        for name, data in changed:
+            stm = stg.CreateStream(name, cmode, 0, 0)
+            stm.Write(data)
+            stm.Commit(0)
+            stm = None
+        stg.Commit(0)
+        root.Commit(0)
+    finally:
+        stm = None
+        stg = None
+        root = None
     return mac
 
 

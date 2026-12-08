@@ -76,6 +76,7 @@
 - [ ] **11. `vpxfile.write_patched` `pythoncom` handles rely on CPython refcounting**
   - **Location:** [`tools/spike2_emu/vpx/vpxfile.py`](../tools/spike2_emu/vpx/vpxfile.py) (`write_patched`, lines 363–371; caller `patch_in_place`, line 380)
   - **Details:** The `StgOpenStorage` COM handles (`root`, `stg`, `stm`) are opened with `STGM_SHARE_EXCLUSIVE` and released only when the function scope exits. They are not explicitly set to `None` (or the objects otherwise released) before `patch_in_place` reopens the temp file with `VpxTable(tmp).verify()`. On the success path this works because CPython drops the locals on return. If `write_patched` raises, the traceback keeps its frame, and the handles, alive. The `finally` in `patch_in_place` then calls `os.remove(tmp)` against a file that may still be open exclusively, which can fail on Windows and mask the original error.
+  - **Patch:** Prepared on `fix/release-com-storage-handles`; keep open until merged.
 
 ---
 
