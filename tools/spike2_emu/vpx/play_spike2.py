@@ -636,7 +636,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     plugin = native_lcd_for_player(exe, vr)
     if plugin:
         require_native_lcd(exe, vr)
-        launch.display_rect = None if vr else vpx_lcd.placement_target()
+        launch.display_rect = None if vr else vpx_lcd.placement_target(launch.data / "rig-board")
         in_table = not launch.display_rect
         if in_table:
             require_native_lcd_flasher(table, vr)

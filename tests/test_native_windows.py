@@ -391,13 +391,15 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, re
     from contextlib import contextmanager
     from unittest.mock import Mock
 
-    win32event = pytest.importorskip("win32event")
-    import win32process
+    win32event = SimpleNamespace(WaitForSingleObject=lambda *_: None)
+    win32process = SimpleNamespace(GetExitCodeProcess=lambda _: 0)
+    monkeypatch.setitem(sys.modules, "win32event", win32event)
+    monkeypatch.setitem(sys.modules, "win32process", win32process)
     import play_spike2 as play
     import vpxsetup
 
     order = []
-    launch = Mock(ready=False, session=tmp_path, native_lcd=tmp_path / "lcd.rgb",
+    launch = Mock(ready=False, data=tmp_path / "custom-data", session=tmp_path, native_lcd=tmp_path / "lcd.rgb",
                   firmware_retry_available=retry_available)
     launch.start.side_effect = lambda: order.append("engine")
     launch.stop.side_effect = lambda: order.append("engine-closed")
@@ -429,7 +431,8 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, re
     monkeypatch.setattr(play, "require_native_lcd", lambda *_: None)
     monkeypatch.setattr(play, "require_native_lcd_flasher", lambda *_: None)
     monkeypatch.setattr(play, "check_controller", lambda **_: overlap)
-    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: None)
+    placement_target = Mock(return_value=None)
+    monkeypatch.setattr(play.vpx_lcd, "placement_target", placement_target)
     monkeypatch.setattr(play, "bgfx_ini", lambda *_: tmp_path / "users.ini")
     monkeypatch.setattr(play, "bgfx_launch_ini", lambda *_a, **_kw: tmp_path / "vpx.ini")
 
@@ -441,6 +444,7 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, re
             run()
     else:
         assert run() == 0
+    placement_target.assert_called_once_with(launch.data / "rig-board")
     if outcome != "ready":
         assert order == ["engine", "player", "player-closed", "engine-closed"]
     elif overlap and not retry_available:
@@ -453,8 +457,10 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from unittest.mock import Mock
 
-    win32event = pytest.importorskip("win32event")
-    import win32process
+    win32event = SimpleNamespace(WaitForSingleObject=lambda *_: None)
+    win32process = SimpleNamespace(GetExitCodeProcess=lambda _: 0)
+    monkeypatch.setitem(sys.modules, "win32event", win32event)
+    monkeypatch.setitem(sys.modules, "win32process", win32process)
     import padvpx
     import play_spike2 as play
     import vpxsetup
@@ -467,7 +473,8 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     exe = tmp_path / "VPinballX_BGFX64.exe"
     exe.touch()
 
-    launch = Mock(ready=True, session=tmp_path, native_lcd=tmp_path / "lcd.rgb")
+    launch = Mock(ready=True, data=tmp_path / "custom-data", session=tmp_path,
+                  native_lcd=tmp_path / "lcd.rgb")
     launch.alive.return_value = True
 
     @contextmanager
@@ -486,7 +493,7 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: True)
     monkeypatch.setattr(play, "require_native_lcd", lambda *_: None)
     monkeypatch.setattr(play, "check_controller", lambda **_: False)
-    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: (0, 0, 1280, 720))
+    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda _: (0, 0, 1280, 720))
 
     original = tmp_path / "original" / "Table.vpx"
     staged = tmp_path / "staged" / "Table.vpx"

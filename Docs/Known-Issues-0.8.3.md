@@ -15,6 +15,7 @@
   - **Details:** For VPX 10.8, `play_native` calls `vpx_lcd.legacy_native_target(launch.data / "rig-board")` (line 643). For VPX 10.9 BGFX, it calls `vpx_lcd.placement_target()` with no argument (line 638), falling back to `padlaunch.BOARD` (`DATA_ROOT/rig-board`, `%LOCALAPPDATA%\Spike2Vpx\rig-board` by default).
   - **Impact:** Default installs resolve to the same path, but any `NativeLaunch(..., data=...)` or `Setup(data=...)` override reads the wrong `display.conf` and ignores **Borderless fullscreen** / **Borderless region** Stern LCD assignments on VPX 10.9 BGFX. The GUI path is affected because [`spike2_vpx/player.py`](../spike2_vpx/player.py) (line 870) passes `data=self.setup.data` to `NativeLaunch`.
   - **Suggested fix:** Call `vpx_lcd.placement_target(launch.data / "rig-board")`. Update the two zero-argument monkeypatches (`lambda: None` and `lambda: (0, 0, 1280, 720)`, lines 432 and 489) in [`tests/test_native_windows.py`](../tests/test_native_windows.py) to accept the board argument. Add a regression test that asserts the board path is passed.
+  - **Patch:** Prepared on `fix/bgfx-custom-board-path`; keep open until merged.
   - **Related:** The Bridge-started direct launch in [`padcontroller.py`](../tools/spike2_emu/vpx/padcontroller.py) (line 2956) also calls `legacy_native_target()` with no board. It uses the default data root, so it is only affected if that path gains a data override.
 
 - [ ] **2. Linux `Sidecar::Close` and `s2v-engine` `SIGTERM` shutdown race / orphan risk**
