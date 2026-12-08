@@ -35,7 +35,8 @@ turtles_le.vpxmap.json:
            and rolls on on that coil; KRANG shakes Krang;
            UpdateLamps' inserts -> their Stern LEDs (1000 + node * 100 +
            index), the flasher domes LampFlasher drives -> the Stern flash
-           LEDs; GI follows the GI LEDs, the pizza turntable the SPIN DISC
+           LEDs (an object in lamp_flasher_objects leaves its block for
+           its own LED); GI follows the GI LEDs, the pizza turntable the SPIN DISC
            outputs; the lamp arrays grow to 3000;
            slingshots, the left ramp entry, the van entry and the right
            ramp exit send the edges the Data East script never did;
@@ -102,7 +103,8 @@ def gen_sol_callbacks(m):
         if num == "_" or not s.get("callback"):
             continue
         name = s["callback"]
-        const = {"SolRFlipper": "sLRFlipper", "SolLFlipper": "sLLFlipper"}.get(name, num)
+        const = {"SolRFlipper": "sLRFlipper", "SolLFlipper": "sLLFlipper",
+                 "SolULFlipper": "sULFlipper"}.get(name, num)
         out.append("SolCallback(%s) = \"%s\"          ' %s" % (const, name, s["name"]))
     return out
 
@@ -123,7 +125,11 @@ def gen_lamp_lines(m):
             out.append("\tNFadeLm %d, %s    ' %s" % (num, light, name))
         light, name = lights[0]
         out.append("\tNFadeL %d, %s    ' %s" % (num, light, name))
+    for name, v in (m.get("lit_overlays") or {}).items():
+        if not name.startswith("_"):    # PAD-1914: a sign's panel glows while its LED is lit
+            out.append("\tPadLitOverlay %d, %s    ' %s" % (lamp_num(v["leds"]), name, v["name"]))
     out.append("\tPadGiTick")
+    out.append("\tPadVanHeal        " + HEAL_TICK_MARK)
     if "disc_leds" in m:
         out.append("\tPadDiscTick")
     return out
@@ -225,6 +231,15 @@ HEAL_MS = 1000
 LAIR_ARM_MS = 2000
 
 
+def van_exit_kick(m):
+    """bsVan's InitKick arguments: the map's van_exit kicker (the Pro lets its lock
+    balls out at the top of the left orbit, PAD-1952), else the van's own sw41."""
+    v = m.get("van_exit")
+    if not v:
+        return "sw41, 190, 7"
+    return "%s, %d, %d   ' PAD: out at the top of the left orbit" % (v["name"], v["kick"][0], v["kick"][1])
+
+
 def lair_post_name(m):
     """The kicker the patcher adds in the LAIR lane (the map's lair_lane.post), or None."""
     lane = m.get("lair_lane") or {}
@@ -250,6 +265,7 @@ def lair_subs(m, van):
         "Sub PadLairIn(aTrigger)",
         "\tIf ActiveBall.VelY > 0 And Not padLairHeld And bsVan.Balls + padVanFalling < %d Then" % n,
         "\t\t%s.Enabled = True" % post,
+        "\t\tpadLairArmT = GameTime",
         "\t\tvpmTimer.AddTimer %d, \"PadLairDisarm '\"" % LAIR_ARM_MS,
         "\tEnd If",
         "End Sub",
@@ -290,12 +306,35 @@ def pad_subs(m):
     for k, n in enumerate(up):
         up_sw += ["\tIf padVanUp >= %d Then" % (k + 1), "\t\tController.Switch(%d) = 1" % n,
                   "\tElse", "\t\tController.Switch(%d) = 0" % n, "\tEnd If"]
-    faces = [FACE_MARK] if any(k.startswith("PadTurtle") for k in m["retrofit_lights"]["lights"]) else []
+    flash = {v for k, v in m["lamp_flasher_numbers"].items() if not k.startswith("_")}
+    faces = [FACE_MARK] if TURTLE_LAMPS <= flash else []
+    overlays = [k for k in (m.get("lit_overlays") or {}) if not k.startswith("_")]
+    if [k for k in overlays if k.startswith("PadSign")]:
+        faces.append(RAMP_MARK)    # PAD-1914: a copy without it gets Patch again
+    if TRAINING_LAMPS <= flash:
+        faces.append(DOME_MARK)    # PAD-1914: a copy without it gets Patch again
     return [
         "",
         "'---- PAD: what the Spike 2 machine drives that Data East's ROM did not ----",
     ] + faces + [    # PAD-1489: a copy without it gets Patch again
 
+    ] + ([
+        "' a lit panel of a sign (PAD-1914): shown while its LED is lit, hidden",
+        "' when it goes out; set only when that changes",
+        "Dim padOverlayLit : Set padOverlayLit = CreateObject(\"Scripting.Dictionary\")",
+        "Sub PadLitOverlay(nr, obj)",
+        "\tDim lit",
+        "\tlit = (LampState(nr) <> 0)",
+        "\tIf padOverlayLit.Exists(obj.Name) Then",
+        "\t\tIf padOverlayLit(obj.Name) = lit Then Exit Sub",
+        "\tElseIf Not lit Then",
+        "\t\tExit Sub",
+        "\tEnd If",
+        "\tpadOverlayLit(obj.Name) = lit",
+        "\tobj.Visible = lit",
+        "End Sub",
+        "",
+    ] if overlays else []) + [
         "' GI: the machine's GI LEDs; SolGi(True) puts the table's GI OUT",
         "Sub PadGiTick",
         "\tDim lit",
@@ -309,7 +348,7 @@ def pad_subs(m):
         "\tEnd If",
         "End Sub",
         "",
-    ] + disc_subs(m) + [
+    ] + up_flipper_subs(m) + pizza_magnet_subs(m) + disc_subs(m) + [
         "' the lock's upper section (UPPER LOCK 1..%d): a ball shot in rests on the" % len(up),
         "' UPPER LOCK post. The game counts a lock there; a ball put straight into",
         "' the lower section was let out again at once (PAD-896). On its way down",
@@ -354,7 +393,9 @@ def pad_subs(m):
         "' core.vbs keeps 50 timers at most and drops the rest without a word. The game",
         "' then fires the lock again and again, calls it a malfunction, and holds the",
         "' next game back until Visual Pinball restarts (PAD-1334, emulator). Every lock",
-        "' coil takes any step overdue by %d ms, and says so in the controller log" % HEAL_MS,
+        "' coil, and the lamp tick, take any step overdue by %d ms and say so in the" % HEAL_MS,
+        "' controller log. Before PAD-1963 only the coils did: at game over the game",
+        "' fires none, so a ball stayed hidden and came out in the next game's multiball",
         "Sub PadVanHeal",
         "\tIf padVanComing > 0 And GameTime - padVanComeT > %d Then" % HEAL_MS,
         "\t\tpadVanComeT = GameTime",
@@ -366,6 +407,11 @@ def pad_subs(m):
         "\t\tController.PadNote = \"lock: a ball rolling down never reached LOWER LOCK; put there now\"",
         "\t\tPadVanLand",
         "\tEnd If",
+    ] + ([
+        "\tIf %s.Enabled And Not padLairHeld And GameTime - padLairArmT > %d Then" % (lair_post_name(m), LAIR_ARM_MS + HEAL_MS),
+        "\t\t%s.Enabled = False        ' its disarm was lost: a ball coming up the lane would stop on it" % lair_post_name(m),
+        "\tEnd If",
+    ] if lair_post_name(m) else []) + [
         "End Sub",
         "",
         "Sub PadVanFlow",
@@ -451,9 +497,139 @@ def pad_subs(m):
 #: the line the table's exit sub carries; a table patched before PAD-1489 lacks
 #: it (the maps' `repatch`)
 EXIT_MARK = "' PAD: closing the table stops the game, its backglass and DOF"
-#: the line the lamp sub carries once the turtle faces glow just over the sign
-#: (PAD-1489: v1.561.2 floated them far above it, each showing up the table)
-FACE_MARK = "' PAD: the turtle faces glow just over the sign, which tilts up to the player"
+#: the line the lamp sub carries once each of the sign's lit overlays (Flash7,
+#: Flash41, Flash16, Flash42) follows its own TURTLE LED. PAD-1870: before, all
+#: four followed one guessed LED, and the glows PAD-1483/1489 added sat under
+#: the overlays, so only Leonardo's ever showed
+FACE_MARK = "' PAD: each turtle's square on the sign lights from its own LED"
+#: the TURTLE MICHEALANGELO..LEONARDO lamps (8/59..62)
+TURTLE_LAMPS = {1859, 1860, 1861, 1862}
+#: the line the lamp sub carries once the ramp signs' TRAINING (and the LE's
+#: GLIDER) panels light from their LEDs. PAD-1868 put bulbs on the ramp floors
+#: instead, and the signs, the art those LEDs light on the machine, stayed
+#: dark through every Training mode (PAD-1914)
+#: v1.720.2's panels were static (drawn once, while hidden), so they never lit
+RAMP_MARK = "' PAD: the ramp signs light their Training and Glider panels while the game plays"
+#: the line the lamp sub carries once each ramp sign's clear dome (Flasherlit6
+#: on the left sign, Flasherlit9 on the right) flashes with its RAMP TRAINING
+#: LED. v1.720.14 lit the sign's TRAINING half instead, and Mike wanted the
+#: dome beside it lit, as a flasher (PAD-1914)
+DOME_MARK = "' PAD: the ramp signs' clear domes flash for Training"
+#: LEFT / RIGHT RAMP TRAINING (9/49, 9/62)
+TRAINING_LAMPS = {1949, 1962}
+#: the line the patched script carries once the pizza disc has its magnet. The
+#: game holds its PIZZA MAGNET coil (node 9 coil 6: 255 for 1200 ms, then 128
+#: until it lets go; PAD-420) to keep balls on the spinning disc in its pizza
+#: features, and the table had no magnet there, so they rolled straight off
+#: (PAD-1950)
+PIZZA_MAG_MARK = "' PAD: the pizza disc's magnet holds balls while the game holds PIZZA MAGNET"
+#: cvpmMagnet's strength, with GrabCenter off. 25 catches a ball rolling
+#: onto the disc slow or fast and holds two or three there side by side; 12-14
+#: let a fast ball through, 40 knocks the second and third away, and a centre
+#: grab keeps one ball and bounces the rest off it (PAD-1950, headless VPX
+#: physics on this table)
+PIZZA_MAG_STRENGTH = 25
+
+
+#: the line the patched script carries once the upper left flipper has its own
+#: coil. The table's left flipper coil moved both left flippers and the game's
+#: UPPER LEFT FLIPPER coil (node 8 coil 6) drove nothing, so the upper one went
+#: up only with the lower one. On the machine the game can hold it up by
+#: itself: on the Pro the balls let down the left orbit spill off it onto the
+#: pizza disc and its magnet (PAD-1952)
+UP_FLIP_MARK = "' PAD: the upper left flipper follows its own coil, which the game can hold up by itself"
+
+#: Data East's lamp 61 lit the flashers on both orbits together; the map's
+#: lamp_flasher_objects takes some out of their LampFlasher block and lights
+#: them from their own LED: the ones by the right orbit's inserts follow the
+#: right orbit's flash LED (PAD-1963). A copy without it gets Patch again
+#: PAD-1963: the lamp tick takes a lock step the timer queue lost, so a ball
+#: never stays hidden in the lock until the next lock coil (the next game)
+HEAL_TICK_MARK = "' PAD: a lock step the timer queue lost is taken within a second, not at the next lock coil"
+ORBIT_MARK = "' PAD: the flashers on each orbit follow that orbit's own flash LED"
+
+
+def flasher_objects(m):
+    """{object name, lower case: (its name, the lamp that lights it)} from lamp_flasher_objects."""
+    return {k.lower(): (k, int(v)) for k, v in (m.get("lamp_flasher_objects") or {}).items()
+            if not k.startswith("_")}
+
+
+def moved_flasher_lines(moved):
+    """LampFlasher's closing blocks: each moved object's on and off lines under its own LED."""
+    out = [ORBIT_MARK] if moved else []
+    for lamp in sorted(moved):
+        on, off = moved[lamp]["on"], moved[lamp]["off"]
+        out += ["If LampState(%d) = 1 Then" % lamp] + ["\t" + s for s in on]
+        if off:
+            out += ["Else"] + ["\t" + s for s in off]
+        out.append("End If")
+    return out
+
+
+def up_flipper(m):
+    """The table's upper left flipper object, when its coil has a callback."""
+    s = m["solenoids"].get("36")
+    return s.get("flipper") if isinstance(s, dict) and s.get("callback") == "SolULFlipper" else None
+
+
+def up_flipper_subs(m):
+    """SolULFlipper: the upper left flipper on its own coil. It is SolCallback(36)
+    (sULFlipper), which core.vbs's vpmFlips wraps as it does the other two."""
+    f = up_flipper(m)
+    if not f:
+        return []
+    return [
+        UP_FLIP_MARK,
+        "Sub SolULFlipper(Enabled)",
+        "\tIf Enabled Then",
+        "\t\tPlaySoundAt \"fx_Flipperup\", %s : %s.RotateToEnd" % (f, f),
+        "\tElse",
+        "\t\tPlaySoundAt \"fx_Flipperdown\", %s : %s.RotateToStart" % (f, f),
+        "\tEnd If",
+        "End Sub",
+        "",
+    ]
+
+
+def pizza_magnet_sol(m):
+    """The solenoid number whose callback is the pizza disc's magnet, or None."""
+    for num, s in m["solenoids"].items():
+        if num != "_" and isinstance(s, dict) and s.get("callback") == "PadPizzaMagnet":
+            return int(num)
+    return None
+
+
+def pizza_magnet_subs(m):
+    """PizzaTrigger feeds the turntable and the magnet both (core.vbs's
+    CreateEvents would each write PizzaTrigger_Hit, the second replacing the
+    first). While the magnet is on, the balls on the disc are the magnet's
+    alone: core.vbs's turntable pushes a ball sideways harder every tick it
+    spins, and at this table's speed it threw every ball off any magnet that
+    did not snap it to the centre."""
+    if pizza_magnet_sol(m) is None:
+        return []
+    return [
+        PIZZA_MAG_MARK,
+        "Sub PizzaTrigger_Hit",
+        "\tpadPizzaMag.AddBall ActiveBall",
+        "\tIf Not padPizzaMag.MagnetOn Then ttPizza.AddBall ActiveBall",
+        "End Sub",
+        "Sub PizzaTrigger_UnHit",
+        "\tttPizza.RemoveBall ActiveBall",
+        "\tpadPizzaMag.RemoveBall ActiveBall",
+        "End Sub",
+        "' the PIZZA MAGNET coil: the balls on the disc stay put while it holds, and",
+        "' the spinning disc throws them off again once it lets go",
+        "Sub PadPizzaMagnet(Enabled)",
+        "\tDim b",
+        "\tpadPizzaMag.MagnetOn = Enabled",
+        "\tFor Each b In padPizzaMag.Balls",
+        "\t\tIf Enabled Then ttPizza.RemoveBall b Else ttPizza.AddBall b",
+        "\tNext",
+        "End Sub",
+        "",
+    ]
 
 
 def exit_sub(text):
@@ -483,6 +659,9 @@ def patch_script(src, m):
     by_obj = {k.lower(): int(v) for k, v in m["switch_by_object"].items() if not k.startswith("_")}
     extra = {k.lower(): int(v) for k, v in m["switch_extra"].items() if not k.startswith("_")}
     flash = {int(k): int(v) for k, v in m["lamp_flasher_numbers"].items() if not k.startswith("_")}
+    fobj = flasher_objects(m)
+    moved = {}            # lamp -> {"on": [...], "off": [...]}: LampFlasher lines that follow their own LED
+    fbranch = None        # inside LampFlasher: "on" / "off" half of the If LampState block
     trough = sw_holds(m, "trough")
     van = sw_holds(m, "van")
     sw_re = re.compile(r"(PulseSw\s*\(?\s*|Controller\.Switch\s*\(\s*)(\d+)(\s*\)?)", re.I)
@@ -542,14 +721,36 @@ def patch_script(src, m):
             if rom:   # the backglass (B2S, DOF) knows the table by its ROM
                 out.append('PadB2SName = "%s"' % rom.group(1))
             out.append("Dim bsTrough, bsVan, padVanUp, padVanComing, padVanFalling, padVanPost, padGiState, padDiscOn, "
-                       "padLairHeld, padVanComeT, padVanFallT")
+                       "padLairHeld, padVanComeT, padVanFallT, padPizzaMag, padULGame, padLairArmT")
             out.append("padVanUp = 0 : padVanComing = 0 : padVanFalling = 0 : padVanPost = False : "
                        "padGiState = -1 : padDiscOn = 0 : padLairHeld = False : "
-                       "padVanComeT = 0 : padVanFallT = 0")
+                       "padVanComeT = 0 : padVanFallT = 0 : padULGame = 0 : padLairArmT = 0")
             continue
         if low.startswith("loadvpm "):
             out.append('LoadVPM "01000000","PADSPIKE2.vbs",3.10')
             continue
+        if low == '.createevents "ttpizza"' and pizza_magnet_sol(m) is not None:
+            ind = line[:len(line) - len(line.lstrip())]
+            sol = pizza_magnet_sol(m)
+            out += [
+                ind + "' PAD: PizzaTrigger_Hit / _UnHit feed the disc and its magnet (PAD-1950)",
+                ind + "Set padPizzaMag = New cvpmMagnet",
+                ind + "padPizzaMag.InitMagnet PizzaTrigger, %d" % PIZZA_MAG_STRENGTH,
+                ind + "padPizzaMag.GrabCenter = False   ' PadPizzaMagnet (%s) switches it" % m["solenoids"][str(sol)]["name"],
+            ]
+            rep.append("pizza disc: a magnet on PizzaTrigger follows solenoid %d (PIZZA MAGNET)" % sol)
+            continue
+        # ---- the left flipper coil moves the lower left flipper only: the upper
+        # one has its own coil (up_flipper_subs, PAD-1952)
+        if sub_low == "sollflipper" and up_flipper(m):
+            f = up_flipper(m)
+            new = re.sub(r"\s*:\s*%s\.RotateTo(?:End|Start)\b" % re.escape(f), "", line, flags=re.I)
+            if new != line:
+                out.append(new)
+                if once("ulflip"):
+                    rep.append("upper left flipper: %s follows solenoid 36 (UPPER LEFT FLIPPER), "
+                               "not the left flipper's" % f)
+                continue
         if low.startswith("vpmnudge.tiltswitch"):
             out.append("\tvpmNudge.TiltSwitch\t\t= %d   ' TILT PENDULUM" % m["cabinet"]["tilt"])
             continue
@@ -591,11 +792,26 @@ def patch_script(src, m):
             out.append(line)                 # Flashc on the backbox lamps, LampFlasher()
             continue
         if sub_low == "lampflasher":
+            if re.match(r"^if\s+lampstate", low):
+                fbranch = "on"
+            elif low == "else":
+                fbranch = "off" if fbranch else None
+            elif re.match(r"^end\s+if", low):
+                fbranch = None
+            mo = re.match(r"^([A-Za-z0-9_]+)\s*\.", s)
+            if fbranch and mo and mo.group(1).lower() in fobj:
+                name, lamp = fobj[mo.group(1).lower()]
+                moved.setdefault(lamp, {"on": [], "off": []})[fbranch].append(s)
+                continue
+            if low == "end sub":
+                out.extend(moved_flasher_lines(moved))
+                for lamp in sorted(moved):
+                    rep.append("LampFlasher: %s follow lamp %d" % (", ".join(sorted(
+                        {re.match(r"[A-Za-z0-9_]+", x).group(0) for x in moved[lamp]["on"] + moved[lamp]["off"]})), lamp))
+                cur_sub = None
             line = re.sub(r"LampState\s*\(\s*(\d+)\s*\)",
                           lambda mm: "LampState(%d)" % flash[int(mm.group(1))], line)
             out.append(line)
-            if low == "end sub":
-                cur_sub = None
             continue
 
         # ---- balls: the machine's six in a stack; the table's own trough goes
@@ -627,7 +843,7 @@ def patch_script(src, m):
                 "\t' LOWER LOCK coil; the upper section is padVanUp (PadVanIn, PadVanDrop)",
                 "\tSet bsVan = New cvpmBallStack",
                 "\tbsVan.InitSw 0, %s" % ", ".join(str(x) for x in (van + [0] * 7)[:7]),
-                "\tbsVan.InitKick sw41, 190, 7",
+                "\tbsVan.InitKick " + van_exit_kick(m),
                 "\tbsVan.InitExitSnd SoundFX(\"solenoid\",DOFContactors), \"\"",
             ]
             continue
@@ -650,6 +866,10 @@ def patch_script(src, m):
                 "\tEnd If",
                 "\tIf keycode = LeftFlipperKey Then",
                 "\t\tController.Switch(swULFlip) = 1",
+            ] + ([
+                "\t\tpadULGame = vpmFlips.SolState(2)   ' the game holds it up already",
+                "\t\tvpmFlips.FlipUL True",
+            ] if up_flipper(m) else []) + [
                 "\tEnd If",
             ]
             continue
@@ -661,6 +881,10 @@ def patch_script(src, m):
                 "\tEnd If",
                 "\tIf keycode = LeftFlipperKey Then",
                 "\t\tController.Switch(swULFlip) = 0",
+            ] + ([
+                "\t\tvpmFlips.FlipUL False",
+                "\t\tIf padULGame And vpmFlips.SolState(2) Then SolULFlipper True   ' still held by the game",
+            ] if up_flipper(m) else []) + [
                 "\tEnd If",
             ]
             continue
@@ -762,14 +986,104 @@ def retrofit_light(src, name, v):
     return vpxfile.set_fields(item, fields) if fields else item
 
 
-def retrofit_items(table, m):
+def clip_mesh(verts, idx, box):
+    """The part of a primitive's mesh whose picture lies inside `box` (u0, v0,
+    u1, v1): each triangle clipped to the box in UV space, every attribute of
+    a cut point (place, normal, UV) taken along its edge. `verts` are VPX's
+    8-float vertices (x, y, z, nx, ny, nz, u, v). Returns (verts, idx)."""
+    u0, v0, u1, v1 = box
+    planes = [(6, u0, 1), (6, u1, -1), (7, v0, 1), (7, v1, -1)]
+    out_v, out_i = [], []
+    for k in range(0, len(idx) - 2, 3):
+        poly = [verts[i] for i in idx[k:k + 3]]
+        for axis, edge, sign in planes:
+            cut = []
+            for a, b in zip(poly, poly[1:] + poly[:1]):
+                da, db = sign * (a[axis] - edge), sign * (b[axis] - edge)
+                if da >= 0:
+                    cut.append(a)
+                if (da >= 0) != (db >= 0):
+                    t = da / (da - db)
+                    cut.append(tuple(p + t * (q - p) for p, q in zip(a, b)))
+            poly = cut
+            if len(poly) < 3:
+                break
+        if len(poly) < 3:
+            continue
+        base = len(out_v)
+        out_v += poly
+        for j in range(1, len(poly) - 1):     # a fan keeps the triangle's winding
+            out_i += [base, base + j, base + j + 1]
+    return out_v, out_i
+
+
+def lit_overlay(src, name, v):
+    """PAD-1914: a lit copy of part of a sign. `src` is the sign primitive
+    (the TMNT ramp signs, Primitive001 / Primitive011: one flat picture, the
+    sign's outline cut out by its transparency); the copy keeps only the part
+    of the picture in `v["uv"]` (the sign's TRAINING half, say), sits `lift`
+    over its face, draws additively and unlit, is not static, and starts hidden: the lamp sub shows it while its LED is lit (PadLitOverlay), so that half of the sign
+    glows the way the machine's LED lights it from behind."""
+    import zlib
+    rec = {}
+    for tag, payload, _ in vpxfile.item_records(src, 4):
+        rec.setdefault(tag, payload)
+    nv = struct.unpack("<i", rec["M3VN"])[0]
+    ni = struct.unpack("<i", rec["M3FN"])[0]
+    vb = zlib.decompress(rec["M3CX"])
+    ib = zlib.decompress(rec["M3CI"])
+    verts = [struct.unpack_from("<8f", vb, k * 32) for k in range(nv)]
+    idx = struct.unpack("<%d%s" % (ni, "H" if len(ib) == 2 * ni else "I"), ib)
+    cv, ci = clip_mesh(verts, idx, v["uv"])
+    if not ci:
+        raise ValueError("%s: nothing of the picture lies in %s" % (name, v["uv"]))
+    lift = float(v.get("lift", 0.05))
+    vb = b"".join(struct.pack("<8f", x + lift * nx, y + lift * ny, z + lift * nz, nx, ny, nz, tu, tv)
+                  for x, y, z, nx, ny, nz, tu, tv in cv)
+    ib = struct.pack("<%d%s" % (len(ci), "H" if len(cv) < 65536 else "I"), *ci)
+    cx, cj = zlib.compress(vb), zlib.compress(ib)
+    fields = {"M3VN": struct.pack("<i", len(cv)), "M3CY": struct.pack("<i", len(cx)), "M3CX": cx,
+              "M3FN": struct.pack("<i", len(ci)), "M3CJ": struct.pack("<i", len(cj)), "M3CI": cj,
+              "TVIS": struct.pack("<i", 0),      # hidden until its LED lights
+              "ISTO": struct.pack("<i", 0),      # not a toy (ISTO is VPX's Toy flag)
+              "CLDR": struct.pack("<i", 0), "HTEV": struct.pack("<i", 0),   # never in the ball's way
+              "ADDB": struct.pack("<i", 1)}      # adds its light to the sign under it
+    # as bright as its picture, whatever the GI: a table VPX 10.8 saved keeps
+    # this as the float DILT, an older one as DILI (10.8 still reads DILI,
+    # clamped to 1)
+    fields["DILT" if "DILT" in rec else "DILI"] = struct.pack("<f", 1.0)
+    # not static (STRE): VPX draws a static primitive once, up front, without
+    # its transparency, so one the script shows later never appears. The
+    # original TMNT signs are static; v1.720.2's panels copied that and stayed
+    # dark in play (Mike)
+    if "STRE" in rec:
+        fields["STRE"] = struct.pack("<i", 0)
+    if "COLR" in v:
+        fields["COLR"] = struct.pack("<i", int(v["COLR"]))
+    pos = rec.get("VPOS")
+    x, y = struct.unpack_from("<ff", pos, 0) if pos else (0.0, 0.0)
+    return vpxfile.set_fields(vpxfile.clone_item(src, name, x, y), fields)
+
+
+def retrofit_items(table, m, rep=None):
     """New GameItem streams: lights cloned from the map's `clone` light, the
-    test timer cloned from its `clone` timer."""
+    test timer cloned from its `clone` timer, and the lit overlays cut from
+    the sign primitives they light (`lit_overlays`)."""
     by_name = {}
     for data in table.items:
         kind, name, pos = table.item_info(data)
         by_name[name.lower()] = (kind, data)
     items = []
+    for name, v in (m.get("lit_overlays") or {}).items():
+        if name.startswith("_"):
+            continue
+        if v["clone"].lower() not in by_name:     # another cut of the table, without that sign
+            if rep is not None:
+                rep.append("%s left out: the table has no %s to light" % (name, v["clone"]))
+            continue
+        kind, src = by_name[v["clone"].lower()]
+        assert kind == "Primitive", v["clone"]
+        items.append(lit_overlay(src, name, v))
     rl = m["retrofit_lights"]
     for name, v in rl["lights"].items():
         clone = v.get("clone", rl["clone"])
@@ -789,6 +1103,12 @@ def retrofit_items(table, m):
         kind, src = by_name[post["clone"].lower()]
         assert kind == "Kicker", post["clone"]
         items.append(vpxfile.set_fields(vpxfile.clone_item(src, post["name"], *post["at"]),
+                                        {"EBLD": struct.pack("<i", 0), "TMON": struct.pack("<i", 0)}))
+    exit_ = m.get("van_exit")
+    if exit_:   # where the lock lets its balls out: a hidden kicker that never catches one
+        kind, src = by_name[exit_["clone"].lower()]
+        assert kind == "Kicker", exit_["clone"]
+        items.append(vpxfile.set_fields(vpxfile.clone_item(src, exit_["name"], *exit_["at"]),
                                         {"EBLD": struct.pack("<i", 0), "TMON": struct.pack("<i", 0)}))
     for name, v in m.get("retrofit_timers", {}).items():
         if name.startswith("_"):
@@ -824,7 +1144,7 @@ def main(argv):
         return 1
     script, rep = patch_script(script, m)
     script, streams = vpxsounds.quiet(script, table.ole, rep)   # PAD-858
-    items = retrofit_items(table, m)
+    items = retrofit_items(table, m, rep)
     table.ole.close()
     out_name = m.get("output") or os.path.splitext(os.path.basename(src))[0] + " (PAD).vpx"
     dst = os.path.join(outdir, out_name)
