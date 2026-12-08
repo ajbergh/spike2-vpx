@@ -163,8 +163,9 @@ register with it, and the SPIKE 2 plugin doesn't, so the two never open the
 same device. `[Plugin.DOF]` can stay on or off.
 
 > **Tested with a virtual cabinet only.** The code path was checked against
-> libdof's `NullOutputController`, with no real hardware. If you have a
-> cabinet, please report what works and what doesn't.
+> libdof's `NullOutputController` and its `ArtNet` output sent to
+> 127.0.0.1, with no real hardware. If you have a cabinet, please report what
+> works and what doesn't.
 
 1. Put your DOF configuration in VPX's preferences folder,
    `~/.local/share/VPinballX/10.9/directoutputconfig/`, or in the folder that
@@ -188,6 +189,25 @@ same device. `[Plugin.DOF]` can stay on or off.
 
 For libdof's own log, start VPX with `PAD_LIBDOF_LOG=/path/to/libdof.log`.
 Add `PAD_LIBDOF_DEBUG=1` for its debug lines.
+
+Things to know when you test:
+
+- **The ROM name DOF uses** is the one the table gives B2S, which may not be
+  the game's own name. Godzilla's is `godzilla`, not `godzilla_le`. libdof's
+  log shows it (`romname=...`), and an `.ini` line with another name lights
+  nothing.
+- **Short pulses are stretched.** libdof holds every effect for at least
+  `LedControlMinimumEffectDurationMs` (60 ms unless `GlobalConfig_B2SServer.xml`
+  sets it). A quick flipper tap keeps its toy on for 60 ms. This is DOF's own
+  behaviour, not a delay.
+- **Latency** measured on a Fedora PC playing Godzilla, with the virtual
+  ArtNet output: a flipper button reached the controller and its DOF event
+  was queued in about 0.15 ms, and that event left libdof as an ArtNet packet
+  0.4 ms later (0.9 ms at worst, over 41 output changes). The keypress's way
+  into the controller (VPX and the table script) and the device's own USB or
+  serial time come on top of that.
+- **Prepared tables need DOF routing.** A table prepared before 0.8.2 routes
+  its own `DOF` calls to VPX's B2S plugin, not here. Prepare it again.
 
 On Windows, a SPIKE 2 launch stages a per-session copy of the DOF
 configuration with the cabinet's SPIKE 2 bindings. On Linux the run starts
