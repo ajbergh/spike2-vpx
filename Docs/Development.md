@@ -131,6 +131,13 @@ initialization against a virtual `NullOutputController` without touching
 physical hardware. See [DOF-Migration-Guide.md](DOF-Migration-Guide.md) for
 upstream build verification and physical PinCab qualification notes.
 
+On Linux, the tests for the native VPX plugin's Python side run without
+pytest:
+
+```sh
+python3 -m unittest tests.test_cfbwrite tests.test_linux_engine tests.test_padsidecar_linux tests.test_padvpx_prepare
+```
+
 ## Monitor coil and switch activity in the previous WSL release
 
 Run Coilspy inside `SPIKE2-VPX` while a game is running. From PowerShell, use
