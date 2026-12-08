@@ -19,6 +19,9 @@ These are the changes it needed on a regular desktop distribution:
   names its ARM compiler differently from Debian and Ubuntu. `xcc/` provides
   the names the build scripts expect, and is only used when the Debian
   compiler is missing.
+- **Debian's `debugfs`** (`padpath.sh`, `parts.py`): it is in `/usr/sbin`,
+  which isn't on a normal user's `PATH` on Debian, so the rig adds the sbin
+  folders to its own.
 - **NVIDIA graphics** (`padglhost.c`): the game's renderer chose a display
   format NVIDIA rejects. It fell back to slow software rendering; now it uses
   the GPU.

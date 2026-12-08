@@ -135,7 +135,7 @@ On Linux, the tests for the native VPX plugin's Python side run without
 pytest:
 
 ```sh
-python3 -m unittest tests.test_cfbwrite tests.test_linux_engine tests.test_padsidecar_linux tests.test_padvpx_prepare tests.test_dof_linux
+python3 -m unittest tests.test_cfbwrite tests.test_linux_engine tests.test_padsidecar_linux tests.test_padvpx_prepare tests.test_dof_linux tests.test_sbin_path_linux
 ```
 
 `tests/test_dof_linux.py` also drives the real `libdof.so` against a virtual

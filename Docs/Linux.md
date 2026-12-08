@@ -7,8 +7,13 @@ installer and its Setup window are not used.
 Tested on Fedora 44 (x86-64, NVIDIA proprietary driver, Wayland with
 XWayland) with VPX `10.9.0-7175-4fc7801e7` (BGFX) and three titles:
 Godzilla LE, Deadpool Pro on JP's Deadpool 7.0.1, and Guardians of the Galaxy
-LE on GOTG 2.1.1. Other distributions should work. Their package names
-differ.
+LE on GOTG 2.1.1. Debian, Ubuntu and Fedora Atomic (such as Bazzite) have
+their own package steps below, which haven't been tested yet.
+
+**Check your glibc first.** VPX's Linux build needs a recent one: VPX
+`10.9.0-7175` needs glibc 2.43. `ldd --version` shows yours. If it's older,
+that VPX build doesn't start at all, whatever else is installed. Use a newer
+distribution release or a VPX built for yours.
 
 ## How it fits together
 
@@ -42,6 +47,27 @@ sudo dnf install qemu-user-static-arm gcc-arm-linux-gnu gcc gcc-c++ make cmake \
 - Fedora names its cross compiler `arm-linux-gnu-gcc`. `tools/spike2_emu/xcc`
   provides the Debian names the build scripts call. `padpath.sh` adds it to
   `PATH` only when the Debian compiler is missing.
+
+Debian and Ubuntu (untested):
+
+```sh
+sudo apt install qemu-user-static gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+    gcc g++ make cmake e2fsprogs fuse3 fuse2fs ffmpeg python3-olefile \
+    python3-pycryptodome git
+```
+
+- On releases where apt says `qemu-user-static` has no installation
+  candidate (Ubuntu 26.04, for example), install `qemu-user-binfmt` instead.
+  The rig's build prints the right name for your release if it's missing.
+- Check the ARM interpreter as for Fedora:
+  `/proc/sys/fs/binfmt_misc/qemu-arm` must exist and show `flags: F`.
+- `debugfs` is in `/usr/sbin`, which isn't on a normal user's `PATH` on
+  Debian. The rig adds `/usr/sbin` and `/sbin` to its own `PATH`, so you
+  don't need to change yours.
+
+Fedora Atomic, such as Bazzite or Silverblue (untested): layer the Fedora
+packages with `rpm-ostree install` (leave out any already on the image), then
+reboot.
 
 To check the emulator's requirements, run
 `bash tools/spike2_emu/setupcheck.sh`. Each line shows `1` for a requirement
