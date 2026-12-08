@@ -61,7 +61,7 @@ the same time:
 | --- | --- | --- |
 | **SPIKE 2 VPX** (GUI, PowerShell CLI, exported PinUP Popper / front-end `.cmd`/`.bat`, Desktop, Cabinet, VR) | `Spike2Vpx.Controller` (`_LibDofProcess` or Legacy DirectOutput) | SPIKE 2 VPX launches VPX 10.9 with a temporary session `-Ini` copy that sets `[Plugin.DOF] Enable = 0` for that session only. Your permanent `VPinballX.ini` stays untouched. |
 | **Conventional non-SPIKE 2 VPX 10.9 tables** | VPX 10.9 `plugin-dof64.dll` | Permanent `[Plugin.DOF] Enable = 1` in `%APPDATA%\VPinballX\10.9\VPinballX.ini` remains active. |
-| **VPX 10.8 tables** | Existing legacy DirectOutput / B2S Server | VPX 10.8 INI, registry, COM objects, and `C:\DirectOutput` are untouched. |
+| **Conventional VPX 10.8 tables** | Existing legacy DirectOutput / B2S Server | VPX 10.8 keeps its own INI, registry, COM objects, and `C:\DirectOutput` configuration. |
 | **Opening a prepared SPIKE 2 table directly in VPX 10.9** (bypassing SPIKE 2 VPX) | `Spike2Vpx.Controller` | **Unsupported when both `[Plugin.DOF] Enable = 1` and `[Plugin.B2S] Enable = 1` are active globally.** Native `Plugin.B2S` can notify `Plugin.DOF` on `CreateObject("B2S.Server")`. Launch via SPIKE 2 VPX or an exported launch script instead. |
 
 If a DOF backend attempts hardware `Init()` and fails (or fails to release
@@ -156,15 +156,25 @@ implemented drivers (`src/cab/out/OutputControllerList.cpp`):
 
 ## Expression Lighting isolation
 
-- When using an isolated VPX 10.9 native configuration, Expression Lighting
-  (`dof_config.auto_configure`) reads and updates **only** the isolated
-  `directoutputconfig\directoutputconfig*.ini` files (supporting up to 24
-  addressable segments per side, static RGB strips, undercab, speaker,
-  backboard, and topper toys, with conflict-free `E` event allocation).
-- Legacy VPX 10.8 INI files are never modified while native DOF is active.
-- When **Legacy DirectOutput** is explicitly selected (shared with VPX 10.8),
-  Expression Lighting keeps legacy INI files read-only until you explicitly
-  approve **Allow shared legacy INI sync…** on the **DOF** tab.
+Native DOF uses the `libdof` library bundled with VPX 10.9. After setting it up,
+you can use the same backend for SPIKE 2 desktop or cabinet play in VPX 10.8
+or 10.9. In the **DOF** tab, set **DOF light strips** to **Automatic**.
+
+Automatic mapping uses a recognized RGB source from the game, the strip toys
+and their `LedWizEquivalent` output mappings in `Cabinet.xml`, and the
+matching controller's `directoutputconfig*.ini` column layout. A game can
+drive those outputs even if the DOF Config Tool export has no row for its ROM.
+For example, a game that provides speaker RGB in place of blade RGB sends the
+speaker colors to both configured playfield strips.
+
+At launch, SPIKE 2 VPX adds a missing ROM row or updates the mapped outputs
+in the matching row in a temporary session copy. Expression Lighting takes
+priority on the mapped strips. The original native and legacy configuration
+files remain intact. If the ROM profile or cabinet output mapping is ambiguous,
+the affected automatic rules are skipped.
+
+With **Legacy DirectOutput** active, shared INI writes require **Allow shared
+legacy INI sync…** on the **DOF** tab.
 
 ---
 
@@ -200,6 +210,13 @@ summary covering:
 
 The same diagnostics (with user paths redacted) are automatically included in
 **Settings → Preview support report…**.
+
+For a game whose side strips stay dark with **Native DOF** and **Automatic**
+enabled, launch it once and look for `Native DOF expression lighting:` in
+`controller.log`. This line reports the generated plan or explains why the
+controller skipped it. A `Native DOF configuration overlay skipped:` line
+reports a failure to build the session copy. Check the **DOF** tab's cabinet
+preview for the resolved configuration path and strip outputs.
 
 ---
 

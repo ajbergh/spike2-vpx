@@ -3,6 +3,7 @@
 
 from filecmp import cmp
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -101,9 +102,7 @@ def registration_ok(com_path, server_cmd):
     return (bool(com_path) and os.path.isfile(os.path.join(com_path, "padcontroller.py"))
             and bool(exe) and os.path.isfile(exe))
 
-#: Players in desktop preference order. The vr flag denotes the OpenGL
-#: external LCD capture path. BGFX VR uses the native LCD plugin and is
-#: checked separately.
+#: Desktop preference order. The OpenGL entry needs VR suppressed for desktop play.
 VPX_BGFX = "VPinballX_BGFX64.exe"
 NATIVE_LCD_MIN_BUILD = (10, 9, 0, 7092)
 NATIVE_LCD_FILES = ("plugin.cfg", "plugin-spike2lcd64.dll")
@@ -112,36 +111,6 @@ VPX_EXES = (
     {"name": "VPinballX64.exe", "build": "DirectX 9", "vr": False, "family": (10, 8), "id": "10.8-dx9"},
     {"name": "VPinballX_GL64.exe", "build": "OpenGL", "vr": True, "family": (10, 8), "id": "10.8-opengl"},
 )
-
-#: The VPX INI keys a launch of a VR-capable player sets, by whether it plays
-#: in VR, and puts back when VPX closes. [PlayerVR] AskToTurnOn: 0 = VR
-#: whenever a runtime is installed, 2 = never (VPX 10.8 player.cpp:126; its
-#: default is 0, so a desktop launch of the OpenGL build must say 2). The
-#: captures bring outside windows into the VR backbox (captureExt.cpp): the
-#: "Virtual DMD" window as its DMD, B2S/PUP as its backglass.
-VR_INI = {
-    True: {"PlayerVR": {"AskToTurnOn": 0}, "Player": {"CaptureExternalDMD": 1, "CapturePUP": 1}},
-    False: {"PlayerVR": {"AskToTurnOn": 2}},
-}
-
-def vr_runtime(folder):
-    """What would drive a headset for the VPX in *folder*, as ("<name>", "")
-    or ("", why VR cannot start). VPX loads the openvr_api64.dll beside it:
-    OpenComposite (a drop-in that turns OpenVR into OpenXR) needs an active
-    OpenXR runtime; Valve's loader needs the runtime SteamVR registers."""
-    try:
-        with open(os.path.join(folder or "", "openvr_api64.dll"), "rb") as f:
-            opencomposite = b"OpenComposite" in f.read()
-    except OSError:
-        opencomposite = False
-    if opencomposite:
-        xr = openxr_runtime()
-        if xr:
-            return "%s through OpenComposite" % xr, ""
-        return "", "OpenComposite is installed with VPX, but no OpenXR runtime is active."
-    if openvr_runtime():
-        return "SteamVR", ""
-    return "", "No VR runtime found. Install SteamVR, or OpenComposite with an OpenXR runtime."
 
 def openxr_runtime():
     """The active OpenXR runtime's name (its manifest's, else its file's), or
@@ -167,16 +136,6 @@ def openxr_runtime():
     except (OSError, ValueError, AttributeError):
         name = ""
     return name or "OpenXR (%s)" % os.path.basename(manifest)
-
-def openvr_runtime():
-    """The OpenVR runtime folder SteamVR registered (openvrpaths.vrpath, what
-    Valve's loader reads), or "" when there is none."""
-    path = os.path.join(os.environ.get("LOCALAPPDATA") or "", "openvr", "openvrpaths.vrpath")
-    try:
-        runtimes = json.load(open(path, encoding="utf-8")).get("runtime") or []
-    except (OSError, ValueError, AttributeError):
-        return ""
-    return next((r for r in runtimes if isinstance(r, str) and os.path.isdir(r)), "")
 
 def vpx_exe_names():
     """The known VPX players for messages: "A or B"."""
@@ -314,28 +273,12 @@ def install_native_lcd(exe):
                     raise
                 # VPX can be using this DLL. Keep the working copy and retry next launch.
 
-def vpx_exe_for(folder, vr=False):
-    """The player in *folder* for desktop play (the first known one there)
-    or, with *vr*, for VR (the first VR-capable one), as a path, or ""."""
-    for p in VPX_EXES:
-        exe = os.path.join(folder or "", p["name"])
-        if folder and (p["vr"] or not vr) and os.path.isfile(exe):
-            return exe
-    return ""
+def vpx_exe_for(folder):
+    """Return the first installed player in desktop preference order."""
+    if not folder:
+        return None
+    return next((exe for player in VPX_EXES if (exe := Path(folder) / player["name"]).is_file()), None)
 
-def legacy_vr_exe(exe):
-    """Use the selected legacy player or a matching OpenGL sibling for VR."""
-    player = vpx_player(exe)
-    if not player or vpx_is_bgfx(exe):
-        return ""
-    sibling = str(exe) if player["vr"] else vpx_exe_for(os.path.dirname(exe), vr=True)
-    if not sibling or not os.path.isfile(sibling):
-        return ""
-    vr_version = vpx_file_version(sibling)
-    version = vr_version if player["vr"] else vpx_file_version(exe)
-    if any(build and build[:2] != VPX_MIN[:2] for build in (version, vr_version)):
-        return ""
-    return sibling
 
 def find_vpx(use_kit=True):
     """The first folder that holds a known VPX player, or ""."""
@@ -346,11 +289,7 @@ def find_vpx(use_kit=True):
             return d
     return ""
 
-def vpx_file_version(exe):
-    """The four fields of the Windows executable's file version."""
-    exe = str(exe or "")
-    if not exe or not os.path.isfile(exe) or sys.platform != "win32":
-        return None
+def _windows_file_version(exe):
     try:
         import ctypes
         from ctypes import wintypes
@@ -367,6 +306,35 @@ def vpx_file_version(exe):
     except Exception:                                       # noqa: BLE001
         return None
     return (ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF)
+
+
+_BGFX_BETA_VERSION = re.compile(
+    rb"v10\.9\.(\d{1,5}) Beta \(Rev\. (\d{1,5}) \([0-9a-f]{7,40}\), windows BGFX 64bits\)\x00"
+)
+
+
+def vpx_file_version(exe):
+    """Read the version resource, with a fallback for resource-less BGFX betas."""
+    exe = str(exe or "")
+    if not exe or not os.path.isfile(exe) or sys.platform != "win32":
+        return None
+    version = _windows_file_version(exe)
+    if version and any(version):
+        return version
+    if not vpx_is_bgfx(exe) or not _is_amd64_pe(exe):
+        return None
+
+    # The 10.9 Windows standalone beta embeds its About text without a Windows version resource.
+    try:
+        with open(exe, "rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            match = _BGFX_BETA_VERSION.search(image)
+            if match:
+                patch, build = map(int, match.groups())
+                return (10, 9, patch, build)
+    except (OSError, ValueError):
+        pass
+    return None
+
 
 def vpx_version(exe):
     version = vpx_file_version(exe)
@@ -576,51 +544,3 @@ def load_catalog():
     except (OSError, ValueError):
         return {"platforms": {}, "tables": []}
     return {"platforms": d.get("platforms") or {}, "tables": d.get("tables") or []}
-
-def card_space(lib=None, kit=None):
-    """PAD-964: what starting each title's game costs the disk, for the tab's
-    rows before Play: the card the launch would boot for every Spike 2 title
-    in the folder (padlaunch.card_for), asked of cardmount.sh's own room rule
-    in one call (Launch.cache_check: a dry run of the copier, nothing copied).
-    {"space": {title: {state, words, need_gb, free_gb, label}}, "cache":
-    {kind, dir, free_gb, size_gb, limit_gb, used_gb} or None, "card_cache":
-    on/off}; "error" when WSL did not answer (the rows then say nothing)."""
-    kit = padlaunch.kit_load() if kit is None else kit
-    lib = (os.environ.get("PAD_VPX_LIBRARY") or kit.get("library") or "") if lib is None else lib
-    cards = {}
-    for title in sorted(cards_in(lib)):
-        card = padlaunch.card_for(title, "spike2")
-        if card and card.lower().endswith(".raw"):
-            cards[title] = card
-    out = {"space": {}, "cache": None, "card_cache": padlaunch.cache_on(kit)}
-    if not cards:
-        return out
-    la = padlaunch.Launch(next(iter(cards)), next(iter(cards.values())))
-    why = padlaunch.no_linux(la.distro)
-    if why:
-        out["error"] = why
-        return out
-    got = la.cache_check(list(cards.values()))
-    if not got:
-        out["error"] = "The emulator's Linux did not answer what the cards cost its disk."
-        return out
-    by_img = {}
-    for rec in got["checks"].values():
-        by_img[rec["img"]] = rec
-    wsl = dict(zip(cards.values(), padlaunch.padpath.to_wsl_many(list(cards.values()), la.distro)))
-    for title, card in cards.items():
-        rec = by_img.get(wsl[card])
-        if not rec:
-            continue
-        state, words = padlaunch.space_words(rec)
-        out["space"][title] = {"state": state, "words": words, "label": rec["label"],
-                               "need_gb": round(rec["need_kb"] / 1048576.0, 1),
-                               "free_gb": round(rec["free_kb"] / 1048576.0, 1),
-                               "evict_n": rec["evict_n"], "host": rec["host"]}
-    c = got.get("cache")
-    if c:
-        out["cache"] = {"kind": c["kind"], "dir": c["dir"], "limit_gb": c["limit_gb"],
-                        "free_gb": round(c["avail_kb"] / 1048576.0, 1),
-                        "size_gb": round(c["size_kb"] / 1048576.0, 1),
-                        "used_gb": round(c["used_kb"] / 1048576.0, 1)}
-    return out

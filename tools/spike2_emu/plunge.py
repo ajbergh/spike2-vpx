@@ -71,7 +71,7 @@ import padsw
 padsw.set_source('l')   # who the [sw] log says moved a switch;
                         # PAD_SW_SRC overrides. See padsw.h.
 
-PATH = padsw.PATH
+PATH = padsw.block_path()
 MAGIC = padsw.MAGIC
 #: Reads answer "where is the ball as far as the GAME is concerned", so they
 #: come from the merged array; writes go to the script array. Kept as

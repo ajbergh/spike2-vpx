@@ -37,6 +37,8 @@ Bring your own Stern SPIKE 2 SD-card image and compatible VPX table.
 The previous WSL-based release ([0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2),
 [release notes](Docs/Release-Notes-0.7.2.md)) remains available on the releases
 page; uninstall it before installing 0.8.2.
+Re-export WSL-era launch commands from the app after importing a local card.
+The PowerShell launcher accepts `-Card` or uses the card registered for the table.
 
 ## Set up
 

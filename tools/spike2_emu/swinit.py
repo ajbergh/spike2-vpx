@@ -59,6 +59,6 @@ struct.pack_into('<I', buf, padsw.OFF_MAGIC, padsw.MAGIC)
 struct.pack_into('<I', buf, padsw.OFF_SCR_GEN, 1)
 for i in rest:
     buf[padsw.OFF_SCR_HELD + i] = 1
-open(padsw.PATH, 'wb').write(bytes(buf))
+open(padsw.block_path(), 'wb').write(bytes(buf))
 print('wrote %s  magic ok, scr_gen=1, held: %s%s'
-      % (padsw.PATH, rest, '  (%s)' % warn if warn else ''))
+      % (padsw.block_path(), rest, '  (%s)' % warn if warn else ''))

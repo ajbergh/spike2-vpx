@@ -134,6 +134,12 @@ class NativeRig:
     def tables_dir(self, title):
         return str(Path(self.dump) / "tables" / title)
 
+    def cabinet_tables_dir(self, title):
+        tables = self.session / native_session.CABINET_TABLES / title
+        if (tables / "device_xy.txt").is_file():
+            return str(tables)
+        return self.tables_dir(title)
+
     def switch_ids(self, title):
         switches = {}
         with self.logfile.open("rb") as log:

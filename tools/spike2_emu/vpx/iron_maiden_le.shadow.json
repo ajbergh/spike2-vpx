@@ -1,4 +1,5 @@
 {
+  "dof_only_solenoids": {"900": [1, 0]},
   "_": [
     "iron_maiden_le on Team Hackjob + VPW's 'Iron Maiden Legacy of the Beast' (Original 2022) 1.0.12,",
     "built on JPSalas' Mago de Oz: a scripted tribute, kept as a shadow game. Despite 'Original' it",
@@ -107,6 +108,11 @@
     "PadMaidenLockTimer": {"clone": "PulseTimer", "interval_ms": 100}
   },
   "lamps": {
+    "l915": {"leds": [[9, 11]], "name": "DOF letter insert: lMummyY"},
+    "l914": {"leds": [[9, 10]], "name": "DOF letter insert: lMummyM3"},
+    "l913": {"leds": [[9, 30]], "name": "DOF letter insert: lMummyM2"},
+    "l912": {"leds": [[9, 39]], "name": "DOF letter insert: lMummyU"},
+    "l911": {"leds": [[9, 37]], "name": "DOF letter insert: lMummyM"},
     "_": "table CONTROL light (the first of each Lampz group; its v*/b* twins follow it) -> Spike 2 LEDs [node, index] (several = an RGB insert); placed by position against led_io.txt, GUESS = the position fits but the name does not",
     "LightShootAgain": {"leds": [[8, 10]], "name": "SHOOT AGAIN"},
     "lModeIcarus": {"leds": [[8, 8]], "name": "MODE 1"},

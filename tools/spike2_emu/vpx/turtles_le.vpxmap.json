@@ -1,4 +1,6 @@
 {
+  "dof_only_switches": {"1": 38, "7": 45, "20": 60, "32": 89, "40": 90},
+  "dof_only_solenoids": {"900": [1, 0]},
   "listed": false,
   "_": [
     "turtles_le on Bigus / Cheese3075's 'Teenage Mutant Ninja Turtles (Stern-Data East mash-up)' v2.86d:",
@@ -50,6 +52,7 @@
     "coin_door_interlock": 1033
   },
   "switch_rewrite": {
+    "7": 45,
     "_": "the table's old Data East number -> Spike 2 switch id where the number names ONE thing (0 = no Stern switch: the edge is dropped). Shared numbers (20, 32, 40, 49, 50) go by object below. 21/22 are Data East's left/right slingshot: this table's slings send no number (switch_extra adds the Stern ones), but a DOF config may fire the sling toys on W21/W22 rather than S20/S21, so DOF hears them from the Stern slings (PAD-1116).",
     "10": 0,
     "11": 0,
@@ -365,6 +368,7 @@
     }
   },
   "lamps": {
+    "f22": {"leds": [[9, 51], [9, 52]], "name": "PIZZA DISC CW/CCW, DOF gear S22"},
     "_": "table light -> Spike 2 LEDs [node, index] (several = an RGB insert: lit when any is). Matched by the Stern art under each light.",
     "L1": {
       "leds": [

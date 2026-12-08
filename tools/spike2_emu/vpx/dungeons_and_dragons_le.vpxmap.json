@@ -7,6 +7,7 @@
     "solenoid: the small number under `solenoids` (core.vbs's arrays stop at 68), any other coil as 1000+node*16+index."
   ],
   "title": "dungeons_and_dragons_le",
+  "dof_only_solenoids": {"900": [1, 0]},
   "table": {"name": "Dungeons & Dragons: The Tyrant’s Eye (LE)"},
   "game_on": {
     "_": "a synthetic solenoid for core.vbs's GameOnSolenoid (UseSolenoids=2): ON while the main flippers' board rules are armed. The upper flipper [8,7] is not listed (as Godzilla's third flipper); it is armed together with the others.",

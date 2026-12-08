@@ -1,4 +1,6 @@
 {
+  "dof_only_switches": {"5": 82, "905": 92},
+  "dof_only_solenoids": {"900": [1, 0]},
   "_": [
     "beatles on 'The Beatles' (Original 2018) v007 (VPForums): Stern's Beatles playfield",
     "(a Seawitch body) whose brain was Stern's 1980 Seawitch ROM (seawitfp), plus a",

@@ -1,4 +1,5 @@
 {
+  "dof_only_solenoids": {"900": [1, 0]},
   "_": [
     "mando_le (card 1.45.0) on marty & jpsalas's 'The Mandalorian' v4.0 (cGameName mandalorian), a",
     "scripted table on JP's framework (FlexDMD, no ROM, no PuP).",

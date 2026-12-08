@@ -35,25 +35,56 @@ _LEGACY = re.compile(r'(CreateObject\(\s*"|Can\'t load )%s\b' % re.escape(contro
 
 
 def moved(script):
-    """*script* creating this app's controller instead of the legacy one."""
+    """Apply compatibility fixes to the prepared table script."""
     script = _LEGACY.sub(lambda m: m.group(1) + controller_id.PROGID, script)
-    return shadow_dof_script(script)
+    return metallica_lamp_script(shadow_dof_script(script))
 
 
 def legacy(script):
     return bool(_LEGACY.search(script))
 
 
+def metallica_lamp_script(script):
+    """Remove cabinet-only lamps that an older Metallica patch emitted as VPX objects."""
+    marker = "'---- PAD: the machine's lamps (metallica_spike.vpxmap.json `lamps`): number"
+    _, found, generated = script.partition(marker)
+    if not found:
+        return script
+    block = re.search(r"(?ms)^Sub PadLampsInit\r?\n(.*?)^End Sub\r?$", generated)
+    if block is None:
+        return script
+    obsolete = {f'\tPadLamps.Add "{1946 + offset}", Array(l{901 + offset})' for offset in range(9)}
+    lamps = "".join(line for line in block[1].splitlines(keepends=True) if line.rstrip("\r\n") not in obsolete)
+    start = len(script) - len(generated)
+    return script[:start + block.start(1)] + lamps + generated[block.end(1):]
+
+
 def shadow_dof_script(script):
     """Enable the shared DOF host for existing and newly prepared shadow scripts."""
-    if "Sub PadSendShadowDOF(" not in script or "Controller.PadShadowDOFInit" in script:
+    if "Sub PadSendShadowDOF(" not in script or "PadShadowNativeDOF" in script:
         return script
     old = "PadManagedB2SDOF = CBool(Controller.PadManagedB2SDOF)"
     newline = "\r\n" if "\r\n" in script else "\n"
+    route = '\tPadB2SText = re.Replace(t, "PadSendShadowDOF ")'
+    script = script.replace(route, newline.join((
+        '\tt = re.Replace(t, "PadSendShadowDOF ")',
+        '\tre.Pattern = ' r'"(\bSub[ \t]+DOF[ \t]*\([ \t]*DOFevent[ \t]*,[ \t]*State'
+        r'[ \t]*\)[ \t]*\r?\n[ \t]*If[ \t]+)B2SOn([ \t]+Then\b)"',
+        '\tPadB2SText = re.Replace(t, "$1(B2SOn Or PadShadowDOFOn)$2")',
+    )), 1)
+    old_init = ('PadShadowDOFOn = CBool(Controller.PadShadowDOFInit('
+                'padNativeRun, (VersionMajor = 10 And VersionMinor = 8)))')
+    init = (newline + '\t').join((
+        'Dim padShadowRom : padShadowRom = Eval("cGameName")',
+        'PadShadowDOFOn = CBool(Controller.PadShadowDOFInit(padNativeRun, '
+        '(VersionMajor = 10 And VersionMinor = 8), padShadowRom))',
+    ))
+    if "Controller.PadShadowDOFInit" in script:
+        return script.replace(old_init, init, 1)
     setup = (newline + "\t").join((
         'Dim padNativeRun : padNativeRun = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%PAD_NATIVE_SESSION%")',
         'If padNativeRun = "%PAD_NATIVE_SESSION%" Then padNativeRun = ""',
-        'PadShadowDOFOn = CBool(Controller.PadShadowDOFInit(padNativeRun, (VersionMajor = 10 And VersionMinor = 8)))',
+        init,
         'Err.Clear',
         old,
     ))
@@ -262,9 +293,12 @@ def controller_in_place(path, script, *, cache_dir=None):
                 rep.append(f"{BATCH_RETRY} {label}; using scalar calls ({exc})")
         if renamed != exact:
             if not batch_applied and not vpxfile.patch_in_place(path, script=renamed):
-                raise OSError("%s does not verify with the new controller name; it was left as it was. "
+                raise OSError("The updated script did not verify for %s. "
                               "Choose the original VPX file to prepare a new copy." % os.path.basename(path))
-            rep.append("controller: %s now creates %s" % (os.path.basename(path), controller_id.PROGID))
+            if legacy(exact):
+                rep.append("controller: %s now creates %s" % (os.path.basename(path), controller_id.PROGID))
+            else:
+                rep.append("controller: updated the prepared script in %s" % os.path.basename(path))
     return rep + companion_in_place(path, script)
 
 

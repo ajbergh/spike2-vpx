@@ -8,26 +8,11 @@
 follows a game window then). --from is where this run's lines start in the
 log (its size when the run began; else read here).
 
-A run the controller starts for a table takes a minute or more before the
-game's own window shows anything: WSL comes up, the card is cached and
-mounted (the first boot of a title on a slot is the slow one), the renderer
-opens a black window and the game boots into it. Visual Pinball sat there
-with nothing to say it was coming (David, 2026-11-02: "we feel that it's
-broken"). This window stands where the game's screen goes - on top of it once
-it opens - with a progress bar and the step the run is on, read from the
-run's own log, and goes when the game is up. It lets the mouse through
-(PAD-962): a press on it is a press on the game's window under it, so that
-window drags and resizes as ever while this one follows it.
-
-The controller (padcontroller.Bridge) starts it with the run and writes the
-status file: `boot <pct> <words>` is the step a Spike 2 game's own boot is
-on once the run is attached (bootprog.py: node boards, Tech Alerts - the
-game is not playable until attract, PAD-963); `up` closes it; `failed <why>`
-shows why for a few seconds, then closes it. It also closes when the controller's process is gone, and
-never takes the focus: Visual Pinball pauses the table when it loses it.
+The window follows the native LCD during startup and keeps a progress bar
+visible until the controller reports that the game is ready or startup fails.
+It closes if the controller exits and does not take focus from VPX.
 """
 import os
-import re
 import sys
 import time
 
@@ -37,62 +22,13 @@ for p in (HERE, RIG):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-#: the run's steps as its log shows them: (the line's start, how far the bar
-#: is at least once it is seen, what the window says). The last one seen wins.
-#: PAD-964: what the card image costs the disk is said before and while it
-#: is copied - the launch's own `[card-check]` line (padlaunch.space_words)
-#: and cardmount.sh's copy progress, both in the run's log - and a start that
-#: reads the image where it lies (no room, or caching off) says it is slow.
-#: None for the words: step_words reads them off the line.
 STEPS = (
-    ("[card-check] ", 0.08, None),
-    ("[card] evicting", 0.10, "Making room for the card image"),
-    ("[card] caching", 0.12, "Copying the card image into the emulator's cache (this first start only)"),
-    ("[card] copying ", 0.15, None),
-    ("[card] disk too full", 0.12, "No room in the cache for the card image: reading it where it lies (a slow start)"),
-    ("[card] the Windows drive behind WSL", 0.12,
-     "No room in the cache for the card image: reading it where it lies (a slow start)"),
-    ("[card] copy stalled", 0.25, "Reading the card image where it lies (a slow start)"),
-    ("[card] cache not usable", 0.25, "Reading the card image where it lies (a slow start)"),
-    ("[card] using local cache", 0.25, "Reading the card image from the cache"),
-    ("[card] local cache ready", 0.25, "Reading the card image from the cache"),
-    ("[card] mounting", 0.30, None),
-    ("[card] title:", 0.40, "Getting the game ready"),
-    ("[watch] cfg ", 0.45, "Getting the game ready"),
-    ("[watch] starting renderer", 0.60, "Opening the game's screen"),
-    ("[watch] game window opened", 0.65, "Opening the game's screen"),
-    ("[watch] starting ", 0.70, "Starting the game"),
-    ("[watch] waiting for the game", 0.75, "Starting the game"),
-    ("[watch] running.", 0.80, "Starting the game"),
+    ("[unspike] ", 0.25, "Starting the native engine"),
+    ("[display] ", 0.45, "Opening the game's screen"),
+    ("[swfind] ", 0.65, "Reading the game's switch table"),
+    ("[sw] ", 0.75, "Waiting for the game"),
 )
-FIRST = "Starting the emulator's Linux"
-#: cardmount.sh's progress line: `[card] copying <image>: <done> / <total> MB (<pct>%)`
-COPYING = re.compile(r"^\[card\] copying .*: (\d+) / (\d+) MB \((\d+)%\)")
-#: where the card is read from, once the log has said: the mount line's words
-#: keep it (a start that reads the image off D: stays a slow one in the window,
-#: rather than "Reading the card image" like any other once the mount begins)
-SLOW = ("[card] disk too full", "[card] the Windows drive behind WSL", "[card] copy stalled",
-        "[card] cache not usable", "[card-check] full:", "[card-check] off:")
-CACHED = ("[card] using local cache", "[card] local cache ready", "[card-check] cached:")
-MOUNT_WORDS = {"": "Reading the card image", "cache": "Reading the card image from the cache",
-               "slow": "Reading the card image where it lies (a slow start)"}
-
-
-def step_words(line, source=""):
-    """The words a line carries itself: the launch's `[card-check] <state>:
-    <words>`, the copier's progress as `Copying the card image into the
-    emulator's cache: 2.1 of 7.3 GB (28%)`, the mount by where it reads from."""
-    if line.startswith("[card-check] "):
-        rest = line[len("[card-check] "):]
-        return rest.split(": ", 1)[1] if ": " in rest else rest
-    if line.startswith("[card] mounting"):
-        return MOUNT_WORDS[source]
-    m = COPYING.match(line)
-    if m:
-        done, total, pct = (int(x) for x in m.groups())
-        return "Copying the card image into the emulator's cache: %.1f of %.1f GB (%d%%)" % (
-            done / 1024.0, total / 1024.0, pct)
-    return ""
+FIRST = "Starting the native engine"
 
 #: how long a failure stays up; how long to wait at most (the controller's
 #: own START_TIMEOUT_S is 420)
@@ -105,18 +41,12 @@ CAP_S = 480.0
 
 
 def step_of(text):
-    """(floor, words) for the run's log so far; before any of it, Linux."""
-    floor, words, source = 0.0, FIRST, ""
+    """Return the latest startup step and its progress floor."""
+    floor, words = 0.0, FIRST
     for line in text.splitlines():
-        if line.startswith(SLOW):
-            source = "slow"
-        elif line.startswith(CACHED):
-            source = "cache"
-        for start, f, w in STEPS:
-            if line.startswith(start):
-                w = w or step_words(line, source)
-                if w:
-                    floor, words = f, w
+        for prefix, value, label in STEPS:
+            if line.startswith(prefix) and value >= floor:
+                floor, words = value, label
                 break
     return floor, words
 
@@ -126,17 +56,6 @@ def progress(floor, elapsed, expect):
     a floor, and it never reads done until the game is."""
     pace = elapsed / expect if expect > 0 else 0.0
     return min(0.95, max(floor, pace))
-
-
-def boot_step(said):
-    """(floor, words) from the controller's `boot <pct> <words>`, or None."""
-    parts = said.split(" ", 2)
-    if len(parts) < 3 or parts[0] != "boot":
-        return None
-    try:
-        return min(0.95, int(parts[1]) / 100.0), parts[2]
-    except ValueError:
-        return None
 
 
 def name_of(title):
@@ -309,9 +228,6 @@ def main(argv):
             root.after(250, tick)
             return
         floor, words = step_of(log_tail(logfile, start))
-        booting = boot_step(said)
-        if booting:
-            floor, words = max(floor, booting[0]), booting[1].rstrip("…")
         pct = progress(floor, now - t0, expect)
         bar.coords(fill, 0, 0, int(420 * pct), 8)
         step.configure(text=words + "…")

@@ -55,6 +55,29 @@ class IdentityTest(unittest.TestCase):
 
 
 class MoveTest(unittest.TestCase):
+    def test_metallica_cabinet_lamps_stay_out_of_the_vpx_script(self):
+        import padcontroller
+        import padlaunch
+        import patch_metallica_spike
+
+        mapping = padlaunch.read_table_map(KIT / "metallica_spike.vpxmap.json")
+        current = "\r\n".join(patch_metallica_spike.gen_lamp_block(mapping))
+        controller_map = padcontroller.VpxMap("metallica_spike")
+        for offset in range(9):
+            lamp = 901 + offset
+            self.assertNotIn(f"Array(l{lamp})", current)
+            self.assertEqual(controller_map.dof_lamps[lamp], [(9, 46 + offset)])
+            mapping["lamps"][f"l{lamp}"] = {"leds": [[9, 46 + offset]]}
+        self.assertEqual(controller_map.dof_sols[8], (1, 0))
+
+        old = "\r\n".join(patch_metallica_spike.gen_lamp_block(mapping))
+        custom = '\tPadLamps.Add "1946", Array(l901)\r\n'
+        for newline in ("\r\n", "\n"):
+            before = (custom + old).replace("\r\n", newline)
+            expected = (custom + current).replace("\r\n", newline)
+            self.assertEqual(padmigrate.moved(before), expected)
+            self.assertEqual(padmigrate.moved(expected), expected)
+
     def test_generated_scripts_batch_the_known_hot_paths(self):
         from collections import defaultdict
         import padlaunch

@@ -101,10 +101,10 @@ def test_auto_configure_picks_free_block_syncs_ini_and_respects_custom_rules(tmp
     assert plan.active and plan.parts == 24
     # E250 is used in afm, so auto skips E200..E299 and starts cleanly at E300.
     assert plan.base == 300
-    assert plan.summary_base == 300 + 2 * 24 * 8
+    assert plan.summary_base == 0
     assert plan.sync is not None
     assert plan.sync.updated_roms == ("rush_le", "jaws_le")
-    assert plan.sync.skipped_custom_roms == ("rush_le", "godzilla")
+    assert plan.sync.skipped_custom_roms == ("godzilla",)
     assert plan.needs_replace is True
     assert ini_path.with_name("directoutputconfig30.ini.spike2vpx.bak").is_file()
 
@@ -113,10 +113,9 @@ def test_auto_configure_picks_free_block_syncs_ini_and_respects_custom_rules(tmp
     doc = dof_config.parse_ini(ini_path)
     rows = {rom: cells for _idx, rom, cells in doc.rows}
     lines = padcabinet.strip_dof_lines(300, 24)
-    back_line = padcabinet.single_strip_dof_line(plan.summary_base, addressable=True)
     assert rows["afm"] == ["S1 Red AW100 AH100", "E250 Blue AW100 AH100", "S3 Green AW100 AH100"]
     assert rows["rush_le"] == ["S5 Red AW100 AH100", lines["left"], lines["right"]]
-    assert rows["jaws_le"] == [back_line, lines["left"], lines["right"]]
+    assert rows["jaws_le"] == ["", lines["left"], lines["right"]]
     assert rows["godzilla"] == ["S7 Red AW100 AH100", "S8 Blue AW100 AH100", "S9 Green AW100 AH100"]
 
     # Second pass reuses E300 without changing rush_le or jaws_le.
@@ -129,6 +128,7 @@ def test_auto_configure_picks_free_block_syncs_ini_and_respects_custom_rules(tmp
     replaced = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["godzilla"], replace_existing=True)
     assert replaced.sync.updated_roms == ("godzilla",)
     assert not replaced.needs_replace
+    assert next(cells for _, rom, cells in dof_config.parse_ini(ini_path).rows if rom == "godzilla")[0] == "S7 Red AW100 AH100"
 
 
 def test_auto_configure_handles_rgb_gap_slots_and_controller_runtime(tmp_path):
@@ -152,7 +152,7 @@ def test_auto_configure_handles_rgb_gap_slots_and_controller_runtime(tmp_path):
     assert rows["rush_le"] == [lines["left"], "", lines["right"]]
 
 
-def test_auto_configure_detects_existing_strip_lines_without_ledwiz_equivalent(tmp_path):
+def test_auto_configure_requires_confirmed_strip_columns(tmp_path):
     ini_dir = tmp_path / "Config"
     ini_dir.mkdir()
     lines = padcabinet.strip_dof_lines(400, 12)
@@ -160,8 +160,8 @@ def test_auto_configure_detects_existing_strip_lines_without_ledwiz_equivalent(t
         f"[Config DOF]\nrush_le,{lines['left']},{lines['right']}\n", encoding="utf-8"
     )
     plan = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["rush_le"])
-    assert plan.active is True
-    assert (plan.base, plan.parts) == (400, 12)
+    assert plan.active is False
+    assert plan.base == 0
 
 
 def test_dof_page_defaults_to_auto_and_hides_manual_fields(tmp_path, monkeypatch):
@@ -203,7 +203,7 @@ def test_dof_page_defaults_to_auto_and_hides_manual_fields(tmp_path, monkeypatch
         root.destroy()
 
 
-def test_auto_configure_supports_undercab_and_mixed_pinscape_prefix(tmp_path):
+def test_auto_configure_does_not_repurpose_undercab_and_speakers(tmp_path):
     config = tmp_path / "Config"
     config.mkdir()
     (config / "Cabinet.xml").write_text(
@@ -228,26 +228,16 @@ def test_auto_configure_supports_undercab_and_mixed_pinscape_prefix(tmp_path):
     ini_path.write_text("[Config DOF]\nafm,S48,W1,,,,\n", encoding="utf-8")
 
     plan = dof_config.auto_configure([tmp_path / "x64"], {}, roms=["rush_le"])
-    assert plan.active is True
-    assert plan.base == 0 and plan.parts == 1 and plan.summary_base == 200
-    assert [(col.role, col.col) for col in plan.columns] == [("undercab", 3), ("speaker", 4)]
-    static_line = padcabinet.single_strip_dof_line(200, addressable=False)
-    assert "AW100" not in static_line
-    assert padcabinet.parse_strip_dof_cell(static_line) == (200, 1)
-    rows = {rom: cells for _idx, rom, cells in dof_config.parse_ini(ini_path).rows}
-    assert rows["rush_le"] == ["", "", static_line, static_line, "", ""]
+    assert plan.active is False
+    assert not plan.columns
+    assert ini_path.read_text() == "[Config DOF]\nafm,S48,W1,,,,\n"
 
     from test_pad1571_cabinet_strips_dof import _data, _tables
 
     bridge = padcontroller.Bridge()
     bridge.set_game("rush_le")
-    pc_tables = _tables(tmp_path)
-    bridge._read_cabinet(pc_tables, kit={}, dof_dirs=[tmp_path / "x64"])
-    assert bridge.cab["dof_strips"] == 0
-    assert bridge._cab_summary_base == 200
-    events = dict(bridge._cab_strip_events(_data(padcontroller, {(2, 1): 255})))
-    assert len(events) == 8
-    assert {n: v for n, v in events.items() if v} == {200: 255}
+    bridge._read_cabinet(_tables(tmp_path), kit={}, dof_dirs=[tmp_path / "x64"])
+    assert bridge._cab_strip_events(_data(padcontroller, {(2, 1): 255})) == ()
 
 
 def test_auto_mode_ignores_stale_manual_event_and_handles_write_errors(tmp_path, monkeypatch):
@@ -259,7 +249,6 @@ def test_auto_mode_ignores_stale_manual_event_and_handles_write_errors(tmp_path,
     bridge.set_game("rush_le")
     bridge._read_cabinet(_tables(tmp_path), kit=stale_kit, dof_dirs=[tmp_path / "empty_dof"])
     assert bridge.cab["dof_strips"] == 0
-    assert bridge._cab_summary_base == 0
 
     # Read-only / permission failure when syncing INI preserves cabinet_info and reports cleanly.
     outputs_xml = (
@@ -365,3 +354,39 @@ def test_libdof_live_if_vpx109_present(tmp_path):
 
 
 
+
+
+def test_native_speaker_sync_uses_source_and_leaves_the_matrix_on_ordinary_dof(tmp_path):
+    outputs = ''.join(
+        f"<LedWizEquivalentOutput><OutputName>{name}</OutputName>"
+        f"<LedWizEquivalentOutputNumber>{number}</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        for name, number in (("PF Back", 1), ("PF Left", 4), ("PF Right", 7), ("Speaker Rings", 10))
+    )
+    matrix_effect = "S2 Blue AW100 AH100"
+    speaker_effect = "ON Red AW100 AH100"
+    original = f"[Config DOF]\ntestgame,{matrix_effect},0,0,{speaker_effect}\n"
+    ini = _write_dof_setup(tmp_path, ini_text=original, outputs_xml=outputs)
+    cabinet = ini.parent.parent / "Cabinet.xml"
+    cabinet.write_text(cabinet.read_text().replace(
+        "<LedWizEquivalent>", "<LedStrip><Name>Speaker Rings</Name></LedStrip><LedWizEquivalent>"
+    ), encoding="utf-8")
+    options = dict(roms=["testgame"], allowed_write_root=tmp_path)
+    source_missing = dof_config.auto_configure([tmp_path / "x64"], {}, **options)
+    assert source_missing.summary_base == 0
+    initial_cells = dof_config.parse_ini(ini).rows[0][2]
+    generated = padcabinet.strip_dof_lines(source_missing.base, source_missing.parts)
+    assert initial_cells == [matrix_effect, generated["left"], generated["right"], speaker_effect]
+    # A stale beta matrix rule must not receive the new speaker event range.
+    old_summary = source_missing.base + 384
+    ini.write_text(ini.read_text().replace(matrix_effect, padcabinet.single_strip_dof_line(old_summary)),
+                   encoding="utf-8")
+    plan = dof_config.auto_configure([tmp_path / "x64"], {}, speaker_source=True, **options)
+    assert plan.summary_base > 0
+    current = dof_config.parse_ini(ini).rows[0][2]
+    assert current[0] == matrix_effect
+    assert current[3] == padcabinet.single_strip_dof_line(plan.summary_base)
+    assert dof_config.prepared_expression_plan(plan)[3] == "speakers"
+    assert dof_config.parse_ini(ini.with_name(ini.name + ".before-speakers.bak")).rows[0][2][3] == speaker_effect
+    synchronized = ini.read_bytes()
+    dof_config.auto_configure([tmp_path / "x64"], {}, **options)
+    assert ini.read_bytes() == synchronized

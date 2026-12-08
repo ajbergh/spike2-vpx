@@ -219,7 +219,7 @@ def main(stdin=None, out=None):
         return 1
     m = padsw.open_block()
     if m is None:
-        out.write("ERR no switch block at %s\n" % padsw.PATH)
+        out.write("ERR no switch block at %s\n" % padsw.block_path())
         out.flush()
         return 1
 

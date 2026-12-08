@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""Inspect, patch and run SPIKE 2 VPX tables.
+"""Inspect and prepare SPIKE 2 VPX tables.
 
     padvpx tables
     padvpx patch <table.vpx> [--out <folder>] [--card <image>] [--title <title>] [--vpx-exe <player>]
     padvpx card [<title> <image>]
     padvpx library <folder>
-    padvpx cache [on|off|check]
     padvpx lcd <layout>
     padvpx player <layout>
-    padvpx run <title> [--hidden] [--mute]
-    padvpx stop <title>
     padvpx status
 
 Register the controller from the SPIKE 2 VPX Setup window.
@@ -484,67 +481,17 @@ def platform_of(title):
     return (maps().get(title) or {}).get("platform") or "spike2"
 
 
-def run(title, hidden=False, mute=False):
-    platform = platform_of(title)
-    card = padlaunch.card_for(title, platform)
-    if not card:
-        print("no card for %s (looked in %s)" % (title, padlaunch.card_places(title, platform)))
-        return 2
-    launch = padlaunch.Launch(title, card)
-    slot = launch.take_slot()
-    env = launch.env()
-    if hidden:
-        env = [e for e in env if not e.startswith("PAD_HIDDEN=")] + ["PAD_HIDDEN=1"]
-    if mute or hidden:
-        env = [e for e in env if not e.startswith("PAD_AUDIO=")] + ["PAD_AUDIO=0"]
-    head, launch.as_root = launch.head()
-    cmd = head + env + ["bash", "%s/watch.sh" % launch.rig_wsl, str(launch.minutes)]
-    out = open(launch.logfile, "ab")
-    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                     creationflags=_CREATE_NO_WINDOW)
-    print("started %s on rig slot %d from %s (log %s)" % (title, slot, card, launch.logfile))
-    return 0
-
-
-def stop(title):
-    from padcontroller import Rig
-    title = padlaunch.game_for(title)
-    rec = Rig.board_run(title)
-    if not rec:
-        print("no run of %s on the board" % title)
-        return 1
-    if rec.get("label") != padlaunch.LABEL:
-        print("the run of %s on slot %s is %s's, not the kit's; leaving it"
-              % (title, rec.get("slot"), rec.get("label") or "somebody"))
-        return 1
-    launch = padlaunch.Launch(title, "", dist=rec.get("distro"))
-    slot = launch.slot = int(rec.get("slot"))
-    launch.stop()
-    print("stopped %s on slot %d" % (title, slot))
-    return 0
-
-
 def status():
+    from native_session import configured_runtime
+
     kit = padlaunch.kit_load()
     print("kit file: %s" % padlaunch.KIT)
-    print("distro: %s" % (padlaunch.distro() or "the default"))
-    print("rig: %s" % padlaunch.rig_dir())
+    print("runtime:", configured_runtime() or "not configured")
     print("library: %s" % (os.environ.get("PAD_VPX_LIBRARY") or kit.get("library") or "(none)"))
     cards = kit.get("cards") or {}
     for t in sorted(set(maps()) | set(cards)):
         c = padlaunch.card_for(t, platform_of(t))
         print("  %-18s %s" % (t, c or "no card"))
-    from padcontroller import Rig, BOARD
-    try:
-        names = sorted(n for n in os.listdir(BOARD) if n.endswith(".run"))
-    except OSError:
-        names = []
-    for n in names:
-        try:
-            rec = json.load(open(os.path.join(BOARD, n), encoding="utf-8"))
-            print("run: slot %s %s (%s)" % (rec.get("slot"), rec.get("game"), rec.get("label")))
-        except (OSError, ValueError):
-            pass
     try:
         import winreg
         from controller_id import PROGID
@@ -623,28 +570,6 @@ def main(argv):
               " the picture, its height follows the table's proportions)"
               % (json.dumps(d.get("player", "off")), "on" if d.get("player_frame") else "off"))
         return 0
-    if cmd == "cache":
-        # PAD-964: `padvpx cache` says whether a game copies its card into
-        # the emulator's cache first and what each title's card costs the
-        # disk; `cache on|off` sets the first
-        import vpxsetup
-        if rest and rest[0] in ("on", "off"):
-            padlaunch.set_cache_on(rest[0] == "on")
-        elif rest:
-            print("usage: padvpx cache [on|off]")
-            return 2
-        got = vpxsetup.card_space()
-        print("caching: %s" % ("on" if got["card_cache"] else "off (the game reads the image where it lies)"))
-        c = got.get("cache")
-        if c:
-            print("cache: %s, %s GB free of %s GB (%s)" % (c["dir"], c["free_gb"], c["size_gb"],
-                                                        "the shared card store" if c["kind"] == "store"
-                                                        else "the emulator's own disk"))
-        if got.get("error"):
-            print(got["error"])
-        for t, s in sorted(got["space"].items()):
-            print("%-20s %-8s %s" % (t, s["state"], s["words"]))
-        return 0
     if cmd == "display":
         # the game window for every run, desktop and Visual Pinball alike
         # (PAD-811): padisplay.py's commands, applied live by the renderer
@@ -687,10 +612,6 @@ def main(argv):
         padlaunch.kit_save(d)
         print("library: %s" % d["library"])
         return 0
-    if cmd == "run" and rest:
-        return run(rest[0], hidden="--hidden" in rest, mute="--mute" in rest)
-    if cmd == "stop" and rest:
-        return stop(rest[0])
     if cmd == "status":
         return status()
     if cmd == "tables":

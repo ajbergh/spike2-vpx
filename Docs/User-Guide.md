@@ -1,8 +1,8 @@
 # SPIKE 2 VPX user guide
 
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
-desktop, cabinet, or VR play. This guide covers the current source. Select an
-installer from the [download page](../README.md#download-for-windows).
+desktop, cabinet, or VR play. This guide covers the current source. See the
+[0.8.2 development notes](Release-Notes-0.8.2.md) for installation and upgrade details.
 
 - [Set up](#set-up)
 - [Prepare and play](#prepare-and-play)
@@ -109,18 +109,11 @@ the table's INI when VPX closes; the session's overrides are not.
 
 ### Download VPX 10.9 BGFX for Windows x64
 
-1. Sign in to GitHub and open the Visual Pinball repository's
-   [Actions tab](https://github.com/vpinball/vpinball/actions).
-2. Select the [vpinball workflow](https://github.com/vpinball/vpinball/actions/workflows/vpinball.yml)
-   in the sidebar. Open a recent successful run on the `master` branch by
-   clicking its title.
-3. Scroll to **Artifacts** on the run summary. Download the ZIP that starts
-   with `VPinballX_BGFX-10.9.0-` and ends with `-windows-x64-Release.zip`.
-   Choose build **7092** or newer. The build number comes immediately after
-   `10.9.0-` in the filename. If the artifact has expired, open a newer
-   successful run.
-   [Example run with build 7118](https://github.com/vpinball/vpinball/actions/runs/46398037207#artifacts).
-4. Extract the entire ZIP to a folder such as `D:\VPX 10.9`. In SPIKE 2 VPX,
+1. Download the Windows BGFX x64 standalone ZIP for build **7267** from the
+   [official VPX 10.9 beta release](https://github.com/vpinball/vpinball/releases/tag/v10.9.0-7267-6a54969e2).
+   The Windows BGFX x64 ZIP with the Windows editor is also supported. For
+   other builds in the 10.9 family, the minimum supported build is **7092**.
+2. Extract the entire ZIP to a folder such as `D:\VPX 10.9`. In SPIKE 2 VPX,
    open **Setup**, select **Choose VPX…**, and choose `VPinballX_BGFX64.exe`
    in the extracted folder.
 
@@ -280,20 +273,30 @@ SPIKE 2 VPX sends the game's Expression Lighting blade colors to DirectOutput
 Framework (DOF), supporting both isolated VPX 10.9 `libdof` (`[Plugin.DOF]`)
 and legacy DirectOutput (`C:\DirectOutput` / COM) setups. If the game has
 speaker lights in place of blades, both strips follow the speaker colors.
+With Native DOF, a game with neither can use a single identified RGB dome chain
+or the RGB channels of its Stern Expression topper.
+Games without a recognized RGB source still use their regular DOF rules.
 DOF owns the strip controllers and controls their output from your cabinet
 configuration.
 
-**Automatic (recommended)** is enabled by default. When you open the **DOF**
-tab or launch a game, SPIKE 2 VPX inspects your `Cabinet.xml` and
-`directoutputconfig*.ini` files, chooses up to 24 segments per side for
-addressable side strips (or a single-segment color channel for static RGB
-strips, undercab, backboard, speaker, or topper toys) and a conflict-free block
-of `E` events, and fills the matching columns for your prepared games (creating
-a `.spike2vpx.bak` backup first). For isolated VPX 10.9 configs, writes stay
-strictly inside the VPX 10.9 destination; for shared legacy VPX 10.8 configs,
-explicit approval is required before modifying legacy INI files. Existing
-non-strip rules in your DOF config are preserved unless you click **Replace
-existing strip rules**.
+**Automatic (recommended)** is enabled by default. SPIKE 2 VPX identifies
+outputs from `Cabinet.xml` and the controller's `directoutputconfig*.ini`
+files. It chooses up to 24 segments per side for addressable side strips and
+allocates a conflict-free block of `E` events.
+
+With **Native DOF** active, a game with recognized RGB lighting can drive the
+configured strips even if the DOF Config Tool export has no entry for that
+game. SPIKE 2 VPX creates the entry in a temporary copy when the game starts.
+Expression Lighting takes priority on the mapped strips. The matrix, undercab,
+and separate topper retain their regular rules. A recognized physical RGB
+speaker output follows the game at 25% of the source brightness. If the
+speaker and topper share an output, both use that brightness. See the
+[Native DOF configuration requirements](DOF-Migration-Guide.md#expression-lighting-isolation).
+
+If an earlier beta replaced matrix, undercab, or topper rules with Expression
+colors, SPIKE 2 VPX uses a matching backup to restore them. Without one,
+refresh from the original DOF Config Tool export. Shared Legacy DirectOutput
+configs still require approval before automatic writes.
 
 The **DOF** tab's cabinet preview shows the DirectOutput DLL, configuration
 path, and configured toys it found. Select a toy to highlight its position
@@ -313,10 +316,10 @@ With 24 parts, the two strips use 384 consecutive events. If you change the
 number of parts later, generate and apply new lines for both strips.
 
 The old fixture assignments do not map to DOF event numbers. Configure the
-two strip columns once for each DOF game entry you use. Scripted tables use
-their B2S-hosted DOF instance. If an older prepared table cannot send cabinet
-events, prepare a new copy. Disabling B2S for a table also disables its normal
-DOF startup.
+two strip columns once for each DOF game entry you use. On a native SPIKE 2
+launch using VPX 10.9 libdof, the prepared table can start DOF with B2S off.
+If an older prepared table cannot send cabinet events, prepare it again from
+the original VPX table.
 
 This uses upstream's strip mapping and whole-strip area fix.
 [Upstream strip support](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/ed04ed54dfa72956afdffaaee44d15a1bafa7548)
@@ -450,3 +453,26 @@ removes the controller registration, app settings, logs, extracted ZIP images,
 cached table preparations, and native saves (`%LOCALAPPDATA%\Spike2Vpx\native`).
 User files outside app-owned storage, original SD-card downloads, VPX tables,
 and B2S/DOF installations are kept.
+
+### Native DOF cabinet rules during SPIKE 2 play
+
+When a prepared table starts through the Native DOF backend, the controller
+builds a temporary copy of the active DOF configuration. The copy is private
+to that session and is removed when the DOF helper exits. The original
+DirectOutput INIs, cabinet XML, and shape files are read in place. Exporting a
+new DOF configuration takes effect the next time the game starts.
+
+The session copy contains the generated [Expression Lighting](#expression-lighting)
+rules when **DOF light strips** is set to **Automatic** and a recognized source
+and cabinet output mapping are available.
+
+For supported cards, the session copy can add cabinet output rules for the
+Stern shaker, playfield mechanisms, and letter inserts. It uses output
+labels from DOF Config Tool or unambiguous cabinet wiring. Metallica's nine
+letters and Iron Maiden's MUMMY inserts use the configured matrix size and
+separate pixel areas. Ambiguous targets, matrices too small for the word, and
+conflicting event numbers skip the affected automatic rule. These rules use
+the `libdof` library bundled with VPX 10.9 and require hardware it supports.
+
+Switch off B2S in the SPIKE 2 launcher if you want the backglass server
+disabled. The controller still starts Native DOF for the prepared game.

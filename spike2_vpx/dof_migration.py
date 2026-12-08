@@ -1427,19 +1427,34 @@ def _rewrite_shapes_xml_bytes(shapes_xml: Path, copied_asset_names: dict[str, st
     return full_text.encode(encoding), notes
 
 
-def _merge_spike2_strip_rows(source_ini: Path, existing_dest_ini: Path) -> tuple[bytes, tuple[str, ...]]:
-    """Merge preserved SPIKE 2 Expression Lighting strip rules from destination INI into updated source INI."""
+def _merge_spike2_strip_rows(source_ini: Path, existing_dest_ini: Path,
+                            cabinet_path: Path | None) -> tuple[bytes, tuple[str, ...]]:
+    """Preserve Expression Lighting only on side-strip columns during a DOF refresh."""
+    controller = _INI_FILE_RE.fullmatch(source_ini.name)
+    if cabinet_path is None or controller is None:
+        return source_ini.read_bytes(), ()
+    try:
+        cabinet_info = dof_config.read_cabinet_info(cabinet_path)
+    except (OSError, ValueError, ElementTree.ParseError):
+        return source_ini.read_bytes(), ()
     dest_doc = dof_config.parse_ini(existing_dest_ini)
     src_doc = dof_config.parse_ini(source_ini)
     if dest_doc.section_start is None or src_doc.section_start is None:
         return source_ini.read_bytes(), ()
 
+    number = int(controller.group(2) or "1")
+    source_columns = dof_config.resolve_strip_targets(cabinet_info, {number: source_ini},
+                                                     parsed_inis={source_ini: src_doc})
+    dest_columns = dof_config.resolve_strip_targets(cabinet_info, {number: existing_dest_ini},
+                                                   parsed_inis={existing_dest_ini: dest_doc})
+    source_sides = {(col.role, col.col) for col in source_columns if col.role in ("left", "right")}
+    side_indexes = {col.col - 1 for col in dest_columns if (col.role, col.col) in source_sides}
     # Collect (rom_casefold -> (orig_rom, {col_idx: strip_cell_text})) from existing destination
     preserved_cells: dict[str, tuple[str, dict[int, str]]] = {}
     for _idx, rom, cells in dest_doc.rows:
         strip_map = {
             col_idx: cell for col_idx, cell in enumerate(cells)
-            if padcabinet.parse_strip_dof_cell(cell) is not None
+            if col_idx in side_indexes and padcabinet.parse_strip_dof_cell(cell) is not None
         }
         if strip_map:
             preserved_cells[rom.casefold()] = (rom, strip_map)
@@ -1465,7 +1480,7 @@ def _merge_spike2_strip_rows(source_ini: Path, existing_dest_ini: Path) -> tuple
                 if col_idx >= len(cells):
                     cells.extend([""] * (col_idx - len(cells) + 1))
                 current = cells[col_idx]
-                if not current or padcabinet.parse_strip_dof_cell(current) is not None:
+                if current in ("", "0") or padcabinet.parse_strip_dof_cell(current) is not None:
                     if current != strip_text:
                         cells[col_idx] = strip_text
                     applied = True
@@ -1593,7 +1608,7 @@ def build_migration_plan(
             action = "create"
         else:
             if src is not None and _INI_FILE_RE.match(rel_name) and preserve_spike2_rules:
-                merged_bytes, preserved_roms = _merge_spike2_strip_rows(src, dest_path)
+                merged_bytes, preserved_roms = _merge_spike2_strip_rows(src, dest_path, source.cabinet_path)
                 if dest_path.read_bytes() == merged_bytes:
                     operations.append(
                         PlannedFileOp("keep", src, dest_path, rel_name, "Up to date.", preserved_roms)
@@ -1779,7 +1794,7 @@ def execute_migration(
             rewrite_notes.extend(notes)
             staged_payloads[op.relative_name] = (op, payload, ())
         elif op.source is not None and _INI_FILE_RE.match(op.relative_name) and op.destination.is_file():
-            payload, preserved = _merge_spike2_strip_rows(op.source, op.destination)
+            payload, preserved = _merge_spike2_strip_rows(op.source, op.destination, plan.source.cabinet_path)
             staged_payloads[op.relative_name] = (op, payload, preserved)
         elif op.source is not None:
             staged_payloads[op.relative_name] = (op, op.source.read_bytes(), ())

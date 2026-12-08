@@ -1,15 +1,13 @@
-# Launch a SPIKE 2 card or prepared game folder with its patched VPX table.
+# Launch a Windows-native SPIKE 2 session with its patched VPX table.
 # -VpxArguments accepts a single line in Windows command-line syntax.
-[CmdletBinding(DefaultParameterSetName = 'GameDir')]
+[CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true, ParameterSetName = 'GameDir')][string]$GameDir,
-    [Parameter(Mandatory = $true, ParameterSetName = 'Card')][string]$Card,
+    [string]$Card,
     [Parameter(Mandatory = $true)][string]$Table,
-    [Parameter(ParameterSetName = 'Card')][string]$NativeRuntime,
+    [string]$NativeRuntime,
     [string]$VpxExe,
-    [string]$Distro,
     [string]$Python,
-    [Parameter(ParameterSetName = 'Card')][string]$AppGame,
+    [string]$AppGame,
     [switch]$Vr,
     [switch]$NativeLcd,
     [string]$VpxArguments,
@@ -33,10 +31,8 @@ if (-not $VpxExe -and $env:LOCALAPPDATA) {
 $launcher = Join-Path $PSScriptRoot 'tools/spike2_emu/vpx/play_spike2.py'
 $launchArgs = @('--table', $Table, '--startup-timeout', $StartupTimeout)
 if ($Card) { $launchArgs += @('--card', $Card) }
-else { $launchArgs += @('--game-dir', $GameDir) }
 if ($VpxExe) { $launchArgs += @('--vpx-exe', $VpxExe) }
 if ($NativeRuntime) { $launchArgs += @('--native-runtime', $NativeRuntime) }
-if ($Distro) { $launchArgs += @('--distro', $Distro) }
 if ($AppGame) { $launchArgs += @('--app-game', $AppGame) }
 if ($Vr) { $launchArgs += @('--vr') }
 if ($NativeLcd) { $launchArgs += @('--native-lcd') }

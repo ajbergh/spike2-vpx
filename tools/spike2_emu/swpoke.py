@@ -28,7 +28,7 @@ import padsw
 padsw.set_source('p')   # who the [sw] log says moved a switch;
                         # PAD_SW_SRC overrides. See padsw.h.
 
-PATH = padsw.PATH
+PATH = padsw.block_path()
 MAGIC = padsw.MAGIC
 
 #: Kept as module-level names because other scripts and the handoff refer to

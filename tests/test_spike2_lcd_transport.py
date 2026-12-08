@@ -1,4 +1,4 @@
-"""Tests for batched WSL path/account launch helpers and the Windows Spike2LCD plugin."""
+"""Tests for the Windows Spike2LCD plugin transports."""
 
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 RIG = ROOT / "tools" / "spike2_emu"
@@ -22,167 +22,12 @@ for folder in (str(RIG), str(VPX)):
     if folder not in sys.path:
         sys.path.insert(0, folder)
 
-import padlaunch  # noqa: E402
-import padpath  # noqa: E402
 
 
 PADLCD_FRAME_WIDTH = 640
 PADLCD_FRAME_HEIGHT = 360
 PADLCD_FRAME_BYTES = PADLCD_FRAME_WIDTH * PADLCD_FRAME_HEIGHT * 3
 PADLCD_FRAME_MAGIC = 0x31424752444150
-
-
-class WslLaunchBatchingTest(unittest.TestCase):
-    def setUp(self):
-        self._saved_cache = dict(padpath._WIN_CACHE)
-        self._saved_account = dict(padlaunch._ACCOUNT)
-        padpath._WIN_CACHE.clear()
-        padlaunch._ACCOUNT.clear()
-
-    def tearDown(self):
-        padpath._WIN_CACHE.clear()
-        padpath._WIN_CACHE.update(self._saved_cache)
-        padlaunch._ACCOUNT.clear()
-        padlaunch._ACCOUNT.update(self._saved_account)
-
-    def test_to_wsl_many_batches_distinct_folders_in_one_wsl_call(self):
-        paths = [
-            r"C:\Games\Spike 2\godzilla_le.raw",
-            r"D:\App Data\board",
-            r"E:\Python 313\python.exe",
-            r"C:\Games\Spike 2\jaws_le.raw",
-        ]
-        reply = "=/mnt/c/Games/Spike 2\n=/mnt/d/App Data\n=/mnt/e/Python 313\n"
-        with patch.object(padpath, "_wsl", return_value=reply) as wsl:
-            result = padpath.to_wsl_many(paths, "SPIKE2-VPX")
-            # Second call hits cache with zero extra wsl.exe invocations.
-            cached = padpath.to_wsl_many(paths, "SPIKE2-VPX")
-
-        self.assertEqual(wsl.call_count, 1)
-        self.assertEqual(result, [
-            "/mnt/c/Games/Spike 2/godzilla_le.raw",
-            "/mnt/d/App Data/board",
-            "/mnt/e/Python 313/python.exe",
-            "/mnt/c/Games/Spike 2/jaws_le.raw",
-        ])
-        self.assertEqual(cached, result)
-
-    def test_to_wsl_many_falls_back_when_wsl_does_not_answer(self):
-        paths = [r"C:\Rig\card.raw", r"D:\Cache\imports"]
-        with patch.object(padpath, "_wsl", return_value=None):
-            result = padpath.to_wsl_many(paths, "SPIKE2-VPX")
-        self.assertEqual(result, ["/mnt/c/Rig/card.raw", "/mnt/d/Cache/imports"])
-
-    def test_batch_preserves_unicode_whitespace_in_card_folders(self):
-        folder = "C:\\Game\u2028Images\u00a0"
-        paths = [folder + r"\jaws.raw", r"D:\Cache\imports"]
-        reply = "=/mnt/c/Game\u2028Images\u00a0\n=/mnt/d/Cache\n".encode()
-        with patch.object(padpath.subprocess, "run", return_value=Mock(returncode=0, stdout=reply)) as run:
-            self.assertEqual(padpath.to_wsl_many(paths, "SPIKE2-VPX"), [
-                "/mnt/c/Game\u2028Images\u00a0/jaws.raw", "/mnt/d/Cache/imports",
-            ])
-        run.assert_called_once()
-
-    def test_launch_warms_full_paths_for_direct_mounts(self):
-        with patch.object(padlaunch.sys, "platform", "win32"), \
-                patch.object(padlaunch, "BOARD", r"C:\Games\rig-board"), \
-                patch.object(padlaunch, "win_python", return_value=None), \
-                patch.object(padlaunch, "cache_on", return_value=False), \
-                patch.object(padpath, "_wsl", return_value="=/run/board\n=/mnt/d/Images/jaws.raw") as wsl:
-            launch = Mock(game_dir=None, card=r"D:\Images\jaws.raw", distro="SPIKE2-VPX")
-            padlaunch.Launch._warm_paths(launch)
-            self.assertEqual(padpath.to_wsl(padlaunch.BOARD, launch.distro), "/run/board")
-        wsl.assert_called_once()
-        self.assertEqual(wsl.call_args.args[0][-2:], [r"C:\Games\rig-board", r"D:\Images\jaws.raw"])
-
-    def test_folder_shortcut_leaves_exact_conversion_available(self):
-        path = r"C:\Games\external"
-        with patch.object(padpath, "_wsl", side_effect=["/mnt/c/Games", "/mnt/external"]) as wsl:
-            self.assertEqual(padpath.to_wsl_many([path]), ["/mnt/c/Games/external"])
-            self.assertEqual(padpath.to_wsl(path), "/mnt/external")
-        self.assertEqual(wsl.call_count, 2)
-
-    def test_launch_path_warmup_leaves_failed_conversions_for_later(self):
-        board = r"C:\Games\rig-board"
-        paths = [board, r"D:\Images\jaws.raw"]
-        with patch.object(padpath, "_wsl", side_effect=[None, None, "/windows/c/Games/rig-board"]) as wsl:
-            padpath.warm_wsl_paths(paths, "SPIKE2-VPX")
-            self.assertEqual(wsl.call_count, 1)
-            self.assertEqual(padpath.to_wsl(board, "SPIKE2-VPX"), "/mnt/c/Games/rig-board")
-            self.assertEqual(padpath.to_wsl(board, "SPIKE2-VPX"), "/windows/c/Games/rig-board")
-
-    def test_windows_share_lookup_retries_after_wsl_starts(self):
-        share = r"\\wsl.localhost\SPIKE2-VPX\dev\shm"
-        with patch.object(padpath, "_wsl", side_effect=[None, share]) as wsl:
-            self.assertIsNone(padpath.to_win("/dev/shm", "SPIKE2-VPX"))
-            self.assertEqual(padpath.to_win("/dev/shm", "SPIKE2-VPX"), share)
-        self.assertEqual(wsl.call_count, 2)
-
-    def test_path_cache_uses_the_distro_from_the_environment(self):
-        board = r"C:\Games\rig-board"
-        with patch.object(padpath, "_wsl", side_effect=["/mnt/c/Games/rig-board", "/windows/c/Games/rig-board"]):
-            with patch.dict(os.environ, {"PAD_WSL_DISTRO": "Ubuntu"}):
-                self.assertEqual(padpath.to_wsl(board), "/mnt/c/Games/rig-board")
-            with patch.dict(os.environ, {"PAD_WSL_DISTRO": "SPIKE2-VPX"}):
-                self.assertEqual(padpath.to_wsl(board), "/windows/c/Games/rig-board")
-
-    def test_distro_uses_registry_before_running_wsl_list(self):
-        with patch.dict(os.environ, {}, clear=False), \
-                patch.object(padlaunch, "kit_load", return_value={}), \
-                patch.object(padlaunch, "registered", return_value=["Ubuntu", "spike2-vpx"]) as reg, \
-                patch.object(padlaunch, "distros") as distros:
-            os.environ.pop("PAD_WSL_DISTRO", None)
-            self.assertEqual(padlaunch.distro(), padlaunch.RUNTIME_DISTRO)
-        reg.assert_called_once_with()
-        distros.assert_not_called()
-
-    def test_distro_falls_back_to_wsl_list_when_registry_unavailable(self):
-        with patch.dict(os.environ, {}, clear=False), \
-                patch.object(padlaunch, "kit_load", return_value={}), \
-                patch.object(padlaunch, "registered", return_value=None), \
-                patch.object(padlaunch, "distros", return_value=[padlaunch.RUNTIME_DISTRO]) as distros:
-            os.environ.pop("PAD_WSL_DISTRO", None)
-            self.assertEqual(padlaunch.distro(), padlaunch.RUNTIME_DISTRO)
-        distros.assert_called_once_with()
-
-    def test_registry_ignores_distros_that_are_still_installing(self):
-        records = {"managed": {"DistributionName": "SPIKE2-VPX", "State": 3},
-                   "ubuntu": {"DistributionName": "Ubuntu", "State": 1}}
-        registry = Mock()
-        root, managed, ubuntu = MagicMock(), MagicMock(), MagicMock()
-        root.__enter__.return_value = "root"
-        managed.__enter__.return_value = "managed"
-        ubuntu.__enter__.return_value = "ubuntu"
-        registry.OpenKey.side_effect = [root, managed, ubuntu]
-        registry.QueryInfoKey.return_value = (2, 0, 0)
-        registry.EnumKey.side_effect = list(records)
-        registry.QueryValueEx.side_effect = lambda key, value: (records[key][value], None)
-        with patch.dict(sys.modules, {"winreg": registry}):
-            self.assertEqual(padlaunch.registered(), ["Ubuntu"])
-
-    def test_account_uses_single_wsl_call_and_does_not_cache_empty_failure(self):
-        fail = Mock(returncode=1, stdout=b"")
-        partial = Mock(returncode=0, stdout=b"pad:x:1000:1000:::/bin/bash\n")
-        ok = Mock(returncode=0, stdout=b"pad:x:1000:1000::/home/pad:/bin/bash\n")
-        with patch.object(padlaunch, "_run", side_effect=[fail, partial, ok]) as run:
-            self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("", ""))
-            self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("pad", ""))
-            self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("pad", "/home/pad"))
-            self.assertEqual(padlaunch.account("SPIKE2-VPX"), ("pad", "/home/pad"))
-        self.assertEqual(run.call_count, 3)
-
-    def test_native_lcd_transport_env_forwarded_to_wsl(self):
-        with patch.object(padpath, "to_wsl", side_effect=lambda path, _: path), \
-                patch.object(padlaunch, "win_python", return_value=None), \
-                patch.dict(os.environ, {"PAD_NATIVE_LCD_TRANSPORT": "file"}):
-            launch = padlaunch.Launch("godzilla_le", "/cards/godzilla.raw", dist="SPIKE2-VPX")
-            launch.slot = 1
-            launch.native_lcd = Path("spike2-vpx-lcd-1") / "lcd.rgb"
-            launch.board_env = Mock(return_value=[])
-            launch.cache_env = Mock(return_value=[])
-            env = dict(entry.split("=", 1) for entry in launch.env())
-        self.assertEqual(env["PAD_NATIVE_LCD"], "/dev/shm/spike2-vpx-lcd-1/lcd.rgb")
-        self.assertEqual(env["PAD_NATIVE_LCD_TRANSPORT"], "file")
 
 
 def _vpx_sdk():

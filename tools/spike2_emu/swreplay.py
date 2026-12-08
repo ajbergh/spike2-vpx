@@ -110,7 +110,7 @@ def main(argv):
     padsw.set_source("r")
     m = padsw.open_block()
     if m is None:
-        print("replay: no switch block at %s" % padsw.PATH)
+        print("replay: no switch block at %s" % padsw.block_path())
         return 1
     while padsw.guest_ms(m) is None:
         time.sleep(0.05)

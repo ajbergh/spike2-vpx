@@ -343,7 +343,8 @@ def test_launcher_publishes_player_before_resume_and_defers_attach(tmp_path, mon
     )
     bridge = Bridge()
     try:
-        with launch.player([sys.executable, "-c", player_code, str(active)], dict(os.environ)) as player:
+        # A Windows virtualenv redirector spawns a child with a different PID.
+        with launch.player([sys._base_executable, "-c", player_code, str(active)], dict(os.environ)) as player:
             assert win32process.GetPriorityClass(player) == win32process.GetPriorityClass(engine)
             assert win32event.WaitForSingleObject(player, 5000) == win32event.WAIT_OBJECT_0
             assert win32process.GetExitCodeProcess(player) == 0
@@ -488,16 +489,22 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: (0, 0, 1280, 720))
 
     original = tmp_path / "original" / "Table.vpx"
-    scan = Mock(return_value=SimpleNamespace(active=True, base=240, parts=12, summary_base=432, status="ready"))
+    staged = tmp_path / "staged" / "Table.vpx"
+    staged.parent.mkdir()
+    staged.touch()
+    staged.with_suffix(".vbs").write_text("' Test table without scripted DOF\n", encoding="utf-8")
+    scan = Mock(return_value=SimpleNamespace(active=True, base=240, parts=12, summary_base=0, status="ready"))
+    monkeypatch.setattr(play.padcontroller, "_dof_backend_preference", lambda: "legacy")
     monkeypatch.setattr(play.padlaunch, "kit_load", lambda: {})
     monkeypatch.setattr(play.padlaunch, "log", lambda _: None)
     monkeypatch.setattr(play.padcontroller, "_dof_dirs", lambda: [])
     monkeypatch.setattr(dof_config, "table_roms", lambda paths, **_: ["cabinet_rom"]
                         if paths == [str(original)] else [])
     monkeypatch.setattr(dof_config, "auto_configure", scan)
-    assert play.play_native(launch, exe, tmp_path / "staged" / "Table.vpx", 10, original_table=original) == 0
-    scan.assert_called_once_with([], {}, table_file=str(original), roms=["cabinet_rom"])
-    assert launch.dof_strips == (240, 12, 432)
+    assert play.play_native(launch, exe, staged, 10, original_table=original) == 0
+    scan.assert_called_once_with([], {}, table_file=str(original), roms=["cabinet_rom"],
+                                 sync=True, allowed_write_root=None)
+    assert launch.dof_strips == (240, 12)
     saved = {key: value for key, (_, _, value) in padvpx.vpx_ini_values(prefs).items()}
     assert saved == {
         ("player", "volume"): "80",
@@ -692,6 +699,29 @@ def test_native_player_requires_supported_bgfx_family_and_pe_machine(tmp_path, m
     assert vpxsetup.native_player_supported(exe) is expected
     assert not vpxsetup.native_player_supported(exe.with_name("VPinballX64.exe"))
     assert not vpxsetup.native_player_supported(exe.with_name("VPinballX_GL64.exe"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows executable metadata")
+@pytest.mark.parametrize("machine,banner,resource,expected,supported", [
+    (0x8664, b"v10.9.0 Beta (Rev. 7267 (6a54969e2), windows BGFX 64bits)", None, (10, 9, 0, 7267), True),
+    (0x8664, b"v10.9.0 Beta (Rev. 7091 (6a54969e2), windows BGFX 64bits)", None, (10, 9, 0, 7091), False),
+    (0x8664, b"10.9.0.7267", None, None, False),
+    (0x8664, b"v10.9.0 Beta (Rev. 7267 (6a54969e2), windows OpenGL 64bits)", None, None, False),
+    (0x014C, b"v10.9.0 Beta (Rev. 7267 (6a54969e2), windows BGFX 64bits)", None, None, False),
+    (0x8664, b"v10.9.0 Beta (Rev. 7267 (6a54969e2), windows BGFX 64bits)", (10, 9, 0, 7091), (10, 9, 0, 7091), False),
+])
+def test_bgfx_beta_version_without_a_windows_resource(tmp_path, monkeypatch, machine, banner, resource,
+                                                       expected, supported):
+    import vpxsetup
+
+    exe = tmp_path / vpxsetup.VPX_BGFX
+    headers = bytearray(80)
+    headers[:2] = b"MZ"
+    struct.pack_into("<I4sH", headers, 60, 64, b"PE\0\0", machine)
+    exe.write_bytes(headers + banner + b"\0")
+    monkeypatch.setattr(vpxsetup, "_windows_file_version", lambda _: resource)
+    assert vpxsetup.vpx_file_version(exe) == expected
+    assert vpxsetup.native_player_supported(exe) is supported
 
 def test_godzilla_fallback_seeds_interlock_and_six_trough_switches():
     profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla_le", "hash", {}, "", False)

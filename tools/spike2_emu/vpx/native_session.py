@@ -27,6 +27,7 @@ FILE_TABLE_LOADED = re.compile(rb"^\[swfind\] switch table loaded from ")
 FILE_TABLE_ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\b")
 READY_FILE = "guest-ready"
 SESSION_PREFIX = "spike2-"
+CABINET_TABLES = "cabinet-tables"
 SESSION_RECORD = "session.json"
 DEFAULT_RUNTIME = Path(padlaunch.RIG).parents[1] / "native-engine"
 
@@ -266,6 +267,21 @@ def dof_settings(session):
     return "", None
 
 
+def dof_context(session):
+    """Return the title and the launching player's DOF configuration."""
+    if session:
+        folder = Path(session)
+        try:
+            record = json.loads((folder / SESSION_RECORD).read_text(encoding="utf-8"))
+            if Path(record["session"]) == folder:
+                return tuple(str(record.get(key) or "") for key in (
+                    "title", "dof_base", "dof_backend", "dof_player_dir",
+                ))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return "", "", "", ""
+
+
 class NativeLaunch:
     def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None):
         self.title = title
@@ -278,6 +294,9 @@ class NativeLaunch:
         self.display_rect = None
         self.original_table = ""
         self.dof_strips = None
+        self.dof_base = ""
+        self.dof_backend = ""
+        self.dof_player_dir = ""
         self.cancelled = threading.Event()
         self._cleanup = ExitStack()
         self._attempt = ExitStack()
@@ -331,6 +350,13 @@ class NativeLaunch:
         self.session = Path(self._attempt.enter_context(TemporaryDirectory(prefix=SESSION_PREFIX, dir=scratch_root)))
         self.scratch = self.session / "volatile"
         self.shm = self.scratch / "dev" / "shm"
+        if getattr(profile, "device_table", ""):
+            # The host reads cabinet metadata outside the engine's volatile tree.
+            tables = self.session / CABINET_TABLES / profile.game
+            tables.mkdir(parents=True, exist_ok=True)
+            (tables / "device_xy.txt").write_text(profile.device_table, encoding="utf-8")
+            if profile.node_identities:
+                (tables / "node_ident.txt").write_text(profile.node_identities, encoding="ascii")
         if getattr(profile, "fallback_switch_table", ""):
             table_file = self.scratch / "dump" / "tables" / profile.game / "switch_list.txt"
             table_file.parent.mkdir(parents=True, exist_ok=True)
@@ -375,7 +401,9 @@ class NativeLaunch:
         self._attempt.callback(self._close_engine, job, self.process)
         self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": profile.game,
                        "session": str(self.session), "log": str(self.logfile),
-                       "original_table": self.original_table, "dof_strips": self.dof_strips}
+                       "original_table": self.original_table, "dof_strips": self.dof_strips,
+                       "dof_base": self.dof_base, "dof_backend": self.dof_backend,
+                       "dof_player_dir": self.dof_player_dir}
         self._write_record(self.session / SESSION_RECORD)
         if self.direct:
             self._publish(self._attempt)
@@ -417,7 +445,8 @@ class NativeLaunch:
             try:
                 try:
                     win32job.AssignProcessToJobObject(job, process)
-                    self.record.update(player_pid=pid, player_created=process_stamp(process))
+                    self.record.update(player_pid=pid, player_created=process_stamp(process),
+                                       dof_strips=self.dof_strips, dof_base=self.dof_base)
                     self._write_record(self.session / SESSION_RECORD)
                     self._publish(self._cleanup)
                     win32process.ResumeThread(thread)

@@ -1,4 +1,5 @@
 {
+  "dof_only_solenoids": {"900": [1, 0]},
   "_": [
     "sword_of_rage_le on Vinch52's 'Black Knight Sword Of Rage LE (Stern 2019)', reworked and",
     "coded by Meakin68 (cGameName bksor, PinUP Player): a scripted tribute, no ROM (its",

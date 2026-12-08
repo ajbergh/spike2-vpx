@@ -146,6 +146,10 @@ $work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
         Test-InstalledApplication $Version
         Assert-SavedFiles $expectedHashes
     }
+    if ((Test-Path -LiteralPath (Join-Path $target 'tools/spike2_emu/watch.sh')) -or
+        (Test-Path -LiteralPath (Join-Path $target 'spike2_vpx/wsl_up.py'))) {
+        throw 'The current native package left legacy WSL launch files in the installation.'
+    }
     $raw = Join-Path $data 'images/smoke.raw'
     New-Item -ItemType Directory -Path (Split-Path $raw) -Force | Out-Null
     Set-Content -LiteralPath $raw -Value 'cached RAW fixture'

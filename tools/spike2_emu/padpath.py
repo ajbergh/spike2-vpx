@@ -32,7 +32,6 @@ padled, padsw and the audio FIFO all live there. It is per machine, outside the
 checkout, and thrown away with the rootfs, which is exactly the lifetime derived
 data should have.
 """
-import ntpath
 import os
 import subprocess
 import sys
@@ -141,97 +140,6 @@ def to_win(path, distro=None):
     if got:
         _WIN_CACHE[key] = got
     return got
-
-
-def _fallback_to_wsl(path):
-    if len(path) > 2 and path[1] == ":" and path[0].isalpha():
-        return "/mnt/%s%s" % (path[0].lower(), path[2:].replace("\\", "/"))
-    return path
-
-
-def _wsl_key(path, distro):
-    return ("wsl", distro or _env("PAD_WSL_DISTRO"), path)
-
-
-def to_wsl(path, distro=None):
-    """A Windows path as WSL sees it, or `path` unchanged if it already is one.
-
-    The mirror of to_win(), and needed for the same reason: the playfield window
-    runs helper scripts INSIDE WSL through interop, and cannot hand them the
-    Windows path it was itself loaded from. The literal this replaces assumed
-    the checkout was under `/mnt/c/Users/david/...`.
-
-    `distro`: the one the path is for - ASK IT, not the machine's default
-    (PAD-882: a Visual Pinball launch into PAD-Runtime converted its paths in
-    a default distro that could not answer, and bash was handed
-    `C:\\Program Files\\...\\riglock.sh`). When no WSL answers, a drive-letter
-    path still comes back as WSL's standard /mnt/<drive>/... mount rather
-    than unchanged: a Windows path is never what a Linux caller can use.
-    """
-    if not path or not is_windows_path(path):
-        return path
-    key = _wsl_key(path, distro)
-    if key in _WIN_CACHE:
-        return _WIN_CACHE[key]
-    got = _wsl(["wslpath", "-u", path], distro)
-    if got:
-        _WIN_CACHE[key] = got
-        return got
-    return _fallback_to_wsl(path)
-
-
-_TO_WSL = to_wsl
-
-
-def warm_wsl_paths(paths, distro=None):
-    """Cache exact translations from one WSL call. Leave misses for callers to retry."""
-    targets = [p for p in dict.fromkeys(paths)
-               if is_windows_path(p) and _wsl_key(p, distro) not in _WIN_CACHE]
-    if (to_wsl is _TO_WSL and len(targets) > 1
-            and all("\n" not in t and "\r" not in t for t in targets)):
-        raw = _wsl(
-            [
-                "sh", "-c",
-                'for p in "$@"; do out=$(wslpath -u "$p" 2>/dev/null) || out=; printf "=%s\\n" "$out"; done',
-                "_",
-            ] + targets,
-            distro,
-        )
-        if raw is not None:
-            lines = raw.rstrip("\r\n").split("\n")
-            if len(lines) == len(targets) and all(line.startswith("=") for line in lines):
-                for target, line in zip(targets, lines):
-                    got = line[1:].removesuffix("\r")
-                    if got:
-                        _WIN_CACHE[_wsl_key(target, distro)] = got
-
-
-def to_wsl_many(paths, distro=None):
-    """For a list of card images, translate each containing folder once (PAD-964)."""
-    folders = {}
-    targets = []
-    for p in dict.fromkeys(paths):
-        if not is_windows_path(p) or _wsl_key(p, distro) in _WIN_CACHE:
-            continue
-        folder, name = ntpath.split(p)          # a Windows path, on whichever side asks
-        if name and folder and folder != p:
-            folders[p] = (folder, name)
-            targets.append(folder)
-        else:
-            targets.append(p)
-    warm_wsl_paths(targets, distro)
-
-    # A folder shortcut is local to this lookup. Exact translations for a later
-    # launch may differ, for example when the path itself is a mount point.
-    translated = {folder: to_wsl(folder, distro)
-                  for folder in dict.fromkeys(folder for folder, _ in folders.values())}
-    joined = {}
-    for p, (folder, name) in folders.items():
-        if _wsl_key(p, distro) not in _WIN_CACHE:
-            got = translated[folder]
-            if got and not is_windows_path(got):
-                joined[p] = got.rstrip("/") + "/" + name
-    return [joined[p] if p in joined else to_wsl(p, distro) for p in paths]
 
 
 def wsl_home():

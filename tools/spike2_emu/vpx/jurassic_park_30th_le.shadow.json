@@ -1,4 +1,5 @@
 {
+  "dof_only_solenoids": {"900": [1, 0], "901": [9, 1]},
   "_": [
     "jurassic_park_30th_le on RebelB's 'Jurassic Park 30TH LE (Stern 2023)' 2.0 (VPUniverse 20485, PAD-1511),",
     "a SCRIPTED tribute (JPSalas's template, scripted by RebelB, JPSalas & Nailbuster; PuP pack) with",

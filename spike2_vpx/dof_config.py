@@ -152,6 +152,15 @@ class AutoDofPlan:
     sync_results: tuple[SyncResult, ...] = ()
 
 
+def prepared_expression_plan(plan):
+    """Record speaker-scoped events so the bridge can reject old cabinet-wide plans."""
+    if not plan.active:
+        return (0, 1)
+    if plan.summary_base:
+        return (plan.base, plan.parts, plan.summary_base, "speakers")
+    return (plan.base, plan.parts)
+
+
 def xml_root(path):
     with path.open("rb") as stream:
         data = stream.read(4_000_001)
@@ -405,7 +414,7 @@ def _load_ini_cache(ini_files):
     return docs
 
 
-def used_e_events(ini_files, *, exclude_strip_cells=True, parsed_inis=None):
+def used_e_events(ini_files, *, exclude_strip_cells=True, parsed_inis=None, side_columns=None):
     """Return all E-event numbers referenced across *ini_files*."""
     docs = parsed_inis if parsed_inis is not None else _load_ini_cache(ini_files)
     used = set()
@@ -414,15 +423,16 @@ def used_e_events(ini_files, *, exclude_strip_cells=True, parsed_inis=None):
         if doc is None:
             continue
         for _idx, _rom, cells in doc.rows:
-            for cell in cells:
-                if exclude_strip_cells and padcabinet.parse_strip_dof_cell(cell) is not None:
+            for index, cell in enumerate(cells):
+                is_side = side_columns is None or (ini_path, index) in side_columns
+                if exclude_strip_cells and is_side and padcabinet.parse_strip_dof_cell(cell) is not None:
                     continue
                 for token in _E_EVENT_RE.findall(cell):
                     used.add(int(token))
     return used
 
 
-def _detect_strips_detail(ini_files, roms=(), *, parsed_inis=None):
+def _detect_strips_detail(ini_files, roms=(), *, parsed_inis=None, side_columns=None):
     """Return (base, parts, rom, ini_path, has_pair) if any INI has Spike 2 strip rules."""
     docs = parsed_inis if parsed_inis is not None else _load_ini_cache(ini_files)
     wanted = {rom.casefold() for rom in roms if rom}
@@ -433,7 +443,8 @@ def _detect_strips_detail(ini_files, roms=(), *, parsed_inis=None):
             continue
         for _idx, rom, cells in doc.rows:
             parsed = [(col_idx, hit) for col_idx, cell in enumerate(cells)
-                      if (hit := padcabinet.parse_strip_dof_cell(cell)) is not None]
+                      if (side_columns is None or (ini_path, col_idx) in side_columns)
+                      and (hit := padcabinet.parse_strip_dof_cell(cell)) is not None]
             if not parsed:
                 continue
             pair = None
@@ -594,15 +605,38 @@ def resolve_strip_columns(cabinet_info, ini_files, *, parsed_inis=None):
     return None
 
 
-def _column_rule_text(col, base, parts, summary_base):
-    if col.role in ("left", "right") and base > 0:
-        return padcabinet.strip_dof_lines(base, parts, addressable=col.toy.is_addressable)[col.role]
-    if summary_base > 0:
-        return padcabinet.single_strip_dof_line(summary_base, addressable=col.toy.is_addressable)
-    return ""
+def _column_rule_text(col, base, parts, speaker_base):
+    if col.role == "speaker":
+        return padcabinet.single_strip_dof_line(speaker_base, addressable=col.toy.is_addressable)
+    return padcabinet.strip_dof_lines(base, parts, addressable=col.toy.is_addressable)[col.role]
 
 
-def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_existing=False,
+def _side_sync_targets(roms, docs, paths):
+    """Use each INI's inherited ROM row before creating any exact aliases."""
+    names = {path: [rom for _, rom, _ in doc.rows] for path, doc in docs.items()}
+    exact = {name.casefold() for roms_in_file in names.values() for name in roms_in_file}
+    targets = {path: {} for path in paths}
+    for rom in roms:
+        folded = rom.casefold()
+        inherited = {}
+        if folded not in exact:
+            for path, roms_in_file in names.items():
+                match = next((name for name in roms_in_file if folded.startswith(name.casefold() + "_")), None)
+                if match:
+                    inherited[path] = match
+            if not inherited:
+                for path, roms_in_file in names.items():
+                    match = next((name for name in roms_in_file if rom.startswith(name)), None)
+                    if match:
+                        inherited[path] = match
+        for path, file_targets in targets.items():
+            match = inherited.get(path) if inherited else rom
+            if match:
+                file_targets.setdefault(match.casefold(), match)
+    return targets
+
+
+def sync_ini_columns(columns, roms, base, parts, *, speaker_base=0, replace_existing=False,
                      parsed_inis=None, allowed_write_root=None):
     """Write Spike 2 lighting rules across matching columns in one or more INI files."""
     write_root = Path(allowed_write_root).resolve() if allowed_write_root else None
@@ -616,8 +650,14 @@ def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_exis
 
     by_ini = {}
     for col in columns:
-        by_ini.setdefault(col.ini_path, []).append(col)
+        if col.role in ("left", "right") or (col.role == "speaker" and speaker_base and write_root is not None):
+            by_ini.setdefault(col.ini_path, []).append(col)
 
+    docs = dict(parsed_inis or {})
+    for ini_path in by_ini:
+        if ini_path not in docs:
+            docs[ini_path] = parse_ini(ini_path)
+    targets = _side_sync_targets(unique_roms, docs, by_ini)
     results = []
     for ini_path, ini_cols in by_ini.items():
         if write_root is not None:
@@ -626,9 +666,7 @@ def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_exis
                 raise PermissionError(
                     f"Refusing to modify {ini_path.name} outside isolated DOF folder {write_root}."
                 )
-        doc = parsed_inis.get(ini_path) if parsed_inis is not None else None
-        if doc is None:
-            doc = parse_ini(ini_path)
+        doc = docs[ini_path]
         if doc.section_start is None:
             raise ValueError(f"{ini_path.name} has no [Config DOF] section.")
         lines = list(doc.lines)
@@ -642,9 +680,10 @@ def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_exis
         changed = False
 
         def can_write(cell):
-            return not cell or padcabinet.parse_strip_dof_cell(cell) is not None or replace_existing
+            # DOF Config Tool exports an unassigned output as a literal 0.
+            return cell in ("", "0") or padcabinet.parse_strip_dof_cell(cell) is not None or replace_existing
 
-        for rom in unique_roms:
+        for rom in targets[ini_path].values():
             existing = row_by_rom.get(rom.casefold())
             if existing is not None:
                 line_idx, orig_rom, orig_cells = existing
@@ -655,12 +694,12 @@ def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_exis
                 row_skipped = False
                 row_matched_any = False
                 for col in ini_cols:
-                    want = _column_rule_text(col, base, parts, summary_base)
+                    want = _column_rule_text(col, base, parts, speaker_base)
                     if not want:
                         continue
                     cell_idx = col.col - 1
                     current = cells[cell_idx]
-                    if not can_write(current):
+                    if col.role != "speaker" and not can_write(current):
                         row_skipped = True
                         continue
                     row_matched_any = True
@@ -678,7 +717,7 @@ def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_exis
             else:
                 cells = [""] * col_count
                 for col in ini_cols:
-                    want = _column_rule_text(col, base, parts, summary_base)
+                    want = _column_rule_text(col, base, parts, speaker_base)
                     if want:
                         cells[col.col - 1] = want
                 insert_at = section_end
@@ -695,6 +734,11 @@ def sync_ini_columns(columns, roms, base, parts, summary_base=0, *, replace_exis
             if not backup.exists():
                 backup.write_bytes(ini_path.read_bytes())
                 backup_created = True
+            if any(col.role == "speaker" for col in ini_cols):
+                speaker_backup = ini_path.with_name(ini_path.name + ".before-speakers.bak")
+                if not speaker_backup.exists():
+                    with speaker_backup.open("xb") as stream:
+                        stream.write(ini_path.read_bytes())
             payload = (doc.newline.join(lines) + doc.newline).encode(doc.encoding, errors="replace")
             support.atomic_write(ini_path, payload)
 
@@ -708,7 +752,7 @@ def sync_ini_strips(target, roms, base, parts, *, replace_existing=False):
         StripColumn(target.ini_path, target.controller_number, target.left_col, "left", target.left_toy, target.col_count),
         StripColumn(target.ini_path, target.controller_number, target.right_col, "right", target.right_toy, target.col_count),
     ]
-    return sync_ini_columns(cols, roms, base, parts, 0, replace_existing=replace_existing)[0]
+    return sync_ini_columns(cols, roms, base, parts, replace_existing=replace_existing)[0]
 
 
 def table_roms(tables, *, resolve_parent=None):
@@ -732,8 +776,69 @@ def table_roms(tables, *, resolve_parent=None):
     return roms
 
 
+def _restore_rgb_rules(columns, write_root):
+    """Restore recognized old single-zone cells from the original per-INI backup."""
+    root = Path(write_root).resolve()
+    by_file = {}
+    for col in columns:
+        if col.role not in ("left", "right"):
+            by_file.setdefault(col.ini_path, []).append(col.col)
+
+    restored = unresolved = 0
+    for ini_path, indexes in by_file.items():
+        if not ini_path.resolve().is_relative_to(root):
+            continue
+        current_bytes = ini_path.read_bytes()
+        current = parse_ini(ini_path)
+        affected = [
+            (line_index, rom, cells, col)
+            for line_index, rom, cells in current.rows
+            for col in indexes
+            if col <= len(cells) and (match := padcabinet.parse_strip_dof_cell(cells[col - 1])) and match[1] == 1
+        ]
+        if not affected:
+            continue
+        backup = ini_path.with_name(ini_path.name + ".spike2vpx.bak")
+        backup_rows = {}
+        if backup.is_file() and backup.resolve().is_relative_to(root):
+            original = parse_ini(backup)
+            if current.section_name.casefold() == original.section_name.casefold() and current.col_count == original.col_count:
+                counts = Counter(rom.casefold() for _, rom, _ in original.rows)
+                backup_rows = {rom.casefold(): cells for _, rom, cells in original.rows if counts[rom.casefold()] == 1}
+        current_counts = Counter(rom.casefold() for _, rom, _ in current.rows)
+        lines = list(current.lines)
+        changed = 0
+        for line_index, rom, cells, col in affected:
+            rom_key = rom.casefold()
+            prior = backup_rows.get(rom_key)
+            if (current_counts[rom_key] != 1 or prior is None or len(cells) != len(prior)
+                    or padcabinet.parse_strip_dof_cell(prior[col - 1]) is not None):
+                unresolved += 1
+                continue
+            fields = lines[line_index].split(",")
+            fields[col] = prior[col - 1]
+            lines[line_index] = ",".join(fields)
+            changed += 1
+        if changed:
+            if ini_path.read_bytes() != current_bytes:
+                raise OSError(f"{ini_path.name} changed while restoring RGB rules. Run the scan again.")
+            undo = ini_path.with_name(ini_path.name + ".before-side-only.bak")
+            try:
+                with undo.open("xb") as stream:
+                    stream.write(current_bytes)
+            except FileExistsError:
+                pass
+            payload = (current.newline.join(lines) + current.newline).encode(current.encoding)
+            support.atomic_write(ini_path, payload)
+            restored += changed
+    status = f" Restored {restored} regular RGB rules from backup." if restored else ""
+    if unresolved:
+        status += f" {unresolved} previous RGB rules need a matching backup or a DOF config refresh."
+    return status
+
+
 def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
-                   replace_existing=False, sync=True, allowed_write_root=None):
+                   replace_existing=False, sync=True, allowed_write_root=None, speaker_source=False):
     """Inspect DOF cabinet/INI config, pick safe strip settings, and sync INI rows when unambiguous."""
     mode = padcabinet.strip_mode(kit)
     cab_settings = padcabinet.settings(kit)
@@ -742,22 +847,37 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
     ini_dirs = find_ini_dirs(dof_dirs, table_file)
     ini_files = find_ini_files(ini_dirs)
     parsed_inis = _load_ini_cache(ini_files)
-    columns = resolve_strip_targets(cabinet_info, ini_files, parsed_inis=parsed_inis) if cabinet_info and ini_files else []
+    all_columns = resolve_strip_targets(cabinet_info, ini_files, parsed_inis=parsed_inis)
+    speakers_enabled = speaker_source and mode == "auto" and sync and allowed_write_root is not None
+    restore_note = ""
+    if sync and allowed_write_root is not None:
+        try:
+            # Automatic previews have no running game. Leave speaker plans written at launch intact.
+            restore_columns = [col for col in all_columns if mode != "auto" or col.role != "speaker"]
+            restore_note = _restore_rgb_rules(restore_columns, allowed_write_root)
+        except (OSError, ValueError) as exc:
+            restore_note = f" Could not restore regular RGB rules: {exc}."
+        if restore_note:
+            parsed_inis = _load_ini_cache(ini_files)
+    columns = [col for col in all_columns if col.role in ("left", "right")]
     target = resolve_strip_columns(cabinet_info, ini_files, parsed_inis=parsed_inis) if columns else None
+    side_columns = {(col.ini_path, col.col - 1) for col in columns}
 
-    blocked = used_e_events(ini_files, exclude_strip_cells=True, parsed_inis=parsed_inis)
+    speaker_columns = [col for col in all_columns if speakers_enabled and col.role == "speaker"]
+    generated_columns = side_columns | {(col.ini_path, col.col - 1) for col in speaker_columns}
+    blocked = used_e_events(ini_files, parsed_inis=parsed_inis, side_columns=generated_columns)
     for key in ("dof_start", "dof_lockdown", "dof_shaker"):
         if cab_settings[key]:
             blocked.add(cab_settings[key])
 
     rec_parts = recommended_parts(cabinet_info)
-    detected = _detect_strips_detail(ini_files, roms, parsed_inis=parsed_inis)
+    detected = _detect_strips_detail(ini_files, roms, parsed_inis=parsed_inis, side_columns=side_columns)
     suggested_base = choose_free_event_block(rec_parts, blocked)
 
     if mode == "off":
         return AutoDofPlan(mode, False, 0, cab_settings["strip_parts"], suggested_base,
                            cabinet, cabinet_info, ini_files, target, None,
-                           "Expression lighting is turned off.", columns=tuple(columns))
+                           "Expression lighting is turned off." + restore_note, columns=tuple(columns))
 
     if mode == "manual":
         base = cab_settings["dof_strips"]
@@ -767,8 +887,8 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
         if base and sync and target and roms:
             try:
                 sync_results = sync_ini_columns(
-                    [c for c in columns if c.ini_path == target.ini_path and c.role in ("left", "right")],
-                    roms, base, parts, 0, replace_existing=replace_existing, parsed_inis=parsed_inis,
+                    [c for c in columns if c.ini_path == target.ini_path],
+                    roms, base, parts, replace_existing=replace_existing, parsed_inis=parsed_inis,
                     allowed_write_root=allowed_write_root,
                 )
             except OSError as exc:
@@ -779,84 +899,61 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
         elif write_error is not None:
             status = f"Manual: E{base}–E{base + 2 * parts * len(padcabinet.STRIP_COLOURS) - 1} ({parts} parts/side), could not write {target.ini_path.name}: {write_error}"
         elif first_sync:
-            status = _format_sync_status("Manual", base, parts, 0, columns, sync_results)
+            status = _format_sync_status("Manual", base, parts, columns, sync_results)
         else:
             status = f"Manual: E{base}–E{base + 2 * parts * len(padcabinet.STRIP_COLOURS) - 1} ({parts} parts/side)."
         return AutoDofPlan(mode, bool(base), base, parts, base or suggested_base,
                            cabinet, cabinet_info, ini_files, target, first_sync,
-                           status, needs_replace=any(r.skipped_custom_roms for r in sync_results),
+                           status + restore_note, needs_replace=any(r.skipped_custom_roms for r in sync_results),
                            columns=tuple(columns), sync_results=tuple(sync_results))
 
-    # Automatic mode
-    if columns:
-        roles = {col.role for col in columns}
-        has_sides = "left" in roles and "right" in roles
-        extra_cols = [col for col in columns if not (has_sides and col.role in ("left", "right"))]
-        parts = rec_parts if has_sides else 1
-        colours = len(padcabinet.STRIP_COLOURS)
-        side_count = 2 * parts * colours if has_sides else 0
-        summary_count = colours if extra_cols else 0
-        total_count = side_count + summary_count
-
-        if detected and ((has_sides and detected[4] and detected[1] == parts)
-                         or (not has_sides and not detected[4] and detected[1] == 1)):
-            if not any(detected[0] <= e < detected[0] + total_count for e in blocked):
-                start_base = detected[0]
-            else:
-                start_base = _choose_free_event_block_count(total_count, blocked)
-        else:
-            start_base = _choose_free_event_block_count(total_count, blocked)
-
-        base = start_base if has_sides else 0
-        summary_base = (start_base + side_count) if extra_cols else 0
+    # Speaker events have their own range so stale summary rules on the matrix stay idle.
+    if columns or speaker_columns:
+        parts = rec_parts
+        side_count = 2 * parts * len(padcabinet.STRIP_COLOURS)
+        base = suggested_base if columns else 0
+        if detected and detected[4] and detected[1] == parts:
+            existing_base = detected[0]
+            if not any(existing_base <= event < existing_base + side_count for event in blocked):
+                base = existing_base
+        speaker_base = 0
+        if speaker_columns:
+            speaker_base = _choose_free_event_block_count(
+                len(padcabinet.STRIP_COLOURS), blocked,
+                start=base + side_count if base else padcabinet.SUGGESTED_DOF["strips"],
+            )
+        columns += speaker_columns
         sync_results = []
-        write_error = None
         if sync and roms:
             try:
                 sync_results = sync_ini_columns(
-                    columns, roms, base, parts, summary_base,
+                    columns, roms, base, parts, speaker_base=speaker_base,
                     replace_existing=replace_existing, parsed_inis=parsed_inis,
                     allowed_write_root=allowed_write_root,
                 )
             except OSError as exc:
-                write_error = exc
-        if write_error is not None:
-            status = (f"Auto ready: {_event_span_words(base, parts, summary_base)}, "
-                      f"but could not write DOF INI ({write_error}). Use Manual to copy DOF lines.")
-            return AutoDofPlan(mode, False, 0, parts, start_base,
-                               cabinet, cabinet_info, ini_files, target, None,
-                               status, columns=tuple(columns))
+                status = (f"Auto ready: {_event_span_words(base, parts, speaker_base)}, "
+                          f"but could not write DOF INI ({exc}). Use Manual to copy DOF lines.")
+                return AutoDofPlan(mode, False, 0, parts, base, cabinet, cabinet_info,
+                                   ini_files, target, None, status + restore_note, columns=tuple(columns))
         if sync_results:
-            status = _format_sync_status("Auto", base, parts, summary_base, columns, sync_results)
+            status = _format_sync_status("Auto", base, parts, columns, sync_results, speaker_base=speaker_base)
         else:
-            status = _format_ready_status(base, parts, summary_base, columns)
+            status = _format_ready_status(base, parts, columns, speaker_base=speaker_base)
         first_sync = sync_results[0] if sync_results else None
         needs_replace = any(r.skipped_custom_roms for r in sync_results)
         any_live = (not sync_results) or any(r.updated_roms or r.already_ok_roms for r in sync_results)
-        return AutoDofPlan(mode, any_live, base if any_live else 0, parts, start_base,
+        return AutoDofPlan(mode, any_live, base if any_live else 0, parts, base or speaker_base,
                            cabinet, cabinet_info, ini_files, target, first_sync,
-                           status, needs_replace=needs_replace,
-                           summary_base=summary_base if any_live else 0,
+                           status + restore_note, needs_replace=needs_replace,
+                           summary_base=speaker_base if any_live else 0,
                            columns=tuple(columns), sync_results=tuple(sync_results))
-
-    if detected is not None:
-        d_base, d_parts, rom, ini_path, has_pair = detected
-        if has_pair:
-            need = 2 * d_parts * len(padcabinet.STRIP_COLOURS)
-            return AutoDofPlan(mode, True, d_base, d_parts, d_base,
-                               cabinet, cabinet_info, ini_files, None, None,
-                               f"Auto: detected E{d_base}–E{d_base + need - 1} ({d_parts} parts/side) in {ini_path.name} ({rom}).")
-        end = d_base + len(padcabinet.STRIP_COLOURS) - 1
-        return AutoDofPlan(mode, True, 0, 1, d_base,
-                           cabinet, cabinet_info, ini_files, None, None,
-                           f"Auto: detected single-zone E{d_base}–E{end} in {ini_path.name} ({rom}).",
-                           summary_base=d_base)
 
     if not cabinet_info:
         why = "No Cabinet.xml detected. Connect DOF or use Browse… below to inspect your cabinet."
-    elif not any(t.is_rgb and t.position in ("left", "right", "undercab", "back", "speaker", "topper")
+    elif not any(t.is_rgb and t.position in ("left", "right")
                  for t in cabinet_info.toys):
-        why = "No cabinet light strip or RGB lighting toys were found in Cabinet.xml."
+        why = "No left or right RGB strip was found in Cabinet.xml."
     elif not ini_files:
         why = "No directoutputconfig*.ini file was found in your DOF Config folder."
     else:
@@ -865,29 +962,30 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
                        cabinet, cabinet_info, ini_files, None, None, why)
 
 
-def _event_span_words(base, parts, summary_base):
+def _event_span_words(base, parts, speaker_base=0):
     colours = len(padcabinet.STRIP_COLOURS)
-    if base and summary_base:
-        return f"E{base}–E{summary_base + colours - 1} ({parts} parts/side + single-zone)"
+    spans = []
     if base:
-        return f"E{base}–E{base + 2 * parts * colours - 1} ({parts} parts/side)"
-    return f"E{summary_base}–E{summary_base + colours - 1} (single-zone)"
+        spans.append(f"E{base}–E{base + 2 * parts * colours - 1} ({parts} parts/side)")
+    if speaker_base:
+        spans.append(f"E{speaker_base}–E{speaker_base + colours - 1} (speakers)")
+    return " + ".join(spans)
 
 
-def _format_ready_status(base, parts, summary_base, columns):
+def _format_ready_status(base, parts, columns, *, speaker_base=0):
     inis = ", ".join(dict.fromkeys(col.ini_path.name for col in columns))
     toys = ", ".join(dict.fromkeys(col.toy.name for col in columns))
-    return (f"Auto ready: {_event_span_words(base, parts, summary_base)} "
+    return (f"Auto ready: {_event_span_words(base, parts, speaker_base)} "
             f"for {toys} in {inis}. Prepare a game table to add its DOF row.")
 
 
-def _format_sync_status(prefix, base, parts, summary_base, columns, sync_results):
+def _format_sync_status(prefix, base, parts, columns, sync_results, *, speaker_base=0):
     inis = ", ".join(dict.fromkeys(r.ini_path.name for r in sync_results))
     toys = ", ".join(dict.fromkeys(col.toy.name for col in columns))
     updated = tuple(dict.fromkeys(rom for r in sync_results for rom in r.updated_roms))
     already = tuple(dict.fromkeys(rom for r in sync_results for rom in r.already_ok_roms))
     skipped = tuple(dict.fromkeys(rom for r in sync_results for rom in r.skipped_custom_roms))
-    head = f"{prefix}: {_event_span_words(base, parts, summary_base)} in {inis} ({toys})"
+    head = f"{prefix}: {_event_span_words(base, parts, speaker_base)} in {inis} ({toys})"
     details = []
     if updated:
         details.append("updated " + ", ".join(updated))

@@ -16,23 +16,21 @@ if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-
     throw "Use a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
 }
 $versionNumber = [version]($AppVersion.Split('-')[0])
-if ($versionNumber -ge [version]'0.8.0' -and !$NativeEngineDir) {
+if (!$NativeEngineDir) {
     throw 'Build and stage the pinned native engine, then pass -NativeEngineDir for version 0.8.0 or later.'
 }
-if ($versionNumber -lt [version]'0.8.0' -and $NativeEngineDir) {
+if ($versionNumber -lt [version]'0.8.0') {
     throw 'Use version 0.8.0 or later for a Windows-native installer.'
 }
-if ($NativeEngineDir) {
-    $NativeEngineDir = (Resolve-Path -LiteralPath $NativeEngineDir).Path
-    $manifestPath = Join-Path $NativeEngineDir 'manifest.json'
-    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-        throw 'Build and stage the native engine before packaging the Windows-native installer.'
-    }
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    $patch = Join-Path $project 'tools/native-engine/unspike.patch'
-    if ($manifest.patch -ne (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash) {
-        throw 'The staged native engine was not built with this checkout''s patch. Rebuild the pinned runtime.'
-    }
+$NativeEngineDir = (Resolve-Path -LiteralPath $NativeEngineDir).Path
+$manifestPath = Join-Path $NativeEngineDir 'manifest.json'
+if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+    throw 'Build and stage the native engine before packaging the Windows-native installer.'
+}
+$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$patch = Join-Path $project 'tools/native-engine/unspike.patch'
+if ($manifest.patch -ne (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash) {
+    throw 'The staged native engine was not built with this checkout''s patch. Rebuild the pinned runtime.'
 }
 if (-not $InnoSetupPath) {
     $InnoSetupPath = (Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
@@ -96,17 +94,12 @@ if ($LASTEXITCODE -ne 0) { throw "The standalone Python bundle failed its import
 $output = Join-Path $PSScriptRoot "Output"
 $appVersionFile = Join-Path $stage "VERSION"
 Set-Content -LiteralPath $appVersionFile -Value $AppVersion -Encoding ASCII
-$nativeOptions = @()
-if ($NativeEngineDir) {
-    $nativeMarker = Join-Path $stage 'native-install.txt'
-    Set-Content -LiteralPath $nativeMarker -Value 'Windows-native SPIKE 2 VPX' -Encoding ASCII
-    $nativeOptions += "/DNativeEngineDir=$NativeEngineDir", "/DNativeInstallMarker=$nativeMarker"
-}
+$nativeMarker = Join-Path $stage 'native-install.txt'
+Set-Content -LiteralPath $nativeMarker -Value 'Windows-native SPIKE 2 VPX' -Encoding ASCII
+$nativeOptions = @("/DNativeEngineDir=$NativeEngineDir", "/DNativeInstallMarker=$nativeMarker")
 & $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" `
     "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" @nativeOptions "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
 if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }
-if ($NativeEngineDir) {
-    $exe = Join-Path $output 'SPIKE2-VPX-Setup.exe'
-    $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$digest  SPIKE2-VPX-Setup.exe" | Set-Content -LiteralPath "$exe.sha256" -Encoding ASCII
-}
+$exe = Join-Path $output 'SPIKE2-VPX-Setup.exe'
+$digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+"$digest  SPIKE2-VPX-Setup.exe" | Set-Content -LiteralPath "$exe.sha256" -Encoding ASCII

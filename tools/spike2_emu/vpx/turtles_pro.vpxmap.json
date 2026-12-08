@@ -1,4 +1,6 @@
 {
+  "dof_only_switches": {"1": 38, "7": 45, "20": 59, "32": 87, "40": 88},
+  "dof_only_solenoids": {"900": [1, 0]},
   "_": [
     "turtles_pro on the same table as turtles_le.vpxmap.json, made from it by tmnt_pro_map.py:",
     "every switch, coil and LED renumbered by name through the Pro's rig tables. The Pro has no",
@@ -55,6 +57,7 @@
     "coin_door_interlock": 1033
   },
   "switch_rewrite": {
+    "7": 45,
     "_": "the table's old Data East number -> Spike 2 switch id where the number names ONE thing (0 = no Stern switch: the edge is dropped). Shared numbers (20, 32, 40, 49, 50) go by object below. 21/22 are Data East's left/right slingshot: this table's slings send no number (switch_extra adds the Stern ones), but a DOF config may fire the sling toys on W21/W22 rather than S20/S21, so DOF hears them from the Stern slings (PAD-1116).",
     "10": 0,
     "11": 0,

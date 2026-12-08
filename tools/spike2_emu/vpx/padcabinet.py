@@ -214,7 +214,33 @@ def cabinet_leds(tables_dir):
 
 # ------------------------------------------------------- strips (PAD-1571) --
 
-def cabinet_strips(tables_dir):
+def _rgb_domes(rows, group_node, boards):
+    """Mirror the game's named RGB dome chain on both cabinet strips."""
+    by_node = {}
+    for row in rows:
+        if row["kind"] != "led":
+            continue
+        match = re.fullmatch(r"INTELLIGENT DOME ([1-9][0-9]*)-([RGB])", row["name"], re.I)
+        if not match:
+            continue
+        node = group_node.get(row["group"])
+        board = boards.get(node, {})
+        if (board.get("type") != "ws2812node" or not 0 <= node < coilmap.NODES
+                or not 0 <= row["index"] < 96 + coilmap.HI_IDX):
+            continue
+        number, colour = match.groups()
+        domes = by_node.setdefault(node, {})
+        domes.setdefault(int(number), {})[colour.upper()] = (node, row["index"])
+    if len(by_node) != 1:
+        return None
+    node, domes = next(iter(by_node.items()))
+    pixels = [rgb for _, rgb in sorted(domes.items()) if set(rgb) == {"R", "G", "B"}]
+    if not pixels:
+        return None
+    return {"source": "dome lamps", "node": node, "sides": [pixels, list(pixels)]}
+
+
+def cabinet_strips(tables_dir, *, allow_rom_fallbacks=False):
     """The cabinet's light strips as DOF sees them: {"source", "node",
     "sides": [left, right]}, each side a list of pixels BOTTOM FIRST, a pixel
     {colour letter: (node, channel)}; None when the title has neither.
@@ -223,14 +249,16 @@ def cabinet_strips(tables_dir):
     title has them; else its backbox speaker lights (node 7: one ring of 23),
     which then light both sides alike, in ring order - "use node 2 for
     cabinet lights and for games lacking it, use node 7" (Mike St P). Read as
-    the virtual playfield's cabinet column reads them (cablights)."""
+    the virtual playfield's cabinet column reads them (cablights).
+    Native DOF can fall back to an identified RGB dome chain or Expression topper."""
     import cablights
     dev = os.path.join(tables_dir, "device_xy.txt")
     rows = coilmap.parse_rows(_lines(dev))
     if not rows:
         return None
     gn = coilmap.group_node_for(dev, dev_rows=rows)
-    secs, _left = cablights.sections(rows, gn, cablights.boards(cablights.nodedir_for(dev)))
+    boards = cablights.boards(cablights.nodedir_for(dev))
+    secs, _left = cablights.sections(rows, gn, boards)
 
     def px(P):
         return {c: tuple(a) for c, a in P["channels"].items() if c in ("R", "G", "B")}
@@ -245,6 +273,16 @@ def cabinet_strips(tables_dir):
         if S["role"] == cablights.SPEAKER and S["pixels"]:
             ring = [px(P) for P in S["pixels"]]
             return {"source": "speakers", "node": S["node"], "sides": [ring, list(ring)]}
+    if not allow_rom_fallbacks:
+        return None
+    if domes := _rgb_domes(rows, gn, boards):
+        return domes
+    for section in secs:
+        if section["role"] != cablights.TOPPER or section["node"] != cablights.EXPRESSION_TOPPER_NODE:
+            continue
+        pixels = [channels for pixel in section["pixels"] if (channels := px(pixel)).keys() == {"R", "G", "B"}]
+        if pixels:
+            return {"source": "expression topper", "node": section["node"], "sides": [pixels, list(pixels)]}
     return None
 
 

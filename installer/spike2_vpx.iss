@@ -5,19 +5,11 @@ AppVersion={#AppVersion}
 AppVerName=SPIKE 2 VPX {#AppVersion}
 VersionInfoVersion={#Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1)}
 VersionInfoProductTextVersion={#AppVersion}
-#ifdef NativeEngineDir
 DefaultDirName={localappdata}\Programs\SPIKE 2 VPX
 DisableDirPage=no
-#else
-DefaultDirName={autopf}\SPIKE 2 VPX
-#endif
 DefaultGroupName=SPIKE 2 VPX
 DisableProgramGroupPage=yes
-#ifdef NativeEngineDir
 PrivilegesRequired=lowest
-#else
-PrivilegesRequired=admin
-#endif
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.19044
@@ -28,11 +20,7 @@ SetupIconFile={#ProjectDir}\assets\spike2_vpx.ico
 UninstallDisplayIcon={app}\assets\spike2_vpx.ico
 
 [Messages]
-#ifdef NativeEngineDir
 ConfirmUninstall=Remove %1 and its local settings and game library? Scores and settings in native saves will be deleted.
-#else
-ConfirmUninstall=Remove %1, its private emulator runtime, and its local settings and cache? Scores and settings stored inside the emulator will be deleted.
-#endif
 
 [Files]
 Source: "{#AppVersionFile}"; DestDir: "{app}"; Flags: ignoreversion
@@ -41,38 +29,51 @@ Source: "{#ProjectDir}\spike2_vpx_setup.py"; DestDir: "{app}"; Flags: ignorevers
 Source: "{#ProjectDir}\spike2_vpx_uninstall.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Play-Spike2Vpx.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-#ifdef NativeEngineDir
 Source: "{#NativeEngineDir}\*"; DestDir: "{app}\native-engine"; Flags: recursesubdirs ignoreversion
 Source: "{#NativeInstallMarker}"; DestDir: "{app}"; Flags: ignoreversion
-#else
-Source: "{#ProjectDir}\installer\setup_spike2_wsl.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
-#endif
 Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc"
 Source: "{#ProjectDir}\spike2_vpx\*.py"; DestDir: "{app}\spike2_vpx"; Flags: ignoreversion
 Source: "{#PluginDir}\spike2lcd\*"; DestDir: "{app}\plugins\spike2lcd"; Flags: ignoreversion
 Source: "{#ProjectDir}\assets\spike2_vpx.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#ProjectDir}\assets\backglasses\*.png"; DestDir: "{app}\assets\backglasses"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\*"; DestDir: "{app}\tools\spike2_emu"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc,games\*,shots\*,*.log,*.raw"
+Source: "{#ProjectDir}\tools\spike2_emu\vpx\*"; DestDir: "{app}\tools\spike2_emu\vpx"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc,*.log,*.raw"
+; Shared table preparation, cabinet, and native card readers.
+Source: "{#ProjectDir}\tools\spike2_emu\cablights.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\coilmap.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\devicexy.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\gameinfo.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\mechguard.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\nbdir.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\nbobjs.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\nodecensus.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\padisplay.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\padpath.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\padsw.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\parts.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\swelf.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\swnames.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\swstruct.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\swtable.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
+Source: "{#ProjectDir}\tools\spike2_emu\valsite.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"
 
 [Run]
-#ifdef NativeEngineDir
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"" --setup"; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: CacheSetupReady
-#else
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"" --setup"; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent
-#endif
+
+[InstallDelete]
+Type: files; Name: "{app}\spike2_vpx\runtime.py"
+Type: files; Name: "{app}\spike2_vpx\sessions.py"
+Type: files; Name: "{app}\spike2_vpx\wsl_up.py"
+Type: files; Name: "{app}\tools\spike2_emu\watch.sh"
+Type: files; Name: "{app}\tools\spike2_emu\cardstore.ps1"
 
 [UninstallDelete]
 Type: files; Name: "{app}\storage.ini"
 Type: files; Name: "{app}\cache-locations.txt"
 
 [Code]
-#ifndef NativeEngineDir
-var
-  StoragePage: TInputQueryWizardPage;
-#endif
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
@@ -82,11 +83,7 @@ var
 begin
   if CurUninstallStep <> usUninstall then
     Exit;
-#ifdef NativeEngineDir
   UninstallProgressForm.StatusLabel.Caption := 'Removing SPIKE 2 VPX data and saves...';
-#else
-  UninstallProgressForm.StatusLabel.Caption := 'Stopping and removing the SPIKE 2 runtime...';
-#endif
   Report := ExpandConstant('{tmp}\spike2-vpx-cleanup.txt');
   if not Exec(ExpandConstant('{app}\python\python.exe'),
       ExpandConstant('-I -B "{app}\spike2_vpx_uninstall.py" "') + Report + '"',
@@ -100,7 +97,6 @@ begin
   end;
 end;
 
-#ifdef NativeEngineDir
 var
   SetupUserSid: String;
   NativeCachePage: TInputDirWizardPage;
@@ -346,131 +342,3 @@ begin
   if CacheSetupFailed then
     Result := 10;
 end;
-#else
-procedure BrowseStorage(Sender: TObject);
-var
-  Index: Integer;
-  Folder: String;
-begin
-  Index := TNewButton(Sender).Tag;
-  Folder := StoragePage.Values[Index];
-  if BrowseForFolder('Choose a storage folder', Folder, True) then
-    StoragePage.Values[Index] := Folder;
-end;
-
-procedure AddStorageFolder(const Caption, PreviousKey: String);
-var
-  Index: Integer;
-  Button: TNewButton;
-begin
-  Index := StoragePage.Add(Caption, False);
-  StoragePage.Values[Index] := GetPreviousData(PreviousKey, '');
-  Button := TNewButton.Create(StoragePage);
-  Button.Parent := StoragePage.Surface;
-  Button.Caption := SetupMessage(msgButtonWizardBrowse);
-  Button.Width := ScaleX(80);
-  Button.Height := WizardForm.NextButton.Height;
-  Button.Left := StoragePage.SurfaceWidth - Button.Width;
-  Button.Top := StoragePage.Edits[Index].Top - ScaleY(1);
-  Button.Tag := Index;
-  Button.OnClick := @BrowseStorage;
-  StoragePage.Edits[Index].Width := Button.Left - ScaleX(8);
-end;
-
-procedure InitializeWizard;
-begin
-  WizardForm.Caption := 'SPIKE 2 VPX {#AppVersion} Setup';
-  Log('Setup window title: ' + WizardForm.Caption);
-  StoragePage := CreateInputQueryPage(wpSelectDir, 'SPIKE 2 storage',
-    'Choose where the emulator, compact ZIP imports, and first-load SD-card copies are stored.',
-    'Choose local Windows folders or leave them blank. The default runtime is under %LOCALAPPDATA%\Spike2Vpx, and the default cache is in WSL. Existing runtimes stay in place.');
-  AddStorageFolder('Emulator runtime folder (empty folder for a new runtime)', 'RuntimeFolder');
-  AddStorageFolder('SD-card cache location (uses a SPIKE2-VPX-cardcache subfolder)', 'CacheFolder');
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-var
-  Index: Integer;
-  Folder: String;
-begin
-  Result := True;
-  if CurPageID <> StoragePage.ID then
-    Exit;
-  for Index := 0 to 1 do
-  begin
-    Folder := Trim(StoragePage.Values[Index]);
-    if Folder <> '' then
-    begin
-      StringChangeEx(Folder, '/', '\', True);
-      if (Length(Folder) < 3) or (Copy(Folder, 2, 2) <> ':\') or
-         (not DirExists(Copy(Folder, 1, 3))) or
-         (FileExists(Folder)) or (Pos(':', Copy(Folder, 3, Length(Folder))) > 0) or
-         (Pos('*', Folder) > 0) or (Pos('?', Folder) > 0) or
-         (Pos('"', Folder) > 0) or (Pos('<', Folder) > 0) or
-         (Pos('>', Folder) > 0) or (Pos('|', Folder) > 0) then
-      begin
-        MsgBox('Choose a folder on a Windows drive, such as D:\Spike2Vpx.', mbError, MB_OK);
-        Result := False;
-        Exit;
-      end;
-      Folder := RemoveBackslashUnlessRoot(ExpandFileName(Folder));
-    end;
-    StoragePage.Values[Index] := Folder;
-  end;
-end;
-
-procedure RegisterPreviousData(PreviousDataKey: Integer);
-begin
-  SetPreviousData(PreviousDataKey, 'RuntimeFolder', StoragePage.Values[0]);
-  SetPreviousData(PreviousDataKey, 'CacheFolder', StoragePage.Values[1]);
-end;
-
-procedure RememberPreviousCache(const Config: String);
-var
-  Lines, History: TArrayOfString;
-  Index, HistoryIndex: Integer;
-  Folder, RecordPath: String;
-begin
-  if not FileExists(Config) then
-    Exit;
-  if not LoadStringsFromFile(Config, Lines) then
-    RaiseException('Could not read the previous SPIKE 2 storage locations.');
-  for Index := 0 to GetArrayLength(Lines) - 1 do
-  begin
-    if Pos('cache = ', Lines[Index]) <> 1 then
-      Continue;
-    Folder := Trim(Copy(Lines[Index], 9, Length(Lines[Index])));
-    if (Folder = '') or (CompareText(Folder, StoragePage.Values[1]) = 0) then
-      Exit;
-    RecordPath := ExpandConstant('{app}\cache-locations.txt');
-    if FileExists(RecordPath) and not LoadStringsFromFile(RecordPath, History) then
-      RaiseException('Could not read the previous SPIKE 2 cache locations.');
-    for HistoryIndex := 0 to GetArrayLength(History) - 1 do
-      if CompareText(History[HistoryIndex], Folder) = 0 then
-        Exit;
-    SetArrayLength(Lines, 1);
-    Lines[0] := Folder;
-    if not SaveStringsToUTF8File(RecordPath, Lines, True) then
-      RaiseException('Could not save the previous SPIKE 2 cache location.');
-    Exit;
-  end;
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  Lines: TArrayOfString;
-  Config: String;
-begin
-  if CurStep = ssPostInstall then
-  begin
-    Config := ExpandConstant('{app}\storage.ini');
-    RememberPreviousCache(Config);
-    SetArrayLength(Lines, 3);
-    Lines[0] := '[Storage]';
-    Lines[1] := 'runtime = ' + StoragePage.Values[0];
-    Lines[2] := 'cache = ' + StoragePage.Values[1];
-    if not SaveStringsToUTF8File(Config, Lines, False) then
-      RaiseException('Could not save SPIKE 2 storage locations.');
-  end;
-end;
-#endif

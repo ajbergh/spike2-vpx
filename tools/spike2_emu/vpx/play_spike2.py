@@ -153,6 +153,105 @@ def keep_table_settings(staged, ini):
     return put_back
 
 
+def _shadow_native_dof(script):
+    """Connect generated shadow bridges to libdof when B2S is off."""
+    marker = "==== PAD: the Spike 2 emulator drives this table (vpxshadow.py) ===="
+    if (marker not in script or "PadShadowNativeDOF" in script
+            or "Dim PadB2S, PadManagedB2SDOF, PadB2SAttached" in script):
+        return script
+    newline = "\r\n" if "\r\n" in script else "\n"
+    original, _marker, bridge = script.replace("\r\n", "\n").partition(marker)
+
+    # The oldest prepared tables handed B2S calls straight to the backglass.
+    route_end = '\tPadB2SText = re.Replace(t, "PadB2SCtl.B2S")\n'
+    route = (
+        '\tt = re.Replace(t, "PadB2SCtl.B2S")\n'
+        '\tre.Pattern = "\\bPadB2SCtl\\.B2SSetData[ \\t]+(?=DOFevent\\b)"\n'
+        '\tt = re.Replace(t, "PadSendShadowDOF ")\n'
+        '\tre.Pattern = "(\\bSub[ \\t]+DOF[ \\t]*\\([ \\t]*DOFevent[ \\t]*,[ \\t]*State'
+        '[ \\t]*\\)[ \\t]*\\r?\\n[ \\t]*If[ \\t]+)B2SOn([ \\t]+Then\\b)"\n'
+        '\tPadB2SText = re.Replace(t, "$1(B2SOn Or PadShadowNativeDOF)$2")\n'
+        'End Function\n'
+        'Sub PadSendShadowDOF(eventNumber, level)\n'
+        '\tIf PadShadowNativeDOF Then\n'
+        '\t\tController.PadDOF "E", eventNumber, level\n'
+        '\tElse\n'
+        '\t\tPadB2SCtl.B2SSetData eventNumber, level\n'
+        '\tEnd If\n'
+        'End Sub\n'
+    )
+    changes = (
+        ("Dim PadB2S\n", "Dim PadB2S, PadShadowNativeDOF\n"),
+        (route_end + "End Function\n", route),
+        (
+            "\tController.Run GetPlayerHWnd\n",
+            '\tDim padNativeSession, padNativeRom\n'
+            '\tpadNativeSession = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%PAD_NATIVE_SESSION%")\n'
+            '\tpadNativeRom = Eval("cGameName")\n'
+            '\tPadShadowNativeDOF = False\n'
+            '\tIf Not CBool(B2SOn) And Len(padNativeRom) > 0 And padNativeSession <> "%PAD_NATIVE_SESSION%" Then\n'
+            '\t\tPadShadowNativeDOF = CBool(Controller.PadNativeDOFInit(padNativeRom, padNativeSession))\n'
+            '\tEnd If\n'
+            '\tErr.Clear\n'
+            '\tController.Run GetPlayerHWnd\n',
+        ),
+        (
+            "\tController.PadB2SFinish\n",
+            "\tIf PadShadowNativeDOF Then Controller.PadDOFFinish\n"
+            "\tController.PadB2SFinish\n",
+        ),
+    )
+    for old, new in changes:
+        if bridge.count(old) != 1:
+            padlaunch.log("Native DOF: unrecognized shadow bridge. Prepare it again from the original table.")
+            return script
+        bridge = bridge.replace(old, new, 1)
+    return (original + marker + bridge).replace("\n", newline)
+
+
+def _stage_native_dof_scripts(table, *, use_native=True):
+    """Update DOF routing in the disposable Windows launch files."""
+    sidecar = table.with_suffix(".vbs")
+    for candidate in (sidecar, table.parent / "user" / sidecar.name,
+                      table.parent / "scripts" / sidecar.name,
+                      table.parent / (table.parent.name + ".vbs")):
+        if candidate.is_file():
+            raw = candidate.read_bytes()
+            try:
+                script = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                script = raw.decode("cp1252")
+            break
+    else:
+        script = embedded_script(table)
+    updated = padmigrate.metallica_lamp_script(padmigrate.shadow_dof_script(script))
+    if use_native:
+        updated = _shadow_native_dof(updated)
+    if updated != script:
+        sidecar.write_bytes(updated.encode("utf-8-sig"))
+        padlaunch.log("DOF: updated scripted table routing for this session")
+
+    companion = table.with_name(padmigrate.HELPER)
+    if not use_native or not companion.is_file() or padmigrate.HELPER.casefold() not in script.casefold():
+        return
+    helper = companion.read_bytes()
+    gate = b'\tIf PadB2SDisabled Then PadLog "DOF: off (ForceDisableB2S or B2SOff)" : Exit Sub'
+    if helper.count(gate) != 1:
+        return
+    newline = b"\r\n" if b"\r\n" in helper else b"\n"
+    helper = helper.replace(gate, newline.join((
+        b'\tIf PadB2SDisabled Then',
+        b'\t\tnativeRun = sh.ExpandEnvironmentStrings("%PAD_NATIVE_SESSION%")',
+        b'\t\tIf Len(nativeRun) > 0 And nativeRun <> "%PAD_NATIVE_SESSION%" Then',
+        b'\t\t\tPadDOFOn = CBool(Controller.PadNativeDOFInit(PadB2SGameName, nativeRun))',
+        b'\t\tEnd If',
+        b'\t\tPadLog "DOF: " & PadDOFOn & " for " & PadB2SGameName & " (B2S off)"',
+        b'\t\tExit Sub',
+        b'\tEnd If',
+    )), 1)
+    companion.write_bytes(helper)
+
+
 def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache_dir=None, stage_table=False):
     """Prepare a disposable copy with table-local assets for native play."""
     if not (native_lcd or stage_table):
@@ -221,26 +320,21 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
     return staged_table, lines
 
 
-def resolve_vpx(exe, vr=False, *, native=False):
-    """Resolve the selected build, using a matching OpenGL player for legacy VR."""
-    from vpxsetup import find_vpx, legacy_vr_exe, native_players, vpx_exe_for, vpx_exe_names, vpx_is_bgfx
+def resolve_vpx(exe):
+    """Resolve the selected Windows player."""
+    from vpxsetup import find_vpx, native_players, vpx_exe_for, vpx_exe_names
 
     if not exe:
         folder = find_vpx()
-        found = next(iter(native_players(folder)), None) if native else None
+        found = next(iter(native_players(folder)), None)
         found = found or vpx_exe_for(folder)
         exe = Path(found) if found else None
     if not exe or not exe.is_file():
         raise ValueError("Pass the path to %s with -VpxExe." % vpx_exe_names())
-    if vr and not vpx_is_bgfx(exe):
-        matching = legacy_vr_exe(exe)
-        if not matching:
-            raise ValueError(f"{exe.name} needs a matching 10.8 OpenGL build for VR.")
-        exe = Path(matching)
     return exe.resolve()
 
 
-def check_controller(*, native=False):
+def check_controller():
     import winreg
 
     name = controller_id.PROGID
@@ -254,9 +348,7 @@ def check_controller(*, native=False):
     # A checkout can be launched against an older registered controller.
     # Only overlap startup when the actual COM server supports waiting for us.
     if not padcontroller.pythoncom:
-        if native:
-            raise RuntimeError("Install the Windows COM support bundled with SPIKE 2 VPX.")
-        return False
+        raise RuntimeError("Install the Windows COM support bundled with SPIKE 2 VPX.")
     import win32com.client
 
     com = padcontroller.pythoncom
@@ -264,62 +356,14 @@ def check_controller(*, native=False):
     controller = None
     try:
         controller = win32com.client.Dispatch(name, clsctx=com.CLSCTX_LOCAL_SERVER)
-        if native:
-            if controller.PadNativeStartup is not True:
-                raise RuntimeError("Register the native SPIKE 2 VPX controller in Setup.")
-            return getattr(controller, "PadNativeOverlap", False) is True
-        return controller.PadExternalStartup is True
+        if controller.PadNativeStartup is not True:
+            raise RuntimeError("Register the native SPIKE 2 VPX controller in Setup.")
+        return getattr(controller, "PadNativeOverlap", False) is True
     except (AttributeError, com.com_error) as exc:
-        if native:
-            raise RuntimeError("Register the native SPIKE 2 VPX controller in Setup.") from exc
-        return False
+        raise RuntimeError("Register the native SPIKE 2 VPX controller in Setup.") from exc
     finally:
         del controller
         com.CoUninitialize()
-
-
-def card_in_folder(folder, native_title):
-    images = [path for path in folder.iterdir() if path.suffix.lower() == ".raw" and path.is_file()]
-    title = native_title.lower()
-    matches = [path for path in images if path.stem.lower() == title
-               or path.name.lower().startswith((title + "-", title + "."))]
-    candidates = matches or images
-    if len(candidates) == 1:
-        return candidates[0]
-    if candidates:
-        names = ", ".join(sorted(path.name for path in candidates))
-        raise ValueError(f"Multiple .raw images in {folder}: {names}. Choose one with -Card.")
-    raise ValueError(f"No game executable or .raw image in {folder}. Pass a prepared SD image with -Card.")
-
-
-def startup_error(launch):
-    problem = "Stern runtime did not become ready" if launch.alive() else "Stern runtime exited during startup"
-    return RuntimeError(f"{problem}. See {launch.logfile}")
-
-
-def wait_for_rig(launch, deadline):
-    while launch.alive() and time.monotonic() < deadline:
-        launch.poll_cache_progress()
-        record = padcontroller.Rig.board_slot(launch.slot)
-        if record and record.get("label") == launch.label:
-            if record.get("game") != launch.title:
-                raise RuntimeError("The rig started a different title from the table's map.")
-            return padcontroller.Rig(launch.title, record=record)
-        time.sleep(0.2)
-    raise startup_error(launch)
-
-
-def wait_for_game(launch, rig, deadline, player=None):
-    while launch.alive() and time.monotonic() < deadline:
-        if player is not None and player.poll() is not None:
-            return False
-        launch.poll_cache_progress()
-        if padcontroller.block_in_wsl(rig, timeout=min(5, max(0.1, deadline - time.monotonic()))):
-            return True
-        time.sleep(0.5)
-    if player is not None and player.poll() is not None:
-        return False
-    raise startup_error(launch)
 
 
 def legacy_vpx_ini(exe):
@@ -362,6 +406,14 @@ def _cli_ini_path(vpx_arguments):
     return None
 
 
+def _cli_pref_path(exe, vpx_arguments):
+    tokens = split_vpx_arguments(vpx_arguments) if isinstance(vpx_arguments, str) else vpx_arguments
+    for option, value in zip(tokens, tokens[1:]):
+        if option.casefold() in ("-prefpath", "/prefpath") and value.strip():
+            return (exe.parent / value).resolve()
+    return None
+
+
 def _strip_ini_args(args):
     out = []
     skip = False
@@ -387,7 +439,26 @@ def bgfx_ini(exe):
 
 def _effective_bgfx_ini(exe, vpx_arguments=""):
     override = _cli_ini_path(vpx_arguments)
-    return override if override is not None else bgfx_ini(exe)
+    if override is not None:
+        return (exe.parent / override).resolve()
+    preferences = _cli_pref_path(exe, vpx_arguments)
+    return preferences / "VPinballX.ini" if preferences is not None else bgfx_ini(exe)
+
+
+def _launch_dof_base(exe, vpx_args):
+    """Resolve DOF against the preferences used by this VPX invocation."""
+    from padvpx import vpx_ini_get
+
+    source = _effective_bgfx_ini(exe, vpx_args)
+    values = vpx_ini_get(("DOFPath",), section="Plugin.DOF", path=source)
+    explicit_path = (values.get("DOFPath") or "").strip()
+    if explicit_path:
+        path = (exe.parent / os.path.expandvars(explicit_path)).resolve()
+        return padcontroller._normalize_dof_base(path)
+    preferences = _cli_pref_path(exe, vpx_args)
+    if preferences is not None:
+        return str(preferences)
+    return padcontroller._native_dof_base_dir(os.fspath(source), "")
 
 
 def bgfx_launch_ini(exe, cleanup, disable_b2s, *, native_lcd=False, vr=False,
@@ -479,30 +550,14 @@ def require_native_lcd_flasher(table, vr=False):
     raise ValueError("Set the backbox flasher to Display with source ctrl://spike2lcd/display in the 10.9 table copy.")
 
 
-def vr_ini(exe, vr, ini=None):
-    """Set VR_INI's keys for this launch of *exe* in *ini* (a run's own copy),
-    else in the user's VPX INI. Returns what puts the user's INI back, or None
-    when there is nothing to put back: a DirectX player has no VR keys, and a
-    copy is thrown away. The real INI is used so the VR table position a
-    player sets in-game is kept: VPX saves it there."""
-    from padvpx import vpx_ini_get, vpx_ini_path, vpx_ini_set
-    from vpxsetup import VR_INI, vpx_player
+def desktop_ini(exe, ini):
+    """Stop the 10.8 OpenGL player from entering VR in a desktop session."""
+    from padvpx import vpx_ini_set
+    from vpxsetup import vpx_player
 
     player = vpx_player(exe)
-    if not player or not player["vr"]:
-        return None
-    path = str(ini) if ini else vpx_ini_path()
-    keys = VR_INI[bool(vr)]
-    before = {section: vpx_ini_get(values, section=section, path=path) for section, values in keys.items()}
-    for section, values in keys.items():
-        vpx_ini_set(values, section=section, path=path)
-    if ini:
-        return None
-
-    def put_back():
-        for section, values in before.items():
-            vpx_ini_set(values, section=section, path=path)
-    return put_back
+    if player and player["vr"]:
+        vpx_ini_set({"AskToTurnOn": 2}, section="PlayerVR", path=ini)
 
 
 def split_vpx_arguments(text):
@@ -530,96 +585,6 @@ def split_vpx_arguments(text):
         free(arguments)
 
 
-def play(launch, exe, table, timeout, progress=None, *, overlap=False, disable_b2s=False,
-         vr=False, native_lcd=False, vpx_arguments=""):
-    from vpxsetup import vpx_is_bgfx
-
-    extra_arguments = split_vpx_arguments(vpx_arguments)
-    bgfx = vpx_is_bgfx(exe)
-    if native_lcd:
-        require_native_lcd(exe, vr)
-        if vr:
-            require_native_lcd_flasher(table, vr)
-    elif bgfx and vr:
-        raise ValueError("SPIKE 2 VR requires VPX 10.8 OpenGL for Stern LCD capture.")
-    # COM can discover the run from the board independently of VPX's environment.
-    if padcontroller.Rig.board_run(launch.title):
-        raise RuntimeError(f"Close the existing {launch.title} rig before starting this table.")
-    vpx_lcd.restore_display()       # a VR run stopped before it could put the user's back
-    with ExitStack() as cleanup:
-        if native_lcd:
-            shared = padlaunch.padpath.to_win("/dev/shm", launch.distro)
-            if not shared:
-                raise RuntimeError("Could not open the SPIKE 2 runtime's shared memory folder for the native LCD.")
-            folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-lcd-", dir=shared))
-            launch.native_lcd = Path(folder) / "lcd.rgb"
-        if vr and not native_lcd:
-            # Before the run starts, and closed after it stops (callbacks run last
-            # first), so the LCD isn't moved back while the game is still up.
-            cleanup.callback(vpx_lcd.VrLcd(launch).close)
-        cleanup.callback(launch.stop)
-        command = [str(exe), *extra_arguments]
-        ini = None
-        target = vpx_lcd.placement_target()
-        # In VR, VrLcd puts the LCD in the backbox and keeps it in front.
-        overlay = target is None and not vr and not native_lcd and vpx_lcd.windowed_overlay()
-        if bgfx:
-            # BGFX uses borderless fullscreen and ignores the old minimize flag.
-            ini = bgfx_launch_ini(exe, cleanup, disable_b2s, native_lcd=native_lcd, vr=vr)
-            users = bgfx_ini(exe)
-        else:
-            command.append("-ExtMinimized")
-            if overlay:
-                command.append("-DisableTrueFullscreen")
-            if disable_b2s:
-                folder = cleanup.enter_context(TemporaryDirectory(prefix="spike2-vpx-b2s-"))
-                ini = Path(folder) / "VPinballX.ini"
-                users = b2s_disabled_ini(exe, ini)
-            put_back = vr_ini(exe, vr, ini)
-            if put_back:
-                cleanup.callback(put_back)      # after VPX has closed and saved its own
-        if ini is not None:
-            cleanup.callback(keep_vpx_changes(ini, users))      # after VPX has closed
-            command.extend(["-Ini", str(ini)])
-        command.extend(["-play", str(table)])
-        launch.windows_lcd = target
-        launch.start()
-        if target is not None or overlay:
-            cleanup.callback(vpx_lcd.Placement(launch, target).close)
-        deadline = time.monotonic() + timeout
-        rig = wait_for_rig(launch, deadline)
-        overlap = overlap and rig.prepared_launch
-        if progress:
-            progress("Connecting controller", False)
-        if not overlap:
-            wait_for_game(launch, rig, deadline)
-        env = dict(os.environ, PAD_WSL_DISTRO=rig.distro, PAD_ROOT_WSL=rig.root,
-                   PAD_SLOT=str(launch.slot), PAD_VPX_LINK="1")
-        if native_lcd:
-            env["PAD_NATIVE_LCD"] = str(launch.native_lcd)
-        else:
-            env.pop("PAD_NATIVE_LCD", None)
-        if progress:
-            progress("Opening VPX", False)
-        with subprocess.Popen(command, cwd=exe.parent,
-                              env=env, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) as vpx:
-            if overlap:
-                try:
-                    if not wait_for_game(launch, rig, deadline, vpx):
-                        return vpx.returncode
-                except BaseException:
-                    if vpx.poll() is None:
-                        vpx.terminate()
-                    raise
-            if progress:
-                progress("Playing in Visual Pinball X", True)
-            while True:
-                try:
-                    return vpx.wait()
-                except KeyboardInterrupt:
-                    print("Close VPX to stop the Stern runtime and release its slot.", file=sys.stderr)
-
-
 def native_lcd_for_player(exe, vr=False):
     """Validate a native player and report whether it uses the LCD plugin."""
     from vpxsetup import NATIVE_PLAYER_REQUIREMENT, legacy_native_player_supported, native_player_supported
@@ -631,6 +596,32 @@ def native_lcd_for_player(exe, vr=False):
             raise ValueError("VR requires VPX 10.9 BGFX x64 and OpenXR. Turn off VR to play with VPX 10.8.")
         return False
     raise ValueError(f"Native SPIKE 2 play requires {NATIVE_PLAYER_REQUIREMENT}.")
+
+
+def _prepare_native_expression(launch):
+    """Prepare Expression Lighting for a native game using legacy DirectOutput."""
+    try:
+        app_root = str(Path(__file__).resolve().parents[3])
+        if app_root not in sys.path:
+            sys.path.insert(0, app_root)
+        import padcabinet
+        from spike2_vpx import dof_config
+
+        kit = padlaunch.kit_load()
+        if padcabinet.strip_mode(kit) != "auto":
+            return
+        dirs, write_root, sync_allowed = padcontroller._isolated_dof_dirs(launch.dof_backend)
+        roms = dof_config.table_roms([launch.original_table], resolve_parent=padcontroller.dof_rom_for)
+        if not roms and getattr(launch, "title", None):
+            roms = [launch.title]
+        plan = dof_config.auto_configure(
+            dirs, kit, table_file=launch.original_table, roms=roms, sync=sync_allowed,
+            allowed_write_root=write_root,
+        )
+        launch.dof_strips = dof_config.prepared_expression_plan(plan)
+        padlaunch.log(f"DOF auto strips: {plan.status}")
+    except Exception as exc:  # noqa: BLE001
+        padlaunch.log(f"DOF auto strips skipped: {exc}")
 
 
 def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False, vr=False,
@@ -650,36 +641,18 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
             require_native_lcd_flasher(table, vr)
     else:
         launch.display_rect = vpx_lcd.legacy_native_target(launch.data / "rig-board")
-    overlap = check_controller(native=True)
+    overlap = check_controller()
     vpx_args = split_vpx_arguments(vpx_arguments)
     dof_backend = padcontroller._dof_backend_preference()
     launch.original_table = str(Path(original_table or table).resolve())
-    if not disable_b2s and dof_backend != "disabled":
-        try:
-            app_root = str(Path(__file__).resolve().parents[3])
-            if app_root not in sys.path:
-                sys.path.insert(0, app_root)
-            import padcabinet
-            from spike2_vpx import dof_config
-
-            kit = padlaunch.kit_load()
-            if padcabinet.strip_mode(kit) == "auto":
-                dirs, write_root, sync_allowed = padcontroller._isolated_dof_dirs()
-                roms = dof_config.table_roms([launch.original_table], resolve_parent=padcontroller.dof_rom_for)
-                if not roms and getattr(launch, "title", None):
-                    roms = [launch.title]
-                extra_kwargs = {}
-                if write_root is not None:
-                    extra_kwargs["allowed_write_root"] = write_root
-                if not sync_allowed:
-                    extra_kwargs["sync"] = False
-                plan = dof_config.auto_configure(
-                    dirs, kit, table_file=launch.original_table, roms=roms, **extra_kwargs,
-                )
-                launch.dof_strips = (plan.base, plan.parts, plan.summary_base) if plan.active else (0, 1, 0)
-                padlaunch.log(f"DOF auto strips: {plan.status}")
-        except Exception as exc:  # noqa: BLE001
-            padlaunch.log(f"DOF auto strips skipped: {exc}")
+    base = _launch_dof_base(exe, vpx_args) if plugin and dof_backend in ("auto", "native") else None
+    use_native_dof, launch.dof_base = padcontroller._native_dof_eligible(dof_backend, base=base)
+    launch.dof_player_dir = str(exe.parent)
+    if use_native_dof and dof_backend == "auto":
+        use_native_dof = bool(padcontroller.libdof_dll_candidates([launch.dof_player_dir]))
+    launch.dof_backend = ("native" if use_native_dof else "legacy") if dof_backend != "disabled" else "disabled"
+    if Path(table).resolve() != Path(launch.original_table):
+        _stage_native_dof_scripts(Path(table), use_native=use_native_dof)
     with ExitStack() as cleanup:
         ini = None
         if plugin:
@@ -699,7 +672,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
                 if override is not None:
                     override = (exe.parent / override).resolve()
                 users = legacy_launch_ini(exe, ini, disable_b2s, override)
-                vr_ini(exe, False, ini)
+                desktop_ini(exe, ini)
         if ini is not None:
             cleanup.callback(keep_vpx_changes(ini, users))  # after VPX has closed
         cleanup.callback(launch.stop)
@@ -713,10 +686,10 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
         if not overlap or launch.firmware_retry_available:
             launch.wait_ready(timeout)
             launch.place_display()
+        if dof_backend != "disabled" and not use_native_dof and not disable_b2s:
+            _prepare_native_expression(launch)
         deadline = time.monotonic() + timeout
         env = dict(os.environ, PAD_NATIVE_LCD=str(launch.native_lcd), PAD_NATIVE_SESSION=str(launch.session))
-        for key in ("PAD_WSL_DISTRO", "PAD_ROOT_WSL", "PAD_SLOT"):
-            env.pop(key, None)
         args = [str(exe), *vpx_args]
         if ini is not None:
             args = [str(exe), *_strip_ini_args(vpx_args), "-Ini", str(ini)]
@@ -765,9 +738,7 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=False)
-    source.add_argument("--game-dir", help="Executable title directory, or Windows folder containing a .raw image")
-    source.add_argument("--card", type=Path, help="Prepared SPIKE 2 card image")
+    parser.add_argument("--card", type=Path, help="Prepared SPIKE 2 card image")
     parser.add_argument("--table", type=Path, required=True, help="PAD-patched .vpx file")
     parser.add_argument("--vpx-exe", type=Path,
                         help="Override the installed VPX player. Native desktop play accepts VPX 10.8 x64.")
@@ -776,7 +747,6 @@ def main():
     parser.add_argument("--native-lcd", action="store_true",
                         help="Use the bundled Stern LCD plugin (automatic with VPX 10.9 BGFX in native play)")
     parser.add_argument("--native-runtime", type=Path, help="Path to the SPIKE 2 VPX native runtime")
-    parser.add_argument("--distro", help="Override the prepared WSL distribution")
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
     parser.add_argument("--vpx-arguments-base64", help=argparse.SUPPRESS)
     parser.add_argument("--startup-timeout", type=int, default=180)
@@ -791,9 +761,6 @@ def main():
                          if args.vpx_arguments_base64 is not None else None)
         from native_session import NativeLaunch, configured_runtime, registered_card
 
-        native = args.native_runtime or configured_runtime()
-        if native and (args.distro or args.game_dir):
-            raise ValueError("Native play uses a local --card or a registered card. Re-export older launch commands.")
         if args.app_game:
             if args.native_runtime:
                 raise ValueError("Exported games use the runtime configured in the app.")
@@ -803,6 +770,9 @@ def main():
                 raise ValueError("Use -NativeLcd with -Card and -Table without -AppGame.")
             return play_app_game(args.app_game, args.card, args.table, args.startup_timeout,
                                  vpx_arguments, vr=True if args.vr else None)
+        native = args.native_runtime or configured_runtime()
+        if not native:
+            raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
         table = args.table.resolve(strict=True)
         if not table.is_file() or table.suffix.lower() != ".vpx":
             raise ValueError("Pass a PAD-patched .vpx table.")
@@ -814,68 +784,30 @@ def main():
         if not mapping or mapping.get("platform", "spike2") != "spike2":
             raise ValueError(f"No SPIKE 2 map was found for {title}.")
         from padvpx import require_script_release, require_table_player
-        from vpxsetup import vpx_is_bgfx
 
         require_script_release(script, mapping)
         native_title = padlaunch.game_for(title)
         if not re.fullmatch(r"[A-Za-z0-9_-]+", native_title):
             raise ValueError(f"Invalid native SPIKE 2 game name in the map for {title}.")
-        exe = resolve_vpx(args.vpx_exe, args.vr and not args.native_lcd and not native, native=bool(native))
+        exe = resolve_vpx(args.vpx_exe)
         status = require_table_player(mapping, exe)
         if status == "untested":
             print(f"Table compatibility with {exe.name} is untested.", flush=True)
-        if native:
-            native_lcd = native_lcd_for_player(exe, args.vr)
-            if args.native_lcd and not native_lcd:
-                require_native_lcd(exe, args.vr)
-        else:
-            native_lcd = args.native_lcd or (args.vr and vpx_is_bgfx(exe))
-            if native_lcd:
-                require_native_lcd(exe, args.vr)
-        overlap = check_controller() if not native else False
+        native_lcd = native_lcd_for_player(exe, args.vr)
+        if args.native_lcd and not native_lcd:
+            require_native_lcd(exe, args.vr)
+        card = args.card or registered_card(title)
+        if not card:
+            raise ValueError(f"Select or register a Windows-local SPIKE 2 card for {title}.")
         original_table = table
         table, lines = prepare_launch_table(cleanup, table, script, title, args.vr, native_lcd,
-                                            cache_dir=native_table_cache(), stage_table=bool(native))
+                                            cache_dir=native_table_cache(), stage_table=True)
         for line in lines:
             print(line, flush=True)
-
-        if native:
-            card = args.card or registered_card(title)
-            if not card:
-                raise ValueError(f"Select or register a Windows-local SPIKE 2 card for {title}.")
-            launch = NativeLaunch(title, card, runtime=native)
-            return play_native(launch, exe, table, args.startup_timeout, vr=args.vr,
-                               progress=lambda message, _: print(message, flush=True),
-                               vpx_arguments=vpx_arguments or "", original_table=original_table)
-        if not args.card and not args.game_dir:
-            raise ValueError("Pass --card or --game-dir.")
-        distro = args.distro or padlaunch.distro()
-        card = args.card
-        game_dir = args.game_dir
-        if game_dir and not game_dir.startswith("/"):
-            folder = Path(game_dir).resolve(strict=True)
-            if not folder.is_dir():
-                raise ValueError("-GameDir requires a directory. Pass an image file with -Card.")
-            if (folder / "game").is_file():
-                game_dir = padlaunch.padpath.to_wsl(str(folder), distro)
-            else:
-                card = card_in_folder(folder, native_title)
-                game_dir = None
-        if card:
-            card = card.resolve(strict=True)
-            if not card.is_file():
-                raise ValueError("-Card requires a prepared SPIKE 2 image file.")
-        else:
-            game_dir = game_dir.rstrip("/")
-            probe = subprocess.run(padlaunch.wsl_head(distro) + ["-e", "test", "-x", game_dir + "/game"],
-                                   capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
-            if probe.returncode:
-                detail = padlaunch._text(probe.stderr).strip()
-                raise RuntimeError(f"WSL could not access an executable at {game_dir}/game. {detail}".strip())
-        launch = padlaunch.Launch(title, str(card) if card else None, dist=distro, minutes=0,
-                                  game_dir=game_dir, prepared=True)
-        return play(launch, exe, table, args.startup_timeout, overlap=overlap,
-                    vr=args.vr, native_lcd=native_lcd, vpx_arguments=vpx_arguments or "")
+        launch = NativeLaunch(title, card, runtime=native)
+        return play_native(launch, exe, table, args.startup_timeout, vr=args.vr,
+                           progress=lambda message, _: print(message, flush=True),
+                           vpx_arguments=vpx_arguments or "", original_table=original_table)
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:

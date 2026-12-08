@@ -14,6 +14,7 @@ from time import monotonic
 import padlaunch
 
 # padlaunch adds the rig's analysis tools to sys.path.
+import devicexy
 import nbdir
 import nbobjs
 import nodecensus
@@ -28,7 +29,7 @@ TESTED_BUILDS = Path(__file__).with_name("native-tested-builds.json")
 AVENGERS_1_12_0_ELF_SHA256 = "60b34adb52bad5589ff6c4e3578df7dd59060f085a476b055048041c2ad9f053"
 METALLICA_1_05_0_ELF_SHA256 = "164b7f3f45e9e2a7a5e36e7a7f84c2e53da1c9d366f92c21eb5b1f8ceedb7550"
 UNTESTED_CARD_BUILD = "Untested card build"
-PROFILE_SCHEMA = 9
+PROFILE_SCHEMA = 10
 
 
 COMMON_ENV = {
@@ -63,6 +64,7 @@ class CardProfile:
     boot_switches: str = ""
     guarded_adjustments: str = ""
     fallback_switch_table: str = ""
+    device_table: str = ""
 
     @property
     def build_label(self):
@@ -393,7 +395,7 @@ def derive_profile(runtime, card, title, cache=None, *, cancelled=None):
         saved = cache / (_profile_key(identity, game) + ".json")
         try:
             cached = json.loads(saved.read_text(encoding="utf-8"))
-            if isinstance(cached, dict):
+            if isinstance(cached, dict) and isinstance(cached.get("device_table"), str):
                 cached.pop("switch_table", None)  # Discard the old static wiring.
                 profile = CardProfile(**cached)
                 if (isinstance(profile.node_identities, str) and profile.node_identities
@@ -435,11 +437,19 @@ def derive_profile(runtime, card, title, cache=None, *, cancelled=None):
         env, nodes, boot_switches, fallback_switch_table = _analysis(elf, game, hexdir, cancelled=cancelled)
         _check_cancelled(cancelled)
         guarded_adjustments = _guarded_adjustments(elf)
+        _check_cancelled(cancelled)
+        try:
+            devices = devicexy.build(game, elf_path=elf)
+            device_table = devicexy.text(game, devices, None, devicexy.PF_W, devicexy.PF_H, elf)
+        except (OSError, ValueError, IndexError, AssertionError, struct.error, SystemExit) as exc:
+            padlaunch.log(f"Could not derive cabinet devices for {game}: {exc}")
+            device_table = ""
+        _check_cancelled(cancelled)
     if _card_identity(card) != identity:
         raise ValueError("The card image changed during profile derivation. Retry with a stable image.")
     profile = CardProfile(game, root, boot, games, path, digest, env, nodes,
                           parts.images_conf_testcard(config.decode("utf-8", "replace")), boot_switches,
-                          guarded_adjustments, fallback_switch_table)
+                          guarded_adjustments, fallback_switch_table, device_table)
     # A failed identity derivation should be retried on the next launch.
     if saved is not None and nodes:
         _write_json(saved, asdict(profile))
