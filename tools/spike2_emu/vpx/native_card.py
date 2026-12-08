@@ -291,6 +291,21 @@ def _check_cancelled(cancelled):
         raise RuntimeError("The native launch was cancelled.")
 
 
+def _writable_span(elf):
+    """Bytes from the lowest to the highest writable PT_LOAD address (hwshim's finder skips >= 64 MiB)."""
+    with open(elf, "rb") as stream:
+        data = stream.read(0x1000)
+    phoff, = struct.unpack_from("<I", data, 0x1C)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x2A)
+    lo = hi = None
+    for i in range(phnum):
+        p_type, _o, vaddr, _pa, _fs, memsz, flags = struct.unpack_from("<IIIIIII", data, phoff + i * phentsize)
+        if p_type == 1 and flags & 2:
+            lo = vaddr if lo is None else min(lo, vaddr)
+            hi = vaddr + memsz if hi is None else max(hi, vaddr + memsz)
+    return 0 if lo is None else hi - lo
+
+
 def _analysis(elf, game, hexdir, *, cancelled=None):
     env = {"PAD_GAME": game}
     _check_cancelled(cancelled)
@@ -309,8 +324,11 @@ def _analysis(elf, game, hexdir, *, cancelled=None):
     if validation:
         env.update(PAD_VAL_MOD=f"0x{validation[0]:06x}", PAD_VAL_AUD=f"0x{validation[1]:06x}")
     _check_cancelled(cancelled)
+    # Only titles whose writable segment the shim's by-shape finder cannot scan (64 MiB or more) need the
+    # globals; elsewhere the finder's table is the one the shim reads correctly (D&D LE: swstruct's struct
+    # makes the shim read entry[] 8 bytes off and no switch reaches the game).
     try:
-        switch_globals = swstruct.find_globals(elf)
+        switch_globals = swstruct.find_globals(elf) if _writable_span(elf) >= 0x4000000 else None
     except (ValueError, IndexError, AssertionError, struct.error):
         switch_globals = None
     if switch_globals:

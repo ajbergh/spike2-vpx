@@ -884,6 +884,43 @@ def test_swstruct_derives_switch_globals_and_ignores_nbobjs(tmp_path):
     assert fallback == ""
 
 
+def test_swstruct_globals_only_for_writable_spans_the_finder_skips(tmp_path):
+    # hwshim's by-shape finder covers writable regions under 64 MiB, and there its table is the one it reads
+    # correctly: on dungeons_and_dragons_le 1.11.0 (.data+.bss 0x17e064) swstruct's PAD_SW_STRUCT made the shim
+    # read entry[] 8 bytes past the finder's table and no switch reached the game.
+    sw_count = 0x0061E5AC
+    sw_struct = 0x00620E90
+    words = []
+    for _ in range(3):
+        words.extend([
+            _arm_movw(3, sw_count & 0xFFFF),
+            _arm_movt(3, sw_count >> 16),
+            0xE5933000,  # ldr r3, [r3]
+            0xE1500003,  # cmp r0, r3
+            _arm_movw(3, sw_struct & 0xFFFF),
+            _arm_movt(3, sw_struct >> 16),
+            0xE5931000,  # ldr r1, [r3]
+            0xE0811280,  # add r1, r1, r0, lsl #5
+        ])
+    elf = tmp_path / "game"
+    elf.write_bytes(_synthetic_arm_elf(words, data_memsz=0x00200000))
+    import swstruct
+    assert swstruct.find_globals(elf) == (sw_struct, sw_count)   # found, but not needed
+    assert native_card._writable_span(elf) == 0x00200000
+
+    hexdir = tmp_path / "fw"
+    hexdir.mkdir()
+    env, _, _, _ = native_card._analysis(elf, "dungeons_and_dragons_le", hexdir)
+    assert "PAD_SW_STRUCT" not in env
+    assert "PAD_SW_COUNT" not in env
+
+    big = tmp_path / "big_game"
+    big.write_bytes(_synthetic_arm_elf(words, data_memsz=0x04000000))
+    assert native_card._writable_span(big) == 0x04000000
+    env, _, _, _ = native_card._analysis(big, "dungeons_and_dragons_le", hexdir)
+    assert env["PAD_SW_STRUCT"] == f"0x{sw_struct:08x}"
+
+
 def test_derive_profile_honors_cancellation(tmp_path):
     card = tmp_path / "card.raw"
     card.touch()
