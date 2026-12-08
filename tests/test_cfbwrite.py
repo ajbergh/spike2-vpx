@@ -47,6 +47,18 @@ class CfbWriteTest(unittest.TestCase):
         self.assertEqual(got, streams)
         self.assertEqual(storages, {("GameStg",), ("TableInfo",), ("Empty",)})
 
+    def test_storage_entry_has_zero_start_sector(self):
+        path = self.path("storage.vpx")
+        cfbwrite.write(path, {}, storages=[("Empty",)])
+        data = Path(path).read_bytes()
+        directory_sector = int.from_bytes(data[48:52], "little")
+        directory_offset = (directory_sector + 1) * cfbwrite.SECTOR
+        directory = data[directory_offset:directory_offset + cfbwrite.SECTOR]
+        entries = [directory[offset:offset + 128] for offset in range(0, len(directory), 128)]
+        storage = next(entry for entry in entries
+                       if entry[66] == 1 and entry[:entry[64] - 2].decode("utf-16-le") == "Empty")
+        self.assertEqual(int.from_bytes(storage[116:120], "little"), 0)
+
     def test_many_entries_keep_their_order_free_tree(self):
         streams = {("GameStg", "GameItem%d" % i): ("item %d" % i).encode() * (i % 7 + 1)
                    for i in range(300)}

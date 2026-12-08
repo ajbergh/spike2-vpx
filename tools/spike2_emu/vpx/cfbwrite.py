@@ -171,12 +171,17 @@ def write(path, streams, storages=()):
             name = node.name.encode("utf-16-le")
             if len(name) > 62:
                 raise ValueError("name too long: %s" % node.name)
+            if node.kind == 1:
+                start = 0
+            elif node.size or node.kind == 5:
+                start = node.start
+            else:
+                start = END
             d += struct.pack("<64sHBBIII16sIQQIQ",
                              name, len(name) + 2, node.kind, 1,
                              node.left, node.right, node.child,
                              b"\0" * 16, 0, 0, 0,
-                             node.start if node.size or node.kind == 5 else END,
-                             node.size)
+                             start, node.size)
         while len(d) % SECTOR:
             d += struct.pack("<64sHBBIII16sIQQIQ", b"", 0, 0, 0,
                              NOSTREAM, NOSTREAM, NOSTREAM, b"\0" * 16, 0, 0, 0, 0, 0)
