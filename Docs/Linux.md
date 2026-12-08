@@ -75,27 +75,50 @@ that is met. `busybox=0` doesn't prevent play.
 
 ## 2. Install the plugin into VPX
 
-The plugin is built against the VPX plugin headers from the exact commit
-your VPX build was made from, because that API changes between commits. The
-installer needs a clone of the VPX source to get them:
+The plugin must match the VPX build it goes into, because VPX's plugin API
+changes between commits. `install.sh` reads the commit from the VPX folder's
+name (`4fc7801e7` in `VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release`).
+
+**From a release:** download `SPIKE2-VPX-<version>-Linux-x64.tar.gz` and its
+`.sha256` from the
+[releases page](https://github.com/ajbergh/spike2-vpx/releases), check and
+unpack it, and install the plugin:
+
+```sh
+sha256sum --check SPIKE2-VPX-<version>-Linux-x64.tar.gz.sha256
+tar -xzf SPIKE2-VPX-<version>-Linux-x64.tar.gz -C ~
+cd ~/spike2-vpx-<version>/plugins/spike2
+./install.sh ~/VPX/VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release
+```
+
+The release has the plugin prebuilt for VPX 10.9.0-7175 (`4fc7801e7`), so
+for that build nothing is compiled.
+
+**From a source checkout,** or for that VPX build without the prebuilt
+plugin, the same command builds the plugin (it needs cmake and g++). It
+downloads that build's plugin headers and checks them against the hashes in
+`fetch-sdk.sh`.
+
+**For any other VPX build,** the headers come from a clone of the VPX
+source at that build's commit:
 
 ```sh
 git clone https://github.com/vpinball/vpinball ~/src/vpinball
-cd spike2-vpx/plugins/spike2
-./install.sh ~/VPX/VPinballX_BGFX-10.9.0-7175-4fc7801e7-linux-x64-Release ~/src/vpinball
+./install.sh ~/VPX/VPinballX_BGFX-10.9.0-<build>-<commit>-linux-x64-Release ~/src/vpinball
 ```
 
 `install.sh` does three things:
 
-- Builds the plugin with the headers from the commit in the VPX folder's name.
-- Links `build/spike2` into the VPX folder's `plugins/spike2`.
+- Uses the prebuilt plugin, or builds it.
+- Links the plugin folder into the VPX folder's `plugins/spike2`.
 - Sets `[Plugin.Spike2] Enable = 1` in
   `~/.local/share/VPinballX/10.9/VPinballX.ini`. Set `VPX_INI` to use a
   different file. The first time it changes the ini, it saves the old one as
   `VPinballX.ini.before-spike2`.
 
 Run VPX once before installing, so the ini exists. Run `install.sh` again
-whenever you update VPX.
+whenever you update VPX. The rest of this guide's commands run from the
+unpacked release folder or the checkout in the same way.
 
 ## 3. Tell it where your card images are
 

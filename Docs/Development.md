@@ -70,8 +70,12 @@ To include an in-place upgrade, enter an earlier native release tag in
 **previous_native_tag**. The runner downloads the installer and checksum
 from that release in this repository and checks the file before running it.
 
-Pushing a version tag uses the tag's version and attaches the installer
-and checksum to a draft release. Pre-release tags such as `v0.8.2`
+The same workflow builds the Linux release archive on Ubuntu 24.04 (see
+[Build a Linux release](#build-a-linux-release)), and the run's
+**Artifacts** section has it too.
+
+Pushing a version tag uses the tag's version and attaches the installer,
+the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.2`
 create an unsigned prerelease draft with the matching release notes;
 stable tags such as `v0.8.0` create a normal draft release.
 [0.8.1-beta development notes](Release-Notes-0.8.1-beta.md)
@@ -110,6 +114,34 @@ checks the selected install directory and saved data, then uninstalls the
 new version. The files checked across repair and upgrade include the game
 library, a prepared-table fixture, cabinet and VPX preferences, and native
 saves. Run with just `-Installer` and `-Version` for the single-package test.
+
+## Build a Linux release
+
+The Linux release is `SPIKE2-VPX-<version>-Linux-x64.tar.gz`, with a
+`.sha256` file. It holds the committed tree and the VPX plugin prebuilt
+for the VPX build in `plugins/spike2/fetch-sdk.sh --print-pinned`
+(10.9.0-7175, `4fc7801e7`). Players unpack it and follow
+[Linux.md](Linux.md). The rig's own binaries aren't prebuilt: the rig
+builds them on the player's machine on the first run, because the guest
+libraries link against the libc of the player's card image.
+
+To build and check one on Linux (needs git, cmake, g++ and curl):
+
+```sh
+scripts/build-linux-release.sh            # VERSION, into dist/
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.2-Linux-x64.tar.gz
+```
+
+The archive is built from the commit, so uncommitted changes aren't in it.
+The test checks the checksum and contents and the plugin's exports and
+libraries. It then installs the plugin with the archive's own `install.sh`
+into a stand-in VPX folder, with no compiler on `PATH`, and runs the Linux
+tests from the unpacked tree. It only writes to a temporary folder.
+
+The plugin headers are downloaded from the vpinball repository and checked
+against the SHA-256 values in `fetch-sdk.sh`. To move the release to a new
+VPX build, update `PINNED_COMMIT` and the hashes there, and test the
+plugin in that build of VPX.
 
 ## Run tests
 
