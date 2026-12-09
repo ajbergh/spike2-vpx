@@ -162,6 +162,8 @@ class NativeRig:
                         switches[(node, bit)] = sid
         if not switches and title:
             table_path = Path(self.tables_dir(title)) / "switch_list.txt"
+            if not table_path.is_file():
+                table_path = self.session / native_session.FALLBACK_TABLES / title / "switch_list.txt"
             try:
                 text = table_path.read_text(encoding="utf-8", errors="replace")
             except OSError:

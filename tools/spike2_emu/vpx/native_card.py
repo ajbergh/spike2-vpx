@@ -172,7 +172,7 @@ def engine_environment(profile):
 ENGINE_EXE = "s2v-engine.exe" if os.name == "nt" else "s2v-engine"   # Linux: linux-engine/
 
 
-def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
+def engine_command(runtime, card, profile, upper, scratch, mains_hz=60, fallback_table_dir=None):
     if mains_hz not in (50, 60):
         raise ValueError("Mains frequency must be 50 or 60 Hz.")
     guest_game = f"/games/{profile.game}"
@@ -182,6 +182,8 @@ def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
         "--root-part", str(profile.root_part), "--boot-part", str(profile.boot_part),
         "--part", f"{profile.games_part}:{profile.game_path}:{guest_game}",
         "--overlay", f"{runtime / 'runtime' / 'guest'}:/opt/unspike",
+        *(("--overlay", f"{fallback_table_dir}:/dump/tables/{profile.game}")
+          if fallback_table_dir is not None else ()),
         "--upper", str(upper), "--volatile", str(scratch),
         "--mains-hz", str(mains_hz),
         *(("--switches", profile.boot_switches) if profile.boot_switches else ()),

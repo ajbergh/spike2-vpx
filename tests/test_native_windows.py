@@ -980,7 +980,7 @@ def test_native_launcher_retries_tested_build_firmware_crash_before_player(tmp_p
         launch.stop()
 
 
-def test_native_file_switch_table_stages_and_satisfies_readiness(tmp_path, monkeypatch):
+def test_native_file_switch_table_uses_overlay_and_satisfies_readiness(tmp_path, monkeypatch):
     switch_text = "# test table\n61     12    8     3    SHOOTER LANE\n"
     profile = native_card.CardProfile(
         "stranger_things_le", 2, 1, 3, "/stranger_things_le", "elf",
@@ -997,8 +997,12 @@ def test_native_file_switch_table_stages_and_satisfies_readiness(tmp_path, monke
     def start_engine(command, log, _env):
         process = SimpleNamespace(pid=42, alive=True)
         scratch = Path(command[command.index("--volatile") + 1])
-        staged = scratch / "dump" / "tables" / "stranger_things_le" / "switch_list.txt"
+        overlays = [command[i + 1] for i, arg in enumerate(command) if arg == "--overlay"]
+        fallback_dir = launch.session / native_session.FALLBACK_TABLES / "stranger_things_le"
+        assert overlays[1] == f"{fallback_dir}:/dump/tables/stranger_things_le"
+        staged = fallback_dir / "switch_list.txt"
         assert staged.read_text(encoding="utf-8") == switch_text
+        assert not scratch.exists()
         shm = scratch / "dev" / "shm"
         shm.mkdir(parents=True)
         (shm / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
@@ -1017,10 +1021,26 @@ def test_native_file_switch_table_stages_and_satisfies_readiness(tmp_path, monke
 
         rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
         rig.logfile = launch.logfile
+        rig.session = launch.session
         rig.dump = str(launch.scratch / "dump")
         assert rig.switch_ids("stranger_things_le") == {(8, 3): 61}
     finally:
         launch.stop()
+
+
+def test_native_rig_reads_fallback_switch_table_from_overlay_source(tmp_path):
+    session = tmp_path / "session"
+    fallback = session / native_session.FALLBACK_TABLES / "stranger_things_le" / "switch_list.txt"
+    fallback.parent.mkdir(parents=True)
+    fallback.write_text("61 12 8 3 SHOOTER LANE\n", encoding="utf-8")
+    log = tmp_path / "engine.log"
+    log.write_bytes(b"")
+    rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
+    rig.session = session
+    rig.dump = str(session / "volatile" / "dump")
+    rig.logfile = log
+
+    assert rig.switch_ids("stranger_things_le") == {(8, 3): 61}
 
 
 def test_raise_boot_error_reports_closed_lcd_window(tmp_path, monkeypatch):

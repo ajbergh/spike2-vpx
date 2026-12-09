@@ -29,6 +29,7 @@ READY_FILE = "guest-ready"
 SESSION_PREFIX = "spike2-"
 CABINET_TABLES = "cabinet-tables"
 SESSION_RECORD = "session.json"
+FALLBACK_TABLES = "fallback-tables"
 DEFAULT_RUNTIME = Path(padlaunch.RIG).parents[1] / "native-engine"
 #: On Linux the engine is the rig itself, behind UnSpike's command line.
 LINUX_RUNTIME = Path(padlaunch.RIG) / "linux-engine"
@@ -361,9 +362,15 @@ class NativeLaunch:
             (tables / "device_xy.txt").write_text(profile.device_table, encoding="utf-8")
             if profile.node_identities:
                 (tables / "node_ident.txt").write_text(profile.node_identities, encoding="ascii")
+        fallback_table_dir = None
         if getattr(profile, "fallback_switch_table", ""):
-            table_file = self.scratch / "dump" / "tables" / profile.game / "switch_list.txt"
-            table_file.parent.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                fallback_table_dir = self.session / FALLBACK_TABLES / profile.game
+                fallback_table_dir.mkdir(parents=True, exist_ok=True)
+                table_file = fallback_table_dir / "switch_list.txt"
+            else:
+                table_file = self.scratch / "dump" / "tables" / profile.game / "switch_list.txt"
+                table_file.parent.mkdir(parents=True, exist_ok=True)
             table_file.write_text(profile.fallback_switch_table, encoding="utf-8")
         self.native_lcd = native / "direct-lcd.rgb" if self.direct else self.session / "lcd.rgb"
         if self.direct:
@@ -382,7 +389,8 @@ class NativeLaunch:
         self.logfile.write_text(f"Card {self.card}\n{profile.build_label}\n"
                                 f"ELF SHA-256 {profile.elf_sha256}\n{identities}\n{retry_note}", encoding="utf-8")
         command = native_card.engine_command(self.runtime, self.card, profile, self.upper,
-                                             self.scratch, self.mains_hz)
+                                             self.scratch, self.mains_hz,
+                                             fallback_table_dir=fallback_table_dir)
         env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),
                    PAD_AUDIO_CTL=str(self.data / "audio.json"))
         if self.display_rect:
@@ -544,7 +552,9 @@ class NativeLaunch:
         profile = getattr(self, "profile", None)
         if not scratch or not profile:
             return
-        path = scratch / "dump" / "tables" / profile.game / "switch_list.txt"
+        path = (self.session / FALLBACK_TABLES / profile.game / "switch_list.txt"
+                if os.name == "nt"
+                else scratch / "dump" / "tables" / profile.game / "switch_list.txt")
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
