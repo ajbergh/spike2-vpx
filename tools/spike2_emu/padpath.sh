@@ -20,6 +20,28 @@
 RIG=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
 export RIG
 
+# FEDORA'S ARM CROSS COMPILER ANSWERS TO DEBIAN'S NAME. Every build script
+# here spells it arm-linux-gnueabihf-gcc; Fedora installs gcc-arm-linux-gnu as
+# arm-linux-gnu-gcc, with no ARM libc. xcc/ holds wrappers under the Debian
+# names (and the one libc header the shim needs), put first on PATH only when
+# the real one is missing and Fedora's is there, so a Debian or WSL rig is
+# untouched.
+if ! command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1 \
+    && command -v arm-linux-gnu-gcc >/dev/null 2>&1; then
+    PATH=$RIG/xcc:$PATH
+    export PATH
+fi
+
+# THE SYSTEM TOOLS IN sbin. debugfs (e2fsprogs) reads the card images, and
+# Debian installs it in /usr/sbin, which a normal user's PATH there does not
+# include (Ubuntu's and Fedora's do; WSL rigs run as root, which has it).
+# Appended, never prepended, so nothing of the user's is shadowed.
+for _sbin in /usr/sbin /sbin; do
+    case ":$PATH:" in *":$_sbin:"*) ;; *) [ -d "$_sbin" ] && PATH=$PATH:$_sbin ;; esac
+done
+unset _sbin
+export PATH
+
 # WHOSE rig is this? $HOME IS NOT THE ANSWER WHEN RUNNING AS ROOT, and that is
 # not an edge case - it is how the app starts and stops every run
 # (`wsl.exe -u root ...`). As root $HOME is /root, where this rig has never

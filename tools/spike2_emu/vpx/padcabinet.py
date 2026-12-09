@@ -41,7 +41,30 @@ LIGHTS = {
     "backbox_gi": re.compile(r"^BACKBOX GI\b", re.I),
     "start": re.compile(r"^START BUTTON\b", re.I),
     "lockdown": re.compile(r"^(LOCKDOWN|ACTION) BUTTON\b", re.I),
+    "tournament_start": re.compile(r"^TOURNAMENT START\b", re.I),
 }
+
+AUTO_BUTTON_EVENTS = {"lockdown": 908, "start": 909, "tournament_start": 910}
+# Stern driver references use these cabinet-board channels on the supported cards.
+AUTO_BUTTON_CHANNELS = {"lockdown": ((1, 4), (1, 5), (1, 7)),
+                        "start": ((1, 2),), "tournament_start": ((1, 3),)}
+ACTION_LIGHT_GAMES = frozenset("""
+    aerosmith batman deadpool_pro deadpool_pro_mod deadpool_pro_v7 deadpool_pro_v701
+    dungeons_and_dragons_le foo_fighters_le foo_fighters_pro godzilla_le godzilla_le_70th
+    guardians guardians_le iron_maiden_le james_bond_le james_bond_pro jaws_le
+    john_wick_le john_wick_pro jurassic_park_le jurassic_park_pro jurassic_park_30th_le
+    jurassic_park_30th_pro mando_le metallica_spike munsters_pro munsters_pro_mod
+    rush_le star_wars_pro sword_of_rage_le turtles_le turtles_pro
+""".split())
+
+
+def automatic_buttons(title):
+    if title in ACTION_LIGHT_GAMES:
+        return AUTO_BUTTON_EVENTS
+    if title == "beatles":
+        return {"start": AUTO_BUTTON_EVENTS["start"]}
+    return {}
+
 
 #: DOF events for the buttons and the shaker motor (PAD-1460): off (0) until
 #: the person picks numbers, so a table's DOF config never hears an event it
@@ -62,6 +85,8 @@ STRIP_COLOURS = (("red", "#FF0000"), ("orange", "#FF8000"), ("yellow", "#FFFF00"
 #: "Spike 2 Expression sends 24 individually controlled lights")
 STRIP_PARTS_MAX = 24
 STRIP_MODES = ("auto", "manual", "off")
+STRIP_BRIGHTNESS_DEFAULT = 100
+SPEAKER_BRIGHTNESS_DEFAULT = 25
 
 RES_KEYS = ("pf_w", "pf_h", "bg_w", "bg_h", "bg_screen", "bg_x", "bg_y",
             "dmd_w", "dmd_h", "dmd_x", "dmd_y", "dmd_flip")
@@ -107,6 +132,12 @@ def update(kit, **changes):
     old_c = kit.get("cabinet") if isinstance(kit.get("cabinet"), dict) else {}
     if old_c.get("dof_strips_mode") in STRIP_MODES:
         c["dof_strips_mode"] = old_c["dof_strips_mode"]
+    for bkey in ("expression_brightness", "speaker_brightness"):
+        if bkey in old_c and not isinstance(old_c[bkey], bool):
+            try:
+                c[bkey] = min(100, max(1, int(old_c[bkey])))
+            except (TypeError, ValueError):
+                pass
     for k, v in changes.items():
         if k not in c or k == "gi_bulbs":
             raise KeyError(k)
@@ -140,6 +171,36 @@ def set_strip_mode(kit, mode, *, dof_strips=None, strip_parts=None):
         changes["strip_parts"] = strip_parts
     updated = update(kit, **changes) if changes else update(kit)
     updated["cabinet"]["dof_strips_mode"] = mode
+    return updated
+
+
+def expression_brightness(kit):
+    """Return (strip_percent, speaker_percent) in 1..100 for Expression Lighting."""
+    c = kit.get("cabinet") if isinstance(kit.get("cabinet"), dict) else {}
+
+    def pct(key, default):
+        raw = c.get(key)
+        if raw is None or isinstance(raw, bool):
+            return default
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return default
+        return min(100, max(1, value))
+
+    return pct("expression_brightness", STRIP_BRIGHTNESS_DEFAULT), pct("speaker_brightness", SPEAKER_BRIGHTNESS_DEFAULT)
+
+
+def set_expression_brightness(kit, *, strip=None, speaker=None):
+    """Copy *kit* with updated Expression Lighting brightness percentages (1..100)."""
+    current_strip, current_speaker = expression_brightness(kit)
+    updated = update(kit)
+    updated["cabinet"]["expression_brightness"] = (
+        min(100, max(1, int(strip))) if strip is not None else current_strip
+    )
+    updated["cabinet"]["speaker_brightness"] = (
+        min(100, max(1, int(speaker))) if speaker is not None else current_speaker
+    )
     return updated
 
 

@@ -414,7 +414,25 @@ def _load_ini_cache(ini_files):
     return docs
 
 
-def used_e_events(ini_files, *, exclude_strip_cells=True, parsed_inis=None, side_columns=None):
+def _without_speaker_expression(cell, addressable):
+    rules = cell.split("/")
+    length = len(padcabinet.STRIP_COLOURS)
+    kept = []
+    index = 0
+    while index < len(rules):
+        first = re.match(r"^E(\d+) ", rules[index], re.I)
+        if first:
+            generated = padcabinet.single_strip_dof_line(
+                int(first[1]), addressable=addressable).split("/")
+            if rules[index:index + length] == generated:
+                index += length
+                continue
+        kept.append(rules[index])
+        index += 1
+    return "/".join(kept)
+
+
+def used_e_events(ini_files, *, exclude_strip_cells=True, parsed_inis=None, side_columns=None, speaker_columns=None):
     """Return all E-event numbers referenced across *ini_files*."""
     docs = parsed_inis if parsed_inis is not None else _load_ini_cache(ini_files)
     used = set()
@@ -424,7 +442,10 @@ def used_e_events(ini_files, *, exclude_strip_cells=True, parsed_inis=None, side
             continue
         for _idx, _rom, cells in doc.rows:
             for index, cell in enumerate(cells):
-                is_side = side_columns is None or (ini_path, index) in side_columns
+                column = (ini_path, index)
+                if speaker_columns and column in speaker_columns:
+                    cell = _without_speaker_expression(cell, speaker_columns[column])
+                is_side = side_columns is None or column in side_columns
                 if exclude_strip_cells and is_side and padcabinet.parse_strip_dof_cell(cell) is not None:
                     continue
                 for token in _E_EVENT_RE.findall(cell):
@@ -519,21 +540,28 @@ def _strip_priority(toy):
     return score
 
 
-def resolve_strip_targets(cabinet_info, ini_files, *, parsed_inis=None):
+def resolve_strip_targets(cabinet_info, ini_files, *, parsed_inis=None, only_toys=None):
     """Locate all unambiguous cabinet RGB lighting columns across directoutputconfig*.ini files."""
     if cabinet_info is None or not ini_files:
         return []
     docs = parsed_inis if parsed_inis is not None else _load_ini_cache(ini_files)
     toys_by_name = {toy.name.casefold(): toy for toy in cabinet_info.toys}
-    best_by_role = {}
-    for role in ("left", "right", "undercab", "back", "speaker", "topper"):
-        candidates = sorted((t for t in cabinet_info.toys if t.is_rgb and t.position == role),
-                            key=_strip_priority, reverse=True)
-        if candidates:
-            best_by_role[role] = candidates[0]
-    if not best_by_role:
-        return []
-    wanted_names = {toy.name.casefold(): (role, toy) for role, toy in best_by_role.items()}
+    from .stern_dof_matrix import panel_widths
+    panels = panel_widths(cabinet_info) if only_toys is None else {}
+    if only_toys is not None:
+        wanted_names = {toy.name.casefold(): ("back", toy) for toy in cabinet_info.toys
+                        if toy.is_addressable and toy.name.casefold() in only_toys}
+    else:
+        best_by_role = {}
+        for role in ("left", "right", "undercab", "back", "speaker", "topper"):
+            candidates = sorted((t for t in cabinet_info.toys if t.is_rgb and t.position == role
+                                 and (role not in ("left", "right", "speaker") or t.name.casefold() not in panels)),
+                                key=_strip_priority, reverse=True)
+            if candidates:
+                best_by_role[role] = candidates[0]
+        if not best_by_role:
+            return []
+        wanted_names = {toy.name.casefold(): (role, toy) for role, toy in best_by_role.items()}
 
     resolved = []
     seen_cols = set()
@@ -637,7 +665,7 @@ def _side_sync_targets(roms, docs, paths):
 
 
 def sync_ini_columns(columns, roms, base, parts, *, speaker_base=0, replace_existing=False,
-                     parsed_inis=None, allowed_write_root=None):
+                     parsed_inis=None, allowed_write_root=None, preserve_speaker_rules=False):
     """Write Spike 2 lighting rules across matching columns in one or more INI files."""
     write_root = Path(allowed_write_root).resolve() if allowed_write_root else None
     unique_roms = []
@@ -703,6 +731,12 @@ def sync_ini_columns(columns, roms, base, parts, *, speaker_base=0, replace_exis
                         row_skipped = True
                         continue
                     row_matched_any = True
+                    preserve = preserve_speaker_rules and col.role == "speaker"
+                    previous = _without_speaker_expression(current, col.toy.is_addressable) if preserve else current
+                    if preserve and previous not in ("", "0"):
+                        existing_rules = previous.split("/")
+                        want = "/".join([*existing_rules, *(rule for rule in want.split("/")
+                                                          if rule not in existing_rules)])
                     if current != want:
                         cells[cell_idx] = want
                         row_changed = True
@@ -802,7 +836,11 @@ def _restore_rgb_rules(columns, write_root):
         backup_rows = {}
         if backup.is_file() and backup.resolve().is_relative_to(root):
             original = parse_ini(backup)
-            if current.section_name.casefold() == original.section_name.casefold() and current.col_count == original.col_count:
+            columns_match = (current.section_name.casefold() == original.section_name.casefold()
+                             and current.col_count == original.col_count)
+            current_header = next((line for line in current.lines if line.startswith('# "Rom",')), None)
+            original_header = next((line for line in original.lines if line.startswith('# "Rom",')), None)
+            if columns_match and current_header == original_header:
                 counts = Counter(rom.casefold() for _, rom, _ in original.rows)
                 backup_rows = {rom.casefold(): cells for _, rom, cells in original.rows if counts[rom.casefold()] == 1}
         current_counts = Counter(rom.casefold() for _, rom, _ in current.rows)
@@ -838,7 +876,8 @@ def _restore_rgb_rules(columns, write_root):
 
 
 def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
-                   replace_existing=False, sync=True, allowed_write_root=None, speaker_source=False):
+                   replace_existing=False, sync=True, allowed_write_root=None, speaker_source=False,
+                   preserve_speaker_rules=False):
     """Inspect DOF cabinet/INI config, pick safe strip settings, and sync INI rows when unambiguous."""
     mode = padcabinet.strip_mode(kit)
     cab_settings = padcabinet.settings(kit)
@@ -859,13 +898,20 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
             restore_note = f" Could not restore regular RGB rules: {exc}."
         if restore_note:
             parsed_inis = _load_ini_cache(ini_files)
-    columns = [col for col in all_columns if col.role in ("left", "right")]
+    # A wide panel can have "left" or "right" in its name. Its physical
+    # geometry still excludes it from Expression Lighting side outputs.
+    from .stern_dof_matrix import panel_widths
+    panels = panel_widths(cabinet_info)
+    columns = [col for col in all_columns if col.role in ("left", "right")
+               and col.toy.name.casefold() not in panels]
     target = resolve_strip_columns(cabinet_info, ini_files, parsed_inis=parsed_inis) if columns else None
     side_columns = {(col.ini_path, col.col - 1) for col in columns}
 
-    speaker_columns = [col for col in all_columns if speakers_enabled and col.role == "speaker"]
-    generated_columns = side_columns | {(col.ini_path, col.col - 1) for col in speaker_columns}
-    blocked = used_e_events(ini_files, parsed_inis=parsed_inis, side_columns=generated_columns)
+    speaker_columns = [col for col in all_columns if speakers_enabled and col.role == "speaker"
+                       and col.toy.name.casefold() not in panels]
+    speaker_slots = {(col.ini_path, col.col - 1): col.toy.is_addressable for col in speaker_columns}
+    blocked = used_e_events(ini_files, parsed_inis=parsed_inis, side_columns=side_columns,
+                            speaker_columns=speaker_slots)
     for key in ("dof_start", "dof_lockdown", "dof_shaker"):
         if cab_settings[key]:
             blocked.add(cab_settings[key])
@@ -930,6 +976,7 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
                     columns, roms, base, parts, speaker_base=speaker_base,
                     replace_existing=replace_existing, parsed_inis=parsed_inis,
                     allowed_write_root=allowed_write_root,
+                    preserve_speaker_rules=preserve_speaker_rules,
                 )
             except OSError as exc:
                 status = (f"Auto ready: {_event_span_words(base, parts, speaker_base)}, "

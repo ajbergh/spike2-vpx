@@ -210,7 +210,7 @@ def _shadow_native_dof(script):
 
 
 def _stage_native_dof_scripts(table, *, use_native=True):
-    """Update DOF routing in the disposable Windows launch files."""
+    """Update compatibility and DOF routing in the disposable Windows launch files."""
     sidecar = table.with_suffix(".vbs")
     for candidate in (sidecar, table.parent / "user" / sidecar.name,
                       table.parent / "scripts" / sidecar.name,
@@ -225,11 +225,12 @@ def _stage_native_dof_scripts(table, *, use_native=True):
     else:
         script = embedded_script(table)
     updated = padmigrate.metallica_lamp_script(padmigrate.shadow_dof_script(script))
+    updated = padmigrate.beatles_player_script(updated)
     if use_native:
         updated = _shadow_native_dof(updated)
     if updated != script:
         sidecar.write_bytes(updated.encode("utf-8-sig"))
-        padlaunch.log("DOF: updated scripted table routing for this session")
+        padlaunch.log("Updated the table script for this session")
 
     companion = table.with_name(padmigrate.HELPER)
     if not use_native or not companion.is_file() or padmigrate.HELPER.casefold() not in script.casefold():
@@ -635,7 +636,7 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     plugin = native_lcd_for_player(exe, vr)
     if plugin:
         require_native_lcd(exe, vr)
-        launch.display_rect = None if vr else vpx_lcd.placement_target()
+        launch.display_rect = None if vr else vpx_lcd.placement_target(launch.data / "rig-board")
         in_table = not launch.display_rect
         if in_table:
             require_native_lcd_flasher(table, vr)
@@ -651,6 +652,9 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     if use_native_dof and dof_backend == "auto":
         use_native_dof = bool(padcontroller.libdof_dll_candidates([launch.dof_player_dir]))
     launch.dof_backend = ("native" if use_native_dof else "legacy") if dof_backend != "disabled" else "disabled"
+    if use_native_dof and padlaunch.kit_load().get("native_dof_disable_b2s"):
+        # Optional user toggle to keep B2S Server from opening a second DOF instance.
+        disable_b2s = True
     if Path(table).resolve() != Path(launch.original_table):
         _stage_native_dof_scripts(Path(table), use_native=use_native_dof)
     with ExitStack() as cleanup:

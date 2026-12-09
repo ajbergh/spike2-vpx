@@ -1414,8 +1414,12 @@ class PlayerWindow:
                 else:
                     fix.grid_remove()
                 continue
-            fix.configure(text="Click to fix")
-            if check.state in ("Missing", "Repair needed") and (check.action or key == "vpx"):
+            if check.controller_install:
+                fix.configure(text="Switch table controller…" if check.action == "switch_controller"
+                              else "Repair table controller")
+                fix.grid()
+            elif check.state in ("Missing", "Repair needed") and (check.action or key == "vpx"):
+                fix.configure(text="Click to fix")
                 fix.grid()
             else:
                 fix.grid_remove()
@@ -1443,7 +1447,8 @@ class PlayerWindow:
 
     @staticmethod
     def next_step(checks):
-        steps = {key: check for key, check in checks.items() if key in REQUIRED_ROWS and check.action}
+        steps = {key: check for key, check in checks.items()
+                 if key in REQUIRED_ROWS and check.action and not check.controller_install}
         for key, check in steps.items():
             if check.state == "Setup failed":
                 return key, check.action
@@ -1476,7 +1481,15 @@ class PlayerWindow:
             elif check.action == "repair_dof":
                 self.dof.open_migration_dialog(mode="repair")
         elif check.action:
-            self.start(lambda: self.setup.repair(key, check.action, progress=self.report_activity),
+            if check.action == "switch_controller" and not messagebox.askyesno(
+                    "Switch table controller",
+                    f"The table controller is registered to this copy:\n\n{check.controller_install}\n\n"
+                    "Close Visual Pinball X and any game using that copy before switching. "
+                    "Use the table controller bundled with this copy instead?",
+                    parent=self.root, default=messagebox.NO):
+                return
+            self.start(lambda: self.setup.repair(key, check.action, progress=self.report_activity,
+                                                controller_install=check.controller_install),
                        self.show_checks, f"Setting up {ROWS[key]}…")
 
     def choose_vpx(self):

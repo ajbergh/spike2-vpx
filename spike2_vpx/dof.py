@@ -12,7 +12,13 @@ import padcontroller
 import padlaunch
 import vpxsetup
 
-from spike2_vpx import dof_config, dof_migration
+from spike2_vpx import dof_config, dof_install, dof_migration
+from spike2_vpx.native_dof_overlay import (
+    CAPTIONS_SETTING,
+    DISABLE_B2S_SETTING,
+    PORTABLE_SETTING,
+    PRESERVE_SPEAKERS_SETTING,
+)
 
 _MODE_LABELS = {
     "auto": "Automatic (recommended)",
@@ -67,9 +73,17 @@ class DofPage:
         self.runtime_details = tk.StringVar()
         self.runtime_warnings = tk.StringVar()
 
+        self.stern_dof_var = tk.BooleanVar(value=False)
+        self.stern_captions_var = tk.BooleanVar(value=False)
+        self.preserve_speaker_var = tk.BooleanVar(value=False)
+        self.disable_b2s_native_var = tk.BooleanVar(value=False)
+        self.native_b2s_hint_var = tk.StringVar()
+
         self.mode_label = tk.StringVar()
         self.event = tk.StringVar()
         self.parts = tk.StringVar()
+        self.strip_brightness_var = tk.StringVar(value=str(padcabinet.STRIP_BRIGHTNESS_DEFAULT))
+        self.speaker_brightness_var = tk.StringVar(value=str(padcabinet.SPEAKER_BRIGHTNESS_DEFAULT))
         self.status = tk.StringVar()
 
         self._build_runtime_section(body)
@@ -129,6 +143,7 @@ class DofPage:
 
         actions = ttk.Frame(section)
         actions.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        self.runtime_actions_row = actions
         self.import_button = ttk.Button(
             actions, text="Import existing configuration…",
             command=lambda: self.open_migration_dialog(mode="import"),
@@ -149,6 +164,7 @@ class DofPage:
 
         actions_row2 = ttk.Frame(section)
         actions_row2.grid(row=5, column=0, sticky="ew", pady=(6, 0))
+        self.runtime_actions_row2 = actions_row2
         self.rollback_button = ttk.Button(
             actions_row2, text="Roll back migration…", command=self.rollback_migration_action,
         )
@@ -165,6 +181,46 @@ class DofPage:
             actions_row2, text="Re-check DOF", command=lambda: self.refresh_async(scan=True),
         )
         self.refresh_status_button.pack(side="left", padx=(6, 0))
+
+        self.native_options_frame = ttk.LabelFrame(section, text="Native DOF cabinet options", padding=8)
+        self.native_options_frame.grid(row=6, column=0, sticky="ew", pady=(8, 0))
+        self.native_options_frame.columnconfigure(0, weight=1)
+        self.stern_dof_check = ttk.Checkbutton(
+            self.native_options_frame,
+            text="Enable Stern ROM cabinet, button, and matrix mappings",
+            variable=self.stern_dof_var,
+            command=self._save_native_options,
+        )
+        self.stern_dof_check.grid(row=0, column=0, sticky="w")
+        self.stern_captions_check = ttk.Checkbutton(
+            self.native_options_frame,
+            text="Enable Stern ROM matrix award captions (experimental)",
+            variable=self.stern_captions_var,
+            command=self._save_native_options,
+        )
+        self.stern_captions_check.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.preserve_speaker_check = ttk.Checkbutton(
+            self.native_options_frame,
+            text="Preserve existing speaker & matrix rules when syncing Expression Lighting",
+            variable=self.preserve_speaker_var,
+            command=self._save_native_options,
+        )
+        self.preserve_speaker_check.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self.disable_b2s_native_check = ttk.Checkbutton(
+            self.native_options_frame,
+            text="Disable B2S backglass during Native DOF play",
+            variable=self.disable_b2s_native_var,
+            command=self._save_native_options,
+        )
+        self.disable_b2s_native_check.grid(row=3, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(
+            self.native_options_frame,
+            textvariable=self.native_b2s_hint_var,
+            style="Hint.TLabel",
+            wraplength=680,
+            justify="left",
+        ).grid(row=4, column=0, sticky="w", padx=(22, 0), pady=(2, 0))
+        self.native_options_frame.grid_remove()
 
     def _build_expression_section(self, parent):
         expr = ttk.Frame(parent)
@@ -202,8 +258,36 @@ class DofPage:
             mode_row, text="Allow shared legacy INI sync…", command=self.approve_legacy_sync,
         )
 
+        self.brightness_frame = ttk.Frame(expr, padding=(0, 8, 0, 0))
+        self.brightness_frame.grid(row=3, column=0, columnspan=2, sticky="w")
+        ttk.Label(self.brightness_frame, text="LED brightness (%)").pack(side="left")
+        ttk.Label(self.brightness_frame, text="Side strips", style="Hint.TLabel").pack(side="left", padx=(12, 4))
+        self.strip_brightness_spin = ttk.Spinbox(
+            self.brightness_frame,
+            from_=1,
+            to=100,
+            textvariable=self.strip_brightness_var,
+            width=5,
+        )
+        self.strip_brightness_spin.pack(side="left")
+        self.strip_brightness_spin.bind("<Return>", lambda _e: self.save_brightness())
+        ttk.Label(self.brightness_frame, text="Speaker lights", style="Hint.TLabel").pack(side="left", padx=(12, 4))
+        self.speaker_brightness_spin = ttk.Spinbox(
+            self.brightness_frame,
+            from_=1,
+            to=100,
+            textvariable=self.speaker_brightness_var,
+            width=5,
+        )
+        self.speaker_brightness_spin.pack(side="left")
+        self.speaker_brightness_spin.bind("<Return>", lambda _e: self.save_brightness())
+        self.brightness_apply_button = ttk.Button(
+            self.brightness_frame, text="Apply", command=self.save_brightness,
+        )
+        self.brightness_apply_button.pack(side="left", padx=(10, 0))
+
         self.manual_frame = ttk.Frame(expr, padding=(0, 10, 0, 0))
-        self.manual_frame.grid(row=3, column=0, columnspan=2, sticky="w")
+        self.manual_frame.grid(row=4, column=0, columnspan=2, sticky="w")
         ttk.Label(self.manual_frame, text="First strip E event (blank to turn off)").grid(
             row=0, column=0, sticky="w")
         ttk.Entry(self.manual_frame, textvariable=self.event, width=12).grid(
@@ -233,7 +317,7 @@ class DofPage:
         ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(2, 0))
 
         ttk.Label(expr, textvariable=self.status, style="Hint.TLabel", wraplength=680,
-                  justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
+                  justify="left").grid(row=5, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.build_preview(expr)
 
     # ------------------------------------------------------- backend & state --
@@ -266,6 +350,14 @@ class DofPage:
             self.open_folder_button,
             self.diagnostics_button,
             self.refresh_status_button,
+            self.replace_button,
+            self.brightness_apply_button,
+            self.strip_brightness_spin,
+            self.speaker_brightness_spin,
+            self.stern_dof_check,
+            self.stern_captions_check,
+            self.preserve_speaker_check,
+            self.disable_b2s_native_check,
         ):
             button.state(state)
         self.backend_box.configure(state="disabled" if busy else "readonly")
@@ -339,19 +431,23 @@ class DofPage:
         self.runtime_summary.set(f"{assessment.state} — {assessment.detail}")
         player_lines = [f"VPX executable: {vpx_line}"]
         if assessment.legacy_player:
-            player_lines = [f"VPX executable: {assessment.legacy_player}", f"VPX installation supplying libdof: {vpx_line}"]
-        self.runtime_details.set(
-            "\n".join((
-                *player_lines,
+            player_lines = [f"VPX executable: {assessment.legacy_player}"]
+            if rt.effective_backend == "native_libdof":
+                player_lines.append(f"VPX 10.9 installation supplying libdof: {vpx_line}")
+        detail_lines = list(player_lines)
+        if not assessment.legacy_player or rt.effective_backend == "native_libdof":
+            detail_lines.extend((
                 f"VPX 10.9 DOF preferences: {ctx.ini_path} ({ctx.ini_source})",
                 f"Native DOF plugin & libdof: {plugin_line}",
-                f"Legacy DirectOutput source: {legacy_line}",
                 f"Native config destination: {ctx.effective_config_dir} ({ctx.native_config_state})",
-                f"Effective backend / hardware owner: {rt.effective_backend} · {rt.hardware_owner}",
-                f"Configured controllers (static XML): {controllers_text}",
-                f"Last runtime initialization: {last_init}",
             ))
-        )
+        detail_lines.extend((
+            f"Legacy DirectOutput source: {legacy_line}",
+            f"Effective backend / hardware owner: {rt.effective_backend} · {rt.hardware_owner}",
+            f"Configured controllers (static XML): {controllers_text}",
+            f"Last runtime initialization: {last_init}",
+        ))
+        self.runtime_details.set("\n".join(detail_lines))
         warn_lines = list(assessment.warnings)
         if rt.direct_vpx_conflict:
             warn_lines.append(
@@ -359,27 +455,93 @@ class DofPage:
                 "Launch SPIKE 2 tables through SPIKE 2 VPX or an exported script so session-scoped "
                 "INI isolation prevents hardware contention."
             )
+        if (assessment.legacy_player and rt.effective_backend == "native_libdof"
+                and any("b2s" in src.origin.casefold() for src in assessment.legacy_sources)
+                and not padlaunch.kit_load().get(DISABLE_B2S_SETTING)):
+            warn_lines.append(
+                "Classic B2S Server has a DirectOutput plugin configured. Enable "
+                "'Disable B2S backglass during Native DOF play' (or disable B2S DOF) "
+                "to avoid hardware contention with libdof."
+            )
         self.runtime_warnings.set("\n".join(dict.fromkeys(warn_lines)))
         self._update_runtime_buttons()
 
+    def _sync_native_options(self, kit=None):
+        if kit is None:
+            kit = padlaunch.kit_load()
+        self.stern_dof_var.set(bool(kit.get(PORTABLE_SETTING, False)))
+        self.stern_captions_var.set(bool(kit.get(CAPTIONS_SETTING, False)))
+        self.preserve_speaker_var.set(bool(kit.get(PRESERVE_SPEAKERS_SETTING, False)))
+        self.disable_b2s_native_var.set(bool(kit.get(DISABLE_B2S_SETTING, False)))
+
+    def _save_native_options(self):
+        kit = padlaunch.kit_load()
+        kit[PORTABLE_SETTING] = bool(self.stern_dof_var.get())
+        kit[CAPTIONS_SETTING] = bool(self.stern_captions_var.get())
+        kit[PRESERVE_SPEAKERS_SETTING] = bool(self.preserve_speaker_var.get())
+        kit[DISABLE_B2S_SETTING] = bool(self.disable_b2s_native_var.get())
+        padlaunch.kit_save(kit)
+        if self.on_changed:
+            self.on_changed()
+        if self.assessment is not None:
+            self._apply_assessment(self.assessment)
+        self.scan(self.browsed_path)
+
     def _update_runtime_buttons(self):
         if self.assessment is None:
+            self.native_options_frame.grid_remove()
             return
         ctx = self.assessment.vpx_context
+        rt = self.assessment.runtime
         has_legacy = bool(self.assessment.legacy_sources)
         migrate = not self.assessment.legacy_player
         native_valid = ctx.native_config_state == "valid"
+        native_ready = native_valid and ctx.libdof_available
+        is_native_active = rt.effective_backend == "native_libdof"
         has_manifest = ctx.previously_migrated and ctx.manifest_path is not None
-        self.import_button.state(["!disabled"] if migrate and has_legacy else ["disabled"])
-        self.browse_source_button.state(["!disabled"] if migrate else ["disabled"])
-        self.use_native_button.state(["!disabled"] if (native_valid and ctx.libdof_available) else ["disabled"])
-        self.repair_button.state(
-            ["!disabled"] if (migrate and has_legacy and (ctx.native_config_state == "incomplete" or has_manifest)) else ["disabled"]
-        )
-        self.rollback_button.state(["!disabled"] if migrate and has_manifest else ["disabled"])
+
+        for widget in (self.import_button, self.use_native_button, self.browse_source_button, self.repair_button):
+            widget.pack_forget()
+        if migrate:
+            self.runtime_actions_row.grid()
+            self.import_button.pack(side="left")
+            self.use_native_button.pack(side="left", padx=(6, 0))
+            self.browse_source_button.pack(side="left", padx=(6, 0))
+            self.repair_button.pack(side="left", padx=(6, 0))
+            self.import_button.state(["!disabled"] if has_legacy else ["disabled"])
+            self.browse_source_button.state(["!disabled"])
+            self.use_native_button.state(["!disabled"] if native_ready else ["disabled"])
+            self.repair_button.state(
+                ["!disabled"] if (has_legacy and (ctx.native_config_state == "incomplete" or has_manifest)) else ["disabled"]
+            )
+            self.rollback_button.pack(side="left", before=self.open_folder_button)
+            self.open_folder_button.pack_configure(padx=(6, 0))
+            self.rollback_button.state(["!disabled"] if has_manifest else ["disabled"])
+        else:
+            self.rollback_button.pack_forget()
+            self.open_folder_button.pack_configure(padx=0)
+            if native_ready and not is_native_active:
+                self.runtime_actions_row.grid()
+                self.use_native_button.pack(side="left")
+                self.use_native_button.state(["!disabled"])
+            else:
+                self.runtime_actions_row.grid_remove()
+
         self.open_folder_button.state(
             ["!disabled"] if (ctx.effective_config_dir.is_dir() or has_legacy) else ["disabled"]
         )
+        if is_native_active:
+            self._sync_native_options()
+            self.native_b2s_hint_var.set(
+                "VPX 10.8: enable this if classic B2S Server loads DirectOutput.dll "
+                "(prevents hardware contention with libdof)."
+                if self.assessment.legacy_player else
+                "VPX 10.9: B2S backglasses normally work alongside Native DOF; enable only if "
+                "your B2S setup also drives DOF."
+            )
+            self.native_options_frame.grid()
+        else:
+            self.native_options_frame.grid_remove()
 
     def backend_changed(self, _event=None):
         backend = self._current_backend()
@@ -698,10 +860,24 @@ class DofPage:
     # ---------------------------------------------------- Expression Lighting --
 
     def _update_mode_layout(self, mode, *, needs_replace=False, needs_legacy_approval=False):
+        if mode == "off":
+            self.brightness_frame.grid_remove()
+        else:
+            self.brightness_frame.grid()
         if mode == "manual":
             self.manual_frame.grid()
         else:
             self.manual_frame.grid_remove()
+        native = self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof"
+        if native:
+            self.replace_button.configure(text="Apply to Native DOF INIs…")
+            if mode != "off":
+                self.replace_button.pack(side="left")
+            else:
+                self.replace_button.pack_forget()
+            self.approve_legacy_button.pack_forget()
+            return
+        self.replace_button.configure(text="Replace existing strip rules")
         if needs_replace and mode != "off":
             self.replace_button.pack(side="left")
         else:
@@ -748,10 +924,13 @@ class DofPage:
         kit = padlaunch.kit_load()
         settings = padcabinet.settings(kit)
         mode = padcabinet.strip_mode(kit)
+        strip_pct, speaker_pct = padcabinet.expression_brightness(kit)
         self.backend_label.set(_BACKEND_LABELS[self._saved_backend()])
         self.mode_label.set(_MODE_LABELS[mode])
         self.event.set(settings["dof_strips"] or "")
         self.parts.set(settings["strip_parts"])
+        self.strip_brightness_var.set(str(strip_pct))
+        self.speaker_brightness_var.set(str(speaker_pct))
         self._update_mode_layout(mode, needs_replace=False)
         if scan:
             if self.setup is not None:
@@ -771,10 +950,13 @@ class DofPage:
         kit = padlaunch.kit_load()
         settings = padcabinet.settings(kit)
         mode = padcabinet.strip_mode(kit)
+        strip_pct, speaker_pct = padcabinet.expression_brightness(kit)
         self.backend_label.set(_BACKEND_LABELS[self._saved_backend()])
         self.mode_label.set(_MODE_LABELS[mode])
         self.event.set(settings["dof_strips"] or "")
         self.parts.set(settings["strip_parts"])
+        self.strip_brightness_var.set(str(strip_pct))
+        self.speaker_brightness_var.set(str(speaker_pct))
 
         def work():
             return self._assess_now()
@@ -801,13 +983,71 @@ class DofPage:
         if mode == "off":
             padlaunch.kit_save(padcabinet.set_strip_mode(kit, "off"))
             self._update_mode_layout("off", needs_replace=False)
-            self.status.set("Expression lighting strip events are turned off.")
+            status_text = "Expression lighting strip events are turned off."
+            if self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof":
+                dirs = list(self.assessment.runtime.active_config_dirs)
+                base = self.assessment.vpx_context.effective_base_dir
+                if dirs and Path(dirs[0]).resolve() == Path(base).resolve():
+                    try:
+                        plan = dof_config.auto_configure(
+                            dirs,
+                            kit,
+                            table_file=self.table_file(),
+                            roms=self._collect_roms(),
+                            sync=True,
+                            allowed_write_root=base,
+                        )
+                        status_text = plan.status
+                    except (OSError, ValueError):
+                        pass
+            self.status.set(status_text)
             return
         padlaunch.kit_save(padcabinet.set_strip_mode(kit, "auto"))
         self._update_mode_layout("auto", needs_replace=False)
         self.scan(self.browsed_path)
 
     def replace_existing(self):
+        if self._busy:
+            return
+        if self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof":
+            directories = self.assessment.runtime.active_config_dirs
+            if not directories:
+                self.status.set("Could not find the active Native DOF configuration folder.")
+                return
+            table = self.table_file()
+            roms = self._collect_roms()
+            games = self.setup.settings.get("games", ()) if self.setup is not None else ()
+            library = {}
+            for game in games if isinstance(games, (list, tuple)) else ():
+                if not isinstance(game, dict) or not game.get("table") or not game.get("title"):
+                    continue
+                rom = padcabinet.rom_name(game["table"])
+                title = padlaunch.game_for(game["title"])
+                if rom and title in dof_install.ALIASES:
+                    library.setdefault(rom.casefold(), title)
+
+            def apply():
+                kit = padcabinet.set_strip_mode(padlaunch.kit_load(), "auto")
+                kit[PORTABLE_SETTING] = True
+                result = dof_install.apply(directories[0], kit, table_file=table, roms=roms, library=library)
+                padlaunch.kit_save(kit)
+                return result
+
+            def done(result):
+                self.mode_label.set(_MODE_LABELS["auto"])
+                self._sync_native_options()
+                self.scan(self.browsed_path)
+                if result.files:
+                    files = ", ".join(result.files)
+                    self.status.set(f"Updated {files} for {result.profiles} profiles "
+                                    f"({result.matrix_profiles} with Stern captions). Backup: {result.backup}")
+                elif not result.profiles:
+                    self.status.set("Native DOF session rules enabled. Launch a supported SPIKE2 table.")
+                else:
+                    self.status.set(f"{result.profiles} profiles are already configured in {result.directory}.")
+
+            self._run_async(apply, done, status_text="Applying Stern and Expression Lighting to the Native DOF INIs…")
+            return
         self.scan(self.browsed_path, replace_existing=True)
 
     def build_preview(self, page):
@@ -818,7 +1058,7 @@ class DofPage:
         self.cabinet_path = tk.StringVar()
         self.cabinet_status = tk.StringVar(value=self.cabinet_summary)
         panel = ttk.LabelFrame(page, text="Detected DOF cabinet", padding=8)
-        panel.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        panel.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         panel.columnconfigure(0, weight=1)
         actions = ttk.Frame(panel)
         actions.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
@@ -875,7 +1115,8 @@ class DofPage:
                 rt = self.assessment.runtime
                 if rt.effective_backend == "native_libdof":
                     directories = list(rt.active_config_dirs)
-                    write_root = rt.active_config_dirs[0] if rt.active_config_dirs else None
+                    # Native configuration is applied to a per-game copy.
+                    allow_sync = False
                 elif rt.effective_backend == "disabled":
                     directories = []
                     allow_sync = False
@@ -908,15 +1149,17 @@ class DofPage:
                 dll_status = "VPX 10.9 DOF (libdof) found"
             else:
                 dll_status = "DirectOutput runtime unavailable"
+            kit = padlaunch.kit_load()
             plan = dof_config.auto_configure(
                 directories,
-                padlaunch.kit_load(),
+                kit,
                 table_file=self.table_file(),
                 roms=self._collect_roms(),
                 cabinet_path=path,
                 replace_existing=replace_existing,
                 sync=allow_sync,
                 allowed_write_root=write_root,
+                preserve_speaker_rules=bool(kit.get(PRESERVE_SPEAKERS_SETTING)),
             )
             self._suggested_base = plan.suggested_base
             self._recommended_parts = plan.parts
@@ -926,6 +1169,9 @@ class DofPage:
                 needs_legacy_approval=needs_legacy_approval and bool(plan.columns),
             )
             status_text = plan.status
+            if (self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof"
+                    and plan.mode != "off" and kit.get(PORTABLE_SETTING)):
+                status_text += " · Stern ROM mappings enabled (use Apply to Native DOF INIs… to update INIs)."
             if needs_legacy_approval and plan.columns and plan.mode != "off":
                 status_text += " (Shared legacy VPX 10.8 INI left unmodified; import to VPX 10.9 or approve legacy sync.)"
             self.status.set(status_text)
@@ -1010,12 +1256,42 @@ class DofPage:
             raise ValueError("The strip event range overlaps the cabinet's start, lockdown, or shaker event.")
         return event, parts
 
+    def _brightness_values(self):
+        try:
+            strip_pct = int(self.strip_brightness_var.get().strip())
+            speaker_pct = int(self.speaker_brightness_var.get().strip())
+        except ValueError as exc:
+            raise ValueError("Enter whole percentages between 1 and 100 for LED brightness.") from exc
+        if not (1 <= strip_pct <= 100 and 1 <= speaker_pct <= 100):
+            raise ValueError("LED brightness percentages must be between 1 and 100.")
+        return strip_pct, speaker_pct
+
+    def save_brightness(self):
+        try:
+            strip_pct, speaker_pct = self._brightness_values()
+            kit = padlaunch.kit_load()
+            padlaunch.kit_save(
+                padcabinet.set_expression_brightness(kit, strip=strip_pct, speaker=speaker_pct)
+            )
+            self.strip_brightness_var.set(str(strip_pct))
+            self.speaker_brightness_var.set(str(speaker_pct))
+            if self.on_changed:
+                self.on_changed()
+            self.status.set(
+                f"Expression lighting brightness saved: side strips {strip_pct}%, speaker lights {speaker_pct}%."
+            )
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("LED brightness", str(exc), parent=self.root)
+
     def save(self):
         try:
             kit = padlaunch.kit_load()
             event, parts = self.values(kit)
+            strip_pct, speaker_pct = self._brightness_values()
             mode = "manual" if event else "off"
-            padlaunch.kit_save(padcabinet.set_strip_mode(kit, mode, dof_strips=event, strip_parts=parts))
+            updated = padcabinet.set_strip_mode(kit, mode, dof_strips=event, strip_parts=parts)
+            updated = padcabinet.set_expression_brightness(updated, strip=strip_pct, speaker=speaker_pct)
+            padlaunch.kit_save(updated)
             self.mode_label.set(_MODE_LABELS[mode])
             self._update_mode_layout(mode, needs_replace=False)
         except (OSError, ValueError) as exc:

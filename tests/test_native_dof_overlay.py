@@ -68,7 +68,7 @@ def test_overlay_adapts_to_cabinet_without_touching_source(tmp_path, rgb_board, 
     row = (actual / original_files[3].name).read_text()
     assert "W7 Red AL0 AW100 L40" in row
     areas = [(width * int(left) // 100, width * (int(left)+int(size)) // 100)
-             for left, size in re.findall(r"L9\d+ Amber AT0 AH100 AL(\d+) AW(\d+)", row)]
+             for left, size in re.findall(r"L9\d+ #FFBF00 M1 AT0 AH100 AL(\d+) AW(\d+)", row)]
     assert len(areas) == 9 and all(a[1] < b[0] for a, b in zip(areas, areas[1:]))
     assert (actual / "tablemappings.xml").read_bytes() == originals[original_files[-1]]
     global_root = ElementTree.parse(actual / "GlobalConfig_B2SServer.xml").getroot()
@@ -250,3 +250,135 @@ def test_expression_lighting_uses_cabinet_outputs_in_the_private_copy(tmp_path, 
                             expression_source=False)
     assert product.expression is None
     assert (fallback / "directoutputconfig" / source.name).read_bytes() == original
+
+
+def test_variant_titles_keep_shaker_gear_alias_and_captions(tmp_path):
+    base = tmp_path / "base"
+    cfg = base / "directoutputconfig"
+    cfg.mkdir(parents=True)
+    cabinet(cfg, 37, 56)
+    global_config(cfg, cfg)
+    config(cfg / "directoutputconfig8.ini", '[Config DOF]\n# "Rom","Gear","Shaker"\ngodzilla,0,0\n')
+    config(cfg / "directoutputconfig37.ini", '[Config DOF]\n# "Rom","Matrix"\ngodzilla,0\n')
+    config(cfg / "DirectOutputShapes.xml", "<ShapeDefinitions>" +
+           "".join(f"<Shape><Name>Letter{c}</Name></Shape>" for c in sorted(set("EXTRABALLSHOOTAGAIN"))) +
+           "</ShapeDefinitions>")
+
+    assert overlay.resolve_rom(base, tmp_path / "T.vpx", "gz_70th", "godzilla_le_70th") == "godzilla"
+
+    out_off = tmp_path / "session-off"
+    out_off.mkdir()
+    product_off = overlay.build(out_off, base, cfg, tmp_path / "T.vpx", "godzilla", "godzilla_le_70th", {})
+    assert "S900" in product_off.events
+    assert "E906" in product_off.events
+    assert product_off.captions == {}
+
+    out_on = tmp_path / "session-on"
+    out_on.mkdir()
+    product_on = overlay.build(
+        out_on, base, cfg, tmp_path / "T.vpx", "godzilla", "godzilla_le_70th",
+        {overlay.CAPTIONS_SETTING: True},
+    )
+    assert 8901 in product_on.captions and 8902 in product_on.captions
+
+
+def test_vpx_map_extends_stern_dof_only_for_native_sessions(tmp_path, monkeypatch):
+    import json
+    from test_native_dof_hotfix import pc
+
+    session = tmp_path / "session"
+    session.mkdir()
+    monkeypatch.setenv("PAD_NATIVE_SESSION", str(session))
+    monkeypatch.setattr(pc.padlaunch, "kit_load", lambda: {"native_stern_dof": True})
+
+    # Legacy session must NOT load stern_dof_maps.json extensions (e.g. Deadpool S891..S895).
+    (session / "session.json").write_text(
+        json.dumps({"session": str(session), "dof_backend": "legacy"}),
+        encoding="utf-8",
+    )
+    legacy_map = pc.VpxMap("deadpool_pro_v7")
+    assert 891 not in legacy_map.dof_sols
+
+    # Native session with native_stern_dof=True loads stern_dof_maps.json extensions.
+    (session / "session.json").write_text(
+        json.dumps({"session": str(session), "dof_backend": "native"}),
+        encoding="utf-8",
+    )
+    native_map = pc.VpxMap("deadpool_pro_v7")
+    assert native_map.dof_sols[891] == (8, 2)
+
+
+def test_dof_install_apply_is_idempotent_and_creates_backup(tmp_path):
+    from spike2_vpx import dof_install
+
+    base = tmp_path / "base"
+    cfg = base / "directoutputconfig"
+    cfg.mkdir(parents=True)
+    cabinet(cfg, 37, 56)
+    global_config(cfg, cfg)
+    ini = config(cfg / "directoutputconfig37.ini", '[Config DOF]\n# "Rom","Matrix"\nmtl_180h,0\n')
+    config(cfg / "DirectOutputShapes.xml", "<ShapeDefinitions>" +
+           "".join(f"<Shape><Name>Letter{c}</Name></Shape>" for c in sorted(set("METALICXRBSOHGN"))) +
+           "</ShapeDefinitions>")
+
+    kit = {overlay.PORTABLE_SETTING: True, overlay.CAPTIONS_SETTING: True}
+    first = dof_install.apply(base, kit, roms=["mtl_180h"])
+    assert first.files == (ini.name,)
+    assert first.profiles == 1
+    assert first.backup is not None and (first.backup / ini.name).is_file()
+
+    second = dof_install.apply(base, kit, roms=["mtl_180h"])
+    assert second.files == ()
+    assert second.backup is None
+
+
+def test_attach_marks_host_when_captions_empty():
+    from types import SimpleNamespace
+    import spike2_metallica_awards as awards
+
+    host = SimpleNamespace(how="VPX 10.9 libdof", up=True, caption_events={})
+    bridge = SimpleNamespace(dof=host, rig=SimpleNamespace(label="native engine"))
+    awards.attach(bridge, host, lambda _msg: None)
+    assert bridge._stern_award_host is host
+
+
+@pytest.mark.parametrize(("kit", "expected_disable_b2s"), [
+    ({"native_stern_dof": True}, False),
+    ({"native_dof_disable_b2s": True}, True),
+])
+def test_play_native_respects_native_dof_disable_b2s(tmp_path, monkeypatch, kit, expected_disable_b2s):
+    import contextlib
+    import sys
+    from types import SimpleNamespace
+    import play_spike2
+
+    class _Abort(RuntimeError):
+        pass
+
+    seen = []
+    monkeypatch.setitem(sys.modules, "win32event", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace())
+    monkeypatch.setattr(play_spike2, "native_lcd_for_player", lambda *_args: True)
+    monkeypatch.setattr(play_spike2, "require_native_lcd", lambda *_args: None)
+    monkeypatch.setattr(play_spike2.vpx_lcd, "placement_target", lambda *_args: (0, 0, 100, 100))
+    monkeypatch.setattr(play_spike2, "check_controller", lambda: False)
+    monkeypatch.setattr(play_spike2.padcontroller, "_dof_backend_preference", lambda: "native")
+    monkeypatch.setattr(play_spike2, "_launch_dof_base", lambda *_args: str(tmp_path))
+    monkeypatch.setattr(play_spike2.padcontroller, "_native_dof_eligible", lambda *_args, **_kw: (True, str(tmp_path)))
+    monkeypatch.setattr(play_spike2.padlaunch, "kit_load", lambda: dict(kit))
+
+    def fake_bgfx_ini(exe, cleanup, disable_b2s, **_kwargs):
+        seen.append(disable_b2s)
+        raise _Abort("stop after checking disable_b2s")
+
+    monkeypatch.setattr(play_spike2, "bgfx_launch_ini", fake_bgfx_ini)
+    launch = SimpleNamespace(data=tmp_path, original_table="", dof_base="", dof_player_dir="",
+                             dof_backend="", display_rect=None)
+    table = tmp_path / "T.vpx"
+    table.write_bytes(b"")
+    exe = tmp_path / "VPinballX_BGFX64.exe"
+    exe.write_bytes(b"")
+
+    with pytest.raises(_Abort):
+        play_spike2.play_native(launch, exe, table, 5, original_table=table)
+    assert seen == [expected_disable_b2s]

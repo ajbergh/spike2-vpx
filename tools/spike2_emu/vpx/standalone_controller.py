@@ -4,6 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 
 # The bundled Python uses an isolated search path.
@@ -11,6 +12,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import controller_id  # noqa: E402
 import padcontroller  # noqa: E402
 import vpxsetup  # noqa: E402
+
+CLASSES = "Software\\Classes\\"
+
+
+class RegistrationChanged(RuntimeError):
+    pass
 
 
 def registration(root, prefix="", progid=controller_id.PROGID, clsid_=controller_id.CLSID, *, app=None):
@@ -41,6 +48,53 @@ def registration(root, prefix="", progid=controller_id.PROGID, clsid_=controller
     return "partial" if clsid or paths or server else "absent"
 
 
+def replacement_candidate():
+    """Return a verified previous per-user install and its repair mode."""
+    import winreg
+
+    progid, clsid = controller_id.PROGID, controller_id.CLSID
+    base = rf"CLSID\{clsid}"
+    try:
+        # A machine registration can be masked by HKCU in the merged view.
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            for key in (progid, base):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, CLASSES + key,
+                                        0, winreg.KEY_READ | view):
+                        return None
+                except FileNotFoundError:
+                    pass
+
+        def user_value(key):
+            return winreg.QueryValue(winreg.HKEY_CURRENT_USER, CLASSES + key)
+
+        if (user_value(rf"{progid}\CLSID").casefold() != clsid.casefold()
+                or user_value(base + r"\PythonCOM") != "padcontroller.PadController"):
+            return None
+        kit = Path(user_value(base + r"\PythonCOMPath"))
+        exe = Path(vpxsetup.server_exe(user_value(base + r"\LocalServer32")))
+        if (not kit.is_absolute() or not exe.is_absolute()
+                or vpxsetup.registered_here(kit)):
+            return None
+        app = kit.parent.parent.parent
+        if (kit != app / "tools" / "spike2_emu" / "vpx"
+                or exe.resolve() != (app / "python" / "pythonw.exe").resolve()):
+            return None
+
+        def file_present(path):
+            try:
+                return stat.S_ISREG(path.stat().st_mode)
+            except FileNotFoundError:
+                return False
+
+        # Check both paths so that an inaccessible target is never treated as stale.
+        server_present = file_present(exe)
+        controller_present = file_present(kit / "padcontroller.py")
+        return ("switch" if server_present and controller_present else "repair", app)
+    except (OSError, ValueError):
+        return None
+
+
 def check():
     import winreg
 
@@ -48,6 +102,11 @@ def check():
         return "Unavailable", "Repair this app’s Python bundle to install pywin32."
     state = registration(winreg.HKEY_CLASSES_ROOT)
     if state == "foreign":
+        if candidate := replacement_candidate():
+            mode, app = candidate
+            detail = ("The previous table controller files are missing."
+                      if mode == "repair" else "Another copy of SPIKE 2 VPX owns the table controller.")
+            return "Needs attention", detail, (mode, str(app))
         return "Needs attention", f"{controller_id.PROGID} belongs to another installation. " \
             "Unregister it from that installation, then check again."
     if state == "absent":
@@ -70,7 +129,7 @@ def change(action):
 
     # Check the machine registry directly as the elevated user may be a
     # different account from the player who ran the first check.
-    state = registration(winreg.HKEY_LOCAL_MACHINE, "Software\\Classes\\")
+    state = registration(winreg.HKEY_LOCAL_MACHINE, CLASSES)
     if action == "unregister":
         if state == "ours":
             padcontroller.main(["--unregister"])
@@ -81,11 +140,11 @@ def change(action):
     drop_legacy(winreg)
 
 
-def change_user(action, *, previous_app=None):
+def change_user(action, *, previous_app=None, replacement=None):
     import ctypes
     import winreg
 
-    prefix = "Software\\Classes\\"
+    prefix = CLASSES
     current = registration(winreg.HKEY_CURRENT_USER, prefix)
     machine = registration(winreg.HKEY_LOCAL_MACHINE, prefix)
     if action == "unregister" and current != "ours":
@@ -95,6 +154,10 @@ def change_user(action, *, previous_app=None):
         if current != "foreign" or previous != "ours":
             return
         current = previous
+    if replacement is not None:
+        if current != "foreign" or replacement_candidate() != replacement:
+            raise RegistrationChanged("The table controller registration changed.")
+        current = "ours"
     if action == "register" and (current == "foreign" or machine != "absent"):
         raise RuntimeError("Remove the previous Spike2Vpx.Controller registration before continuing.")
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, prefix.rstrip("\\"), 0, winreg.KEY_ALL_ACCESS) as classes:
@@ -136,13 +199,20 @@ def main():
         print(json.dumps(check()))
     elif action == "unregister":
         operation(action)
-    elif action == "register":
+    elif action in ("register", "replace"):
         import traceback
 
         with open(sys.argv[2], "w", encoding="utf-8") as log:
             with redirect_stdout(log), redirect_stderr(log):
                 try:
-                    operation(action)
+                    if action == "replace":
+                        mode, app = sys.argv[3:5]
+                        change_user("register", replacement=(mode, Path(app)))
+                    else:
+                        operation(action)
+                except RegistrationChanged as exc:
+                    print(exc)
+                    return 2
                 except Exception:
                     traceback.print_exc()
                     return 1

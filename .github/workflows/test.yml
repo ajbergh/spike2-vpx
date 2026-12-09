@@ -29,14 +29,32 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install runtime test dependencies
-        run: sudo apt-get update && sudo apt-get install -y e2fsprogs gcc libegl1 libx11-6
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y e2fsprogs gcc gcc-arm-linux-gnueabihf libegl1 libx11-6
+          python -m pip install olefile==0.47 pycryptodome==3.23.0
       - name: Exercise sparse card import and the audio relay
         run: python -m unittest discover -s tests -p 'test_*_linux.py' -v
+      - name: Exercise the native VPX session, sidecar and table preparation
+        run: python -m unittest -v tests.test_linux_engine tests.test_cfbwrite tests.test_padvpx_prepare
       - name: Check runtime scripts and build the LCD renderer
         run: |
           bash -n tools/spike2_emu/cardmount.sh
           bash -n tools/spike2_emu/playaudio.sh
           bash -n tools/spike2_emu/watch.sh
           bash -n tools/spike2_emu/killgame.sh
+          bash -n tools/spike2_emu/padpath.sh
+          bash -n plugins/spike2/install.sh
+          bash -n plugins/spike2/fetch-sdk.sh
+          bash -n scripts/build-linux-release.sh
+          bash -n scripts/test-linux-release.sh
           gcc -std=gnu17 -O2 -Wall -Werror=implicit-function-declaration \
             -o "$RUNNER_TEMP/padglhost" tools/spike2_emu/padglhost.c -l:libEGL.so.1 -l:libX11.so.6
+      - name: Compile the ARM guest libraries
+        # Compile only: they link against the libc of the player's card image.
+        run: |
+          for f in hwshim.c alsastub.c gststub.c gstvid.c glbridge.c eglshim.c; do
+            arm-linux-gnueabihf-gcc -std=gnu17 -fno-stack-protector -fPIC -O2 -Wall \
+              -Werror=implicit-function-declaration -Itools/spike2_emu \
+              -c -o "$RUNNER_TEMP/${f%.c}.o" "tools/spike2_emu/$f"
+          done

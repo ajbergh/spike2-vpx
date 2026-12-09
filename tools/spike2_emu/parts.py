@@ -83,6 +83,19 @@ import struct
 import subprocess
 import sys
 
+
+def sbin_on_path(environ=os.environ):
+    """debugfs lives in /usr/sbin, which a normal user's PATH on Debian does
+    not include (padpath.sh does the same for the shell scripts). Appended,
+    so nothing of the user's is shadowed; children inherit it."""
+    dirs = environ.get("PATH", "").split(os.pathsep)
+    extra = [d for d in ("/usr/sbin", "/sbin") if d not in dirs and os.path.isdir(d)]
+    if extra:
+        environ["PATH"] = os.pathsep.join([d for d in dirs if d] + extra)
+
+
+sbin_on_path()
+
 SECTOR = 512
 
 #: MBR partition types seen on Spike 2 cards. 0x0c is the boot partition (FAT,

@@ -48,7 +48,7 @@ def test_command_keeps_unicode_windows_paths_and_partition_mounts(tmp_path):
     profile = native_card.CardProfile("godzilla_le", 2, 1, 5, "/img2/godzilla_le", "hash",
                                       {"PAD_GAME": "godzilla_le", "PAD_NB_OBJS": "0x007bceb0"}, "", False)
     args = native_card.engine_command(runtime, card, profile, tmp_path / "save", tmp_path / "tmp", 50)
-    assert args[0] == str(runtime / "s2v-engine.exe")
+    assert args[0] == str(runtime / native_card.ENGINE_EXE)
     assert args[args.index("--card") + 1] == str(card)
     assert args[args.index("--part") + 1] == "5:/img2/godzilla_le:/games/godzilla_le"
     assert args[args.index("--mains-hz") + 1] == "50"
@@ -247,7 +247,7 @@ profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla_le", "hash"
 native_card.derive_profile = lambda *_: profile
 native_card.boot_switches_for = lambda *_: ""
 sleeping = [sys.executable, "-c", "import time; time.sleep(60)"]
-native_card.engine_command = lambda *_: sleeping
+native_card.engine_command = lambda *_, **__: sleeping
 launch = native_session.NativeLaunch(profile.game, data / "card.raw", runtime=data, data=data)
 launch.start()
 player_code = (
@@ -391,13 +391,15 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, re
     from contextlib import contextmanager
     from unittest.mock import Mock
 
-    win32event = pytest.importorskip("win32event")
-    import win32process
+    win32event = SimpleNamespace(WaitForSingleObject=lambda *_: None)
+    win32process = SimpleNamespace(GetExitCodeProcess=lambda _: 0)
+    monkeypatch.setitem(sys.modules, "win32event", win32event)
+    monkeypatch.setitem(sys.modules, "win32process", win32process)
     import play_spike2 as play
     import vpxsetup
 
     order = []
-    launch = Mock(ready=False, session=tmp_path, native_lcd=tmp_path / "lcd.rgb",
+    launch = Mock(ready=False, data=tmp_path / "custom-data", session=tmp_path, native_lcd=tmp_path / "lcd.rgb",
                   firmware_retry_available=retry_available)
     launch.start.side_effect = lambda: order.append("engine")
     launch.stop.side_effect = lambda: order.append("engine-closed")
@@ -429,7 +431,8 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, re
     monkeypatch.setattr(play, "require_native_lcd", lambda *_: None)
     monkeypatch.setattr(play, "require_native_lcd_flasher", lambda *_: None)
     monkeypatch.setattr(play, "check_controller", lambda **_: overlap)
-    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: None)
+    placement_target = Mock(return_value=None)
+    monkeypatch.setattr(play.vpx_lcd, "placement_target", placement_target)
     monkeypatch.setattr(play, "bgfx_ini", lambda *_: tmp_path / "users.ini")
     monkeypatch.setattr(play, "bgfx_launch_ini", lambda *_a, **_kw: tmp_path / "vpx.ini")
 
@@ -441,6 +444,7 @@ def test_native_launch_readiness_and_teardown(tmp_path, monkeypatch, overlap, re
             run()
     else:
         assert run() == 0
+    placement_target.assert_called_once_with(launch.data / "rig-board")
     if outcome != "ready":
         assert order == ["engine", "player", "player-closed", "engine-closed"]
     elif overlap and not retry_available:
@@ -453,8 +457,10 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from unittest.mock import Mock
 
-    win32event = pytest.importorskip("win32event")
-    import win32process
+    win32event = SimpleNamespace(WaitForSingleObject=lambda *_: None)
+    win32process = SimpleNamespace(GetExitCodeProcess=lambda _: 0)
+    monkeypatch.setitem(sys.modules, "win32event", win32event)
+    monkeypatch.setitem(sys.modules, "win32process", win32process)
     import padvpx
     import play_spike2 as play
     import vpxsetup
@@ -467,7 +473,8 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     exe = tmp_path / "VPinballX_BGFX64.exe"
     exe.touch()
 
-    launch = Mock(ready=True, session=tmp_path, native_lcd=tmp_path / "lcd.rgb")
+    launch = Mock(ready=True, data=tmp_path / "custom-data", session=tmp_path,
+                  native_lcd=tmp_path / "lcd.rgb")
     launch.alive.return_value = True
 
     @contextmanager
@@ -486,7 +493,7 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
     monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: True)
     monkeypatch.setattr(play, "require_native_lcd", lambda *_: None)
     monkeypatch.setattr(play, "check_controller", lambda **_: False)
-    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda: (0, 0, 1280, 720))
+    monkeypatch.setattr(play.vpx_lcd, "placement_target", lambda _: (0, 0, 1280, 720))
 
     original = tmp_path / "original" / "Table.vpx"
     staged = tmp_path / "staged" / "Table.vpx"
@@ -884,6 +891,43 @@ def test_swstruct_derives_switch_globals_and_ignores_nbobjs(tmp_path):
     assert fallback == ""
 
 
+def test_swstruct_globals_only_for_writable_spans_the_finder_skips(tmp_path):
+    # hwshim's by-shape finder covers writable regions under 64 MiB, and there its table is the one it reads
+    # correctly: on dungeons_and_dragons_le 1.11.0 (.data+.bss 0x17e064) swstruct's PAD_SW_STRUCT made the shim
+    # read entry[] 8 bytes past the finder's table and no switch reached the game.
+    sw_count = 0x0061E5AC
+    sw_struct = 0x00620E90
+    words = []
+    for _ in range(3):
+        words.extend([
+            _arm_movw(3, sw_count & 0xFFFF),
+            _arm_movt(3, sw_count >> 16),
+            0xE5933000,  # ldr r3, [r3]
+            0xE1500003,  # cmp r0, r3
+            _arm_movw(3, sw_struct & 0xFFFF),
+            _arm_movt(3, sw_struct >> 16),
+            0xE5931000,  # ldr r1, [r3]
+            0xE0811280,  # add r1, r1, r0, lsl #5
+        ])
+    elf = tmp_path / "game"
+    elf.write_bytes(_synthetic_arm_elf(words, data_memsz=0x00200000))
+    import swstruct
+    assert swstruct.find_globals(elf) == (sw_struct, sw_count)   # found, but not needed
+    assert native_card._writable_span(elf) == 0x00200000
+
+    hexdir = tmp_path / "fw"
+    hexdir.mkdir()
+    env, _, _, _ = native_card._analysis(elf, "dungeons_and_dragons_le", hexdir)
+    assert "PAD_SW_STRUCT" not in env
+    assert "PAD_SW_COUNT" not in env
+
+    big = tmp_path / "big_game"
+    big.write_bytes(_synthetic_arm_elf(words, data_memsz=0x04000000))
+    assert native_card._writable_span(big) == 0x04000000
+    env, _, _, _ = native_card._analysis(big, "dungeons_and_dragons_le", hexdir)
+    assert env["PAD_SW_STRUCT"] == f"0x{sw_struct:08x}"
+
+
 def test_derive_profile_honors_cancellation(tmp_path):
     card = tmp_path / "card.raw"
     card.touch()
@@ -936,7 +980,7 @@ def test_native_launcher_retries_tested_build_firmware_crash_before_player(tmp_p
         launch.stop()
 
 
-def test_native_file_switch_table_stages_and_satisfies_readiness(tmp_path, monkeypatch):
+def test_native_file_switch_table_uses_overlay_and_satisfies_readiness(tmp_path, monkeypatch):
     switch_text = "# test table\n61     12    8     3    SHOOTER LANE\n"
     profile = native_card.CardProfile(
         "stranger_things_le", 2, 1, 3, "/stranger_things_le", "elf",
@@ -953,8 +997,12 @@ def test_native_file_switch_table_stages_and_satisfies_readiness(tmp_path, monke
     def start_engine(command, log, _env):
         process = SimpleNamespace(pid=42, alive=True)
         scratch = Path(command[command.index("--volatile") + 1])
-        staged = scratch / "dump" / "tables" / "stranger_things_le" / "switch_list.txt"
+        overlays = [command[i + 1] for i, arg in enumerate(command) if arg == "--overlay"]
+        fallback_dir = launch.session / native_session.FALLBACK_TABLES / "stranger_things_le"
+        assert overlays[1] == f"{fallback_dir}:/dump/tables/stranger_things_le"
+        staged = fallback_dir / "switch_list.txt"
         assert staged.read_text(encoding="utf-8") == switch_text
+        assert not scratch.exists()
         shm = scratch / "dev" / "shm"
         shm.mkdir(parents=True)
         (shm / "padsw").write_bytes(native_session.SW_HEADER.ljust(4096, b"\0"))
@@ -973,10 +1021,26 @@ def test_native_file_switch_table_stages_and_satisfies_readiness(tmp_path, monke
 
         rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
         rig.logfile = launch.logfile
+        rig.session = launch.session
         rig.dump = str(launch.scratch / "dump")
         assert rig.switch_ids("stranger_things_le") == {(8, 3): 61}
     finally:
         launch.stop()
+
+
+def test_native_rig_reads_fallback_switch_table_from_overlay_source(tmp_path):
+    session = tmp_path / "session"
+    fallback = session / native_session.FALLBACK_TABLES / "stranger_things_le" / "switch_list.txt"
+    fallback.parent.mkdir(parents=True)
+    fallback.write_text("61 12 8 3 SHOOTER LANE\n", encoding="utf-8")
+    log = tmp_path / "engine.log"
+    log.write_bytes(b"")
+    rig = native_rig.NativeRig.__new__(native_rig.NativeRig)
+    rig.session = session
+    rig.dump = str(session / "volatile" / "dump")
+    rig.logfile = log
+
+    assert rig.switch_ids("stranger_things_le") == {(8, 3): 61}
 
 
 def test_raise_boot_error_reports_closed_lcd_window(tmp_path, monkeypatch):
@@ -989,7 +1053,7 @@ def test_raise_boot_error_reports_closed_lcd_window(tmp_path, monkeypatch):
         launch.raise_boot_error()
 
 
-@pytest.mark.parametrize("schema", [6, 7, 8, None])
+@pytest.mark.parametrize("schema", [6, 7, 8, 10, None])
 def test_derive_profile_ignores_old_or_incomplete_node_cache(tmp_path, schema):
     from dataclasses import asdict
     from hashlib import sha256
@@ -1011,3 +1075,34 @@ def test_derive_profile_ignores_old_or_incomplete_node_cache(tmp_path, schema):
     with pytest.raises((ValueError, SystemExit)):
         native_card.derive_profile(tmp_path, card, game, cache=tmp_path)
 
+
+def test_analysis_omits_unverified_boot_switches_and_uses_aerosmith_map(tmp_path, monkeypatch):
+    elf = tmp_path / "game"
+    elf.write_bytes(b"\x7fELF")
+    hexdir = tmp_path / "hex"
+    hexdir.mkdir()
+    device_order_rows = [
+        (206, 0, 0, 23, "COIN DOOR INTERLOCK"),
+        *[(244 + i, 0, 8, 32 + i, f"TROUGH {6 - i}") for i in range(6)],
+        *[(251 + i, 0, 9, i, f"SWITCH {i}") for i in range(10)],
+    ]
+    monkeypatch.setattr(native_card.nbobjs, "find_base", lambda *_: 0x0067b4a0)
+    monkeypatch.setattr(native_card.valsite, "read_code", lambda *_: b"")
+    monkeypatch.setattr(native_card.valsite, "sites", lambda *_: None)
+    monkeypatch.setattr(native_card, "_writable_span", lambda *_: 0)
+    monkeypatch.setattr(native_card.nbdir, "derive", lambda *_, **__: ([(1,)], []))
+    monkeypatch.setattr(native_card.nbdir, "emit",
+                        lambda _r, _s, _e, out, **_kw: Path(out).write_text("node=1\n", encoding="ascii"))
+    monkeypatch.setattr(native_card.nodecensus, "census", lambda *_: ({}, {}, 0))
+    monkeypatch.setattr(native_card.nodecensus, "silent_nodes", lambda *_: ([], ""))
+    monkeypatch.setattr(native_card.nodecensus, "optional_node4_in", lambda *_: set())
+    monkeypatch.setattr(native_card.swelf, "rows",
+                        lambda *_a, require_ids=False, **_kw: [] if require_ids else device_order_rows)
+
+    _env, _nodes, boot_switches, fallback = native_card._analysis(elf, "aerosmith", hexdir)
+    assert boot_switches == ""
+    assert "COIN DOOR INTERLOCK" in fallback
+    profile = native_card.CardProfile("aerosmith", 2, 1, 3, "/aerosmith", "elf", {}, "", False, boot_switches)
+    resolved = dict(item.split("=") for item in native_card.boot_switches_for(profile, "aerosmith").split(","))
+    assert resolved["interlock"] == "33"
+    assert set(map(int, resolved["trough"].split("+"))) == set(range(71, 77))

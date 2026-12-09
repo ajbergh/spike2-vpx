@@ -55,6 +55,35 @@ class IdentityTest(unittest.TestCase):
 
 
 class MoveTest(unittest.TestCase):
+    def test_beatles_init_passes_the_hidden_playfield_handle(self):
+        import padlaunch
+        import patch_beatles
+
+        mapping = padlaunch.read_table_map(KIT / "beatles.vpxmap.json")
+        source = """Sub Table1_Init
+    With Controller
+        With Other
+            .Run
+        End With
+        .Run ' launch the controller
+    End With
+End Sub
+
+Sub Unrelated
+    Controller.Run
+End Sub
+"""
+        prepared, _ = patch_beatles.patch_script(source, mapping)
+        self.assertIn("        .Run GetPlayerHWnd ' launch the controller", prepared)
+        self.assertIn("            .Run\n        End With", prepared)
+        self.assertIn("Sub Unrelated\n    Controller.Run\nEnd Sub", prepared)
+
+        old = prepared.replace(".Run GetPlayerHWnd '", ".Run '").replace("\n", "\r\n")
+        expected = prepared.replace("\n", "\r\n")
+        self.assertEqual(padmigrate.moved(old), expected)
+        self.assertEqual(padmigrate.moved(expected), expected)
+        self.assertEqual(padmigrate.moved(source), source)
+
     def test_metallica_cabinet_lamps_stay_out_of_the_vpx_script(self):
         import padcontroller
         import padlaunch
@@ -217,6 +246,16 @@ class MoveTest(unittest.TestCase):
             table = Path(folder) / "Godzilla (PAD).vpx"
             helper = Path(folder) / "PADSPIKE2.vbs"
             helper.write_text('Set Controller = CreateObject("%s")' % controller_id.LEGACY_PROGID, encoding="utf-8")
+            self.assertEqual(len(padmigrate.controller_in_place(str(table), script)), 1)
+            self.assertEqual(helper.read_bytes(), (KIT / "PADSPIKE2.vbs").read_bytes())
+            self.assertEqual(padmigrate.controller_in_place(str(table), script), [])
+
+    def test_a_rom_tables_current_prog_id_helper_is_refreshed(self):
+        script = 'LoadVPM "01000000","PADSPIKE2.vbs",3.10'
+        with TemporaryDirectory() as folder:
+            table = Path(folder) / "Godzilla (PAD).vpx"
+            helper = Path(folder) / "PADSPIKE2.vbs"
+            helper.write_text('Set Controller = CreateObject("%s")' % controller_id.PROGID, encoding="utf-8")
             self.assertEqual(len(padmigrate.controller_in_place(str(table), script)), 1)
             self.assertEqual(helper.read_bytes(), (KIT / "PADSPIKE2.vbs").read_bytes())
             self.assertEqual(padmigrate.controller_in_place(str(table), script), [])

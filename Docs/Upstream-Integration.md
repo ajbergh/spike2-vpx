@@ -1,8 +1,8 @@
 # SPIKE 2 VPX — Upstream integration review and roadmap
 
 **Review date:** 2026-12-08 (revalidated against current sources the same day; see [post-watermark updates](#post-watermark-updates))  
-**Status:** Proposed engineering roadmap; no backports implemented by this report  
-**Downstream:** [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx), 0.8.2, main at [1fbb8cd](https://github.com/ajbergh/spike2-vpx/commit/1fbb8cdbc9fdd1bd4198e7b1fd7eb31356ff33d4)  
+**Status:** Engineering roadmap (`release/0.8.3` P1 table-fidelity backports PRs `#54`, `#55`, `#56` merged with automated unit/patcher tests passing; live VPX/card/PinCab validation and remaining P1/P2 items pending)  
+**Downstream:** [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx), 0.8.2 at review watermark (`main` [1fbb8cd](https://github.com/ajbergh/spike2-vpx/commit/1fbb8cdbc9fdd1bd4198e7b1fd7eb31356ff33d4)); `release/0.8.3` updated to `0.8.3` through [01c2f4f](https://github.com/ajbergh/spike2-vpx/commit/01c2f4f96)  
 **Upstream:** [Pinball Asset Decryptor (PAD)](https://github.com/davidvanderburgh/pinball-asset-decryptor), 1.742.0, main at [e89d7da](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/e89d7da0216b65e85f78bdc696514e38f6e77eb3)
 
 ## 1. Executive summary
@@ -13,10 +13,10 @@ Do **not** perform a blanket upstream merge. SPIKE 2 VPX 0.8.x is a purpose-buil
 
 | Area | Priority | Decision | Initial target |
 | --- | --- | --- | --- |
-| TMNT mechanics and lighting | P1 | Port coordinated series | 0.8.3 |
-| John Wick mechanics and lighting | P1 | Port maps/patcher; adapt motor behavior separately | 0.8.3 |
-| Rush inserts, flashers, ramp diverter and GI | P1 | Port PAD-1953 and the post-watermark PAD-1984 together | 0.8.3 |
-| LCD positioning and focus | P1 | Adapt | 0.8.3 |
+| ~~TMNT mechanics and lighting~~ | P1 | ~~Port coordinated series~~ (Merged in `PR #54`) | 0.8.3 |
+| John Wick mechanics and lighting | P1 | ~~Port maps/patcher~~ (Merged in `PR #55`); adapt motor behavior separately | 0.8.3 |
+| ~~Rush inserts, flashers, ramp diverter and GI~~ | P1 | ~~Port PAD-1953 and the post-watermark PAD-1984 together~~ (Merged in `PR #56`) | 0.8.3 |
+| ~~LCD positioning and focus~~ | P1 | ~~Adapt~~ (Overlap-aware `_keep_on_top` adapted in `fix/lcd-keep-on-top`) | 0.8.3 |
 | VPX 10.8/10.9 configuration isolation | P1 | Reconcile partial overlap | 0.8.3 |
 | King Kong game-start stability | P1 | Reproduce and adapt only if necessary (a D&D LE native startup workaround already exists downstream) | 0.8.3 / 0.9.0 |
 | Rush directory-entry handling | P2 | Investigate native equivalent | 0.9.0 |
@@ -42,7 +42,7 @@ P1 = maintenance-release candidate; P2 = follow-on engineering work; P3 = option
 
 Both repositories moved after the review watermark. None of the changes below alters a P1/P2 decision except where stated.
 
-- **Downstream (1fbb8cd → ee1b08d):** [f58e042](https://github.com/ajbergh/spike2-vpx/commit/f58e042c5) fixed a Windows startup crash for the Dungeons & Dragons LE card build. It adds a D&D LE ELF hash in [native_card.py](../tools/spike2_emu/vpx/native_card.py), forces `PAD_NB_HEXREG=0` for that build so the launcher uses SD-card-derived node identities instead of live firmware discovery (the same approach already used for other builds), extends `tests/test_native_reference.py`, and updates [Supported Tables](Supported-Tables.md). This is a downstream workaround, not an upstream port; it is relevant to sections 4.1 and 4.2. VERSION is still 0.8.2.
+- **Downstream (1fbb8cd → ee1b08d, and `release/0.8.3` through 01c2f4f):** [f58e042](https://github.com/ajbergh/spike2-vpx/commit/f58e042c5) fixed a Windows startup crash for the Dungeons & Dragons LE card build by forcing `PAD_NB_HEXREG=0` in [native_card.py](../tools/spike2_emu/vpx/native_card.py). On `release/0.8.3`, PR `#53` ([01c2f4f](https://github.com/ajbergh/spike2-vpx/commit/01c2f4f96)) additionally restricts `swstruct` `PAD_SW_STRUCT`/`PAD_SW_COUNT` globals to ELFs with writable spans of 64 MiB or larger so D&D LE uses the shim's switch finder, and PRs `#54`, `#55`, and `#56` land the TMNT, John Wick, and Rush table-fidelity backports (recorded in sections 9 and 10).
 - **Upstream (e89d7da, 1.742.0 → 3492109, 1.745.0):** 18 further commits through 2026-12-08 17:40 UTC. The Rush-relevant ones are PAD-1984 ([9afb9bd](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/9afb9bda9), [a7340ff](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/a7340ff00), [2dda380](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/2dda3802e)); all three change only `rush_le.shadow.json`. They are folded into section 3.3 and the ledger. The rest (JJP model picker, JJP cabinet/topper lamps, JJP music-dip setting, and PAD-1985/1986 merges) are JJP-only and out of scope under section 8. They were screened by commit message only.
 
 ## 2. Architecture and integration boundaries
@@ -346,40 +346,40 @@ An upstream fix may include multiple concerns; for example 4fd7e07 combines usef
 
 Use one focused PR per workstream, branched from current main and reconciled with already-merged changes. Do not use an indefinite mega-branch or cherry-pick release/merge commits. Proposed maintenance release 0.8.3 and engineering release 0.9.0 require maintainer approval.
 
-| PR | Workstream | Effort | Dependencies | Target |
-| --- | --- | --- | --- | --- |
-| 1 | TMNT coordinated mechanics/lighting backport | Medium | Current maps and tests | 0.8.3 |
-| 2 | John Wick table fidelity and replaced_subs | Medium–high | Script generator compatibility | 0.8.3 |
-| 3 | Rush mapping, ramp diverter, GI and repatch (PAD-1953 + PAD-1984) | Medium | Current Rush map; PAD-1953 before PAD-1984 | 0.8.3 |
-| 4 | LCD focus, overlap and VPX config isolation | Medium | Native controller and player paths | 0.8.3 |
-| 5 | Native runtime compatibility | High | Reproduction; pinned engine contract | 0.8.3 / 0.9.0 |
-| 6 | Automated gameplay qualification | High | Native test adapter; local fixtures | 0.9.0 |
-| 7 | I/O and async progress/logging | Medium | Benchmarks and responsiveness baseline | 0.9.0 |
-| 8 | Upstream monitoring and maintenance ledger | Low–medium | Review watermark; agreed cadence | Ongoing |
+| PR | Workstream | Effort | Dependencies | Target | Status |
+| --- | --- | --- | --- | --- | --- |
+| 1 | TMNT coordinated mechanics/lighting backport | Medium | Current maps and tests | 0.8.3 | Merged (`PR #54` / `43d835272`; live table/PinCab pending) |
+| 2 | John Wick table fidelity and replaced_subs | Medium–high | Script generator compatibility | 0.8.3 | Merged (`PR #55` / `1b06dbdee`; live table/PinCab pending) |
+| 3 | Rush mapping, ramp diverter, GI and repatch (PAD-1953 + PAD-1984) | Medium | Current Rush map; PAD-1953 before PAD-1984 | 0.8.3 | Merged (`PR #56` / `5f388df72`; live table/PinCab pending) |
+| 4 | LCD focus, overlap and VPX config isolation | Medium | Native controller and player paths | 0.8.3 | LCD `_keep_on_top` adapted (`fix/lcd-keep-on-top`); `0.8.x` already separates 10.8/10.9 INIs |
+| 5 | Native runtime compatibility | High | Reproduction; pinned engine contract | 0.8.3 / 0.9.0 | Pending reproduction (D&D LE `f58e042` & `PR #53` landed separately) |
+| 6 | Automated gameplay qualification | High | Native test adapter; local fixtures | 0.9.0 | Pending |
+| 7 | I/O and async progress/logging | Medium | Benchmarks and responsiveness baseline | 0.9.0 | Pending |
+| 8 | Upstream monitoring and maintenance ledger | Low–medium | Review watermark; agreed cadence | Ongoing | Active |
 
 For each PR: review upstream diff and dependencies; identify downstream equivalents; port minimal coherent changes; include adapted regression tests; record upstream SHA attribution; validate patch generation and repatch handling; document manual test limitations. Merge only after required CI and appropriate review. Do not increment VERSION, tag or release without approval.
 
 ## 10. Upstream integration ledger
 
-All entries below are review decisions, not implementation status. Mark as ported only after the downstream commit/PR and relevant validation evidence are recorded.
+Entries marked **Ported (code/maps)** have been merged into `release/0.8.3` with automated unit/patcher tests passing; live VPX table, card, and PinCab validation remain pending unless explicitly noted.
 
 | Ticket / commits | Component | Decision | Status | Downstream PR / evidence |
 | --- | --- | --- | --- | --- |
-| PAD-1914 / 91d65cf, ee234ce, 6b09eb3 | TMNT signs/flashers | Port final state | Pending | — |
-| PAD-1950 / 9fbd3fa | TMNT magnet | Port | Pending | — |
-| PAD-1952 / 9a0c55f | TMNT flipper/lock | Port | Pending | — |
-| PAD-1963 / bebef3e, d4ab6d6 | TMNT orbit/lock recovery | Port | Pending | — |
-| PAD-1904 / fcf623b, 4bd65c6 | John Wick car | Port | Pending | — |
+| PAD-1914 / 91d65cf, ee234ce, 6b09eb3 | TMNT signs/flashers | Port final state | Ported (code/maps) | PR `#54` (`43d835272`), `tests/test_tmnt_backport.py`; live table/PinCab pending |
+| PAD-1950 / 9fbd3fa | TMNT magnet | Port | Ported (code/maps) | PR `#54` (`43d835272`), `tests/test_tmnt_backport.py`; live table/PinCab pending |
+| PAD-1952 / 9a0c55f | TMNT flipper/lock | Port | Ported (code/maps) | PR `#54` (`43d835272`), `tests/test_tmnt_backport.py`; live table/PinCab pending |
+| PAD-1963 / bebef3e, d4ab6d6 | TMNT orbit/lock recovery | Port | Ported (code/maps) | PR `#54` (`43d835272`), `tests/test_tmnt_backport.py`; live table/PinCab pending |
+| PAD-1904 / fcf623b, 4bd65c6 | John Wick car | Port | Ported (code/maps) | PR `#55` (`1b06dbdee`), `tests/test_john_wick_backport.py`; live table/PinCab pending |
 | PAD-1904 / e2190c7 | John Wick motor status | Investigate/adapt | Pending | — |
-| PAD-1933/1937 / e74d05d, 40cb890 | John Wick crate/VUK | Port | Pending | — |
-| PAD-1935 / da401b1 | John Wick lighting ownership | Port | Pending | — |
-| PAD-1945 / f2f070b | John Wick locks/replaced_subs | Port | Pending | — |
-| PAD-1953 / dbf4233 | Rush lighting | Port | Pending | — |
-| PAD-1984 / 9afb9bd, a7340ff, 2dda380 | Rush ramp diverter and GI (post-watermark) | Port with PAD-1953 | Pending | — |
-| PAD-1912/1963 / 0efd248, fc0204a, 2c419eb | LCD windows | Adapt | Pending | — |
+| PAD-1933/1937 / e74d05d, 40cb890 | John Wick crate/VUK | Port | Ported (code/maps) | PR `#55` (`1b06dbdee`), `tests/test_john_wick_backport.py`; live table/PinCab pending |
+| PAD-1935 / da401b1 | John Wick lighting ownership | Port | Ported (code/maps) | PR `#55` (`1b06dbdee`), `tests/test_john_wick_backport.py`; live table/PinCab pending |
+| PAD-1945 / f2f070b | John Wick locks/replaced_subs | Port | Ported (code/maps) | PR `#55` (`1b06dbdee`), `tests/test_john_wick_backport.py`; live table/PinCab pending |
+| PAD-1953 / dbf4233 | Rush lighting | Port | Ported (code/maps) | PR `#56` (`5f388df72`), `tests/test_rush_backport.py`; live table/PinCab pending |
+| PAD-1984 / 9afb9bd, a7340ff, 2dda380 | Rush ramp diverter and GI (post-watermark) | Port with PAD-1953 | Ported (code/maps) | PR `#56` (`5f388df72`), `tests/test_rush_backport.py`; live table/PinCab pending |
+| PAD-1912/1963 / 0efd248, fc0204a, 2c419eb | LCD windows | Adapt | Adapted (`0efd248` + `2c419eb`) | `fix/lcd-keep-on-top`, `tests/test_lcd_keep_on_top.py` (`fc0204a` not needed: `0.8.x` already sets `-DisableTrueFullscreen` for 10.8); live VPX 10.8 check pending |
 | PAD-1964 / 191d17c, b15f280 | VPX support/INI | Partial overlap; audit | Pending | — |
 | PAD-1976 / 8df336e | Directory entries | Investigate | Pending | — |
-| PAD-1979 / ac051a4 | Runtime start stability | Reproduce/adapt | Pending | Related but separate: downstream f58e042c5 (D&D LE native startup workaround) |
+| PAD-1979 / ac051a4 | Runtime start stability | Reproduce/adapt | Pending | Related but separate: downstream `f58e042c5` (D&D LE startup) and PR `#53` / `01c2f4f96` (D&D LE switch-table discovery) |
 | PAD-1975 / 0d0c3be, 62f3038 | Routes | Adapt | Pending | — |
 | PAD-1978 / 057bb5c | Autoplay/film | Adapt testing; defer film | Pending | — |
 | PAD-1982 / 4fd7e07 | Route timing | Adapt SPIKE 2 portion | Pending | — |

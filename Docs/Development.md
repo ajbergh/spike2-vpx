@@ -62,7 +62,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.8.2`. You can enter another version for a
+`VERSION` file, currently `0.8.3`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -70,11 +70,15 @@ To include an in-place upgrade, enter an earlier native release tag in
 **previous_native_tag**. The runner downloads the installer and checksum
 from that release in this repository and checks the file before running it.
 
-Pushing a version tag uses the tag's version and attaches the installer
-and checksum to a draft release. Pre-release tags such as `v0.8.2`
+The same workflow builds the Linux release archive on Ubuntu 24.04 (see
+[Build a Linux release](#build-a-linux-release)), and the run's
+**Artifacts** section has it too.
+
+Pushing a version tag uses the tag's version and attaches the installer,
+the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.3-beta`
 create an unsigned prerelease draft with the matching release notes;
-stable tags such as `v0.8.0` create a normal draft release.
-[0.8.1-beta development notes](Release-Notes-0.8.1-beta.md)
+stable tags such as `v0.8.3` create a normal draft release.
+[0.8.3 release notes](Release-Notes-0.8.3.md)
 
 ### Build locally
 
@@ -111,6 +115,43 @@ new version. The files checked across repair and upgrade include the game
 library, a prepared-table fixture, cabinet and VPX preferences, and native
 saves. Run with just `-Installer` and `-Version` for the single-package test.
 
+## Build a Linux release
+
+The Linux release is `SPIKE2-VPX-<version>-Linux-x64.tar.gz`, with a
+`.sha256` file. It holds the committed tree and the VPX plugin prebuilt
+against the plugin headers of VPX 10.9.0-7175 (`4fc7801e7`, see
+`plugins/spike2/fetch-sdk.sh --print-pinned`). It fits every VPX build with
+the same headers; `fetch-sdk.sh --list-known` lists the builds checked to
+have them. Players unpack it and follow
+[Linux.md](Linux.md). The rig's own binaries aren't prebuilt: the rig
+builds them on the player's machine on the first run, because the guest
+libraries link against the libc of the player's card image.
+
+To build and check one on Linux (needs git, cmake, g++ and curl):
+
+```sh
+scripts/build-linux-release.sh            # VERSION, into dist/
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.3-Linux-x64.tar.gz
+```
+
+The archive is built from the commit, so uncommitted changes aren't in it.
+The test checks the checksum and contents and the plugin's exports and
+libraries. It then installs the plugin with the archive's own `install.sh`
+into a stand-in VPX folder, with no compiler on `PATH`, and runs the Linux
+tests from the unpacked tree. It only writes to a temporary folder.
+
+The plugin headers are downloaded from the vpinball repository and checked
+against the SHA-256 values in `fetch-sdk.sh`. When a new VPX build comes
+out:
+
+- **Same headers** (`fetch-sdk.sh --for <commit> /tmp/sdk` then
+  `fetch-sdk.sh --matches /tmp/sdk/plugins/plugins`): add it to
+  `KNOWN_COMMITS`. The Linux build job's `fetch-sdk.sh --check-known` step
+  checks every listed build on each run.
+- **Changed headers:** move `PINNED_COMMIT` and the hashes to the new build,
+  start a new `KNOWN_COMMITS` list with it, and test the plugin in that
+  build of VPX. Older VPX builds then get the plugin built by `install.sh`.
+
 ## Run tests
 
 ```powershell
@@ -122,7 +163,7 @@ To run the DOF discovery, migration, ownership, and Expression Lighting suites
 directly:
 
 ```powershell
-python -m pytest tests/test_dof_migration.py tests/test_dof_config.py tests/test_dof_delivery.py tests/test_vpx_cabinet.py
+python -m pytest tests/test_dof_migration.py tests/test_dof_config.py tests/test_dof_delivery.py tests/test_native_dof_overlay.py tests/test_vpx_cabinet.py
 ```
 
 When a local VPX 10.9 BGFX x64 installation (build 7092+) is present at
@@ -130,6 +171,18 @@ When a local VPX 10.9 BGFX x64 installation (build 7092+) is present at
 initialization against a virtual `NullOutputController` without touching
 physical hardware. See [DOF-Migration-Guide.md](DOF-Migration-Guide.md) for
 upstream build verification and physical PinCab qualification notes.
+
+On Linux, the tests for the native VPX plugin's Python side run without
+pytest:
+
+```sh
+python3 -m unittest tests.test_cfbwrite tests.test_linux_engine tests.test_padsidecar_linux tests.test_padvpx_prepare tests.test_dof_linux tests.test_sbin_path_linux
+```
+
+`tests/test_dof_linux.py` also drives the real `libdof.so` against a virtual
+`NullOutputController` when it finds a VPX 10.9 Linux build under `~/VPX/`.
+Set `PAD_TEST_LIBDOF` to the library's path to use another build. Without one,
+those tests are skipped.
 
 ## Monitor coil and switch activity in the previous WSL release
 

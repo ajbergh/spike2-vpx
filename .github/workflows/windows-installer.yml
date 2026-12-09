@@ -134,9 +134,76 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  linux-build:
+    name: Linux build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      archive: ${{ steps.version.outputs.archive }}
+      artifact: ${{ steps.version.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set release version
+        id: version
+        shell: bash
+        env:
+          MANUAL_VERSION: ${{ inputs.version }}
+        run: |
+          pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?$'
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            if ! [[ $GITHUB_REF_NAME =~ ^v && ${GITHUB_REF_NAME#v} =~ $pattern ]]; then
+              echo "::error::Use a release tag in the form vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta."
+              exit 1
+            fi
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=${MANUAL_VERSION:-$(tr -d '[:space:]' < VERSION)}
+            if ! [[ $version =~ $pattern ]]; then
+              echo "::error::Enter a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "archive=SPIKE2-VPX-$version-Linux-x64.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "artifact=SPIKE2-VPX-$version-Linux-x64" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ e2fsprogs
+          python -m pip install olefile==0.47 pycryptodome==3.23.0
+
+      - name: Check the VPX builds known to fit the prebuilt plugin
+        run: plugins/spike2/fetch-sdk.sh --check-known
+
+      - name: Build the release archive
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-linux-release.sh "$APP_VERSION" dist
+
+      - name: Smoke test the release archive
+        env:
+          ARCHIVE: ${{ steps.version.outputs.archive }}
+        run: scripts/test-linux-release.sh "dist/$ARCHIVE" < /dev/null
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: dist
+          if-no-files-found: error
+          overwrite: true
+
   draft-release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: [build, linux-build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -151,15 +218,21 @@ jobs:
           name: ${{ needs.build.outputs.artifact }}
           path: dist
 
-      - name: Attach the tested build to a draft release
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.linux-build.outputs.artifact }}
+          path: dist
+
+      - name: Attach the tested builds to a draft release
         shell: bash
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           INSTALLER_NAME: ${{ needs.build.outputs.installer }}
+          LINUX_ARCHIVE: ${{ needs.linux-build.outputs.archive }}
         run: |
-          checksum="$INSTALLER_NAME.sha256"
-          sha256sum --check --strict "$checksum"
+          files=("$INSTALLER_NAME" "$INSTALLER_NAME.sha256" "$LINUX_ARCHIVE" "$LINUX_ARCHIVE.sha256")
+          sha256sum --check --strict "$INSTALLER_NAME.sha256" "$LINUX_ARCHIVE.sha256"
           args=(--repo "$GITHUB_REPOSITORY")
           if release=$(gh release view "$GITHUB_REF_NAME" "${args[@]}" --json isDraft,assets); then
             if [[ $(jq -r '.isDraft' <<< "$release") != true ]]; then
@@ -168,7 +241,7 @@ jobs:
             fi
             # Resume a partial upload only when the draft's existing bytes match.
             missing=()
-            for file in "$INSTALLER_NAME" "$checksum"; do
+            for file in "${files[@]}"; do
               digest=$(jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest // "unknown"' <<< "$release")
               if [[ -z "$digest" ]]; then
                 missing+=("$file")
@@ -190,6 +263,6 @@ jobs:
             else
               args+=(--generate-notes)
             fi
-            gh release create "$GITHUB_REF_NAME" "$INSTALLER_NAME" "$checksum" "${args[@]}" \
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" "${args[@]}" \
               --draft --verify-tag --title "SPIKE 2 VPX $GITHUB_REF_NAME"
           fi

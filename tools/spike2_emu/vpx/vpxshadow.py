@@ -49,6 +49,9 @@ switches map names them like any other object. On a ramp (`surface`), with a
 machine, a cvpmMagnet in `extra_vbs` that its coil turns on and off).
 `retrofit_items` copy any other kind of object (a kicker, a wall) the same
 way, moved to `at` or laid along a `shape`, with `fields` of their own.
+`replaced_subs` are table subs a sub of `extra_vbs` takes the place of (a
+hole that hands the ball on instead of destroying it): the table's own is
+renamed <name>_orig, out of the way, as a switch's is.
 
 See rush_le.shadow.json for an example map. A variant can inherit fields
 from a sibling map with `base_map`. If the map declares a script release,
@@ -1506,10 +1509,11 @@ def gen(m, had, quiet=None, dof=None):
                 "'     The dictionaries are made in PadLampsInit, not by top-level",
                 "'     code here: Iron Maiden's script stops running its top level",
                 "'     before this tail, and a Set up here never happened",
-                "Dim PadLamps, PadLampState, PadTick, PadDark, PadCalls",
+                "Dim PadLamps, PadLampState, PadTick, PadDark, PadCalls, PadLampHome",
                 "Sub PadLampsInit",
                 "\tSet PadLamps = CreateObject(\"Scripting.Dictionary\")",
                 "\tSet PadLampState = CreateObject(\"Scripting.Dictionary\")",
+                "\tSet PadLampHome = CreateObject(\"Scripting.Dictionary\")",
                 "\tPadTick = 0"]
         for num, names in sorted(lamp_groups(m).items()):
             out.append("\tPadLamps.Add \"%d\", Array(%s)" % (num, ", ".join(names)))
@@ -1550,10 +1554,15 @@ def gen(m, had, quiet=None, dof=None):
                 # Its own On Error keeps one light's failure to that light.
                 "\tOn Error Resume Next",
                 "\tIf v > 1 Then",
+                # PAD-1714: a GI bulb the machine tints (Rush's red, white and
+                # blue strings) keeps its own colours to go back to when the
+                # game's GI is plain white again (the bridge sends 1 then)
+                "\t\tIf Not PadLampHome.Exists(o.Name) Then PadLampHome.Add o.Name, Array(CLng(o.Color), CLng(o.ColorFull))",
                 "\t\tIf CLng(o.ColorFull) <> v Then o.ColorFull = v : o.Color = PadDim(v)",
                 "\t\tIf o.State <> 1 Then o.State = 1",
-                "\tElseIf o.State <> v Then",
-                "\t\to.State = v",
+                "\tElse",
+                "\t\tIf v = 1 And PadLampHome.Exists(o.Name) Then o.Color = PadLampHome(o.Name)(0) : o.ColorFull = PadLampHome(o.Name)(1) : PadLampHome.Remove o.Name",
+                "\t\tIf o.State <> v Then o.State = v",
                 "\tEnd If",
                 "End Sub",
                 "Function PadDim(v)   ' the light's Color beside ColorFull, as the table's SetLightColor makes it"]
@@ -1594,11 +1603,15 @@ def gen(m, had, quiet=None, dof=None):
         # scoop is SIDE SCOOP OPTO, then LOWER SIDE SCOOP where it rests and
         # the coil kicks; held on the opto, the game never kicked)
         enter = "vpmTimer.PulseSw 1%03d" % s["enter"] if s.get("enter") else ""
+        # PAD-1933: a ball that finds the lane full leaves the way the coil
+        # kicks one, at the stack's KickZ too (John Wick's VUK lifts the ball
+        # onto the right wire; kicked flat, it never reached it)
+        kickz = ", %s" % s["kickz"] if s.get("kickz") else ""
         if s.get("stack"):
             # a full lane: the ball has nowhere to stop and rolls back out
             if s.get("kick_from"):
                 full = ["\t\t%sMe.DestroyBall : vpmCreateBall %s" % (off, s["kick_from"]),
-                        "\t\t%s.Kick %d, %d" % (s["kick_from"], s["dir"], s["power"])]
+                        "\t\t%s.Kick %d, %d%s" % (s["kick_from"], s["dir"], s["power"], kickz)]
             else:
                 full = ["\t\tMe.Kick %d, %d" % (s["dir"], s["power"])]
             out += ["Sub %s_Hit" % k] + (["\t" + enter] if enter else []) + [
@@ -1636,8 +1649,8 @@ def gen(m, had, quiet=None, dof=None):
             fenter = "vpmTimer.PulseSw 1%03d : " % fs["enter"] if fs.get("enter") else ""
             cap = 1 + len(s.get("stack", []))
             if s.get("kick_from"):      # a full lane: out where the lane lets balls out
-                full = "%sMe.DestroyBall : vpmCreateBall %s : %s.Kick %d, %d" % (
-                    off, s["kick_from"], s["kick_from"], s["dir"], s["power"])
+                full = "%sMe.DestroyBall : vpmCreateBall %s : %s.Kick %d, %d%s" % (
+                    off, s["kick_from"], s["kick_from"], s["dir"], s["power"], kickz)
             else:
                 full = "Me.Kick %d, %d" % (s["dir"], s["power"])
             out += ["Sub %s_Hit" % f,
@@ -2025,6 +2038,8 @@ def patch(script, m):
             continue
         for ev in EVENT_SUBS[s.get("event", "hit")]:
             had[name + ev] = rename_sub(lines, name + ev, rep)
+    for name in m.get("replaced_subs", []):
+        rename_sub(lines, name, rep)
     for k, sc in saucers(m).items():
         rename_sub(lines, k + "_Hit", rep)
         for f in sc.get("feeders", {}):
@@ -2049,9 +2064,13 @@ def patch(script, m):
     route_b2s(lines, rep)
     had["PadLoadEM"] = early_b2s(lines, rep)
     own_lamp_reads(lines, rep)
-    had["PadFullColour"] = full_colour_lights(script)
+    # PAD-1767: the map's `full_colour` overrules the guess - John Wick's
+    # SetLightColor dims Color, but its arrows are white art, and a lit
+    # colour came out a pale pink a player could not tell from white
+    had["PadFullColour"] = bool(m.get("full_colour", full_colour_lights(script)))
     if had["PadFullColour"]:
-        rep.append("lit RGB inserts take their colour whole (the script's SetLightColor sets Color = ColorFull)")
+        rep.append("lit RGB inserts take their colour whole (%s)" % (
+            "the map's full_colour" if "full_colour" in m else "the script's SetLightColor sets Color = ColorFull"))
     stub = pup_stub(lines, rep, force=m.get("pup_stub") == "always") if m.get("pup_stub") else ""
     # PAD-1187: on by default for every table. A FlexDMD (or UltraDMD) a PC
     # has installed opens its own DMD window, and on John Wick it sat over
@@ -2083,6 +2102,18 @@ def patch(script, m):
         lines.insert(init, 'ExecuteGlobal GetTextFile("core.vbs")   \' PAD: the bridge needs core.vbs (vpxshadow.py)')
     text = "\n".join(lines) + gen(m, had, quiet, dof) + stub
     return padmigrate.batch_table_script(padmigrate.shadow_dof_script(text)), rep
+
+
+def trigger_winding(points):
+    """PAD-1904: a trigger's drag points in the order Visual Pinball's editor
+    draws them (every trigger on the tables checked runs this way round). A
+    trigger drawn the other way round lets a ball in and out over and over as
+    it crosses the edge: John Wick's car nose sent CAR FRONT OPTO 14 times a
+    shot. Same points, turned round when they run the other way."""
+    n = len(points)
+    area = sum(points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1]
+               for i in range(n))
+    return list(reversed(points)) if area > 0 else list(points)
 
 
 def retrofit_items(table, m):
@@ -2136,7 +2167,7 @@ def retrofit_items(table, m):
                   "SURF": struct.pack("<I", len(surf)) + surf.encode("latin1")}
         if "radius" in v:
             fields["RADI"] = struct.pack("<f", float(v["radius"]))
-        item = vpxfile.reshape_item(vpxfile.clone_item(src, name, 0, 0), v["shape"])
+        item = vpxfile.reshape_item(vpxfile.clone_item(src, name, 0, 0), trigger_winding(v["shape"]))
         items.append(vpxfile.set_fields(item, fields))
     # PAD-1392: a drop target's look on a primitive the script can move - Visual
     # Pinball 10.8 bakes a drop target's place into its mesh when play starts

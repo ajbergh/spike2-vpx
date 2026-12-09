@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass
 from hashlib import file_digest, md5, sha256
 import json
+import os
 from pathlib import Path
 import posixpath
 import re
@@ -30,7 +31,7 @@ AVENGERS_1_12_0_ELF_SHA256 = "60b34adb52bad5589ff6c4e3578df7dd59060f085a476b0550
 DUNGEONS_AND_DRAGONS_LE_ELF_SHA256 = "2696f6800b4f192bf3edb5d5978a0bcd5bce474ea02f2952deeace5d90926a64"
 METALLICA_1_05_0_ELF_SHA256 = "164b7f3f45e9e2a7a5e36e7a7f84c2e53da1c9d366f92c21eb5b1f8ceedb7550"
 UNTESTED_CARD_BUILD = "Untested card build"
-PROFILE_SCHEMA = 10
+PROFILE_SCHEMA = 11
 
 
 COMMON_ENV = {
@@ -168,10 +169,10 @@ def engine_environment(profile):
     return env
 
 
-ENGINE_EXE = "s2v-engine.exe"
+ENGINE_EXE = "s2v-engine.exe" if os.name == "nt" else "s2v-engine"   # Linux: linux-engine/
 
 
-def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
+def engine_command(runtime, card, profile, upper, scratch, mains_hz=60, fallback_table_dir=None):
     if mains_hz not in (50, 60):
         raise ValueError("Mains frequency must be 50 or 60 Hz.")
     guest_game = f"/games/{profile.game}"
@@ -181,6 +182,8 @@ def engine_command(runtime, card, profile, upper, scratch, mains_hz=60):
         "--root-part", str(profile.root_part), "--boot-part", str(profile.boot_part),
         "--part", f"{profile.games_part}:{profile.game_path}:{guest_game}",
         "--overlay", f"{runtime / 'runtime' / 'guest'}:/opt/unspike",
+        *(("--overlay", f"{fallback_table_dir}:/dump/tables/{profile.game}")
+          if fallback_table_dir is not None else ()),
         "--upper", str(upper), "--volatile", str(scratch),
         "--mains-hz", str(mains_hz),
         *(("--switches", profile.boot_switches) if profile.boot_switches else ()),
@@ -291,6 +294,21 @@ def _check_cancelled(cancelled):
         raise RuntimeError("The native launch was cancelled.")
 
 
+def _writable_span(elf):
+    """Bytes from the lowest to the highest writable PT_LOAD address (hwshim's finder skips >= 64 MiB)."""
+    with open(elf, "rb") as stream:
+        data = stream.read(0x1000)
+    phoff, = struct.unpack_from("<I", data, 0x1C)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x2A)
+    lo = hi = None
+    for i in range(phnum):
+        p_type, _o, vaddr, _pa, _fs, memsz, flags = struct.unpack_from("<IIIIIII", data, phoff + i * phentsize)
+        if p_type == 1 and flags & 2:
+            lo = vaddr if lo is None else min(lo, vaddr)
+            hi = vaddr + memsz if hi is None else max(hi, vaddr + memsz)
+    return 0 if lo is None else hi - lo
+
+
 def _analysis(elf, game, hexdir, *, cancelled=None):
     env = {"PAD_GAME": game}
     _check_cancelled(cancelled)
@@ -309,8 +327,11 @@ def _analysis(elf, game, hexdir, *, cancelled=None):
     if validation:
         env.update(PAD_VAL_MOD=f"0x{validation[0]:06x}", PAD_VAL_AUD=f"0x{validation[1]:06x}")
     _check_cancelled(cancelled)
+    # Only titles whose writable segment the shim's by-shape finder cannot scan (64 MiB or more) need the
+    # globals; elsewhere the finder's table is the one the shim reads correctly (D&D LE: swstruct's struct
+    # makes the shim read entry[] 8 bytes off and no switch reaches the game).
     try:
-        switch_globals = swstruct.find_globals(elf)
+        switch_globals = swstruct.find_globals(elf) if _writable_span(elf) >= 0x4000000 else None
     except (ValueError, IndexError, AssertionError, struct.error):
         switch_globals = None
     if switch_globals:
@@ -345,8 +366,11 @@ def _analysis(elf, game, hexdir, *, cancelled=None):
                PAD_NB_SILENT_FF=",".join(map(str, sorted(optional & silent))) or "0")
     if rows:
         env["PAD_NB_IDENT"] = "/unspike/node_ident.txt"
+    # Only entry-table-verified IDs are runtime switch IDs; device-array fallback
+    # indices (e.g. Aerosmith 1.16.0) would hold the wrong switches once padsw maps.
+    id_switches = swelf.rows(elf, game, nodes=dir_node_ids, require_ids=True)
     initial = {}
-    for sid, _, _, _, name in switches:
+    for sid, _, _, _, name in id_switches:
         if not 0 < sid < 256:
             continue
         name = name.strip().upper()

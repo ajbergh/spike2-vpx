@@ -40,7 +40,7 @@ file's MAC. That is the test to run first on any new VPX release.
 WRITING. olefile reads compound files but cannot add streams, so writes go
 through the Windows structured-storage API (pywin32's pythoncom.StgOpenStorage):
 one transaction that replaces GameData, adds GameItem streams and rewrites MAC.
-Windows only, like VPX itself.
+Without pywin32 (Linux, macOS) cfbwrite.py rebuilds the whole file instead.
 """
 import os
 import shutil
@@ -180,7 +180,10 @@ class VpxTable:
     def digest(self, gamedata=None):
         """The MAC VPX computes for this table (with `gamedata` in place of
         the file's own, when a patched one is being signed)."""
-        from Crypto.Hash import MD2
+        try:
+            from Crypto.Hash import MD2
+        except ImportError:     # the same library as Fedora packages it (pycryptodomex)
+            from Cryptodome.Hash import MD2
         md2 = MD2.new()
         md2.update(TABLE_KEY)
         md2.update(struct.pack("<i", self.version))
@@ -331,8 +334,11 @@ def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=No
     """Copy `src` to `dst`, then replace GameData (optionally with a new
     script), append `new_items` (GameItem streams), replace `streams`
     ({name under GameStg: bytes}, unhashed ones such as Sound<n>) and re-sign."""
-    import pythoncom
-    from win32com import storagecon as sc
+    try:
+        import pythoncom
+        from win32com import storagecon as sc
+    except ImportError:          # not Windows: rebuild the file (cfbwrite.py)
+        pythoncom = None
     table = VpxTable(src)
     gd = table.gamedata if gamedata is None else gamedata
     if script is not None:
@@ -341,20 +347,35 @@ def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=No
     if new_items:
         gd = with_item_count(gd, n0 + len(new_items))
     mac = table.digest(gd)
+    changed = [("GameData", gd), ("MAC", mac)] + \
+        [("GameItem%d" % (n0 + i), item) for i, item in enumerate(new_items)] + \
+        sorted((streams or {}).items())
+    if pythoncom is None:
+        import cfbwrite
+        try:
+            cfbwrite.copy_with(table.ole, dst, {("GameStg", name): data for name, data in changed})
+        finally:
+            table.ole.close()
+        return mac
     table.ole.close()
     shutil.copyfile(src, dst)
     mode = sc.STGM_READWRITE | sc.STGM_SHARE_EXCLUSIVE | sc.STGM_TRANSACTED
-    root = pythoncom.StgOpenStorage(dst, None, mode, None, 0)
-    stg = root.OpenStorage("GameStg", None, mode, None, 0)
-    cmode = sc.STGM_CREATE | sc.STGM_READWRITE | sc.STGM_SHARE_EXCLUSIVE
-    for name, data in [("GameData", gd), ("MAC", mac)] + \
-            [("GameItem%d" % (n0 + i), item) for i, item in enumerate(new_items)] + \
-            sorted((streams or {}).items()):
-        stm = stg.CreateStream(name, cmode, 0, 0)
-        stm.Write(data)
-        stm.Commit(0)
-    stg.Commit(0)
-    root.Commit(0)
+    root = stg = stm = None
+    try:
+        root = pythoncom.StgOpenStorage(dst, None, mode, None, 0)
+        stg = root.OpenStorage("GameStg", None, mode, None, 0)
+        cmode = sc.STGM_CREATE | sc.STGM_READWRITE | sc.STGM_SHARE_EXCLUSIVE
+        for name, data in changed:
+            stm = stg.CreateStream(name, cmode, 0, 0)
+            stm.Write(data)
+            stm.Commit(0)
+            stm = None
+        stg.Commit(0)
+        root.Commit(0)
+    finally:
+        stm = None
+        stg = None
+        root = None
     return mac
 
 
@@ -374,6 +395,9 @@ def patch_in_place(path, **changes):
         finally:
             check.ole.close()
         if ok:
+            # the table keeps its own permissions (NamedTemporaryFile's
+            # file is the owner's alone)
+            shutil.copymode(path, tmp)
             os.replace(tmp, path)
         return ok
     finally:

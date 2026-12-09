@@ -51,6 +51,7 @@ import atexit
 from collections import OrderedDict, deque
 import json
 import os
+from pathlib import Path
 import queue
 import re
 import struct
@@ -331,6 +332,53 @@ def kit_window_in_front():
         return False
 
 
+def windows_overlap(a, b):
+    """Whether two windows' rectangles share any of the screen (one on
+    another monitor hides nothing of the other, whatever the z-order)."""
+    import ctypes
+    import ctypes.wintypes as wt
+    ra, rb = wt.RECT(), wt.RECT()
+    u = ctypes.windll.user32
+    if not (u.GetWindowRect(ctypes.c_void_p(a), ctypes.byref(ra))
+            and u.GetWindowRect(ctypes.c_void_p(b), ctypes.byref(rb))):
+        return True                       # unknown: treat as covering
+    return ra.left < rb.right and rb.left < ra.right and ra.top < rb.bottom and rb.top < ra.bottom
+
+
+def is_topmost(hwnd):
+    """Whether a window has the WS_EX_TOPMOST extended style."""
+    import ctypes
+    return bool(ctypes.windll.user32.GetWindowLongW(ctypes.c_void_p(hwnd), -20) & 0x8)
+
+
+def window_above(a, b):
+    """Whether window `a` is above window `b` in the z-order: `a` is met
+    walking up from `b` (GW_HWNDPREV)."""
+    import ctypes
+    u = ctypes.windll.user32
+    u.GetWindow.restype = ctypes.c_void_p
+    h = b
+    for _ in range(4096):
+        h = u.GetWindow(ctypes.c_void_p(h), 3)
+        if not h:
+            return False
+        if h == a:
+            return True
+    return False
+
+
+def mouse_held():
+    """Whether a mouse button (left, right, middle) is down right now."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        return any(u.GetAsyncKeyState(vk) & 0x8000 for vk in (0x01, 0x02, 0x04))
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def dpi_aware():
     """Use physical coordinates for Windows display placement."""
     try:
@@ -417,6 +465,11 @@ def fill_monitor(win, client, mon):
     return mon[0] + (mw - nw) // 2, mon[1] + (mh - nh) // 2, nw, nh
 
 
+def _stern_dof_maps():
+    with open(os.path.join(HERE, "stern_dof_maps.json"), encoding="utf-8") as stream:
+        return json.load(stream)
+
+
 class VpxMap:
     """A title's .vpxmap.json, reduced to the three lookups the server makes."""
 
@@ -445,6 +498,7 @@ class VpxMap:
         # tribute's (<title>.shadow.json, vpxshadow.py): same keys where
         # they overlap - solenoids, game_on, cabinet, solenoid_max. The
         # Look in the player's writable map folder before the bundled maps.
+        self.base_dof_events = frozenset()
         self.path = None
         for d in (USER_MAPS, HERE):
             for suffix in (".vpxmap.json", ".shadow.json"):
@@ -457,7 +511,52 @@ class VpxMap:
                 break
 
     def load(self, path):
-        self.load_mapping(padlaunch.read_table_map(path))
+        mapping = padlaunch.read_table_map(path)
+        self.load_mapping(mapping)
+        self.base_dof_events = self.existing_dof_events()
+        session_dir = os.environ.get("PAD_NATIVE_SESSION")
+        if session_dir and padlaunch.kit_load().get("native_stern_dof"):
+            from native_session import dof_context
+
+            if dof_context(session_dir)[2] == "native":
+                key = Path(path).name.split(".", 1)[0]
+                try:
+                    maps = _stern_dof_maps()
+                    game = self.game or self.title or key
+                    portable = maps.get(key) or maps.get(game)
+                    if portable and (portable.get("game") or (key if key in maps else game)) == game:
+                        self._extend_dof(portable)
+                except (OSError, ValueError, TypeError) as exc:
+                    log(f"Stern DOF map skipped for {key}: {exc}")
+
+    def _extend_dof(self, portable):
+        """Keep existing event bindings and add only previously missing numbers."""
+        extra = VpxMap()
+        extra._load_dof(portable)
+        for number, leds in extra.dof_lamps.items():
+            self.dof_lamps.setdefault(number, leds)
+        for number in extra.dof_sols.keys() | extra.dof_flashers.keys():
+            if number in self.dof_sols or number in self.dof_flashers:
+                continue
+            if number in extra.dof_sols:
+                coil = extra.dof_sols[number]
+                self.dof_sols[number] = coil
+                self.dof_coils.setdefault(coil, []).append(number)
+            if number in extra.dof_flashers:
+                self.dof_flashers[number] = extra.dof_flashers[number]
+        known_switches = {number for numbers in self.dof_switches.values() for number in numbers}
+        for switch, numbers in extra.dof_switches.items():
+            missing = [number for number in numbers if number not in known_switches]
+            if missing:
+                self.dof_switches.setdefault(switch, []).extend(missing)
+                known_switches.update(missing)
+
+    def existing_dof_events(self):
+        switches = {number for numbers in self.dof_switches.values() for number in numbers}
+        return frozenset({f"L{number}" for number in self.dof_lamps}
+                         | {f"S{number}" for number in self.dof_sols.keys() | self.dof_flashers.keys()}
+                         | {f"W{number}" for number in switches})
+
 
     def load_mapping(self, m):
         game = m.get("game")
@@ -1035,6 +1134,9 @@ def _vpx_10_9_info():
     if not legacy_selected and setup_data.get("vpx_dir"):
         add_dir(setup_data.get("vpx_dir"))
         explicit_selected = True
+    if not explicit_selected and sys.platform != "win32" and os.environ.get("PAD_VPX_DIR"):
+        add_dir(os.environ["PAD_VPX_DIR"])      # Linux: the VPX the plugin runs in
+        explicit_selected = True
     if not explicit_selected:
         try:
             kit_vpx = padlaunch.kit_load().get("vpx")
@@ -1054,8 +1156,7 @@ def _vpx_10_9_info():
 
     if legacy_selected:
         vpx_dirs = [d for d in vpx_dirs if os.path.isfile(os.path.join(d, vpxsetup.VPX_BGFX))]
-    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
-    prefs_ini = os.path.join(appdata, "VPinballX", "10.9", "VPinballX.ini")
+    prefs_ini = os.path.join(_vpx_10_9_pref_dir(), "VPinballX.ini")
     ini_path = ""
     if isinstance(vpx_args, str) and vpx_args.strip() and dof_migration is not None:
         cli_ini = dof_migration.extract_cli_ini_override(vpx_args)
@@ -1094,6 +1195,12 @@ def _normalize_dof_base(raw_path):
 
 
 def _vpx_10_9_pref_dir():
+    if sys.platform != "win32" and not os.environ.get("APPDATA"):
+        # Linux: the folder the VPX plugin reports, else VPX's default
+        pref = os.environ.get("PAD_VPX_PREF") or os.path.join(
+            os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"),
+            "VPinballX", "10.9")
+        return os.path.normpath(pref)
     appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.path.normpath(os.path.join(appdata, "VPinballX", "10.9"))
 
@@ -1222,8 +1329,12 @@ def _isolated_dof_dirs(backend=None):
     return legacy_dirs, None, _dof_allow_legacy_writes()
 
 
+# VPX's libdof: Linux's builds ship libdof.so, Windows' dof64.dll
+LIBDOF_FILES = ("dof64.dll",) if sys.platform == "win32" else ("libdof.so", "dof64.dll")
+
+
 def libdof_dll_candidates(dirs=None):
-    """VPX 10.9's bundled libdof (plugins/dof/dof64.dll) candidates."""
+    """VPX 10.9's bundled libdof (plugins/dof/dof64.dll; libdof.so on Linux) candidates."""
     search = []
     if dirs is not None:
         search.extend(dirs)
@@ -1240,9 +1351,9 @@ def libdof_dll_candidates(dirs=None):
         if not d:
             continue
         for candidate in (
-            os.path.join(d, "plugins", "dof", "dof64.dll"),
-            os.path.join(d, "dof", "dof64.dll"),
-            os.path.join(d, "dof64.dll"),
+            os.path.join(folder, name)
+            for name in LIBDOF_FILES
+            for folder in (os.path.join(d, "plugins", "dof"), os.path.join(d, "dof"), d)
         ):
             key = candidate.lower()
             if key not in seen and os.path.isfile(candidate):
@@ -1510,31 +1621,71 @@ try:
     if hasattr(os, "add_dll_directory"):
         os.add_dll_directory(os.path.dirname(dll))
     lib = ctypes.CDLL(dll)
-    get_inst = lib["?GetInstance@Config@DOF@@SAPEAV12@XZ"]
+    windows = os.name == "nt"
+    text = "mbcs" if windows else "utf-8"
+    names = ({"get_inst": "?GetInstance@Config@DOF@@SAPEAV12@XZ",
+              "set_base": "?SetBasePath@Config@DOF@@QEAAXPEBD@Z",
+              "ctor": "??0DOF@0@QEAA@XZ", "dtor": "??1DOF@0@QEAA@XZ",
+              "init": "?Init@DOF@1@QEAAXPEBD0@Z", "recv": "?DataReceive@DOF@1@QEAAXDHH@Z",
+              "finish": "?Finish@DOF@1@QEAAXXZ"} if windows else
+             {"get_inst": "_ZN3DOF6Config11GetInstanceEv",
+              "ctor": "_ZN3DOF3DOFC1Ev", "dtor": "_ZN3DOF3DOFD1Ev",
+              "init": "_ZN3DOF3DOF4InitEPKcS2_", "recv": "_ZN3DOF3DOF11DataReceiveEcii",
+              "finish": "_ZN3DOF3DOF6FinishEv"})
+    get_inst = lib[names["get_inst"]]
     get_inst.restype = ctypes.c_void_p
-    set_base = lib["?SetBasePath@Config@DOF@@QEAAXPEBD@Z"]
+    if windows:
+        set_base = lib[names["set_base"]]
+    else:
+        # DOF/Config.h: SetBasePath is inline (m_basePath = basePath), so
+        # Linux's libdof.so has no symbol for it. m_basePath is Config's first
+        # member, a std::string: assign it through libstdc++, which is what
+        # the inline function compiles to.
+        set_base = ctypes.CDLL("libstdc++.so.6")[
+            "_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEaSEPKc"]
     set_base.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     set_base.restype = None
-    ctor = lib["??0DOF@0@QEAA@XZ"]
+    log_path = os.environ.get("PAD_LIBDOF_LOG", "")
+    if log_path and not windows:
+        # libdof's own log (DOF/Config.h's m_logLevel and m_logCallback,
+        # after m_basePath): the callback gets a va_list, which on x86-64
+        # Linux is a pointer vsnprintf takes as it is
+        libc = ctypes.CDLL(None)
+        vsnprintf = libc.vsnprintf
+        vsnprintf.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_void_p]
+        log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+        LEVELS = ("INFO", "WARN", "ERROR", "DEBUG")
+        def on_log(level, fmt, args):
+            text = ctypes.create_string_buffer(2048)
+            vsnprintf(text, len(text), fmt, args)
+            log_file.write("%s %s\n" % (LEVELS[level] if 0 <= level < 4 else level,
+                                        text.value.decode("utf-8", "replace")))
+        LOG_CB = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p)(on_log)
+        class _Config(ctypes.Structure):
+            _fields_ = [("base", ctypes.c_char * 32), ("level", ctypes.c_int), ("callback", ctypes.c_void_p)]
+        config = _Config.from_address(get_inst())
+        config.level = 3 if os.environ.get("PAD_LIBDOF_DEBUG") == "1" else 0
+        config.callback = ctypes.cast(LOG_CB, ctypes.c_void_p).value
+    ctor = lib[names["ctor"]]
     ctor.argtypes = [ctypes.c_void_p]
     ctor.restype = ctypes.c_void_p
-    dtor = lib["??1DOF@0@QEAA@XZ"]
+    dtor = lib[names["dtor"]]
     dtor.argtypes = [ctypes.c_void_p]
     dtor.restype = None
-    init_fn = lib["?Init@DOF@1@QEAAXPEBD0@Z"]
+    init_fn = lib[names["init"]]
     init_fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
     init_fn.restype = None
-    recv_fn = lib["?DataReceive@DOF@1@QEAAXDHH@Z"]
+    recv_fn = lib[names["recv"]]
     recv_fn.argtypes = [ctypes.c_void_p, ctypes.c_char, ctypes.c_int, ctypes.c_int]
     recv_fn.restype = None
-    finish_fn = lib["?Finish@DOF@1@QEAAXXZ"]
+    finish_fn = lib[names["finish"]]
     finish_fn.argtypes = [ctypes.c_void_p]
     finish_fn.restype = None
     if base:
-        set_base(get_inst(), base.encode("mbcs", errors="replace"))
+        set_base(get_inst(), base.encode(text, errors="replace"))
     buf = ctypes.create_string_buffer(64)
     ctor(buf)
-    init_fn(buf, table_file.encode("mbcs", errors="replace"), rom.encode("mbcs", errors="replace"))
+    init_fn(buf, table_file.encode(text, errors="replace"), rom.encode(text, errors="replace"))
 except Exception as exc:
     reply.write("PADDOF ERR " + str(exc).replace("\r", " ").replace("\n", " ") + "\n")
     reply.flush()
@@ -1861,10 +2012,19 @@ class DofHost:
     FINISH_WAIT_S = 5
 
     def __init__(self, rom, table_file, factory=None, dlls=None, libdof_dlls=None, backend=None,
-                 *, native_cabinet=None):
+                 *, native_cabinet=None, native_coils=None, native_events=None):
         self._native_cabinet = native_cabinet
+        self._native_coils = native_coils
+        self._native_events = native_events
         self._overlay_folder = None
         self.spike2_events = frozenset()
+        self.button_events = {}
+        self.legacy_lights = {}
+        self.legacy_gi_seen = False
+        self.caption_events = {} if native_cabinet is not None else None
+        self.progress_lamps = {}
+        self.existing_events = None
+        self.base_dof_events = frozenset()
         self.expression_plan = None
         self.rom = rom
         self.up = False
@@ -1947,7 +2107,8 @@ class DofHost:
         try:
             overlay = native_dof_overlay.build(folder.name, base_dir, cwd, table_file, rom,
                                                title, kit, speaker_source=expression_source,
-                                               expression_source=expression_source)
+                                               expression_source=expression_source, native_coils=self._native_coils,
+                                               native_events=self._native_events)
         except (OSError, ValueError, SyntaxError) as exc:
             log(f"Native DOF configuration overlay skipped: {exc}")
             overlay = None
@@ -1956,8 +2117,30 @@ class DofHost:
             return _LibDofProcess(dll, base_dir)
         self._overlay_folder = folder
         self.spike2_events = overlay.events
+        self.button_events = overlay.button_events
+        self.legacy_lights = overlay.legacy_lights
+        self.caption_events = overlay.captions
+        self.existing_events = overlay.existing_events
+        if overlay.progress:
+            try:
+                lamps = _stern_dof_maps().get(title, {}).get("lamps", {})
+                self.progress_lamps = {
+                    route: tuple(map(tuple, lamps[f"l{logical}"]["leds"]))
+                    for logical, route in overlay.progress.items()
+                    if lamps.get(f"l{logical}", {}).get("leds")
+                }
+            except (OSError, ValueError, TypeError) as exc:
+                log(f"Native DOF progress lamps could not be loaded for {title}: {exc}")
+        if title in ("metallica_spike", "iron_maiden_le"):
+            log(f"Native DOF matrix progress for {title}: {len(self.progress_lamps)} ROM lamps")
         self.expression_plan = overlay.expression
         log(f"Native DOF configuration staged for {rom}, with {len(overlay.events)} cabinet event bindings")
+        if self.button_events:
+            bindings = ", ".join(f"{role} E{number}" for role, number in self.button_events.items())
+            log(f"Native DOF cabinet button lights follow the ROM for {rom}: {bindings}")
+        if self.legacy_lights:
+            numbers = ", ".join(f"S{number}" for number in self.legacy_lights)
+            log(f"Native DOF legacy lighting follows the ROM for {rom}: {numbers}")
         log(f"Native DOF expression lighting: {'plan ' + str(overlay.expression) if overlay.expression else 'none'}"
             f" - {overlay.note or 'no reason recorded'}")
         return _LibDofProcess(dll, folder.name, cwd=cwd)
@@ -2119,9 +2302,12 @@ class DofHost:
 
     def send_state(self, kind, number, value, *, brightness=False):
         if self._native_cabinet is not None and (
-                (kind == "S" and number in (900, 901)) or (kind == "W" and number == 905)
+                (kind == "S" and (891 <= number <= 895 or number in (900, 901))) or (kind == "W" and number == 905)
                 or (kind == "L" and 901 <= number <= 915)):
-            if f"{kind}{number}" not in self.spike2_events:
+            event = f"{kind}{number}"
+            if event not in self.spike2_events and not (
+                    event in self.base_dof_events and
+                    (self.existing_events is None or event in self.existing_events)):
                 return None
         if self.up:
             return self._output.put((kind, int(number), int(value)), stateful=True, brightness=brightness)
@@ -2319,6 +2505,8 @@ class Bridge:
         self._dof_table_file = ""
         self._auto_strips = None
         self._cab_speaker_base = 0
+        self._strip_brightness = padcabinet.STRIP_BRIGHTNESS_DEFAULT
+        self._speaker_brightness = SPEAKER_EXPRESSION_BRIGHTNESS_PERCENT
         self.b2s = None
         # switch id -> [((node, idx), release_now)]: the board-fired coils
         # each switch fires, from the last poll, so set_switch can turn the
@@ -2358,6 +2546,8 @@ class Bridge:
         with self.lock:
             self.title = title
             self.map = mapping
+            if self.dof is not None:
+                self.dof.base_dof_events = mapping.base_dof_events
             self.map.solenoids.update(self.own_sols)
             self.map.index_coil_aliases()
             self._lamp_block = self._coil_block = self._mech_block = None
@@ -2431,20 +2621,32 @@ class Bridge:
         orig_rom = rom
         rom = (dof_rom_for(rom, table_file, dirs=[selected_base]) if backend == "native" and selected_base
                else dof_rom_for(rom, table_file))
-        self._dof_rom = rom
-        self._dof_table_file = table_file
         native_cabinet = None
         if factory is None and backend == "native" and native_dof_overlay is not None:
             title = self.native_title or session_title
             if title:
                 kit = padlaunch.kit_load()
+                if selected_base and (
+                        title in native_dof_overlay.ALIASES_BY_TITLE
+                        or native_dof_overlay._base_title(title) in native_dof_overlay.ALIASES_BY_TITLE):
+                    try:
+                        selected_rom = native_dof_overlay.resolve_rom(selected_base, table_file, rom, title)
+                    except (OSError, ValueError, SyntaxError) as exc:
+                        log(f"Native DOF ROM profile check skipped: {exc}")
+                    else:
+                        if selected_rom != rom:
+                            log(f"Native DOF ROM profile: {rom} uses existing cabinet rules for {selected_rom}")
+                            rom = selected_rom
                 tables = os.path.join(native_run, CABINET_TABLES, title)
                 if not os.path.isfile(os.path.join(tables, "device_xy.txt")):
                     tables = os.path.join(native_run, "volatile", "dump", "tables", title)
                 expression_source = padcabinet.cabinet_strips(tables, allow_rom_fallbacks=True) is not None
                 native_cabinet = title, kit, expression_source, selected_base
+        self._dof_rom = rom
+        self._dof_table_file = table_file
+        loaded_kit = padlaunch.kit_load()
+        self._strip_brightness, self._speaker_brightness = padcabinet.expression_brightness(loaded_kit)
         if factory is None and dof_config is not None and backend != "native":
-            loaded_kit = padlaunch.kit_load()
             if padcabinet.strip_mode(loaded_kit) == "auto":
                 try:
                     if prepared_strips is None:
@@ -2471,10 +2673,13 @@ class Bridge:
             if backend is None:
                 self.dof = DofHost(rom, table_file, factory=factory)
             else:
-                options = {"native_cabinet": native_cabinet} if native_cabinet is not None else {}
+                options = {"native_cabinet": native_cabinet,
+                           "native_coils": dict(self.map.dof_sols),
+                           "native_events": self.map.existing_dof_events()} if native_cabinet is not None else {}
                 if backend == "native" and player_dir:
                     options["libdof_dlls"] = libdof_dll_candidates([player_dir])
                 self.dof = DofHost(rom, table_file, factory=factory, backend=backend, **options)
+            self.dof.base_dof_events = self.map.base_dof_events
             if backend == "native" and self.dof.up and padcabinet.strip_mode(padlaunch.kit_load()) == "auto":
                 expression_plan = getattr(self.dof, "expression_plan", None)
                 if session_backend != "native":
@@ -2528,6 +2733,12 @@ class Bridge:
         host = self.dof
         if host is None or not host.up:
             return
+        if host.how.startswith("VPX 10.9 libdof") and getattr(self, "_stern_award_host", None) is not host:
+            if padlaunch.kit_load().get("native_stern_captions"):
+                from spike2_metallica_awards import attach
+                attach(self, host, log)
+            else:
+                self._stern_award_host = host
         m = self.map
         if self._poll_dof_lamps(host, m, data):
             # Coil edges already go through _coil_set. Reconcile when a host
@@ -2537,7 +2748,14 @@ class Bridge:
                     level = max(host.flashers.get(n, 0), int(bool(self.sol_state.get(sol_number(*key)))))
                     host.send_state("S", n, level)
         if cabinet:
-            self._apply_cabinet_events(host, self._cab_snapshot(data))
+            fixed, strips = self._cab_snapshot(data)
+            for role, number in getattr(host, "button_events", {}).items():
+                if self.cab.get(f"dof_{role}"):
+                    continue
+                level = self._cab_light_level(data, role, fallback=padcabinet.AUTO_BUTTON_CHANNELS[role])
+                if level is not None:
+                    fixed += ((number, level),)
+            self._apply_cabinet_events(host, (fixed, strips))
             if host.cabinet_snapshot is not None:
                 self._note_strips("PAD's own DOF", host.cabinet_snapshot[1])
 
@@ -2553,9 +2771,24 @@ class Bridge:
                 host.send_state("L", n, 0, brightness=True)
             for n in (old.dof_sols.keys() | old.dof_flashers.keys()) - (mapping.dof_sols.keys() | mapping.dof_flashers.keys()):
                 host.send_state("S", n, 0)
+        progress = getattr(host, "progress_lamps", {})
         for n, leds in mapping.dof_lamps.items():
+            if ("L", n) not in progress:
+                on = any(self._led_level(data, node, index) >= LAMP_ON for node, index in leds)
+                host.send_state("L", n, on, brightness=True)
+        for (kind, number), leds in progress.items():
             on = any(self._led_level(data, node, index) >= LAMP_ON for node, index in leds)
-            host.send_state("L", n, on, brightness=True)
+            host.send_state(kind, number, on, brightness=True)
+        for n, (leds, inverted) in getattr(host, "legacy_lights", {}).items():
+            on = any(self._led_level(data, node, index) >= LAMP_ON for node, index in leds)
+            if inverted:
+                # An all-zero frame at boot cannot distinguish boot from a
+                # playfield blackout. Wait until the game has lit its GI once.
+                host.legacy_gi_seen |= on
+                if not host.legacy_gi_seen:
+                    continue
+                on = not on
+            host.send_state("S", n, on)
         flashers = {}
         for n, leds in mapping.dof_flashers.items():
             level = max(self._led_level(data, node, index) for node, index in leds)
@@ -2621,16 +2854,23 @@ class Bridge:
         buttons_and_shaker, strips = self._cab_snapshot(data)
         return [*buttons_and_shaker, *strips]
 
+    def _cab_light_level(self, data, key, *, fallback=()):
+        leds = self.cab_leds.get(key) or fallback
+        if not leds:
+            return None
+        level = max(self._led_level(data, node, index) for node, index in leds)
+        return level if level >= LAMP_ON else 0
+
     def _cab_snapshot(self, data):
         """[(E number, value)] of the cabinet's own DOF events: the buttons'
         LEDs (PAD-1304) and the machine's shaker motor, on while the game
         drives it (PAD-1460; the board stops a timed shake itself)."""
         out = []
         for key, n in (("start", self.cab["dof_start"]), ("lockdown", self.cab["dof_lockdown"])):
-            leds = self.cab_leds.get(key)
-            if n and leds:
-                level = max(self._led_level(data, nd, ix) for nd, ix in leds)
-                out.append((n, level if level >= LAMP_ON else 0))
+            if n:
+                level = self._cab_light_level(data, key)
+                if level is not None:
+                    out.append((n, level))
         n = self.cab["dof_shaker"]
         if n and self.cab_shaker:
             out.append((n, 1 if self.sol_state.get(self._sol_num(self.cab_shaker)) else 0))
@@ -2662,10 +2902,14 @@ class Bridge:
         pixels = (len(data) >= coilmap.HI_READ, *(data[start:start + size] for start, size in self._strip_planes))
         if pixels != self._strip_pixels:
             level = lambda node, index: self._led_level(data, node, index)
+            strip_pct = getattr(self, "_strip_brightness", padcabinet.STRIP_BRIGHTNESS_DEFAULT)
+            speaker_pct = getattr(self, "_speaker_brightness", SPEAKER_EXPRESSION_BRIGHTNESS_PERCENT)
             events = padcabinet.strip_events(base, parts, strips, level, LAMP_ON)
+            if strip_pct != 100:
+                events = [(number, (value * strip_pct + 50) // 100) for number, value in events]
             speaker_events = padcabinet.summary_strip_events(speaker_base, strips, level, LAMP_ON)
             events.extend(
-                (number, (value * SPEAKER_EXPRESSION_BRIGHTNESS_PERCENT + 50) // 100)
+                (number, (value * speaker_pct + 50) // 100)
                 for number, value in speaker_events
             )
             self._strip_output = tuple(events)
@@ -2821,7 +3065,16 @@ class Bridge:
         self.rig = NativeRig.discover(self.native_title, getattr(self, "player_hwnd", 0))
         native = configured_runtime()
         direct = self.rig is None
-        if direct:
+        if direct and native is not None and sys.platform != "win32":
+            # Linux (the VPX plugin's sidecar): no player window to check;
+            # the session ends with Visual Pinball, the sidecar's parent
+            import native_posix
+
+            card = registered_card(self.title)
+            if not card:
+                raise RuntimeError(f"No SPIKE 2 card is known for {self.native_title}: padvpx card <title> <image>.")
+            direct_launch = NativeLaunch(self.title, card, runtime=native, owner=native_posix.owner())
+        elif direct:
             if native is None:
                 raise RuntimeError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
             from padvpx import require_table_player
@@ -2869,6 +3122,9 @@ class Bridge:
         self.front_done = False            # the LCD window's first grab is undone once, never again
         self.b2s_handed = set()            # backglass windows whose first grab was undone (PAD-893)
         self.front_tries = {}
+        self._on_top = None
+        self._top_hwnd = 0
+        self._top_fight = {}
         self.lcd_placed = False
         self.lcd_tries = 0
         self.lcd_stable = 0
@@ -3032,6 +3288,7 @@ class Bridge:
         self.cab_leds = padcabinet.cabinet_leds(tables_dir)
         loaded_kit = padlaunch.kit_load() if kit is None else kit
         self.cab = padcabinet.settings(loaded_kit)
+        self._strip_brightness, self._speaker_brightness = padcabinet.expression_brightness(loaded_kit)
         try:                                # PAD-1460: the shaker, for DOF
             self.cab_shaker = coilmap.shaker_address(os.path.join(tables_dir, "device_xy.txt"))
         except Exception:                                   # noqa: BLE001
@@ -3622,9 +3879,56 @@ class Bridge:
         if getattr(self, "_player_front", True) and not front:
             self._release_buttons()
         self._player_front = front
+        self._keep_on_top()
 
-    #: the kit's windows a started run opens, by the word in their title,
-    #: and the kit setting that places each
+    TOP_UNDONE_S = 1.0
+    TOP_TRIES = 4
+    TOP_PAUSE_S = 30
+
+    def _keep_on_top(self):
+        """PAD-1912 / PAD-1963: keep the separate LCD window (VPX 10.8 /
+        non-in-table LCD) above Visual Pinball's playfield when they overlap
+        and Always on top is enabled, without stealing keyboard focus, never
+        during a mouse drag, and backing off after TOP_TRIES undone raises."""
+        if sys.platform != "win32" or (self.launch is None and not self.external_start) or mouse_held():
+            return
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            if getattr(self, "_on_top", None) is None:
+                kit = padlaunch.kit_load()
+                self._on_top = bool((kit.get("lcd") or {}).get("topmost", True))
+                self._top_hwnd = 0
+                self._top_fight = {}
+            if not self._on_top:
+                return
+            player = getattr(self, "player_hwnd", 0) or find_player_window()
+            if not player:
+                return
+            hwnd = getattr(self, "_top_hwnd", 0)
+            if not hwnd or not u.IsWindow(ctypes.c_void_p(hwnd)):
+                hwnd = self._top_hwnd = find_lcd_window()
+            if not hwnd:
+                return
+            if is_topmost(hwnd) and not (window_above(player, hwnd) and windows_overlap(player, hwnd)):
+                self._top_fight.pop("lcd", None)
+                return
+            now = time.monotonic()
+            n, last, paused = self._top_fight.get("lcd", (0, 0.0, 0.0))
+            if now < paused:
+                return
+            n = n + 1 if now - last < self.TOP_UNDONE_S else 1
+            if n > self.TOP_TRIES:
+                self._top_fight["lcd"] = (0, now, now + self.TOP_PAUSE_S)
+                log("lcd window: Visual Pinball keeps covering it, so it is raised again only every %d s"
+                    % self.TOP_PAUSE_S)
+                return
+            self._top_fight["lcd"] = (n, now, 0.0)
+            raise_window(hwnd, True)
+            if n == 1:
+                log("lcd window back on top of the table")
+        except Exception as exc:                            # noqa: BLE001
+            log("keeping the lcd window on top failed: %s" % exc)
 
     def _place_player(self):
         """Visual Pinball's own playfield window, where the kit's `player`
@@ -3840,6 +4144,7 @@ class Bridge:
             self._handed_back(fg, buf.value, ok)
             if ok:
                 log("foreground: [%s] -> the player again" % buf.value)
+                self._keep_on_top()
             else:
                 log("foreground: [%s] kept it, Windows refused the player (try %d of %d)"
                     % (buf.value, self.front_tries.get(fg, 0), FRONT_TRIES))
