@@ -27,8 +27,8 @@
     "Allknowing2012",
     "ToyBoxMB_Start"
   ],
-  "output": "Aerosmith (Original 2021) 1.01 (PAD).vpx",
-  "table": {"name": "Aerosmith (Original 2021) 1.01", "by": "Allknowing2012", "where": "Google Drive (linked from the author's README)"},
+  "output": "Aerosmith Pro Sterntribute 2017 v1.02zip with VR (PAD).vpx",
+  "table": {"name": "Aerosmith Pro Sterntribute 2017 v1.02zip with VR", "by": "Allknowing2012", "where": "VPUniverse", "url": "https://vpuniverse.com/files/file/13403-aerosmith-pro-sterntribute-2017-v102zip-with-vr/"},
   "solenoid_max": 68,
   "game_on": {"number": 40, "coils": [[8, 5], [8, 0]]},
   "cabinet": {"start": 1036, "launch": 1034, "launch_key": "LockBarKey", "tilt": 1038, "slam": 1045, "left_flipper": 1065, "right_flipper": 1064, "coin": 1039, "coin_door_interlock": 1033},

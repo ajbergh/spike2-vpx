@@ -26,6 +26,9 @@ def player(tmp_path):
 
 def test_catalog_lists_bundled_table_versions_for_supported_game_editions():
     rows = supported_tables()
+    aerosmith = next(row for row in rows if row.game == "Aerosmith")
+    assert aerosmith.table == "Aerosmith Pro Sterntribute 2017 v1.02zip with VR"
+    assert aerosmith.url == "https://vpuniverse.com/files/file/13403-aerosmith-pro-sterntribute-2017-v102zip-with-vr/"
     godzilla = next(row for row in rows if row.game == "Godzilla LE")
     assert godzilla.table == "Godzilla Limited Edition v2.6"
     assert godzilla.url.startswith("https://")
