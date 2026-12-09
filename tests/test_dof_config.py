@@ -390,3 +390,48 @@ def test_native_speaker_sync_uses_source_and_leaves_the_matrix_on_ordinary_dof(t
     synchronized = ini.read_bytes()
     dof_config.auto_configure([tmp_path / "x64"], {}, **options)
     assert ini.read_bytes() == synchronized
+
+    # Opt-in speaker rule preservation keeps custom speaker rules ahead of Expression Lighting.
+    ini.write_text(f"[Config DOF]\ntestgame,{matrix_effect},0,0,{speaker_effect}\n", encoding="utf-8")
+    preserved = dof_config.auto_configure(
+        [tmp_path / "x64"], {}, speaker_source=True, preserve_speaker_rules=True, **options
+    )
+    assert preserved.summary_base > 0
+    cells_after = dof_config.parse_ini(ini).rows[0][2]
+    assert cells_after[3] == f"{speaker_effect}/{padcabinet.single_strip_dof_line(preserved.summary_base)}"
+
+
+def test_dof_page_saves_expression_brightness_and_toggles_visibility(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    from spike2_vpx import dof
+
+    kit_state = {}
+    monkeypatch.setattr(dof.padlaunch, "kit_load", lambda: dict(kit_state))
+    monkeypatch.setattr(dof.padlaunch, "kit_save", lambda data: kit_state.clear() or kit_state.update(data))
+    monkeypatch.setattr(dof.padcontroller, "_dof_dirs", lambda: [tmp_path / "x64"])
+    monkeypatch.setattr(dof.padcontroller, "dof_dll_candidates", lambda _dirs: [])
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        import pytest
+        pytest.skip("Tcl/Tk unavailable")
+    try:
+        root.withdraw()
+        page = dof.DofPage(root, ttk.Frame(root))
+        assert page.strip_brightness_var.get() == "100"
+        assert page.speaker_brightness_var.get() == "25"
+        assert page.brightness_frame.winfo_manager() != ""
+
+        page.speaker_brightness_var.set("40")
+        page.strip_brightness_var.set("75")
+        page.save_brightness()
+        assert padcabinet.expression_brightness(kit_state) == (75, 40)
+
+        page.mode_label.set("Off")
+        page.mode_changed()
+        assert page.brightness_frame.winfo_manager() == ""
+        assert padcabinet.expression_brightness(kit_state) == (75, 40)
+    finally:
+        root.destroy()

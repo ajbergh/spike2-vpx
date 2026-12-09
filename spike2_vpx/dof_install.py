@@ -146,7 +146,8 @@ def apply(base, kit, *, table_file="", roms=(), library=None):
             plan = dof_config.auto_configure(
                 [stage], kit, roms=[name for name, _ in profiles.values()],
                 cabinet_path=cabinet_path, allowed_write_root=stage,
-                replace_existing=True, speaker_source=True)
+                replace_existing=True, speaker_source=True,
+                preserve_speaker_rules=bool(kit.get(native_dof_overlay.PRESERVE_SPEAKERS_SETTING)))
             if plan.columns and not plan.active:
                 raise OSError(plan.status)
 

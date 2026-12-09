@@ -1,8 +1,11 @@
 """Route verified Stern game events to the current Native DOF session."""
 import ctypes
-from ctypes import wintypes
 import json
 import os
+if os.name == "nt":
+    from ctypes import wintypes
+else:
+    wintypes = None
 from pathlib import Path, PureWindowsPath
 import re
 import struct
@@ -719,14 +722,14 @@ class QualificationChanges:
 def attach(bridge, host, log):
     if getattr(bridge, "_stern_award_host", None) is host:
         return
-    if getattr(host, "caption_events", None) == {}:
-        return
     if not host.how.startswith("VPX 10.9 libdof"):
+        return
+    bridge._stern_award_host = host
+    if getattr(host, "caption_events", None) == {}:
         return
     rig = getattr(bridge, "rig", None)
     if getattr(rig, "label", None) != "native engine":
         return
-    bridge._stern_award_host = host
     threading.Thread(target=_watch, args=(bridge, host, rig, log),
                      name="SternAwards", daemon=True).start()
 

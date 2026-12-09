@@ -514,16 +514,20 @@ class VpxMap:
         mapping = padlaunch.read_table_map(path)
         self.load_mapping(mapping)
         self.base_dof_events = self.existing_dof_events()
-        if os.environ.get("PAD_NATIVE_SESSION") and padlaunch.kit_load().get("native_stern_dof"):
-            key = Path(path).name.split(".", 1)[0]
-            try:
-                maps = _stern_dof_maps()
-                game = self.game or self.title or key
-                portable = maps.get(key) or maps.get(game)
-                if portable and (portable.get("game") or (key if key in maps else game)) == game:
-                    self._extend_dof(portable)
-            except (OSError, ValueError, TypeError) as exc:
-                log(f"Stern DOF map skipped for {key}: {exc}")
+        session_dir = os.environ.get("PAD_NATIVE_SESSION")
+        if session_dir and padlaunch.kit_load().get("native_stern_dof"):
+            from native_session import dof_context
+
+            if dof_context(session_dir)[2] == "native":
+                key = Path(path).name.split(".", 1)[0]
+                try:
+                    maps = _stern_dof_maps()
+                    game = self.game or self.title or key
+                    portable = maps.get(key) or maps.get(game)
+                    if portable and (portable.get("game") or (key if key in maps else game)) == game:
+                        self._extend_dof(portable)
+                except (OSError, ValueError, TypeError) as exc:
+                    log(f"Stern DOF map skipped for {key}: {exc}")
 
     def _extend_dof(self, portable):
         """Keep existing event bindings and add only previously missing numbers."""
@@ -2501,6 +2505,8 @@ class Bridge:
         self._dof_table_file = ""
         self._auto_strips = None
         self._cab_speaker_base = 0
+        self._strip_brightness = padcabinet.STRIP_BRIGHTNESS_DEFAULT
+        self._speaker_brightness = SPEAKER_EXPRESSION_BRIGHTNESS_PERCENT
         self.b2s = None
         # switch id -> [((node, idx), release_now)]: the board-fired coils
         # each switch fires, from the last poll, so set_switch can turn the
@@ -2617,10 +2623,12 @@ class Bridge:
                else dof_rom_for(rom, table_file))
         native_cabinet = None
         if factory is None and backend == "native" and native_dof_overlay is not None:
-            title = session_title or self.native_title
+            title = self.native_title or session_title
             if title:
                 kit = padlaunch.kit_load()
-                if selected_base and title in native_dof_overlay.ALIASES_BY_TITLE:
+                if selected_base and (
+                        title in native_dof_overlay.ALIASES_BY_TITLE
+                        or native_dof_overlay._base_title(title) in native_dof_overlay.ALIASES_BY_TITLE):
                     try:
                         selected_rom = native_dof_overlay.resolve_rom(selected_base, table_file, rom, title)
                     except (OSError, ValueError, SyntaxError) as exc:
@@ -2636,8 +2644,9 @@ class Bridge:
                 native_cabinet = title, kit, expression_source, selected_base
         self._dof_rom = rom
         self._dof_table_file = table_file
+        loaded_kit = padlaunch.kit_load()
+        self._strip_brightness, self._speaker_brightness = padcabinet.expression_brightness(loaded_kit)
         if factory is None and dof_config is not None and backend != "native":
-            loaded_kit = padlaunch.kit_load()
             if padcabinet.strip_mode(loaded_kit) == "auto":
                 try:
                     if prepared_strips is None:
@@ -2725,8 +2734,11 @@ class Bridge:
         if host is None or not host.up:
             return
         if host.how.startswith("VPX 10.9 libdof") and getattr(self, "_stern_award_host", None) is not host:
-            from spike2_metallica_awards import attach
-            attach(self, host, log)
+            if padlaunch.kit_load().get("native_stern_captions"):
+                from spike2_metallica_awards import attach
+                attach(self, host, log)
+            else:
+                self._stern_award_host = host
         m = self.map
         if self._poll_dof_lamps(host, m, data):
             # Coil edges already go through _coil_set. Reconcile when a host
@@ -2890,10 +2902,14 @@ class Bridge:
         pixels = (len(data) >= coilmap.HI_READ, *(data[start:start + size] for start, size in self._strip_planes))
         if pixels != self._strip_pixels:
             level = lambda node, index: self._led_level(data, node, index)
+            strip_pct = getattr(self, "_strip_brightness", padcabinet.STRIP_BRIGHTNESS_DEFAULT)
+            speaker_pct = getattr(self, "_speaker_brightness", SPEAKER_EXPRESSION_BRIGHTNESS_PERCENT)
             events = padcabinet.strip_events(base, parts, strips, level, LAMP_ON)
+            if strip_pct != 100:
+                events = [(number, (value * strip_pct + 50) // 100) for number, value in events]
             speaker_events = padcabinet.summary_strip_events(speaker_base, strips, level, LAMP_ON)
             events.extend(
-                (number, (value * SPEAKER_EXPRESSION_BRIGHTNESS_PERCENT + 50) // 100)
+                (number, (value * speaker_pct + 50) // 100)
                 for number, value in speaker_events
             )
             self._strip_output = tuple(events)
@@ -3272,6 +3288,7 @@ class Bridge:
         self.cab_leds = padcabinet.cabinet_leds(tables_dir)
         loaded_kit = padlaunch.kit_load() if kit is None else kit
         self.cab = padcabinet.settings(loaded_kit)
+        self._strip_brightness, self._speaker_brightness = padcabinet.expression_brightness(loaded_kit)
         try:                                # PAD-1460: the shaker, for DOF
             self.cab_shaker = coilmap.shaker_address(os.path.join(tables_dir, "device_xy.txt"))
         except Exception:                                   # noqa: BLE001

@@ -12,10 +12,14 @@ from xml.etree import ElementTree
 
 from . import dof_config, stern_dof_matrix
 from native_dof_extra_toys import JAWS_FAN
+import padlaunch
 from spike2_metallica_awards import PROFILES
 
 RULE_EVENT = re.compile(r"\b([ESLW]\d+)\b", re.I)
 PORTABLE_SETTING = "native_stern_dof"
+CAPTIONS_SETTING = "native_stern_captions"
+PRESERVE_SPEAKERS_SETTING = "dof_preserve_speaker_rules"
+DISABLE_B2S_SETTING = "native_dof_disable_b2s"
 CAPTIONS_BY_TITLE = {}
 ALIASES_BY_TITLE = {}
 for profile in PROFILES.values():
@@ -25,6 +29,10 @@ for profile in PROFILES.values():
     events.update(spec[0] for spec in profile["audits"].values())
     if profile.get("qualification"):
         events.add(profile["qualification"][0])
+
+
+def _base_title(title):
+    return padlaunch.game_for(title) if title else ""
 
 # Iron Maiden's original tribute assigns its matrix effects to scripted E
 # numbers. The Stern runtime already exposes these real coils as S events.
@@ -369,6 +377,7 @@ def _staged_rules(files, rom, title, cabinet, shapes, kit, *, record_matrix=Fals
 
     settings = dof_config.padcabinet.settings(kit)
     manual_events = {settings[name] for name in ("dof_start", "dof_lockdown", "dof_shaker")}
+    base_title = _base_title(title)
     if not matrix_only:
         changes.update(_legacy_lighting(rows, title, native_events, native_coils, legacy_lights))
         if title == "jaws_le":
@@ -435,31 +444,33 @@ def _staged_rules(files, rom, title, cabinet, shapes, kit, *, record_matrix=Fals
             edited, _ = _replace_contactors(rows, docs, targets, edits, ())
             changes.update(edited)
         shaker = targets.get("shaker")
-        if (title in SHAKER_GAMES and shaker and shaker[0] in rows
+        if ((title in SHAKER_GAMES or base_title in SHAKER_GAMES) and shaker and shaker[0] in rows
                 and not dof_config.padcabinet.settings(kit)["dof_shaker"]):
-            number = 8 if title == "metallica_spike" else 35 if title.startswith("foo_fighters_") else 900
+            number = 8 if base_title == "metallica_spike" else 35 if base_title.startswith("foo_fighters_") else 900
             cells = rows[shaker[0]][2]
             current = cells[shaker[1]] if shaker[1] < len(cells) else ""
             if number != 35 or "E126" not in current.upper():
                 intensity = re.search(r"\bI(\d+)\b", current, re.I)
                 power = min(int(intensity[1]), 32) if intensity else 16
                 add(shaker, (f"S{number} M70 MAX600 I{power}",), reserved=number == 900)
-        for rule in GEAR.get(title, ()):
+        for rule in GEAR.get(title) or GEAR.get(base_title, ()):
             reserved = rule.startswith(("E", "S901 "))
             add(targets.get("gear"), (rule,), reserved=reserved)
-        if title == "sword_of_rage_le" and rom.casefold() == "bksorle":
+        if base_title == "sword_of_rage_le" and rom.casefold() == "bksorle":
             for role, rule in BLACK_KNIGHT.items():
                 add(targets.get(role), (rule,))
 
-        if title == "iron_maiden_le":
+        if base_title == "iron_maiden_le":
             panels = dof_config.resolve_strip_targets(cabinet, files, parsed_inis=docs,
                                                       only_toys=stern_dof_matrix.panel_widths(cabinet))
             if len(panels) == 1 and panels[0].ini_path in rows:
                 add((panels[0].ini_path, panels[0].col - 1), IRON_MAIDEN_MATRIX)
 
     reserved = {f"E{number}" for number in manual_events if number}
+    wanted_captions = (CAPTIONS_BY_TITLE.get(title) or CAPTIONS_BY_TITLE.get(base_title, ())
+                       if kit.get(CAPTIONS_SETTING) else ())
     captions, progress, matrix_changes = stern_dof_matrix.stage(
-        files, docs, rows, cabinet, shapes, title, CAPTIONS_BY_TITLE.get(title, ()), reserved)
+        files, docs, rows, cabinet, shapes, base_title, wanted_captions, reserved)
     changes.update(matrix_changes)
     active.update(f"L{number}" for kind, number in progress.values() if kind == "L")
 
@@ -601,7 +612,7 @@ def resolve_configuration(base, cwd, table_file="", rom=""):
 
 def resolve_rom(base, table_file, rom, title):
     """Use a known alias only when the current cabinet has no matching row."""
-    aliases = ALIASES_BY_TITLE.get(title, ())
+    aliases = ALIASES_BY_TITLE.get(title) or ALIASES_BY_TITLE.get(_base_title(title), ())
     if not base or not aliases:
         return rom
     base = Path(base)
@@ -653,6 +664,7 @@ def _stage_jaws_mechanical_alias(docs, files, cabinet, rom):
 def _stage_missing_profile(docs, files, cabinet, rom, title, kit, native_coils):
     if not dof_config._ROM_NAME_RE.fullmatch(rom):
         return
+    base_title = _base_title(title)
     planned = {}
     if kit.get(PORTABLE_SETTING):
         native_coils = native_coils or {}
@@ -662,19 +674,20 @@ def _stage_missing_profile(docs, files, cabinet, rom, title, kit, native_coils):
             if role in targets and len(numbers) == 1:
                 path, column = targets[role]
                 planned.setdefault(path, {})[column] = f"S{numbers[0]}"
-        shaker = 8 if title == "metallica_spike" else 35 if title.startswith("foo_fighters_") else 900
-        if "shaker" in targets and title in SHAKER_GAMES and native_coils.get(shaker) == (1, 0):
+        shaker = 8 if base_title == "metallica_spike" else 35 if base_title.startswith("foo_fighters_") else 900
+        if "shaker" in targets and (title in SHAKER_GAMES or base_title in SHAKER_GAMES) and native_coils.get(shaker) == (1, 0):
             planned.setdefault(targets["shaker"][0], {})
-        if "gear" in targets and title in GEAR:
+        if "gear" in targets and (title in GEAR or base_title in GEAR):
             planned.setdefault(targets["gear"][0], {})
-        if title == "jaws_le" and "fan" in targets:
+        if base_title == "jaws_le" and "fan" in targets:
             planned.setdefault(targets["fan"][0], {})
         for role in dof_config.padcabinet.automatic_buttons(title):
             target = targets.get(BUTTON_COLUMNS[role])
             if target:
                 planned.setdefault(target[0], {})
 
-    if rom.casefold() == title and title in CAPTIONS_BY_TITLE:
+    if rom.casefold() in (title.casefold(), base_title.casefold()) and (
+            title in CAPTIONS_BY_TITLE or base_title in CAPTIONS_BY_TITLE):
         panels = dof_config.resolve_strip_targets(cabinet, files, parsed_inis=docs,
                                                   only_toys=stern_dof_matrix.panel_widths(cabinet))
         if len(panels) == 1 and docs[panels[0].ini_path].col_count >= panels[0].col:
@@ -776,7 +789,8 @@ def build(destination, base, cwd, table_file, rom, title, kit, *, speaker_source
         profile = next(iter(selected.values()), rom)
         plan = dof_config.auto_configure([destination], kit, roms=[profile], cabinet_path=cabinet.path,
                                          sync=True, allowed_write_root=destination, speaker_source=speaker_source,
-                                         replace_existing=True)
+                                         replace_existing=True,
+                                         preserve_speaker_rules=bool(kit.get(PRESERVE_SPEAKERS_SETTING)))
         expression = dof_config.prepared_expression_plan(plan)
         note = plan.status
     if jaws_aliases:

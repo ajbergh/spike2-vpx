@@ -53,8 +53,13 @@ def _tables(tmp_path, device=DEVICE_XY, exact="4 0\n5 1\n7 8\n", led_io=None):
 
 def test_cabinet_lights_by_name_from_the_device_table(tmp_path):
     got = padcabinet.cabinet_leds(_tables(tmp_path))
-    # TOURNAMENT START and JOB START FLASH are not the start button
-    assert got == {"backbox_gi": [(0, 0)], "start": [(1, 2)], "lockdown": [(1, 4), (1, 5), (1, 7)]}
+    # TOURNAMENT START is distinct from START BUTTON; JOB START FLASH is ignored
+    assert got == {
+        "backbox_gi": [(0, 0)],
+        "start": [(1, 2)],
+        "tournament_start": [(1, 3)],
+        "lockdown": [(1, 4), (1, 5), (1, 7)],
+    }
 
 
 def test_cabinet_lights_from_led_io_and_the_platform_places(tmp_path):
@@ -91,6 +96,11 @@ def test_settings_defaults_and_updates():
     assert padcabinet.settings({"cabinet": {"dof_start": -5, "backglass": "x"}})["dof_start"] == 0
     with pytest.raises(KeyError):
         padcabinet.update({}, nonsense=1)
+    assert padcabinet.expression_brightness({}) == (100, 25)
+    bright_kit = padcabinet.set_expression_brightness(kit, strip=50, speaker=10)
+    assert padcabinet.expression_brightness(bright_kit) == (50, 10)
+    assert padcabinet.expression_brightness(padcabinet.set_strip_mode(bright_kit, "auto")) == (50, 10)
+    assert padcabinet.expression_brightness(padcabinet.set_expression_brightness({}, strip=0, speaker=200)) == (1, 100)
 
 
 SCREENRES = """1920

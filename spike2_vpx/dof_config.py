@@ -665,7 +665,7 @@ def _side_sync_targets(roms, docs, paths):
 
 
 def sync_ini_columns(columns, roms, base, parts, *, speaker_base=0, replace_existing=False,
-                     parsed_inis=None, allowed_write_root=None):
+                     parsed_inis=None, allowed_write_root=None, preserve_speaker_rules=False):
     """Write Spike 2 lighting rules across matching columns in one or more INI files."""
     write_root = Path(allowed_write_root).resolve() if allowed_write_root else None
     unique_roms = []
@@ -731,9 +731,8 @@ def sync_ini_columns(columns, roms, base, parts, *, speaker_base=0, replace_exis
                         row_skipped = True
                         continue
                     row_matched_any = True
-                    previous = (_without_speaker_expression(current, col.toy.is_addressable)
-                                if col.role == "speaker" else current)
-                    preserve = col.role == "speaker"
+                    preserve = preserve_speaker_rules and col.role == "speaker"
+                    previous = _without_speaker_expression(current, col.toy.is_addressable) if preserve else current
                     if preserve and previous not in ("", "0"):
                         existing_rules = previous.split("/")
                         want = "/".join([*existing_rules, *(rule for rule in want.split("/")
@@ -877,7 +876,8 @@ def _restore_rgb_rules(columns, write_root):
 
 
 def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
-                   replace_existing=False, sync=True, allowed_write_root=None, speaker_source=False):
+                   replace_existing=False, sync=True, allowed_write_root=None, speaker_source=False,
+                   preserve_speaker_rules=False):
     """Inspect DOF cabinet/INI config, pick safe strip settings, and sync INI rows when unambiguous."""
     mode = padcabinet.strip_mode(kit)
     cab_settings = padcabinet.settings(kit)
@@ -976,6 +976,7 @@ def auto_configure(dof_dirs, kit, *, table_file="", roms=(), cabinet_path="",
                     columns, roms, base, parts, speaker_base=speaker_base,
                     replace_existing=replace_existing, parsed_inis=parsed_inis,
                     allowed_write_root=allowed_write_root,
+                    preserve_speaker_rules=preserve_speaker_rules,
                 )
             except OSError as exc:
                 status = (f"Auto ready: {_event_span_words(base, parts, speaker_base)}, "

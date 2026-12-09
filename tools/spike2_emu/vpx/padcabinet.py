@@ -85,6 +85,8 @@ STRIP_COLOURS = (("red", "#FF0000"), ("orange", "#FF8000"), ("yellow", "#FFFF00"
 #: "Spike 2 Expression sends 24 individually controlled lights")
 STRIP_PARTS_MAX = 24
 STRIP_MODES = ("auto", "manual", "off")
+STRIP_BRIGHTNESS_DEFAULT = 100
+SPEAKER_BRIGHTNESS_DEFAULT = 25
 
 RES_KEYS = ("pf_w", "pf_h", "bg_w", "bg_h", "bg_screen", "bg_x", "bg_y",
             "dmd_w", "dmd_h", "dmd_x", "dmd_y", "dmd_flip")
@@ -130,6 +132,12 @@ def update(kit, **changes):
     old_c = kit.get("cabinet") if isinstance(kit.get("cabinet"), dict) else {}
     if old_c.get("dof_strips_mode") in STRIP_MODES:
         c["dof_strips_mode"] = old_c["dof_strips_mode"]
+    for bkey in ("expression_brightness", "speaker_brightness"):
+        if bkey in old_c and not isinstance(old_c[bkey], bool):
+            try:
+                c[bkey] = min(100, max(1, int(old_c[bkey])))
+            except (TypeError, ValueError):
+                pass
     for k, v in changes.items():
         if k not in c or k == "gi_bulbs":
             raise KeyError(k)
@@ -163,6 +171,36 @@ def set_strip_mode(kit, mode, *, dof_strips=None, strip_parts=None):
         changes["strip_parts"] = strip_parts
     updated = update(kit, **changes) if changes else update(kit)
     updated["cabinet"]["dof_strips_mode"] = mode
+    return updated
+
+
+def expression_brightness(kit):
+    """Return (strip_percent, speaker_percent) in 1..100 for Expression Lighting."""
+    c = kit.get("cabinet") if isinstance(kit.get("cabinet"), dict) else {}
+
+    def pct(key, default):
+        raw = c.get(key)
+        if raw is None or isinstance(raw, bool):
+            return default
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return default
+        return min(100, max(1, value))
+
+    return pct("expression_brightness", STRIP_BRIGHTNESS_DEFAULT), pct("speaker_brightness", SPEAKER_BRIGHTNESS_DEFAULT)
+
+
+def set_expression_brightness(kit, *, strip=None, speaker=None):
+    """Copy *kit* with updated Expression Lighting brightness percentages (1..100)."""
+    current_strip, current_speaker = expression_brightness(kit)
+    updated = update(kit)
+    updated["cabinet"]["expression_brightness"] = (
+        min(100, max(1, int(strip))) if strip is not None else current_strip
+    )
+    updated["cabinet"]["speaker_brightness"] = (
+        min(100, max(1, int(speaker))) if speaker is not None else current_speaker
+    )
     return updated
 
 

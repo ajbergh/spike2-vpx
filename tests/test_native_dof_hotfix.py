@@ -134,7 +134,8 @@ def test_shared_shadow_route_uses_the_session_backend(backend, tmp_path, monkeyp
     if backend == 'native':
         lookup.assert_called_once_with('foo', original, dirs=[str(base)])
         host.assert_called_once_with('cabinet_rom', original, factory=None, backend='native',
-                                     native_cabinet=('foo_fighters_pro', {}, True, str(base)))
+                                     native_cabinet=('foo_fighters_pro', {}, True, str(base)),
+                                     native_coils={}, native_events=frozenset())
         assert bridge._auto_strips == (240, 12)
     else:
         lookup.assert_called_once_with('foo', original)
@@ -226,6 +227,37 @@ def test_rgb_domes_feed_native_dof_with_dimmed_speakers(tmp_path, monkeypatch, s
                 time.sleep(.005)
             assert expected.issubset(sink.got)
         assert not any(kind == "E" and 1484 <= number <= 1491 for kind, number, _ in sink.got)
+    finally:
+        bridge.dof_finish()
+
+
+def test_expression_brightness_scales_strips_and_speakers(tmp_path, monkeypatch):
+    import time
+
+    root = Path(_tables(tmp_path, blades=False, speakers=False))
+    stage_domes(root)
+    bridge = pc.Bridge()
+    sink = FakeDOF()
+    bridge.set_game("rush_le")
+    rig = NativeRig.__new__(NativeRig)
+    rig.dof_strips = (1100, 1, 1600, "speakers")
+    rig.original_table = "Synthetic table.vpx"
+    bridge.rig = rig
+    monkeypatch.setattr(
+        pc.padlaunch, "kit_load",
+        lambda: {"cabinet": {"expression_brightness": 50, "speaker_brightness": 60}},
+    )
+    monkeypatch.setattr(native_session, "dof_settings", lambda _: (rig.original_table, rig.dof_strips))
+    assert bridge.dof_init("synthetic", rig.original_table, factory=lambda: sink,
+                           native_run="test-session", backend="native")
+    try:
+        bridge._read_cabinet(tables_dir=str(root))
+        bridge._poll_dof(_data(pc, {(10, 1): 255}))
+        scaled = {("E", 1100, 128), ("E", 1108, 128), ("E", 1600, 153)}
+        deadline = time.monotonic() + 1
+        while not scaled.issubset(sink.got) and time.monotonic() < deadline:
+            time.sleep(.005)
+        assert scaled.issubset(sink.got)
     finally:
         bridge.dof_finish()
 
