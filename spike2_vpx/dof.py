@@ -12,7 +12,8 @@ import padcontroller
 import padlaunch
 import vpxsetup
 
-from spike2_vpx import dof_config, dof_migration
+from spike2_vpx import dof_config, dof_install, dof_migration
+from spike2_vpx.native_dof_overlay import PORTABLE_SETTING
 
 _MODE_LABELS = {
     "auto": "Automatic (recommended)",
@@ -266,6 +267,7 @@ class DofPage:
             self.open_folder_button,
             self.diagnostics_button,
             self.refresh_status_button,
+            self.replace_button,
         ):
             button.state(state)
         self.backend_box.configure(state="disabled" if busy else "readonly")
@@ -702,7 +704,8 @@ class DofPage:
             self.manual_frame.grid()
         else:
             self.manual_frame.grid_remove()
-        if needs_replace and mode != "off":
+        native = self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof"
+        if native or (needs_replace and mode != "off"):
             self.replace_button.pack(side="left")
         else:
             self.replace_button.pack_forget()
@@ -808,6 +811,46 @@ class DofPage:
         self.scan(self.browsed_path)
 
     def replace_existing(self):
+        if self._busy:
+            return
+        if self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof":
+            directories = self.assessment.runtime.active_config_dirs
+            if not directories:
+                self.status.set("Could not find the active Native DOF configuration folder.")
+                return
+            table = self.table_file()
+            roms = self._collect_roms()
+            games = self.setup.settings.get("games", ()) if self.setup is not None else ()
+            library = {}
+            for game in games if isinstance(games, (list, tuple)) else ():
+                if not isinstance(game, dict) or not game.get("table") or not game.get("title"):
+                    continue
+                rom = padcabinet.rom_name(game["table"])
+                title = padlaunch.game_for(game["title"])
+                if rom and title in dof_install.ALIASES:
+                    library.setdefault(rom.casefold(), title)
+
+            def apply():
+                kit = padcabinet.set_strip_mode(padlaunch.kit_load(), "auto")
+                kit[PORTABLE_SETTING] = True
+                result = dof_install.apply(directories[0], kit, table_file=table, roms=roms, library=library)
+                padlaunch.kit_save(kit)
+                return result
+
+            def done(result):
+                self.mode_label.set(_MODE_LABELS["auto"])
+                self.scan(self.browsed_path)
+                if result.files:
+                    files = ", ".join(result.files)
+                    self.status.set(f"Updated {files} for {result.profiles} profiles "
+                                    f"({result.matrix_profiles} with Stern captions). Backup: {result.backup}")
+                elif not result.profiles:
+                    self.status.set("Native DOF session rules enabled. Launch a supported SPIKE2 table.")
+                else:
+                    self.status.set(f"{result.profiles} profiles are already configured in {result.directory}.")
+
+            self._run_async(apply, done, status_text="Applying Stern and Expression Lighting to the Native DOF INIs…")
+            return
         self.scan(self.browsed_path, replace_existing=True)
 
     def build_preview(self, page):
@@ -875,7 +918,8 @@ class DofPage:
                 rt = self.assessment.runtime
                 if rt.effective_backend == "native_libdof":
                     directories = list(rt.active_config_dirs)
-                    write_root = rt.active_config_dirs[0] if rt.active_config_dirs else None
+                    # Native configuration is applied to a per-game copy.
+                    allow_sync = False
                 elif rt.effective_backend == "disabled":
                     directories = []
                     allow_sync = False
@@ -926,6 +970,10 @@ class DofPage:
                 needs_legacy_approval=needs_legacy_approval and bool(plan.columns),
             )
             status_text = plan.status
+            if (self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof"
+                    and padlaunch.kit_load().get(PORTABLE_SETTING)):
+                status_text = ("Stern DOF mappings are enabled. Use Replace existing strip rules "
+                               "to apply the current cabinet layout to your Native DOF INIs.")
             if needs_legacy_approval and plan.columns and plan.mode != "off":
                 status_text += " (Shared legacy VPX 10.8 INI left unmodified; import to VPX 10.9 or approve legacy sync.)"
             self.status.set(status_text)

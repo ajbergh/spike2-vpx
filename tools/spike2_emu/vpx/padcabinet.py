@@ -41,7 +41,30 @@ LIGHTS = {
     "backbox_gi": re.compile(r"^BACKBOX GI\b", re.I),
     "start": re.compile(r"^START BUTTON\b", re.I),
     "lockdown": re.compile(r"^(LOCKDOWN|ACTION) BUTTON\b", re.I),
+    "tournament_start": re.compile(r"^TOURNAMENT START\b", re.I),
 }
+
+AUTO_BUTTON_EVENTS = {"lockdown": 908, "start": 909, "tournament_start": 910}
+# Stern driver references use these cabinet-board channels on the supported cards.
+AUTO_BUTTON_CHANNELS = {"lockdown": ((1, 4), (1, 5), (1, 7)),
+                        "start": ((1, 2),), "tournament_start": ((1, 3),)}
+ACTION_LIGHT_GAMES = frozenset("""
+    aerosmith batman deadpool_pro deadpool_pro_mod deadpool_pro_v7 deadpool_pro_v701
+    dungeons_and_dragons_le foo_fighters_le foo_fighters_pro godzilla_le godzilla_le_70th
+    guardians guardians_le iron_maiden_le james_bond_le james_bond_pro jaws_le
+    john_wick_le john_wick_pro jurassic_park_le jurassic_park_pro jurassic_park_30th_le
+    jurassic_park_30th_pro mando_le metallica_spike munsters_pro munsters_pro_mod
+    rush_le star_wars_pro sword_of_rage_le turtles_le turtles_pro
+""".split())
+
+
+def automatic_buttons(title):
+    if title in ACTION_LIGHT_GAMES:
+        return AUTO_BUTTON_EVENTS
+    if title == "beatles":
+        return {"start": AUTO_BUTTON_EVENTS["start"]}
+    return {}
+
 
 #: DOF events for the buttons and the shaker motor (PAD-1460): off (0) until
 #: the person picks numbers, so a table's DOF config never hears an event it

@@ -2,6 +2,8 @@
 import time
 
 FIN_GEAR = 901
+JAWS_FAN = 907
+SHARK_UP_SWITCH = (9, 12)
 RECORD_GEAR = 903
 CLOCK_GEAR = 904
 POLL_TITLES = {"jaws_le", "beatles", "rush_le"}
@@ -24,6 +26,8 @@ class JawsOutputs:
         self.host = host
         self.position = None
         self.gear_next = 0
+        self.shark_up = None
+        self.fan_next = 0
 
     def pulse(self, number):
         # The per-output DOF Min/MaxDuration effects give an ordered pulse
@@ -36,6 +40,12 @@ class JawsOutputs:
             self.pulse(FIN_GEAR)
             self.gear_next = now + 0.30
         self.position = position
+
+    def update_fan(self, shark_up, now):
+        if self.shark_up is False and shark_up is True and now >= self.fan_next:
+            self.pulse(JAWS_FAN)
+            self.fan_next = now + 1
+        self.shark_up = shark_up
 
 
 def release_record(bridge):
@@ -77,12 +87,17 @@ def poll_clock(bridge, host, data, coilmap):
     bridge._native_dof_rush = host, positions, next_pulse
 
 
-def poll_jaws(bridge, host, data, coilmap):
+def poll_jaws(bridge, host, data, coilmap, events):
     state = getattr(bridge, "_native_dof_jaws", None)
     if state is None or state.host is not host:
         state = bridge._native_dof_jaws = JawsOutputs(host)
-    position = coilmap.stepper(data, 9, 0)
-    state.update(position, time.monotonic())
+    now = time.monotonic()
+    if "E901" in events:
+        state.update(coilmap.stepper(data, 9, 0), now)
+    if f"E{JAWS_FAN}" in events:
+        switch_id = bridge.sw_ids.get(SHARK_UP_SWITCH)
+        shark_up = bool(bridge.mrg[switch_id]) if switch_id is not None and 0 < switch_id < len(bridge.mrg) else None
+        state.update_fan(shark_up, now)
 
 
 
@@ -164,8 +179,8 @@ def poll(bridge, data, coilmap):
         poll_record(bridge, host, data)
     elif title == "rush_le" and "E904" in events:
         poll_clock(bridge, host, data, coilmap)
-    elif title == "jaws_le" and "E901" in events:
-        poll_jaws(bridge, host, data, coilmap)
+    elif title == "jaws_le" and ("E901" in events or f"E{JAWS_FAN}" in events):
+        poll_jaws(bridge, host, data, coilmap, events)
 
 
 def reset(bridge):

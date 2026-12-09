@@ -51,6 +51,7 @@ import atexit
 from collections import OrderedDict, deque
 import json
 import os
+from pathlib import Path
 import queue
 import re
 import struct
@@ -464,6 +465,11 @@ def fill_monitor(win, client, mon):
     return mon[0] + (mw - nw) // 2, mon[1] + (mh - nh) // 2, nw, nh
 
 
+def _stern_dof_maps():
+    with open(os.path.join(HERE, "stern_dof_maps.json"), encoding="utf-8") as stream:
+        return json.load(stream)
+
+
 class VpxMap:
     """A title's .vpxmap.json, reduced to the three lookups the server makes."""
 
@@ -492,6 +498,7 @@ class VpxMap:
         # tribute's (<title>.shadow.json, vpxshadow.py): same keys where
         # they overlap - solenoids, game_on, cabinet, solenoid_max. The
         # Look in the player's writable map folder before the bundled maps.
+        self.base_dof_events = frozenset()
         self.path = None
         for d in (USER_MAPS, HERE):
             for suffix in (".vpxmap.json", ".shadow.json"):
@@ -504,7 +511,48 @@ class VpxMap:
                 break
 
     def load(self, path):
-        self.load_mapping(padlaunch.read_table_map(path))
+        mapping = padlaunch.read_table_map(path)
+        self.load_mapping(mapping)
+        self.base_dof_events = self.existing_dof_events()
+        if os.environ.get("PAD_NATIVE_SESSION") and padlaunch.kit_load().get("native_stern_dof"):
+            key = Path(path).name.split(".", 1)[0]
+            try:
+                maps = _stern_dof_maps()
+                game = self.game or self.title or key
+                portable = maps.get(key) or maps.get(game)
+                if portable and (portable.get("game") or (key if key in maps else game)) == game:
+                    self._extend_dof(portable)
+            except (OSError, ValueError, TypeError) as exc:
+                log(f"Stern DOF map skipped for {key}: {exc}")
+
+    def _extend_dof(self, portable):
+        """Keep existing event bindings and add only previously missing numbers."""
+        extra = VpxMap()
+        extra._load_dof(portable)
+        for number, leds in extra.dof_lamps.items():
+            self.dof_lamps.setdefault(number, leds)
+        for number in extra.dof_sols.keys() | extra.dof_flashers.keys():
+            if number in self.dof_sols or number in self.dof_flashers:
+                continue
+            if number in extra.dof_sols:
+                coil = extra.dof_sols[number]
+                self.dof_sols[number] = coil
+                self.dof_coils.setdefault(coil, []).append(number)
+            if number in extra.dof_flashers:
+                self.dof_flashers[number] = extra.dof_flashers[number]
+        known_switches = {number for numbers in self.dof_switches.values() for number in numbers}
+        for switch, numbers in extra.dof_switches.items():
+            missing = [number for number in numbers if number not in known_switches]
+            if missing:
+                self.dof_switches.setdefault(switch, []).extend(missing)
+                known_switches.update(missing)
+
+    def existing_dof_events(self):
+        switches = {number for numbers in self.dof_switches.values() for number in numbers}
+        return frozenset({f"L{number}" for number in self.dof_lamps}
+                         | {f"S{number}" for number in self.dof_sols.keys() | self.dof_flashers.keys()}
+                         | {f"W{number}" for number in switches})
+
 
     def load_mapping(self, m):
         game = m.get("game")
@@ -1960,10 +2008,19 @@ class DofHost:
     FINISH_WAIT_S = 5
 
     def __init__(self, rom, table_file, factory=None, dlls=None, libdof_dlls=None, backend=None,
-                 *, native_cabinet=None):
+                 *, native_cabinet=None, native_coils=None, native_events=None):
         self._native_cabinet = native_cabinet
+        self._native_coils = native_coils
+        self._native_events = native_events
         self._overlay_folder = None
         self.spike2_events = frozenset()
+        self.button_events = {}
+        self.legacy_lights = {}
+        self.legacy_gi_seen = False
+        self.caption_events = {} if native_cabinet is not None else None
+        self.progress_lamps = {}
+        self.existing_events = None
+        self.base_dof_events = frozenset()
         self.expression_plan = None
         self.rom = rom
         self.up = False
@@ -2046,7 +2103,8 @@ class DofHost:
         try:
             overlay = native_dof_overlay.build(folder.name, base_dir, cwd, table_file, rom,
                                                title, kit, speaker_source=expression_source,
-                                               expression_source=expression_source)
+                                               expression_source=expression_source, native_coils=self._native_coils,
+                                               native_events=self._native_events)
         except (OSError, ValueError, SyntaxError) as exc:
             log(f"Native DOF configuration overlay skipped: {exc}")
             overlay = None
@@ -2055,8 +2113,30 @@ class DofHost:
             return _LibDofProcess(dll, base_dir)
         self._overlay_folder = folder
         self.spike2_events = overlay.events
+        self.button_events = overlay.button_events
+        self.legacy_lights = overlay.legacy_lights
+        self.caption_events = overlay.captions
+        self.existing_events = overlay.existing_events
+        if overlay.progress:
+            try:
+                lamps = _stern_dof_maps().get(title, {}).get("lamps", {})
+                self.progress_lamps = {
+                    route: tuple(map(tuple, lamps[f"l{logical}"]["leds"]))
+                    for logical, route in overlay.progress.items()
+                    if lamps.get(f"l{logical}", {}).get("leds")
+                }
+            except (OSError, ValueError, TypeError) as exc:
+                log(f"Native DOF progress lamps could not be loaded for {title}: {exc}")
+        if title in ("metallica_spike", "iron_maiden_le"):
+            log(f"Native DOF matrix progress for {title}: {len(self.progress_lamps)} ROM lamps")
         self.expression_plan = overlay.expression
         log(f"Native DOF configuration staged for {rom}, with {len(overlay.events)} cabinet event bindings")
+        if self.button_events:
+            bindings = ", ".join(f"{role} E{number}" for role, number in self.button_events.items())
+            log(f"Native DOF cabinet button lights follow the ROM for {rom}: {bindings}")
+        if self.legacy_lights:
+            numbers = ", ".join(f"S{number}" for number in self.legacy_lights)
+            log(f"Native DOF legacy lighting follows the ROM for {rom}: {numbers}")
         log(f"Native DOF expression lighting: {'plan ' + str(overlay.expression) if overlay.expression else 'none'}"
             f" - {overlay.note or 'no reason recorded'}")
         return _LibDofProcess(dll, folder.name, cwd=cwd)
@@ -2218,9 +2298,12 @@ class DofHost:
 
     def send_state(self, kind, number, value, *, brightness=False):
         if self._native_cabinet is not None and (
-                (kind == "S" and number in (900, 901)) or (kind == "W" and number == 905)
+                (kind == "S" and (891 <= number <= 895 or number in (900, 901))) or (kind == "W" and number == 905)
                 or (kind == "L" and 901 <= number <= 915)):
-            if f"{kind}{number}" not in self.spike2_events:
+            event = f"{kind}{number}"
+            if event not in self.spike2_events and not (
+                    event in self.base_dof_events and
+                    (self.existing_events is None or event in self.existing_events)):
                 return None
         if self.up:
             return self._output.put((kind, int(number), int(value)), stateful=True, brightness=brightness)
@@ -2457,6 +2540,8 @@ class Bridge:
         with self.lock:
             self.title = title
             self.map = mapping
+            if self.dof is not None:
+                self.dof.base_dof_events = mapping.base_dof_events
             self.map.solenoids.update(self.own_sols)
             self.map.index_coil_aliases()
             self._lamp_block = self._coil_block = self._mech_block = None
@@ -2530,18 +2615,27 @@ class Bridge:
         orig_rom = rom
         rom = (dof_rom_for(rom, table_file, dirs=[selected_base]) if backend == "native" and selected_base
                else dof_rom_for(rom, table_file))
-        self._dof_rom = rom
-        self._dof_table_file = table_file
         native_cabinet = None
         if factory is None and backend == "native" and native_dof_overlay is not None:
-            title = self.native_title or session_title
+            title = session_title or self.native_title
             if title:
                 kit = padlaunch.kit_load()
+                if selected_base and title in native_dof_overlay.ALIASES_BY_TITLE:
+                    try:
+                        selected_rom = native_dof_overlay.resolve_rom(selected_base, table_file, rom, title)
+                    except (OSError, ValueError, SyntaxError) as exc:
+                        log(f"Native DOF ROM profile check skipped: {exc}")
+                    else:
+                        if selected_rom != rom:
+                            log(f"Native DOF ROM profile: {rom} uses existing cabinet rules for {selected_rom}")
+                            rom = selected_rom
                 tables = os.path.join(native_run, CABINET_TABLES, title)
                 if not os.path.isfile(os.path.join(tables, "device_xy.txt")):
                     tables = os.path.join(native_run, "volatile", "dump", "tables", title)
                 expression_source = padcabinet.cabinet_strips(tables, allow_rom_fallbacks=True) is not None
                 native_cabinet = title, kit, expression_source, selected_base
+        self._dof_rom = rom
+        self._dof_table_file = table_file
         if factory is None and dof_config is not None and backend != "native":
             loaded_kit = padlaunch.kit_load()
             if padcabinet.strip_mode(loaded_kit) == "auto":
@@ -2570,10 +2664,13 @@ class Bridge:
             if backend is None:
                 self.dof = DofHost(rom, table_file, factory=factory)
             else:
-                options = {"native_cabinet": native_cabinet} if native_cabinet is not None else {}
+                options = {"native_cabinet": native_cabinet,
+                           "native_coils": dict(self.map.dof_sols),
+                           "native_events": self.map.existing_dof_events()} if native_cabinet is not None else {}
                 if backend == "native" and player_dir:
                     options["libdof_dlls"] = libdof_dll_candidates([player_dir])
                 self.dof = DofHost(rom, table_file, factory=factory, backend=backend, **options)
+            self.dof.base_dof_events = self.map.base_dof_events
             if backend == "native" and self.dof.up and padcabinet.strip_mode(padlaunch.kit_load()) == "auto":
                 expression_plan = getattr(self.dof, "expression_plan", None)
                 if session_backend != "native":
@@ -2627,6 +2724,9 @@ class Bridge:
         host = self.dof
         if host is None or not host.up:
             return
+        if host.how.startswith("VPX 10.9 libdof") and getattr(self, "_stern_award_host", None) is not host:
+            from spike2_metallica_awards import attach
+            attach(self, host, log)
         m = self.map
         if self._poll_dof_lamps(host, m, data):
             # Coil edges already go through _coil_set. Reconcile when a host
@@ -2636,7 +2736,14 @@ class Bridge:
                     level = max(host.flashers.get(n, 0), int(bool(self.sol_state.get(sol_number(*key)))))
                     host.send_state("S", n, level)
         if cabinet:
-            self._apply_cabinet_events(host, self._cab_snapshot(data))
+            fixed, strips = self._cab_snapshot(data)
+            for role, number in getattr(host, "button_events", {}).items():
+                if self.cab.get(f"dof_{role}"):
+                    continue
+                level = self._cab_light_level(data, role, fallback=padcabinet.AUTO_BUTTON_CHANNELS[role])
+                if level is not None:
+                    fixed += ((number, level),)
+            self._apply_cabinet_events(host, (fixed, strips))
             if host.cabinet_snapshot is not None:
                 self._note_strips("PAD's own DOF", host.cabinet_snapshot[1])
 
@@ -2652,9 +2759,24 @@ class Bridge:
                 host.send_state("L", n, 0, brightness=True)
             for n in (old.dof_sols.keys() | old.dof_flashers.keys()) - (mapping.dof_sols.keys() | mapping.dof_flashers.keys()):
                 host.send_state("S", n, 0)
+        progress = getattr(host, "progress_lamps", {})
         for n, leds in mapping.dof_lamps.items():
+            if ("L", n) not in progress:
+                on = any(self._led_level(data, node, index) >= LAMP_ON for node, index in leds)
+                host.send_state("L", n, on, brightness=True)
+        for (kind, number), leds in progress.items():
             on = any(self._led_level(data, node, index) >= LAMP_ON for node, index in leds)
-            host.send_state("L", n, on, brightness=True)
+            host.send_state(kind, number, on, brightness=True)
+        for n, (leds, inverted) in getattr(host, "legacy_lights", {}).items():
+            on = any(self._led_level(data, node, index) >= LAMP_ON for node, index in leds)
+            if inverted:
+                # An all-zero frame at boot cannot distinguish boot from a
+                # playfield blackout. Wait until the game has lit its GI once.
+                host.legacy_gi_seen |= on
+                if not host.legacy_gi_seen:
+                    continue
+                on = not on
+            host.send_state("S", n, on)
         flashers = {}
         for n, leds in mapping.dof_flashers.items():
             level = max(self._led_level(data, node, index) for node, index in leds)
@@ -2720,16 +2842,23 @@ class Bridge:
         buttons_and_shaker, strips = self._cab_snapshot(data)
         return [*buttons_and_shaker, *strips]
 
+    def _cab_light_level(self, data, key, *, fallback=()):
+        leds = self.cab_leds.get(key) or fallback
+        if not leds:
+            return None
+        level = max(self._led_level(data, node, index) for node, index in leds)
+        return level if level >= LAMP_ON else 0
+
     def _cab_snapshot(self, data):
         """[(E number, value)] of the cabinet's own DOF events: the buttons'
         LEDs (PAD-1304) and the machine's shaker motor, on while the game
         drives it (PAD-1460; the board stops a timed shake itself)."""
         out = []
         for key, n in (("start", self.cab["dof_start"]), ("lockdown", self.cab["dof_lockdown"])):
-            leds = self.cab_leds.get(key)
-            if n and leds:
-                level = max(self._led_level(data, nd, ix) for nd, ix in leds)
-                out.append((n, level if level >= LAMP_ON else 0))
+            if n:
+                level = self._cab_light_level(data, key)
+                if level is not None:
+                    out.append((n, level))
         n = self.cab["dof_shaker"]
         if n and self.cab_shaker:
             out.append((n, 1 if self.sol_state.get(self._sol_num(self.cab_shaker)) else 0))
