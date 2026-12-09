@@ -16,6 +16,25 @@
 - **VBScript error handling.** Updated `PADSPIKE2.vbs` (`PR #51`) to clear
   `Err` on return from `PadLog` and capture `Err` before logging, preventing
   latent error-state leaks across Windows and Wine VBScript engines.
+- **Native switch-ID verification and fallback.** Runtime switch IDs now use
+  only entry-table-verified IDs; when those are unavailable, a fallback switch
+  table can be exposed through the native session overlay. Updated the
+  Aerosmith Pro mapping to version 1.02 and added regression coverage.
+
+## Native DOF cabinet options
+
+- **Opt-in Stern ROM cabinet mappings.** Native DOF can add supported shaker,
+  playfield mechanism, button, and matrix rules to the session configuration.
+  Optional experimental award captions are available for supported matrix
+  profiles. These options are off by default; session rules do not modify the
+  source configuration. **Apply to Native DOF INIs…** can persist selected
+  rules after creating a backup.
+- **Expression Lighting controls.** Side-strip and speaker brightness can be
+  adjusted independently. An optional setting preserves existing speaker
+  column rules when synchronizing Expression Lighting. A separate option can
+  disable B2S during Native DOF play when its DirectOutput plugin would compete
+  for cabinet hardware. See the [DOF migration guide](DOF-Migration-Guide.md)
+  and [user guide](User-Guide.md#expression-lighting).
 
 ## Table fidelity and lighting backports
 

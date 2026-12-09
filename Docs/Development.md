@@ -163,7 +163,7 @@ To run the DOF discovery, migration, ownership, and Expression Lighting suites
 directly:
 
 ```powershell
-python -m pytest tests/test_dof_migration.py tests/test_dof_config.py tests/test_dof_delivery.py tests/test_vpx_cabinet.py
+python -m pytest tests/test_dof_migration.py tests/test_dof_config.py tests/test_dof_delivery.py tests/test_native_dof_overlay.py tests/test_vpx_cabinet.py
 ```
 
 When a local VPX 10.9 BGFX x64 installation (build 7092+) is present at

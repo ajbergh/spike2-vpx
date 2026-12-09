@@ -178,14 +178,28 @@ legacy INI sync…** on the **DOF** tab.
 
 When **Native DOF (`libdof`)** is active (on VPX 10.9, or on VPX 10.8 sharing
 the VPX 10.9 `libdof` runtime), the **DOF** tab exposes **Native DOF cabinet
-options** for opting into Stern ROM cabinet/matrix mappings (`native_stern_dof`),
-experimental Stern ROM matrix award captions (`native_stern_captions`),
-preserving existing speaker rules (`dof_preserve_speaker_rules`), and disabling
-B2S backglasses during Native DOF play (`native_dof_disable_b2s`) on setups
-where classic B2S Server loads a separate DirectOutput plugin. VPX 10.9-only
-migration controls remain hidden when a VPX 10.8 executable is selected.
-You can also adjust **LED brightness (%)** in the **Expression lighting**
-section (`Side strips` defaults to `100%`; `Speaker lights` defaults to `25%`).
+options**:
+
+- **Enable Stern ROM cabinet, button, and matrix mappings** adds recognized
+  Stern ROM output mappings for supported cabinet toys. It is off by default.
+- **Enable Stern ROM matrix award captions (experimental)** adds timed matrix
+  captions for supported games. It is a separate, off-by-default option.
+- **Preserve existing speaker & matrix rules when syncing Expression Lighting**
+  keeps existing rules in the speaker column instead of replacing that column
+  during Expression Lighting synchronization. It is off by default.
+- **Disable B2S backglass during Native DOF play** prevents B2S from starting
+  during the SPIKE 2 session. Use it if classic B2S Server also loads a
+  DirectOutput plugin and could compete for cabinet hardware. It is off by
+  default.
+
+The per-session Native DOF overlay applies enabled Stern mappings without
+changing the source configuration. To make those mappings and Expression
+Lighting changes persistent, use **Apply to Native DOF INIs…**. It writes to
+the active Native DOF INI files after creating a backup and reports the backup
+location. VPX 10.9-only migration controls remain hidden when a VPX 10.8
+executable is selected. **LED brightness (%)** is adjustable in the
+**Expression lighting** section; **Side strips** defaults to `100%` and
+**Speaker lights** to `25%`.
 
 ---
 

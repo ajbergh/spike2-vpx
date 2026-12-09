@@ -297,9 +297,18 @@ configured strips even if the DOF Config Tool export has no entry for that
 game. SPIKE 2 VPX creates the entry in a temporary copy when the game starts.
 Expression Lighting takes priority on the mapped strips. The matrix, undercab,
 and separate topper retain their regular rules. A recognized physical RGB
-speaker output follows the game at 25% of the source brightness. If the
-speaker and topper share an output, both use that brightness. See the
-[Native DOF configuration requirements](DOF-Migration-Guide.md#expression-lighting-isolation).
+speaker output follows the game at the configured speaker brightness (25% by
+default). If the speaker and topper share an output, both use that brightness.
+See the [Native DOF configuration requirements](DOF-Migration-Guide.md#expression-lighting-isolation).
+
+When Native DOF is active, **Native DOF cabinet options** can also enable
+Stern ROM cabinet, button, and matrix mappings. These mappings are off by
+default. **Stern ROM matrix award captions** are a separate experimental,
+off-by-default option. **Preserve existing speaker & matrix rules** controls
+speaker-rule preservation while syncing Expression Lighting. Use **Disable
+B2S backglass during Native DOF play** when a classic B2S Server also loads a
+DirectOutput plugin and could compete for cabinet hardware. Side-strip and
+speaker brightness can be set independently in **LED brightness (%)**.
 
 If an earlier beta replaced matrix, undercab, or topper rules with Expression
 colors, SPIKE 2 VPX uses a matching backup to restore them. Without one,
@@ -475,12 +484,20 @@ rules when **DOF light strips** is set to **Automatic** and a recognized source
 and cabinet output mapping are available.
 
 For supported cards, the session copy can add cabinet output rules for the
-Stern shaker, playfield mechanisms, and letter inserts. It uses output
-labels from DOF Config Tool or unambiguous cabinet wiring. Metallica's nine
+Stern shaker, playfield mechanisms, buttons, and letter inserts. **Enable Stern
+ROM cabinet, button, and matrix mappings** in the DOF tab to opt into these
+mappings; they are off by default. The rules use output labels from DOF Config
+Tool or unambiguous cabinet wiring. **Enable Stern ROM matrix award captions**
+is a separate experimental option, also off by default. Metallica's nine
 letters and Iron Maiden's MUMMY inserts use the configured matrix size and
 separate pixel areas. Ambiguous targets, matrices too small for the word, and
 conflicting event numbers skip the affected automatic rule. These rules use
 the `libdof` library bundled with VPX 10.9 and require hardware it supports.
 
-Switch off B2S in the SPIKE 2 launcher if you want the backglass server
-disabled. The controller still starts Native DOF for the prepared game.
+The options affect the temporary per-session copy. To persist enabled mappings
+and Expression Lighting changes in your active Native DOF configuration, use
+**Apply to Native DOF INIs…** on the DOF tab; the app creates and reports a
+backup before writing. **Disable B2S backglass during Native DOF play** is
+available for setups where B2S also loads a DirectOutput plugin. Otherwise,
+switch off B2S in the SPIKE 2 launcher if you want the backglass server
+disabled; the controller still starts Native DOF for the prepared game.
