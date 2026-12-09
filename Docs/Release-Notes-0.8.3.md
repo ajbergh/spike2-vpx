@@ -1,5 +1,12 @@
 # SPIKE 2 VPX 0.8.3 release notes
 
+## Downloads
+
+- **Windows x64 installer:** [Download SPIKE2-VPX-Setup-0.8.3-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.3/SPIKE2-VPX-Setup-0.8.3-x64.exe) · [SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.3/SPIKE2-VPX-Setup-0.8.3-x64.exe.sha256)
+- **Linux x64 release archive (VPX 10.9):** [Download SPIKE2-VPX-0.8.3-Linux-x64.tar.gz](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.3/SPIKE2-VPX-0.8.3-Linux-x64.tar.gz) · [SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.3/SPIKE2-VPX-0.8.3-Linux-x64.tar.gz.sha256)
+
+Verify the checksum after downloading. See the [Windows-native setup and upgrade guide](User-Guide.md#windows-native-development-preview) or [Linux setup guide](Linux.md) for installation instructions.
+
 ## Windows-native runtime and compatibility
 
 - **Dungeons & Dragons LE startup and switch-table fixes.** Added the D&D LE
@@ -76,13 +83,35 @@ original `.vpx` files to pick up the updated scripts and objects:
   `SPIKE2-VPX-0.8.3-Linux-x64.tar.gz` alongside the Windows installer. See
   [Linux.md](Linux.md) and [Linux-Port-Summary.md](Linux-Port-Summary.md).
 
-## Contributor documentation and policies
+## Contributors
 
-- Added [CONTRIBUTING.md](../CONTRIBUTING.md) (`PR #47` / `560ba96`,
-  refreshed for `0.8.x` and Linux CI), issue/PR templates, AI contributor
-  instructions, [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md),
-  [SECURITY.md](../SECURITY.md), and
-  [Upstream-Integration.md](Upstream-Integration.md).
+Thank you to the contributors whose pull requests made this release possible:
+
+- **[Stefan Axelsson](https://github.com/saxelsso)** — Linux VPX 10.9 port,
+  Linux CI and release archive, and renderer buffer-safety fix
+  ([#50](https://github.com/ajbergh/spike2-vpx/pull/50),
+  [#51](https://github.com/ajbergh/spike2-vpx/pull/51)).
+- **[dkkohler](https://github.com/dkkohler)** — Dungeons & Dragons LE support,
+  board-candidate fix, and switch-table compatibility
+  ([#43](https://github.com/ajbergh/spike2-vpx/pull/43),
+  [#45](https://github.com/ajbergh/spike2-vpx/pull/45),
+  [#53](https://github.com/ajbergh/spike2-vpx/pull/53)).
+- **[Goldschlager](https://github.com/goldshlager)** — Original native DOF
+  compatibility and Stern ROM mapping contributions, incorporated into the
+  Native DOF and Expression Lighting work ([#58](https://github.com/ajbergh/spike2-vpx/pull/58),
+  [#64](https://github.com/ajbergh/spike2-vpx/pull/64)).
+- **[Adam Bergh](https://github.com/ajbergh)** — Native runtime and compatibility
+  fixes, table backports, Native DOF and Expression Lighting, and contributor
+  documentation
+  ([#47](https://github.com/ajbergh/spike2-vpx/pull/47),
+  [#48](https://github.com/ajbergh/spike2-vpx/pull/48),
+  [#52](https://github.com/ajbergh/spike2-vpx/pull/52),
+  [#54](https://github.com/ajbergh/spike2-vpx/pull/54)–[#57](https://github.com/ajbergh/spike2-vpx/pull/57),
+  [#59](https://github.com/ajbergh/spike2-vpx/pull/59)–[#63](https://github.com/ajbergh/spike2-vpx/pull/63)).
+
+Release documentation and policy additions include [CONTRIBUTING.md](../CONTRIBUTING.md),
+issue/PR templates, AI contributor instructions, [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md),
+[SECURITY.md](../SECURITY.md), and [Upstream-Integration.md](Upstream-Integration.md).
 
 ## Install or upgrade
 
