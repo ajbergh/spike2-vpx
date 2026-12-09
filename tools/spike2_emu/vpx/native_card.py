@@ -31,7 +31,7 @@ AVENGERS_1_12_0_ELF_SHA256 = "60b34adb52bad5589ff6c4e3578df7dd59060f085a476b0550
 DUNGEONS_AND_DRAGONS_LE_ELF_SHA256 = "2696f6800b4f192bf3edb5d5978a0bcd5bce474ea02f2952deeace5d90926a64"
 METALLICA_1_05_0_ELF_SHA256 = "164b7f3f45e9e2a7a5e36e7a7f84c2e53da1c9d366f92c21eb5b1f8ceedb7550"
 UNTESTED_CARD_BUILD = "Untested card build"
-PROFILE_SCHEMA = 10
+PROFILE_SCHEMA = 11
 
 
 COMMON_ENV = {
@@ -366,8 +366,11 @@ def _analysis(elf, game, hexdir, *, cancelled=None):
                PAD_NB_SILENT_FF=",".join(map(str, sorted(optional & silent))) or "0")
     if rows:
         env["PAD_NB_IDENT"] = "/unspike/node_ident.txt"
+    # Only entry-table-verified IDs are runtime switch IDs; device-array fallback
+    # indices (e.g. Aerosmith 1.16.0) would hold the wrong switches once padsw maps.
+    id_switches = swelf.rows(elf, game, nodes=dir_node_ids, require_ids=True)
     initial = {}
-    for sid, _, _, _, name in switches:
+    for sid, _, _, _, name in id_switches:
         if not 0 < sid < 256:
             continue
         name = name.strip().upper()

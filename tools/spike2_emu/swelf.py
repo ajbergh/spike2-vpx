@@ -837,11 +837,12 @@ def _rows_for_layout(e, idx, nodes, lay, require_ids=False, dev=None):
     return out
 
 
-def rows(elf_path, title, *, nodes=None):
+def rows(elf_path, title, *, nodes=None, require_ids=False):
     """[(id, num, node, bit, name)] - the same tuples swtable.read() returns.
 
     [] for a title with no recorded roots, and [] rather than a partial table if
-    any structural self-check fails.
+    any structural self-check fails. With `require_ids=True`, returns [] instead of
+    falling back to device-array positions when no entry table can be verified.
     """
     roots = ROOTS.get(title)
     nonum_roots = ROOTS_NONUM.get(title)
@@ -864,12 +865,14 @@ def rows(elf_path, title, *, nodes=None):
         # against each other first and agree on all 98 rows, wire for wire and
         # name for name; only the id column moves. A build where the entry
         # table cannot be found falls straight back to what it does today.
+        if require_ids:
+            return _rows_gen2(e, require_ids=True, nodes=nodes)
         return (_rows_gen2(e, require_ids=True, nodes=nodes)
                 or _rows_nonum(e, *nonum_roots)
                 or _rows_gen2(e, nodes=nodes))
     if not roots:
-        return _rows_gen2(e, nodes=nodes)
-    return _rows_roots(e, roots) or _rows_gen2(e, nodes=nodes)
+        return _rows_gen2(e, require_ids=require_ids, nodes=nodes)
+    return _rows_roots(e, roots) or _rows_gen2(e, require_ids=require_ids, nodes=nodes)
 
 
 #: item 167: the device table's coil kind, the same on the 24-byte generation (switch 7, LED 4)

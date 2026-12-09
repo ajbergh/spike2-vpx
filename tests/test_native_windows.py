@@ -1053,7 +1053,7 @@ def test_raise_boot_error_reports_closed_lcd_window(tmp_path, monkeypatch):
         launch.raise_boot_error()
 
 
-@pytest.mark.parametrize("schema", [6, 7, 8, None])
+@pytest.mark.parametrize("schema", [6, 7, 8, 10, None])
 def test_derive_profile_ignores_old_or_incomplete_node_cache(tmp_path, schema):
     from dataclasses import asdict
     from hashlib import sha256
@@ -1075,3 +1075,34 @@ def test_derive_profile_ignores_old_or_incomplete_node_cache(tmp_path, schema):
     with pytest.raises((ValueError, SystemExit)):
         native_card.derive_profile(tmp_path, card, game, cache=tmp_path)
 
+
+def test_analysis_omits_unverified_boot_switches_and_uses_aerosmith_map(tmp_path, monkeypatch):
+    elf = tmp_path / "game"
+    elf.write_bytes(b"\x7fELF")
+    hexdir = tmp_path / "hex"
+    hexdir.mkdir()
+    device_order_rows = [
+        (206, 0, 0, 23, "COIN DOOR INTERLOCK"),
+        *[(244 + i, 0, 8, 32 + i, f"TROUGH {6 - i}") for i in range(6)],
+        *[(251 + i, 0, 9, i, f"SWITCH {i}") for i in range(10)],
+    ]
+    monkeypatch.setattr(native_card.nbobjs, "find_base", lambda *_: 0x0067b4a0)
+    monkeypatch.setattr(native_card.valsite, "read_code", lambda *_: b"")
+    monkeypatch.setattr(native_card.valsite, "sites", lambda *_: None)
+    monkeypatch.setattr(native_card, "_writable_span", lambda *_: 0)
+    monkeypatch.setattr(native_card.nbdir, "derive", lambda *_, **__: ([(1,)], []))
+    monkeypatch.setattr(native_card.nbdir, "emit",
+                        lambda _r, _s, _e, out, **_kw: Path(out).write_text("node=1\n", encoding="ascii"))
+    monkeypatch.setattr(native_card.nodecensus, "census", lambda *_: ({}, {}, 0))
+    monkeypatch.setattr(native_card.nodecensus, "silent_nodes", lambda *_: ([], ""))
+    monkeypatch.setattr(native_card.nodecensus, "optional_node4_in", lambda *_: set())
+    monkeypatch.setattr(native_card.swelf, "rows",
+                        lambda *_a, require_ids=False, **_kw: [] if require_ids else device_order_rows)
+
+    _env, _nodes, boot_switches, fallback = native_card._analysis(elf, "aerosmith", hexdir)
+    assert boot_switches == ""
+    assert "COIN DOOR INTERLOCK" in fallback
+    profile = native_card.CardProfile("aerosmith", 2, 1, 3, "/aerosmith", "elf", {}, "", False, boot_switches)
+    resolved = dict(item.split("=") for item in native_card.boot_switches_for(profile, "aerosmith").split(","))
+    assert resolved["interlock"] == "33"
+    assert set(map(int, resolved["trough"].split("+"))) == set(range(71, 77))

@@ -124,3 +124,9 @@ def test_spurious_board_candidate_is_ignored(tmp_path, extra_board):
     rows = swelf.rows(build_elf(tmp_path, extra_board=extra_board), "some_new_2025_title")
     assert len(rows) == len(SWITCHES)
     assert rows[3] == (4, 0, 9, 0, "TROUGH 1")
+
+
+def test_require_ids_rejects_rows_without_an_entry_table(tmp_path):
+    elf = build_elf(tmp_path)
+    assert len(swelf.rows(elf, "some_new_2025_title")) == len(SWITCHES)
+    assert swelf.rows(elf, "some_new_2025_title", require_ids=True) == []
