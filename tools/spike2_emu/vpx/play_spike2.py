@@ -652,6 +652,9 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     if use_native_dof and dof_backend == "auto":
         use_native_dof = bool(padcontroller.libdof_dll_candidates([launch.dof_player_dir]))
     launch.dof_backend = ("native" if use_native_dof else "legacy") if dof_backend != "disabled" else "disabled"
+    if use_native_dof and padlaunch.kit_load().get("native_dof_disable_b2s"):
+        # Optional user toggle to keep B2S Server from opening a second DOF instance.
+        disable_b2s = True
     if Path(table).resolve() != Path(launch.original_table):
         _stage_native_dof_scripts(Path(table), use_native=use_native_dof)
     with ExitStack() as cleanup:

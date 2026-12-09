@@ -176,6 +176,17 @@ the affected automatic rules are skipped.
 With **Legacy DirectOutput** active, shared INI writes require **Allow shared
 legacy INI sync…** on the **DOF** tab.
 
+When **Native DOF (`libdof`)** is active (on VPX 10.9, or on VPX 10.8 sharing
+the VPX 10.9 `libdof` runtime), the **DOF** tab exposes **Native DOF cabinet
+options** for opting into Stern ROM cabinet/matrix mappings (`native_stern_dof`),
+experimental Stern ROM matrix award captions (`native_stern_captions`),
+preserving existing speaker rules (`dof_preserve_speaker_rules`), and disabling
+B2S backglasses during Native DOF play (`native_dof_disable_b2s`) on setups
+where classic B2S Server loads a separate DirectOutput plugin. VPX 10.9-only
+migration controls remain hidden when a VPX 10.8 executable is selected.
+You can also adjust **LED brightness (%)** in the **Expression lighting**
+section (`Side strips` defaults to `100%`; `Speaker lights` defaults to `25%`).
+
 ---
 
 ## Repair, Refresh, Rollback, and Uninstall

@@ -247,7 +247,7 @@ profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla_le", "hash"
 native_card.derive_profile = lambda *_: profile
 native_card.boot_switches_for = lambda *_: ""
 sleeping = [sys.executable, "-c", "import time; time.sleep(60)"]
-native_card.engine_command = lambda *_: sleeping
+native_card.engine_command = lambda *_, **__: sleeping
 launch = native_session.NativeLaunch(profile.game, data / "card.raw", runtime=data, data=data)
 launch.start()
 player_code = (

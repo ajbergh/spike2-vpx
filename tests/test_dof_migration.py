@@ -1014,3 +1014,110 @@ def test_rollback_removes_created_vpx_ini_after_refresh_and_dof_page_never_write
         root.destroy()
 
 
+def test_dof_page_exposes_only_active_vpx_version_controls(tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import ttk
+    from spike2_vpx import dof
+
+    vpx109 = tmp_path / "VPX109"
+    exe109 = _write_fake_vpx_10_9(vpx109)
+    vpx108 = tmp_path / "VPX108"
+    vpx108.mkdir()
+    exe108 = vpx108 / "VPinballX64.exe"
+    exe108.write_bytes(b"MZ")
+
+    appdata = tmp_path / "AppData"
+    data = tmp_path / "Spike2Data"
+    legacy_root = tmp_path / "Legacy108"
+    _write_legacy_dof(legacy_root)
+
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
+    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
+    monkeypatch.setattr(padcontroller, "_dof_dirs", lambda: [str(legacy_root)])
+    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
+    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
+    monkeypatch.setattr(
+        dof_migration.vpxsetup,
+        "vpx_file_version",
+        lambda path: (10, 8, 0, 2051) if path and Path(path) == exe108 else (10, 9, 0, 7092),
+    )
+    monkeypatch.setattr(
+        dof_migration.vpxsetup,
+        "vpx_is_bgfx",
+        lambda path: bool(path) and Path(path) == exe109,
+    )
+    monkeypatch.setattr(
+        dof_migration.vpxsetup,
+        "vpx_player",
+        lambda path: {"exe": str(path), "bgfx": Path(path) == exe109, "arch": "x64"}
+        if path and Path(path) in (exe108, exe109) else None,
+    )
+
+    app = setup_mod.Setup(data, log_to_file=False)
+    app.settings["vpx_exe"] = str(exe108)
+    app.settings["vpx_dir"] = str(vpx108)
+    app.settings["dof_legacy_source"] = str(legacy_root)
+    app.set_dof_backend("auto")
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tcl/Tk unavailable")
+    try:
+        root.withdraw()
+        page = dof.DofPage(root, ttk.Frame(root), setup=app)
+        page.refresh(scan=True)
+        # VPX 10.8 on Legacy DirectOutput hides 10.9 migration and native-only controls.
+        assert page.assessment.legacy_player == exe108
+        assert page.assessment.runtime.effective_backend == "legacy_directoutput"
+        assert page.import_button.winfo_manager() == ""
+        assert page.browse_source_button.winfo_manager() == ""
+        assert page.repair_button.winfo_manager() == ""
+        assert page.rollback_button.winfo_manager() == ""
+        assert page.native_options_frame.winfo_manager() == ""
+        assert "VPX 10.9 DOF preferences:" not in page.runtime_details.get()
+        assert page.replace_button.cget("text") == "Replace existing strip rules"
+
+        # Switching to VPX 10.9 exposes 10.9 migration controls.
+        app.settings["vpx_exe"] = str(exe109)
+        app.settings["vpx_dir"] = str(vpx109)
+        page.refresh(scan=True)
+        assert page.assessment.legacy_player is None
+        assert page.import_button.winfo_manager() != ""
+        assert page.browse_source_button.winfo_manager() != ""
+        assert "VPX 10.9 DOF preferences:" in page.runtime_details.get()
+
+        # Import legacy config so native_libdof becomes active on VPX 10.9.
+        ctx = dof_migration.resolve_vpx_10_9_context(exe109, appdata=appdata)
+        src = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
+        assert dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx, mode="import")).success
+        page.refresh(scan=True)
+        assert page.assessment.runtime.effective_backend == "native_libdof"
+        assert page.native_options_frame.winfo_manager() != ""
+        assert page.replace_button.cget("text") == "Apply to Native DOF INIs…"
+        assert page.approve_legacy_button.winfo_manager() == ""
+
+        page.stern_dof_var.set(True)
+        page.disable_b2s_native_var.set(True)
+        page._save_native_options()
+        saved = padcontroller.padlaunch.kit_load()
+        assert saved["native_stern_dof"] is True
+        assert saved["native_dof_disable_b2s"] is True
+        assert saved["native_stern_captions"] is False
+        assert saved["dof_preserve_speaker_rules"] is False
+
+        # VPX 10.8 borrowing standalone libdof keeps 10.9 migration hidden while exposing Native DOF options.
+        app.settings["dof_bgfx_exe"] = str(exe109)
+        app.settings["vpx_exe"] = str(exe108)
+        app.settings["vpx_dir"] = str(vpx108)
+        page.refresh(scan=True)
+        assert page.assessment.legacy_player == exe108
+        assert page.assessment.runtime.effective_backend == "native_libdof"
+        assert page.import_button.winfo_manager() == ""
+        assert page.rollback_button.winfo_manager() == ""
+        assert page.native_options_frame.winfo_manager() != ""
+    finally:
+        root.destroy()
+
+
