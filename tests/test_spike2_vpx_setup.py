@@ -354,6 +354,83 @@ class StandaloneSetupTest(unittest.TestCase):
             self.assertNotIn((root, view, controller.CLASSES + controller.controller_id.PROGID), registry.nodes)
         self.assertIn((user, view, controller.CLASSES + r"PAD.Controller\CLSID"), registry.nodes)
 
+    def test_cleanup_leaves_live_spike_registration_untouched(self):
+        import standalone_controller as controller
+
+        class FakeRegistry:
+            HKEY_CURRENT_USER = "HKCU"
+            HKEY_LOCAL_MACHINE = "HKLM"
+            KEY_READ = 0x20019
+            KEY_WOW64_64KEY = 0x100
+            KEY_WOW64_32KEY = 0x200
+
+            class Key:
+                def __init__(self, root, view, path):
+                    self.root, self.view, self.path = root, view, path
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+            def __init__(self):
+                self.nodes = set()
+                self.values = {}
+
+            def add(self, root, view, path, value=None):
+                parts = path.split("\\")
+                for index in range(1, len(parts) + 1):
+                    self.nodes.add((root, view, "\\".join(parts[:index])))
+                if value is not None:
+                    self.values[(root, view, path)] = value
+
+            def OpenKey(self, root, path, _reserved, access):
+                view = access & (self.KEY_WOW64_64KEY | self.KEY_WOW64_32KEY)
+                if (root, view, path) not in self.nodes:
+                    raise FileNotFoundError(path)
+                return self.Key(root, view, path)
+
+            def QueryValueEx(self, key, _name):
+                entry = (key.root, key.view, key.path)
+                if entry not in self.values:
+                    raise FileNotFoundError(key.path)
+                return self.values[entry], 1
+
+        registry = FakeRegistry()
+        view = registry.KEY_WOW64_64KEY
+        clsid = controller.controller_id.CLSID
+        clsid_key = rf"CLSID\{clsid}"
+        live = Path(self.app.data) / "Previous SPIKE2 VPX"
+        kit = live / "tools" / "spike2_emu" / "vpx"
+        exe = live / "python" / "pythonw.exe"
+        script = live / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        (kit).mkdir(parents=True)
+        (kit / "padcontroller.py").touch()
+        (live / "Spike2Vpx.pyw").touch()
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        script.parent.mkdir(parents=True)
+        script.touch()
+
+        user = registry.HKEY_CURRENT_USER
+        registry.add(user, view, controller.CLASSES + rf"{controller.controller_id.PROGID}\CLSID", clsid)
+        registry.add(user, view, controller.CLASSES + clsid_key, "SPIKE 2 VPX controller for Visual Pinball")
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOM", "padcontroller.PadController")
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOMPath", str(kit))
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\LocalServer32", f'"{exe}" "{script}" {clsid}')
+
+        with patch.dict(sys.modules, {"winreg": registry}):
+            stale, unrecognized = controller.stale_controller_registrations()
+            self.assertEqual((stale, unrecognized), ([], False))
+            controller.cleanup_stale_controller_registrations()
+        self.assertIn((user, view, controller.CLASSES + clsid_key), registry.nodes)
+
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOM", "other.Controller")
+        with patch.dict(sys.modules, {"winreg": registry}):
+            with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+                controller.cleanup_stale_controller_registrations()
+
     @unittest.skipUnless(sys.platform == "win32", "Windows registry")
     def test_orphaned_stale_controller_is_reported_as_repairable(self):
         import standalone_controller as controller

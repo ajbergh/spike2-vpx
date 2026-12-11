@@ -22,8 +22,8 @@ class RegistrationChanged(RuntimeError):
     pass
 
 
-def stale_registration_candidate(progid_clsid, description, pythoncom, com_path, server):
-    """Return a removed SPIKE 2 VPX install root for a fully identified stale COM class."""
+def _verified_controller_app(progid_clsid, description, pythoncom, com_path, server):
+    """Return the SPIKE 2 VPX install root for a verified COM registration, else None."""
     if (progid_clsid and progid_clsid.casefold() != controller_id.CLSID.casefold()
             or description != "SPIKE 2 VPX controller for Visual Pinball"
             or pythoncom != "padcontroller.PadController"
@@ -44,7 +44,17 @@ def stale_registration_candidate(progid_clsid, description, pythoncom, com_path,
             or expected_script not in server_text
             or controller_id.CLSID.casefold() not in server_text):
         return None
+    return app
 
+
+def stale_registration_candidate(progid_clsid, description, pythoncom, com_path, server):
+    """Return a removed SPIKE 2 VPX install root for a fully identified stale COM class."""
+    app = _verified_controller_app(progid_clsid, description, pythoncom, com_path, server)
+    if app is None:
+        return None
+    kit = Path(com_path)
+    script = app / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+    server_exe = Path(vpxsetup.server_exe(server))
     for path in (kit / "padcontroller.py", app / "Spike2Vpx.pyw", script, server_exe):
         try:
             path.stat()
@@ -86,7 +96,7 @@ def stale_controller_registrations(hives=None):
                 continue
             if stale_registration_candidate(clsid, description, pythoncom, com_path, server):
                 stale.append((hive_name, root, view))
-            else:
+            elif _verified_controller_app(clsid, description, pythoncom, com_path, server) is None:
                 unrecognized = True
     return stale, unrecognized
 
