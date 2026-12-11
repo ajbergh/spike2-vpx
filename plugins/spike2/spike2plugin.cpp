@@ -403,7 +403,7 @@ public:
    }
 
    // EOF tells the sidecar to stop what it started; then it exits.
-   void Close(int waitMs = 15000)
+   void Close(int waitMs = 20000)
    {
       if (m_fd >= 0)
       {

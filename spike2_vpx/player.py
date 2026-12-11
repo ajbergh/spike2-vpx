@@ -736,8 +736,23 @@ class Player:
         if not info["output"]:
             raise ValueError("This table map does not name a prepared output file.")
         progress(f"Creating a playable copy for {game.name}…", False)
+        builds_on = padvpx.maps_json(info).get("builds_on")
+        if builds_on and not table.with_name(info["output"]).is_file():
+            what = builds_on.get("what", "the author's own table")
+            url = builds_on.get("url", "its author")
+            raise ValueError(
+                f'{title} is made on top of {what}. Put "{info["output"]}" '
+                f'in {table.parent} (from {url}), then choose this table again.'
+            )
         with TemporaryDirectory(prefix=".spike2-vpx-", dir=table.parent) as stage:
             stage = Path(stage)
+            if builds_on:
+                base_table = table.with_name(info["output"])
+                shutil.copy2(base_table, stage / base_table.name)
+                for extra_suffix in (".script.vbs", ".patch.json"):
+                    side = base_table.with_name(base_table.stem + extra_suffix)
+                    if side.is_file():
+                        shutil.copy2(side, stage / side.name)
             with self.log_path.open("ab") as log:
                 if padvpx.patch(str(table), outdir=str(stage), title=title, log=log,
                                 configure_cabinet=False, user_maps=user_maps):

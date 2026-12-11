@@ -38,7 +38,9 @@ def test_catalog_lists_bundled_table_versions_for_supported_game_editions():
     assert anniversary.player_compatibility("10.8-dx9")[0] == "verified"
     assert anniversary.player_compatibility("10.8-opengl")[0] == "untested"
     assert {"Foo Fighters LE", "Foo Fighters Pro"} <= {row.game for row in rows}
-    assert "Turtles LE" not in {row.game for row in rows}
+    map_ids = {row.map_id for row in rows}
+    assert {"turtles_le", "dungeons_and_dragons_le"}.isdisjoint(map_ids)
+    assert "turtles_le_glider" in map_ids
 
 
 def test_imported_variant_needs_its_own_player_evidence(tmp_path):

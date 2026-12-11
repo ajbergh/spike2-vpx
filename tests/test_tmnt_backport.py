@@ -65,6 +65,9 @@ def test_tmnt_maps_preserve_downstream_dof_fields():
     assert le["switch_rewrite"]["7"] == 45
     assert pro["switch_rewrite"]["7"] == 45
     assert "f22" in le["lamps"]
+    assert [9, 0] not in le["gi_leds"]["leds"]
+    assert [9, 1] not in le["gi_leds"]["leds"]
+    assert [9, 2] in le["gi_leds"]["leds"]
 
 
 def test_tmnt_ramp_signs_lit_overlays_and_repatch_markers():

@@ -68,16 +68,60 @@ def test_rush_pad1984_ramp_diverter_and_added_gi_ownership():
     assert "PadRdvCatch" in m["retrofit_triggers"]
     assert "PadRdvTimer" in m["retrofit_timers"]
 
-    out, _ = vpxshadow.patch(_sample_script(), m)
+    ev = m["extra_vbs"]
+    assert "Eval(" not in ev and "PadRdvOwnGI" not in ev and "RushGI" not in ev
+    assert 'PadRdvFork = PadHasItems("AuxGateNormal AuxGateAlternate")' in ev
+
+    bulbs = {k: v["leds"][0] for k, v in m["lamps"].items() if k.startswith("RushGI")}
+    assert bulbs == {
+        **{n: [8, 1] for n in ("RushGIUpper1", "RushGIUpper2", "RushGIUpper3",
+                               "RushGIUpper4", "RushGIFlippers")},
+        **{n: [9, 1] for n in ("RushGIBack1", "RushGIBack2", "RushGIBack3",
+                               "RushGIBack4", "RushGIScoop", "RushGIFrontScoop")},
+    }
+    assert all(m["lamps"][k]["optional"] is True for k in bulbs)
+
+    # Without Mike St P's extra objects, optional GI bulbs drop quietly and PadHasItems resolves to False.
+    mc = json.loads(json.dumps(m))
+    base_lights = {k.lower() for k in m["lamps"] if k != "_" and not k.startswith("RushGI")}
+    assert vpxshadow.drop_missing_lights(mc, base_lights) == []
+    assert "RushGIUpper1" not in mc["lamps"]
+    mc["_names"] = base_lights
+    out, _ = vpxshadow.patch(_sample_script(), mc)
     assert 'SolCallback(8) = "PadRampDiverter"' in out
     assert "PadRampEnter 0" in out
     assert "PadRampEnter 1" in out
     assert "Sub PadRdvTimer_Timer" in out
     assert "Sub PadRdvCatch_Hit" in out
-    assert "PadRdvOwnGI \"1801\"" in out
-    assert "RushGIUpper1" in out and "RushGIFlippers" in out
-    assert "PadRdvOwnGI \"1901\"" in out
-    assert "RushGIBack1" in out and "RushGIFrontScoop" in out
+    assert "PadRdvFork = False" in out
+    assert "RushGIUpper1" not in out
+
+    # When the extra GI bulbs and fork objects exist on the table, they are kept and PadHasItems resolves to True.
+    mc_full = json.loads(json.dumps(m))
+    mc_full["_names"] = {n.lower() for n in bulbs} | {"auxgatenormal", "auxgatealternate"}
+    out_full, _ = vpxshadow.patch(_sample_script(), mc_full)
+    assert "PadRdvFork = True" in out_full
+    assert "RushGIUpper1" in out_full and "RushGIBack1" in out_full
+
+
+def test_rush_pad1993_right_orbit_right_ramp_and_pad1994_upward_left_orbit():
+    m = _load_rush_map()
+    sw = {k: v["id"] for k, v in m["switches"].items() if k != "_"}
+    assert sw["Trigger7"] == 84 and sw["LL7"] == 81 and sw["RightRampTrigger"] == 86
+    assert "LL4" not in sw and "LL5" not in sw
+    assert {"LL4_Hit", "LL5_Hit"} <= set(m["quiet_subs"])
+    assert m["switches"]["LL1"]["id"] == 88 and m["switches"]["LL1"].get("up") is True
+    assert m["full_colour"] is True
+    arrows = [k for k, v in m["lamps"].items() if k != "_" and v["name"].startswith("SHOOT ME ")]
+    assert sorted(arrows) == sorted(k for k in m["item_fields"] if k != "_")
+    assert all(m["item_fields"][k]["BWTH"] >= 40.0 and m["item_fields"][k]["FAPO"] == 2.0 for k in arrows)
+    assert vpxshadow.has_items('x = PadHasItems("A B")', {"a", "b"}) == "x = True"
+    assert vpxshadow.has_items('x = PadHasItems("A B")', {"a"}) == "x = False"
+    assert vpxshadow.has_items('x = PadHasItems("A")', None) == "x = False"
+
+    script = _sample_script() + "Sub LL1_Hit : End Sub\n"
+    out, _ = vpxshadow.patch(script, json.loads(json.dumps(m)))
+    assert "If ActiveBall.VelY < 0 Then vpmTimer.PulseSw 1088" in out
 
 
 def test_rush_pad1714_wrb_gi_and_padlamphome_restore():

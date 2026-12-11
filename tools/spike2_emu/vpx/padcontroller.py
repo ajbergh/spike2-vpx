@@ -481,6 +481,7 @@ class VpxMap:
         self.coil_aliases = {}
         self.lamp_groups = {}               # number -> [(node, index), ...]
         self.raw_lamp_rewrite = {}          # legacy number -> one LED read as its raw level
+        self.raw_coil_rewrite = {}          # number -> (node, coil): the coil's drive level (PAD-2023)
         self.rgb_groups = set()             # numbers whose LEDs are an insert's R, G, B
         self.rgb_order = {}                 # number -> "BGR" etc. when not listed R, G, B (PAD-1097)
         self.fakes = {}                     # name -> dict (switch_fakes)
@@ -581,6 +582,18 @@ class VpxMap:
             if not (0 < int(k) < 1000 and isinstance(v, list) and len(v) == 2):
                 raise ValueError("raw_lamp_rewrite %r: want a number 1-999 -> [node, index], got %r" % (k, v))
             self.raw_lamp_rewrite[int(k)] = (int(v[0]), int(v[1]))
+        # PAD-2023: a coil the game drives as a position, not on/off (TMNT
+        # LE's GLIDER DIVERTER SERVO: 150 left, 190 centre, 230 right): the
+        # number reads that coil's drive level, 0..255, like a raw lamp
+        self.raw_coil_rewrite = {}
+        for k, v in m.get("raw_coil_rewrite", {}).items():
+            if k == "_":
+                continue
+            if not (0 < int(k) < 1000 and isinstance(v, list) and len(v) == 2
+                    and all(isinstance(x, int) and 0 <= x < 16 for x in v)):
+                raise ValueError("raw_coil_rewrite %r: want a number 1-999 -> [node, coil], got %r"
+                                 % (k, v))
+            self.raw_coil_rewrite[int(k)] = (v[0], v[1])
         for k, v in m.get("solenoids", {}).items():
             if k != "_":
                 self.solenoids[int(k)] = tuple(v["coil"])
@@ -588,8 +601,8 @@ class VpxMap:
         for sect in ("lamps", "lamp_calls", m.get("retrofit_lights", {}).get("lights", {})):
             table = m.get(sect, {}) if isinstance(sect, str) else sect
             for name, v in table.items():
-                if name == "_" or not isinstance(v, dict):
-                    continue
+                if name == "_" or not isinstance(v, dict) or "raw" in v:
+                    continue    # `raw`: the call reads a raw_lamp_rewrite or raw_coil_rewrite level (PAD-2023)
                 leds = [tuple(x) for x in v["leds"]]
                 self.lamp_groups[lamp_number(*leds[0])] = leds
                 # an insert's R, G and B LEDs; or ONE LED that is all three
@@ -3433,9 +3446,7 @@ class Bridge:
         log("stop after %d polls (%d failed)" % (self.polls, self.poll_fail))
         self._loading_end("up")                  # the table closed while the game started
         if self.launch is not None:
-            if not direct or not pending:
-                self.launch.stop()
-            # A direct launch still resolving its card closes itself on cancellation.
+            self.launch.stop()
             self.launch = None
 
     INPUT_DRAIN_S = 2.0
@@ -4254,7 +4265,12 @@ class Bridge:
                 # The aggregate wraps independently of each coil's one-byte counter.
                 advance = (total - old_total) & 0xFFFFFFFF
                 reseed |= advance > 0x80000000
-        lamp_block = (header, data[20:coilmap.COIL_OFF], data[coilmap.HI_OFF:coilmap.HI_READ])
+        raw_coil_block = (
+            data[coilmap.LVL_OFF:coilmap.PADLED_READ]
+            if mapping.raw_coil_rewrite and len(data) >= coilmap.PADLED_READ
+            else b""
+        )
+        lamp_block = (header, data[20:coilmap.COIL_OFF], data[coilmap.HI_OFF:coilmap.HI_READ], raw_coil_block)
         coil_block = (header, data[coilmap.COIL_OFF:coilmap.LVL_OFF],
                       data[coilmap.DRIVE_TPS_OFF:coilmap.DRIVE_FIRES_OFF],
                       data[coilmap.RULE_PWR_OFF:coilmap.RULE_SETS_OFF])
@@ -4415,6 +4431,9 @@ class Bridge:
         m = mapping
         for n, (node, idx) in m.raw_lamp_rewrite.items():
             result.append((n, self._led_level(data, node, idx)))
+        if len(data) >= coilmap.PADLED_READ:
+            for n, (nd, ix) in m.raw_coil_rewrite.items():
+                result.append((n, data[coilmap.LVL_OFF + nd * coilmap.COIL_N + ix]))
         for n, leds in m.lamp_groups.items():
             levels = [self._led_level(data, nd, ix) for nd, ix in leds]
             if max(levels) < LAMP_ON:
@@ -4649,7 +4668,7 @@ class Bridge:
     def lamp(self, n):
         n = int(n or 0)
         with self.lock:
-            if n in self.map.raw_lamp_rewrite:     # the level itself, 0..255
+            if n in self.map.raw_lamp_rewrite or n in self.map.raw_coil_rewrite:   # the level, 0..255
                 return int(self.lamp_state.get(n, 0))
             return bool(self.lamp_state.get(n, 0))
 

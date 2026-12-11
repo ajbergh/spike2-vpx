@@ -5670,12 +5670,17 @@ static unsigned nb_fw_title(void)
     d = ropendir(".");
     if (!d) return v;
     for (;;) {
-        /* glibc's struct dirent puts d_name at +19 on this ABI. */
+        /* readdir's struct dirent puts d_name at +11 on this ABI (32-bit
+         * d_ino and d_off, d_reclen, d_type at +10; the game reads d_type
+         * there too). +19 is readdir64's: it used to stand here, and only
+         * worked because it dropped the name's first 8 characters and the
+         * version is read off the tail, past the last '-' (PAD-1976
+         * measured both layouts in the guest's own libc). */
         const char *nm;
         void *e = rreaddir(d);
         int i, n, dot = -1, dash = -1;
         if (!e) break;
-        nm = (const char *)e + 19;
+        nm = (const char *)e + 11;
         for (n = 0; n < 120 && nm[n]; n++) {
             if (nm[n] == '-') dash = n;
             if (nm[n] == '.') dot = n;
@@ -5713,6 +5718,90 @@ static unsigned nb_fw_title(void)
     }
     if (rclosedir) rclosedir(d);
     return v;
+}
+
+/* ---- PAD-1976: A DIRECTORY ENTRY'S TYPE, AS A MACHINE'S KERNEL GIVES IT ----
+ *
+ * Rush's DisplayRenderer picks its "Startup In Progress" picture from
+ * assets/lcd/GameLogos by counting entries whose d_type is DT_REG (8).
+ * Through fuse2fs, readdir hands back DT_UNKNOWN (0), so the count was 0
+ * and it always fell back to GameLogo.png. Fill DT_UNKNOWN entries via
+ * non-following stat relative to the directory while preserving errno. */
+static void dt_fill(void *dir, unsigned char *type, const char *name)
+{
+    static int (*rdirfd)(void *);
+    static int (*rstatat)(int, int, const char *, void *, int);
+    static int (*rfstatat64)(int, const char *, void *, int);
+    static int tried;
+    unsigned st[40];                     /* struct stat64 is 104 bytes here */
+    int fd, keep, r = -1;
+
+    if (*type) return;
+    if (!tried) {
+        rdirfd  = dlsym(RTLD_NEXT, "dirfd");
+        rstatat = dlsym(RTLD_NEXT, "__fxstatat64");
+        if (!rstatat) rfstatat64 = dlsym(RTLD_NEXT, "fstatat64");
+        tried = 1;
+    }
+    if (!rdirfd || (!rstatat && !rfstatat64) || !name[0]) return;
+    keep = *__errno_location();
+    fd = rdirfd(dir);
+    if (fd >= 0)                         /* 0x100 = AT_SYMLINK_NOFOLLOW */
+        r = rstatat ? rstatat(3, fd, name, st, 0x100)
+                    : rfstatat64(fd, name, st, 0x100);
+    if (r == 0)
+        *type = (unsigned char)((st[4] & 0170000u) >> 12);
+    *__errno_location() = keep;
+}
+
+void *shim_readdir(void *d) __asm__("readdir");
+void *shim_readdir(void *d)
+{
+    static void *(*real)(void *);
+    unsigned char *e;
+    if (!real) real = dlsym(RTLD_NEXT, "readdir");
+    if (!real) return 0;
+    e = real(d);
+    if (e) dt_fill(d, e + 10, (const char *)e + 11);
+    return e;
+}
+
+void *shim_readdir64(void *d) __asm__("readdir64");
+void *shim_readdir64(void *d)
+{
+    static void *(*real)(void *);
+    unsigned char *e;
+    if (!real) real = dlsym(RTLD_NEXT, "readdir64");
+    if (!real) return 0;
+    e = real(d);
+    if (e) dt_fill(d, e + 18, (const char *)e + 19);
+    return e;
+}
+
+int shim_readdir_r(void *d, void *ent, void **res) __asm__("readdir_r");
+int shim_readdir_r(void *d, void *ent, void **res)
+{
+    static int (*real)(void *, void *, void **);
+    int r;
+    if (!real) real = dlsym(RTLD_NEXT, "readdir_r");
+    if (!real) return 9;                 /* EBADF */
+    r = real(d, ent, res);
+    if (r == 0 && res && *res)
+        dt_fill(d, (unsigned char *)*res + 10, (const char *)*res + 11);
+    return r;
+}
+
+int shim_readdir64_r(void *d, void *ent, void **res) __asm__("readdir64_r");
+int shim_readdir64_r(void *d, void *ent, void **res)
+{
+    static int (*real)(void *, void *, void **);
+    int r;
+    if (!real) real = dlsym(RTLD_NEXT, "readdir64_r");
+    if (!real) return 9;                 /* EBADF */
+    r = real(d, ent, res);
+    if (r == 0 && res && *res)
+        dt_fill(d, (unsigned char *)*res + 18, (const char *)*res + 19);
+    return r;
 }
 
 /* ★ ITEM 51: THE TITLE'S OWN NODE DIRECTORY, WHEN THE RIG HAS DERIVED IT.

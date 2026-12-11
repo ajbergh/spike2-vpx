@@ -158,6 +158,46 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.getvalue(), b"5spk\x002game\x000x.bin\x00")
 
+    def test_follow_tolerates_missing_log_before_stop(self):
+        import threading
+
+        log_path = self.tmp / "rig-game.log"
+        log_path.write_text("boot\n", encoding="utf-8")
+        stop = threading.Event()
+
+        def remove_then_stop():
+            time.sleep(0.05)
+            log_path.unlink(missing_ok=True)
+            time.sleep(0.1)
+            stop.set()
+
+        t = threading.Thread(target=remove_then_stop)
+        t.start()
+        try:
+            self.engine.follow(log_path, stop)
+        finally:
+            t.join(timeout=2)
+
+
+class LinuxShutdownAndShimContractTest(unittest.TestCase):
+    def test_sidecar_close_waits_longer_than_engine_sigterm_grace(self):
+        import re
+
+        native_posix_src = (RIG / "vpx" / "native_posix.py").read_text(encoding="utf-8")
+        grace_match = re.search(r"^STOP_GRACE_S\s*=\s*(\d+)\b", native_posix_src, re.M)
+        self.assertIsNotNone(grace_match)
+        plugin_cpp = (ROOT / "plugins" / "spike2" / "spike2plugin.cpp").read_text(encoding="utf-8")
+        match = re.search(r"void\s+Close\s*\(\s*int\s+waitMs\s*=\s*(\d+)\s*\)", plugin_cpp)
+        self.assertIsNotNone(match)
+        self.assertGreater(int(match.group(1)), int(grace_match.group(1)) * 1000)
+
+    def test_hwshim_uses_readdir_d_name_offset_and_fills_dt_unknown(self):
+        hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
+        self.assertIn("nm = (const char *)e + 11;", hwshim)
+        self.assertIn("static void dt_fill(", hwshim)
+        self.assertIn("void *shim_readdir(void *d)", hwshim)
+        self.assertIn("void *shim_readdir64(void *d)", hwshim)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,7 @@ $work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
 $target = Join-Path $work 'SPIKE2 VPX'
 $log = Join-Path $work 'setup.log'
 New-Item -ItemType Directory -Path $work | Out-Null
+try {
 $setupArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"")
 $python = Join-Path $target 'python/python.exe'
 
@@ -72,7 +73,6 @@ function Assert-SavedFiles($expectedHashes) {
     }
 }
 
-$work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
     $old = Join-Path $work 'older-install'
     New-Item -ItemType Directory -Path $old | Out-Null
     Set-Content -LiteralPath (Join-Path $old 'native-install.txt') -Value 'fixture'
@@ -209,3 +209,8 @@ $work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
     } finally {
         if (!$player.HasExited) { Stop-Process -Id $player.Id }
     }
+} finally {
+    if (Test-Path -LiteralPath $work) {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

@@ -67,9 +67,13 @@ If **Table controller** points to a previous copy whose controller files are
 missing, select **Repair table controller** to register this copy. If the
 previous copy still has its controller files, select **Switch table controller…**,
 review the old install path, and confirm the switch. Close VPX before switching.
-The repair keeps your library, settings, and saves. For a machine-wide or
-unrecognized registration, use the owning installation to unregister it and
-select **Check again**.
+If Setup finds a verifiable `Spike2Vpx.Controller` registration pointing to a
+removed SPIKE 2 VPX installation, **Set up** removes only that stale
+registration and registers this copy. Removing a machine-wide stale entry
+requires administrator approval. Other or unrecognized COM registrations are
+left unchanged; in particular, Setup does not remove the shared
+`PAD.Controller` registration. The repair keeps your library, settings, and
+saves.
 
 ![Completed Setup checklist with VPX 10.9 BGFX selected](../assets/screenshots/setup.png)
 

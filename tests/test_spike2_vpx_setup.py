@@ -241,6 +241,132 @@ class StandaloneSetupTest(unittest.TestCase):
             self.app.controller("register")
         self.assertIn("--per-user", run.call_args.args[0])
 
+    def test_stale_controller_signature_requires_missing_app_and_exact_server_metadata(self):
+        import standalone_controller as controller
+
+        old = Path(self.app.data) / "removed-install"
+        kit = old / "tools" / "spike2_emu" / "vpx"
+        server_exe = old / "python" / "pythonw.exe"
+        server_script = old / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        server = f'"{server_exe}" "{server_script}" {controller.controller_id.CLSID}'
+        description = "SPIKE 2 VPX controller for Visual Pinball"
+        owner = controller.stale_registration_candidate(
+            "", description, "padcontroller.PadController", str(kit), server)
+        self.assertEqual(owner, old)
+
+        (kit / "padcontroller.py").parent.mkdir(parents=True)
+        (kit / "padcontroller.py").touch()
+        self.assertIsNone(controller.stale_registration_candidate(
+            controller.controller_id.CLSID, description, "padcontroller.PadController", str(kit), server))
+        (kit / "padcontroller.py").unlink()
+        self.assertIsNone(controller.stale_registration_candidate(
+            "", description, "other.Controller", str(kit), server))
+        self.assertIsNone(controller.stale_registration_candidate(
+            "", "PAD Spike 2 emulator controller for Visual Pinball",
+            "padcontroller.PadController", str(kit), server))
+
+    def test_cleanup_removes_only_a_stale_spike_registration(self):
+        import standalone_controller as controller
+
+        class FakeRegistry:
+            HKEY_CURRENT_USER = "HKCU"
+            HKEY_LOCAL_MACHINE = "HKLM"
+            KEY_READ = 0x20019
+            KEY_WOW64_64KEY = 0x100
+            KEY_WOW64_32KEY = 0x200
+
+            class Key:
+                def __init__(self, root, view, path):
+                    self.root, self.view, self.path = root, view, path
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+            def __init__(self):
+                self.nodes = set()
+                self.values = {}
+
+            def add(self, root, view, path, value=None):
+                parts = path.split("\\")
+                for index in range(1, len(parts) + 1):
+                    self.nodes.add((root, view, "\\".join(parts[:index])))
+                if value is not None:
+                    self.values[(root, view, path)] = value
+
+            def OpenKey(self, root, path, _reserved, access):
+                view = access & (self.KEY_WOW64_64KEY | self.KEY_WOW64_32KEY)
+                if (root, view, path) not in self.nodes:
+                    raise FileNotFoundError(path)
+                return self.Key(root, view, path)
+
+            def QueryValueEx(self, key, _name):
+                entry = (key.root, key.view, key.path)
+                if entry not in self.values:
+                    raise FileNotFoundError(key.path)
+                return self.values[entry], 1
+
+            def EnumKey(self, key, index):
+                prefix = key.path + "\\"
+                children = sorted({
+                    path[len(prefix):].split("\\", 1)[0]
+                    for root, view, path in self.nodes
+                    if root == key.root and view == key.view and path.startswith(prefix)
+                })
+                if index >= len(children):
+                    error = OSError("no more keys")
+                    error.winerror = 259
+                    raise error
+                return children[index]
+
+            def DeleteKeyEx(self, root, path, view):
+                self.nodes.remove((root, view, path))
+                self.values.pop((root, view, path), None)
+
+        registry = FakeRegistry()
+        view = registry.KEY_WOW64_64KEY
+        clsid = controller.controller_id.CLSID
+        clsid_key = rf"CLSID\{clsid}"
+        old = Path(self.app.data) / "removed-install"
+        kit = old / "tools" / "spike2_emu" / "vpx"
+        exe = old / "python" / "pythonw.exe"
+        script = old / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        register = registry.add
+        for root in (registry.HKEY_CURRENT_USER, registry.HKEY_LOCAL_MACHINE):
+            register(root, view, controller.CLASSES + rf"{controller.controller_id.PROGID}\CLSID", clsid)
+            register(root, view, controller.CLASSES + clsid_key,
+                     "SPIKE 2 VPX controller for Visual Pinball")
+            register(root, view, controller.CLASSES + clsid_key + r"\PythonCOM", "padcontroller.PadController")
+            register(root, view, controller.CLASSES + clsid_key + r"\PythonCOMPath", str(kit))
+            register(root, view, controller.CLASSES + clsid_key + r"\LocalServer32",
+                     f'"{exe}" "{script}" {clsid}')
+            register(root, view, controller.CLASSES + clsid_key + r"\Debugging")
+        user = registry.HKEY_CURRENT_USER
+        register(user, view, controller.CLASSES + r"PAD.Controller\CLSID", "{unrelated}")
+        with patch.dict(sys.modules, {"winreg": registry}), \
+                patch.object(controller, "ctypes_admin", return_value=True):
+            controller.cleanup_stale_controller_registrations()
+
+        for root in (registry.HKEY_CURRENT_USER, registry.HKEY_LOCAL_MACHINE):
+            self.assertNotIn((root, view, controller.CLASSES + clsid_key), registry.nodes)
+            self.assertNotIn((root, view, controller.CLASSES + controller.controller_id.PROGID), registry.nodes)
+        self.assertIn((user, view, controller.CLASSES + r"PAD.Controller\CLSID"), registry.nodes)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows registry")
+    def test_orphaned_stale_controller_is_reported_as_repairable(self):
+        import standalone_controller as controller
+
+        with patch.object(controller.padcontroller, "pythoncom", Mock()), \
+                patch.object(controller, "registration", return_value="foreign"), \
+                patch.object(controller, "stale_controller_registrations",
+                             return_value=([("HKCU", 1, 2)], False)), \
+                patch.object(controller, "replacement_candidate", return_value=None):
+            check = controller.check()
+        self.assertEqual(check[0], "Missing")
+        self.assertIn("Set up can clean it up", check[1])
+
     def test_controller_repair_checks_activation_after_replacing_verified_install(self):
         old = str(self.app.data / "Previous Install")
         probe = result(output=setup.json.dumps(

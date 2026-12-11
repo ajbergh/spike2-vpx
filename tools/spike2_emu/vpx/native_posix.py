@@ -111,7 +111,7 @@ def start_engine(command, logfile, env):
 
 
 #: how long the engine has to stop the game after SIGTERM before SIGKILL
-STOP_GRACE_S = 60
+STOP_GRACE_S = 10
 
 
 def close_engine(_job, process):

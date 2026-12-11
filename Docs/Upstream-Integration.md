@@ -1,9 +1,9 @@
 # SPIKE 2 VPX — Upstream integration review and roadmap
 
-**Review date:** 2026-12-08 (revalidated against current sources the same day; see [post-watermark updates](#post-watermark-updates))  
-**Status:** Engineering roadmap (`release/0.8.3` P1 table-fidelity backports PRs `#54`, `#55`, `#56` merged with automated unit/patcher tests passing; live VPX/card/PinCab validation and remaining P1/P2 items pending)  
-**Downstream:** [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx), 0.8.2 at review watermark (`main` [1fbb8cd](https://github.com/ajbergh/spike2-vpx/commit/1fbb8cdbc9fdd1bd4198e7b1fd7eb31356ff33d4)); `release/0.8.3` updated to `0.8.3` through [01c2f4f](https://github.com/ajbergh/spike2-vpx/commit/01c2f4f96)  
-**Upstream:** [Pinball Asset Decryptor (PAD)](https://github.com/davidvanderburgh/pinball-asset-decryptor), 1.742.0, main at [e89d7da](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/e89d7da0216b65e85f78bdc696514e38f6e77eb3)
+- **Review date:** 2026-12-08 (revalidated same day; extended 2026-12-10 through upstream `v1.772.0` on `release/0.8.4`)
+- **Status:** Engineering roadmap (`release/0.8.3` PRs `#54`–`#57` merged; `release/0.8.4` adds `PAD-1976` Linux `hwshim.c`, `PAD-1993`/`PAD-1994` Rush fixes, `PAD-2018` `nfozzy_arming`, and `PAD-2023`/`PAD-2027` TMNT Glider Remix + `vpxmerge`; live VPX/card/PinCab validation and remaining P1/P2 items pending)
+- **Downstream:** [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx), `release/0.8.3` at [3b95fde](https://github.com/ajbergh/spike2-vpx/commit/3b95fde8e), `release/0.8.4` working tree
+- **Upstream:** [Pinball Asset Decryptor (PAD)](https://github.com/davidvanderburgh/pinball-asset-decryptor), `1.772.0` at [834a0a7](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/834a0a77f) (prior watermark `1.745.0` at [3492109](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/3492109909c1c690aae8789f4f75e73270fc8fe1))
 
 ## 1. Executive summary
 
@@ -376,15 +376,21 @@ Entries marked **Ported (code/maps)** have been merged into `release/0.8.3` with
 | PAD-1945 / f2f070b | John Wick locks/replaced_subs | Port | Ported (code/maps) | PR `#55` (`1b06dbdee`), `tests/test_john_wick_backport.py`; live table/PinCab pending |
 | PAD-1953 / dbf4233 | Rush lighting | Port | Ported (code/maps) | PR `#56` (`5f388df72`), `tests/test_rush_backport.py`; live table/PinCab pending |
 | PAD-1984 / 9afb9bd, a7340ff, 2dda380 | Rush ramp diverter and GI (post-watermark) | Port with PAD-1953 | Ported (code/maps) | PR `#56` (`5f388df72`), `tests/test_rush_backport.py`; live table/PinCab pending |
-| PAD-1912/1963 / 0efd248, fc0204a, 2c419eb | LCD windows | Adapt | Adapted (`0efd248` + `2c419eb`) | `fix/lcd-keep-on-top`, `tests/test_lcd_keep_on_top.py` (`fc0204a` not needed: `0.8.x` already sets `-DisableTrueFullscreen` for 10.8); live VPX 10.8 check pending |
-| PAD-1964 / 191d17c, b15f280 | VPX support/INI | Partial overlap; audit | Pending | — |
-| PAD-1976 / 8df336e | Directory entries | Investigate | Pending | — |
+| PAD-1912/1963 / 0efd248, fc0204a, 2c419eb | LCD windows | Adapt | Adapted (`0efd248` + `2c419eb`) | Merged into `0.8.3`, `tests/test_lcd_keep_on_top.py` (`fc0204a` not needed: `0.8.x` already sets `-DisableTrueFullscreen` for 10.8); live VPX 10.8 check pending |
+| PAD-1964 / 191d17c, b15f280 | VPX support/INI | Partial overlap; audit | Pending (`padvpx.vpx_ini_path`) | `play_spike2.py` and `dof_migration.py` already separate 10.8/10.9 INIs; parameterless `padvpx.vpx_ini_path()` still hardcoded |
+| PAD-1976 / 8df336e | Directory entries & `nb_fw_title` | Port on Linux; verify native | Ported on Linux (`release/0.8.4`) | `tools/spike2_emu/hwshim.c` (`+11` offset + `dt_fill`), `tests/test_linux_engine.py`; Windows UnSpike native enumeration verification pending |
 | PAD-1979 / ac051a4 | Runtime start stability | Reproduce/adapt | Pending | Related but separate: downstream `f58e042c5` (D&D LE startup) and PR `#53` / `01c2f4f96` (D&D LE switch-table discovery) |
 | PAD-1975 / 0d0c3be, 62f3038 | Routes | Adapt | Pending | — |
 | PAD-1978 / 057bb5c | Autoplay/film | Adapt testing; defer film | Pending | — |
 | PAD-1982 / 4fd7e07 | Route timing | Adapt SPIKE 2 portion | Pending | — |
 | PAD-1968/1972/1974/1980 / progress series | Progress and logging | Adapt concepts | Pending | — |
 | PAD-1981 / 593a306, d333d21 | Card copy | Benchmark/adapt | Pending | — |
+| PAD-1993 / a64f3c945 | Rush right orbit & right ramp shots | Port | Ported (`release/0.8.4`) | `rush_le.shadow.json`, `tests/test_rush_backport.py`; live table/PinCab pending |
+| PAD-1994 / 5470501c6, 7a184c779 | Rush upward LL1, arrows, `optional` GI & `PadHasItems` | Port | Ported (`release/0.8.4`) | `vpxshadow.py`, `rush_le.shadow.json`, `tests/test_rush_backport.py`; fixes Windows `RushGIUpper1` undefined error |
+| PAD-2018 / 6af5162f2 | Automatic nFozzy flipper arming & `.vbs` warning | Port | Ported (`release/0.8.4`) | `vpxshadow.py`, `tests/test_nfozzy_arming.py` (including `cscript` edge test) |
+| PAD-2023 / 4f6ef905f, ae09667cc, d0a332cf8 | `raw_coil_rewrite`, `gi_leds` `9/0` & `9/1` exclusion, multi-key `launch_key` | Port | Ported (`release/0.8.4`) | `padcontroller.py`, `vpxshadow.py`, `turtles_le.vpxmap.json`, `tests/test_pad2023_tmnt_glider.py`, `tests/test_tmnt_backport.py` |
+| PAD-2027 / ad295e482 | TMNT with Glider Remix, `vpxmerge`, `builds_on`, `rebase` | Port & adapt | Ported (`release/0.8.4`) | `vpxmerge.py`, `cfbwrite.py`, `vpxfile.py`, `patch_turtles_le.py`, `turtles_le_glider.vpxmap.json`, `padvpx.py`, `vpxsetup.py`, `spike2_vpx/player.py`, `tests/test_pad2027_tmnt_glider_remix.py` |
+| PAD-1987..2029 (non-VPX/out-of-scope) | JJP modes/UI, Spike 3 custom modes/co-op/Pokemon 0.88, Emulate/Practice/Write-tab card edits, CGC spaces, PAD updater/remote send | Skip | Skipped (`v1.745.0`–`v1.772.0`) | Outside Windows-native read-only Stern SPIKE 2 VPX scope |
 
 ### Ongoing process
 

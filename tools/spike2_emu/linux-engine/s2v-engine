@@ -176,7 +176,14 @@ def follow(path, stop):
             if stop.is_set():
                 return
             # the rig truncates the log when the game starts
-            if log.tell() > path.stat().st_size:
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError:
+                if stop.is_set():
+                    return
+                time.sleep(0.05)
+                continue
+            if log.tell() > size:
                 log.seek(0)
             time.sleep(0.05)
 
@@ -204,24 +211,28 @@ def run(args):
     tail.start()
 
     def end(_signum, _frame):
-        if stopping.is_set():
-            return
         stopping.set()
-        say("stopping the game")
-        subprocess.run(["bash", str(RIG / "killgame.sh")], env=env, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-        subprocess.run(["bash", str(RIG / "riglock.sh"), "release", env["PAD_SLOT"], LABEL],
-                       env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=30)
 
     signal.signal(signal.SIGTERM, end)
     signal.signal(signal.SIGINT, end)
     while True:
-        try:
-            code = watch.wait()
+        code = watch.poll()
+        if code is not None:
             break
-        except InterruptedError:
-            continue
+        if stopping.is_set():
+            say("stopping the game")
+            subprocess.run(["bash", str(RIG / "killgame.sh")], env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+            subprocess.run(["bash", str(RIG / "riglock.sh"), "release", env["PAD_SLOT"], LABEL],
+                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+            try:
+                code = watch.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                watch.terminate()
+                code = watch.wait()
+            break
+        stopping.wait(0.1)
     stop.set()
     tail.join(timeout=2)
     say("watch.sh exited with %d" % code)

@@ -2,9 +2,11 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 import json
+import ntpath
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 
 # The bundled Python uses an isolated search path.
@@ -18,6 +20,253 @@ CLASSES = "Software\\Classes\\"
 
 class RegistrationChanged(RuntimeError):
     pass
+
+
+def stale_registration_candidate(progid_clsid, description, pythoncom, com_path, server):
+    """Return a removed SPIKE 2 VPX install root for a fully identified stale COM class."""
+    if (progid_clsid and progid_clsid.casefold() != controller_id.CLSID.casefold()
+            or description != "SPIKE 2 VPX controller for Visual Pinball"
+            or pythoncom != "padcontroller.PadController"
+            or not com_path or not server):
+        return None
+
+    kit = Path(com_path)
+    if (not kit.is_absolute()
+            or tuple(part.casefold() for part in kit.parts[-3:]) != ("tools", "spike2_emu", "vpx")):
+        return None
+    app = kit.parents[2]
+    script = app / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+    server_exe = Path(vpxsetup.server_exe(server))
+    server_text = ntpath.normcase(server.replace("/", "\\"))
+    expected_script = ntpath.normcase(str(script).replace("/", "\\"))
+    if (server_exe.name.casefold() != "pythonw.exe"
+            or server_exe.parent.name.casefold() != "python"
+            or expected_script not in server_text
+            or controller_id.CLSID.casefold() not in server_text):
+        return None
+
+    for path in (kit / "padcontroller.py", app / "Spike2Vpx.pyw", script, server_exe):
+        try:
+            path.stat()
+        except FileNotFoundError:
+            continue
+        return None
+    return app
+
+
+def _query_default(root, path, view, winreg):
+    try:
+        with winreg.OpenKey(root, path, 0, winreg.KEY_READ | view) as key:
+            try:
+                return winreg.QueryValueEx(key, "")[0] or ""
+            except FileNotFoundError:
+                return ""
+    except FileNotFoundError:
+        return None
+
+
+def stale_controller_registrations(hives=None):
+    """Find exact SPIKE-owned controller registrations whose installation is gone."""
+    import winreg
+
+    if hives is None:
+        hives = (("HKCU", winreg.HKEY_CURRENT_USER), ("HKLM", winreg.HKEY_LOCAL_MACHINE))
+    stale = []
+    unrecognized = False
+    clsid_key = rf"CLSID\{controller_id.CLSID}"
+    progid_key = rf"{controller_id.PROGID}\CLSID"
+    for hive_name, root in hives:
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            clsid = _query_default(root, CLASSES + progid_key, view, winreg)
+            description = _query_default(root, CLASSES + clsid_key, view, winreg)
+            pythoncom = _query_default(root, CLASSES + clsid_key + r"\PythonCOM", view, winreg)
+            com_path = _query_default(root, CLASSES + clsid_key + r"\PythonCOMPath", view, winreg)
+            server = _query_default(root, CLASSES + clsid_key + r"\LocalServer32", view, winreg)
+            if not any(value for value in (clsid, description, pythoncom, com_path, server)):
+                continue
+            if stale_registration_candidate(clsid, description, pythoncom, com_path, server):
+                stale.append((hive_name, root, view))
+            else:
+                unrecognized = True
+    return stale, unrecognized
+
+
+def _delete_registry_tree(root, path, view, winreg):
+    try:
+        with winreg.OpenKey(root, path, 0, winreg.KEY_READ | view) as key:
+            children = []
+            index = 0
+            while True:
+                try:
+                    children.append(winreg.EnumKey(key, index))
+                    index += 1
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) != 259:
+                        raise
+                    break
+    except FileNotFoundError:
+        return
+    for child in children:
+        _delete_registry_tree(root, path + "\\" + child, view, winreg)
+    winreg.DeleteKeyEx(root, path, view)
+
+
+def _remove_stale_controller_registration(root, view, winreg):
+    clsid_key = rf"CLSID\{controller_id.CLSID}"
+    progid_key = controller_id.PROGID
+    clsid = _query_default(root, CLASSES + progid_key + r"\CLSID", view, winreg)
+    description = _query_default(root, CLASSES + clsid_key, view, winreg)
+    pythoncom = _query_default(root, CLASSES + clsid_key + r"\PythonCOM", view, winreg)
+    com_path = _query_default(root, CLASSES + clsid_key + r"\PythonCOMPath", view, winreg)
+    server = _query_default(root, CLASSES + clsid_key + r"\LocalServer32", view, winreg)
+    if not stale_registration_candidate(clsid, description, pythoncom, com_path, server):
+        return False
+
+    _delete_registry_tree(root, CLASSES + clsid_key, view, winreg)
+    if clsid and clsid.casefold() == controller_id.CLSID.casefold():
+        _delete_registry_tree(root, CLASSES + progid_key, view, winreg)
+    return True
+
+
+def _run_elevated_registry_delete(key, view):
+    import ctypes
+    from ctypes import wintypes
+
+    import winreg
+
+    allowed_keys = (rf"CLSID\{controller_id.CLSID}", controller_id.PROGID)
+    if key not in allowed_keys:
+        raise ValueError("Refusing to remove an unexpected COM registry key.")
+    view_name = "64" if view == winreg.KEY_WOW64_64KEY else "32"
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    system_directory = ctypes.create_unicode_buffer(32768)
+    kernel32.GetSystemDirectoryW.argtypes = (wintypes.LPWSTR, wintypes.UINT)
+    kernel32.GetSystemDirectoryW.restype = wintypes.UINT
+    directory_length = kernel32.GetSystemDirectoryW(system_directory, len(system_directory))
+    if not directory_length or directory_length >= len(system_directory):
+        raise ctypes.WinError(ctypes.get_last_error())
+    reg_exe = Path(system_directory.value) / "reg.exe"
+    if not reg_exe.is_file():
+        raise FileNotFoundError(f"Windows registry utility not found: {reg_exe}")
+
+    class ShellExecuteInfo(ctypes.Structure):
+        _fields_ = (
+            ("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG), ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR), ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR), ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY), ("dwHotKey", wintypes.DWORD),
+            ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE),
+        )
+
+    params = subprocess.list2cmdline(
+        ["delete", rf"HKLM\{CLASSES}{key}", "/f", f"/reg:{view_name}"])
+    info = ShellExecuteInfo()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = 0x00000040 | 0x00008000
+    info.lpVerb = "runas"
+    info.lpFile = str(reg_exe)
+    info.lpParameters = params
+    info.nShow = 0
+
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    shell32.ShellExecuteExW.argtypes = (ctypes.POINTER(ShellExecuteInfo),)
+    shell32.ShellExecuteExW.restype = wintypes.BOOL
+    if not shell32.ShellExecuteExW(ctypes.byref(info)):
+        error = ctypes.get_last_error()
+        if error == 1223:
+            raise RuntimeError("Administrator approval was cancelled; the stale machine-wide registration was not removed.")
+        raise ctypes.WinError(error)
+
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    wait_result = kernel32.WaitForSingleObject(info.hProcess, 0xFFFFFFFF)
+    if wait_result != 0:
+        kernel32.CloseHandle(info.hProcess)
+        error = ctypes.get_last_error()
+        if error:
+            raise ctypes.WinError(error)
+        raise RuntimeError("The elevated controller cleanup process did not finish normally.")
+    exit_code = wintypes.DWORD()
+    try:
+        if not kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(exit_code)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.CloseHandle(info.hProcess)
+    if exit_code.value:
+        raise RuntimeError("The elevated registry command could not remove the stale controller key.")
+
+
+def _run_elevated_machine_cleanup(entries, winreg):
+    expected = {(root, view) for root, view in entries}
+    for root, view in expected:
+        stale, unrecognized = stale_controller_registrations((("HKLM", winreg.HKEY_LOCAL_MACHINE),))
+        if (unrecognized or not stale
+                or not any(stale_root == root and stale_view == view for _, stale_root, stale_view in stale)):
+            raise RegistrationChanged("The machine-wide controller registration changed; it was not removed.")
+        clsid = _query_default(root, CLASSES + rf"{controller_id.PROGID}\CLSID", view, winreg)
+        if clsid and clsid.casefold() == controller_id.CLSID.casefold():
+            _run_elevated_registry_delete(controller_id.PROGID, view)
+        _run_elevated_registry_delete(rf"CLSID\{controller_id.CLSID}", view)
+
+
+def cleanup_stale_controller_registrations():
+    import winreg
+
+    stale, unrecognized = stale_controller_registrations()
+    if unrecognized:
+        raise RuntimeError("A controller registration could not be verified as a stale SPIKE 2 VPX entry; it was left unchanged.")
+    if not stale:
+        return
+
+    machine_stale = [(root, view) for name, root, view in stale if name == "HKLM"]
+    if machine_stale:
+        if ctypes_admin():
+            _cleanup_machine_registrations(winreg)
+        else:
+            _run_elevated_machine_cleanup(machine_stale, winreg)
+
+    user_stale = [(root, view) for name, root, view in stale if name == "HKCU"]
+    for root, view in user_stale:
+        _remove_stale_controller_registration(root, view, winreg)
+    if machine_stale:
+        _remove_orphaned_user_progid(winreg)
+
+
+def ctypes_admin():
+    import ctypes
+
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def _cleanup_machine_registrations(winreg):
+    stale, unrecognized = stale_controller_registrations((("HKLM", winreg.HKEY_LOCAL_MACHINE),))
+    if unrecognized or not stale:
+        raise RegistrationChanged("The machine-wide controller registration changed; it was not removed.")
+    for _, root, view in stale:
+        _remove_stale_controller_registration(root, view, winreg)
+
+
+def _remove_orphaned_user_progid(winreg):
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        clsid_key = rf"CLSID\{controller_id.CLSID}"
+        class_values = (
+            _query_default(winreg.HKEY_CURRENT_USER, CLASSES + clsid_key, view, winreg),
+            _query_default(winreg.HKEY_CURRENT_USER, CLASSES + clsid_key + r"\PythonCOM", view, winreg),
+            _query_default(winreg.HKEY_CURRENT_USER, CLASSES + clsid_key + r"\PythonCOMPath", view, winreg),
+            _query_default(winreg.HKEY_CURRENT_USER, CLASSES + clsid_key + r"\LocalServer32", view, winreg),
+        )
+        if any(class_values):
+            continue
+        clsid = _query_default(winreg.HKEY_CURRENT_USER,
+                               CLASSES + rf"{controller_id.PROGID}\CLSID", view, winreg)
+        if clsid and clsid.casefold() == controller_id.CLSID.casefold():
+            _delete_registry_tree(winreg.HKEY_CURRENT_USER, CLASSES + controller_id.PROGID, view, winreg)
 
 
 def registration(root, prefix="", progid=controller_id.PROGID, clsid_=controller_id.CLSID, *, app=None):
@@ -102,6 +351,9 @@ def check():
         return "Unavailable", "Repair this app’s Python bundle to install pywin32."
     state = registration(winreg.HKEY_CLASSES_ROOT)
     if state == "foreign":
+        stale, unrecognized = stale_controller_registrations()
+        if stale and not unrecognized:
+            return "Missing", "A stale SPIKE 2 VPX controller registration points to a removed installation. Set up can clean it up."
         if candidate := replacement_candidate():
             mode, app = candidate
             detail = ("The previous table controller files are missing."
@@ -145,6 +397,8 @@ def change_user(action, *, previous_app=None, replacement=None):
     import winreg
 
     prefix = CLASSES
+    if action == "register" and replacement is None:
+        cleanup_stale_controller_registrations()
     current = registration(winreg.HKEY_CURRENT_USER, prefix)
     machine = registration(winreg.HKEY_LOCAL_MACHINE, prefix)
     if action == "unregister" and current != "ours":

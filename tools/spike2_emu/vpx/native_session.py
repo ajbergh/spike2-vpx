@@ -303,6 +303,8 @@ class NativeLaunch:
         self.dof_backend = ""
         self.dof_player_dir = ""
         self.cancelled = threading.Event()
+        self._cleanup_lock = threading.Lock()
+        self._stopped = False
         self._cleanup = ExitStack()
         self._attempt = ExitStack()
         if owner is not None:
@@ -319,7 +321,10 @@ class NativeLaunch:
     def start(self):
         native = self.data / "native"
         try:
-            session_lock(self._cleanup, native / "locks" / "session.lock")
+            with self._cleanup_lock:
+                if self._stopped or self.cancelled.is_set() or not self.owner_alive():
+                    raise RuntimeError("The native launch was cancelled.")
+                session_lock(self._cleanup, native / "locks" / "session.lock")
             scratch_root = native / "sessions"
             _reap_crashed_sessions(scratch_root)
             derive_kwargs = {}
@@ -328,22 +333,23 @@ class NativeLaunch:
             self.profile = native_card.derive_profile(self.runtime, self.card, self.title,
                                                       native / "profiles", **derive_kwargs)
             self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
-            if self.cancelled.is_set() or not self.owner_alive():
-                raise RuntimeError("The native launch was cancelled.")
-            session_lock(self._cleanup, native / "locks" / (self.profile.game + ".lock"))
-            self.upper = native / "saves" / self.profile.game / self.profile.elf_sha256
-            self.upper.mkdir(parents=True, exist_ok=True)
-            if self.profile.node_identities:
-                identity = self.upper / "unspike" / "node_ident.txt"
-                identity.parent.mkdir(exist_ok=True)
-                identity.write_text(self.profile.node_identities, encoding="ascii")
-            self.firmware_retry_available = (
-                self.profile.build_label == native_card.UNTESTED_CARD_BUILD
-                and bool(self.profile.node_identities)
-                and not native_card.engine_environment(self.profile).get("PAD_NB_HEXREG", "1").startswith("0")
-            )
-            self._cleanup.callback(self._attempt.close)
-            self._start_attempt(self.profile)
+            with self._cleanup_lock:
+                if self._stopped or self.cancelled.is_set() or not self.owner_alive():
+                    raise RuntimeError("The native launch was cancelled.")
+                session_lock(self._cleanup, native / "locks" / (self.profile.game + ".lock"))
+                self.upper = native / "saves" / self.profile.game / self.profile.elf_sha256
+                self.upper.mkdir(parents=True, exist_ok=True)
+                if self.profile.node_identities:
+                    identity = self.upper / "unspike" / "node_ident.txt"
+                    identity.parent.mkdir(exist_ok=True)
+                    identity.write_text(self.profile.node_identities, encoding="ascii")
+                self.firmware_retry_available = (
+                    self.profile.build_label == native_card.UNTESTED_CARD_BUILD
+                    and bool(self.profile.node_identities)
+                    and not native_card.engine_environment(self.profile).get("PAD_NB_HEXREG", "1").startswith("0")
+                )
+                self._cleanup.callback(self._attempt.close)
+                self._start_attempt(self.profile)
         except BaseException:
             self.stop()
             raise
@@ -645,11 +651,15 @@ class NativeLaunch:
         win32gui.EnumWindows(place, None)
 
     def stop(self):
-        try:
-            self._cleanup.close()
-        finally:
-            self.process = None
-            self.owner = None
+        with self._cleanup_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+            try:
+                self._cleanup.close()
+            finally:
+                self.process = None
+                self.owner = None
 
 
 if os.name != "nt":

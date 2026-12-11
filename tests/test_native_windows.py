@@ -779,6 +779,32 @@ def test_direct_poll_cleans_up_when_player_is_killed(tmp_path, monkeypatch):
         launch.stop()
 
 
+def test_bridge_stop_stops_direct_launch_when_poll_thread_is_busy(tmp_path):
+    from unittest.mock import Mock
+    from padcontroller import Bridge
+
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw")
+    closed = []
+    launch._cleanup.callback(lambda: closed.append("stopped"))
+
+    busy_thread = Mock()
+    busy_thread.is_alive.return_value = True
+
+    bridge = Bridge()
+    bridge.launch = launch
+    bridge.running = True
+    bridge._thread = busy_thread
+
+    bridge.stop()
+    assert launch.cancelled.is_set()
+    assert closed == ["stopped"]
+    assert bridge.launch is None
+
+    # Idempotent if the poll loop finally block calls stop() afterward.
+    launch.stop()
+    assert closed == ["stopped"]
+
+
 def test_discover_without_active_session_does_not_require_pywintypes(tmp_path, monkeypatch):
     monkeypatch.setattr(native_rig.padlaunch, "DATA_ROOT", str(tmp_path))
     monkeypatch.delenv("PAD_NATIVE_SESSION", raising=False)
