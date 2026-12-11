@@ -144,8 +144,14 @@ choose the VPX file in **Games**, the app checks it against the imported map.
    Then select **Import image…** and choose the downloaded ZIP or an extracted
    `.raw` image.
 3. Select **Choose table…** and open the compatible VPX table. The app creates
-   a playable `(PAD).vpx` copy next to the original. You can also select an
-   existing prepared table. Keep the prepared table and `PADSPIKE2.vbs` together.
+   a playable `(PAD).vpx` copy next to the original. If more than one map
+   matches the file (such as `turtles_le` and `turtles_le_glider`), a picker
+   asks which variant to prepare; `builds_on` variants require the author's
+   `(PAD)` table and the base download in the same folder. You can also select
+   an existing prepared table. Keep the prepared table and `PADSPIKE2.vbs`
+   together, and avoid leaving a separate `<table_name>.vbs` sidecar beside a
+   prepared table unless intended (VPX runs that sidecar script instead of the
+   script inside the `.vpx`).
 4. Select the pairing in **Game library** and click **Play**. Closing VPX stops
    the run and returns you to the library.
 
@@ -193,7 +199,10 @@ VPX opens directly in play mode with the editor hidden. The native runtime
 derives the card profile, opens the source image read-only, and keeps per-title
 high scores and machine settings under `%LOCALAPPDATA%\Spike2Vpx\native\saves`.
 Play updates a prepared table copy as needed so the Stern LCD flasher is ready
-without altering your original `.vpx` file. See
+without altering your original `.vpx` file. Cached prepared tables are stored
+under `%LOCALAPPDATA%\Spike2Vpx\native-tables`; superseded, outdated, and
+removed table caches are pruned automatically, and you can clear them on
+demand from **Settings → Clear table cache**. See
 [PowerShell launches](Development.md#launch-from-powershell) for command-line
 use.
 
@@ -436,17 +445,32 @@ mode automatically.
 
 ![Settings tab with a quoted example in VPX launch arguments](../assets/screenshots/settings.png)
 
-### Troubleshooting playback
+### Native video, diagnostics, and troubleshooting playback
 
-If playback fails, the launch screen shows the last stage reached and the error
-details.
+If playback fails or a log reports a frame-rate or video issue, the launch
+screen shows the last stage reached along with actionable findings from the
+latest native log.
 
-Use **Open logs** in **Games**, **Setup**, or **Settings** to see the logs.
+In **Settings → Native video and diagnostics**:
+
+- **Hardware video decoding (DXVA)** decodes game video clips on the GPU
+  (enabled by default, with automatic software fallback on decode errors).
+  Uncheck it to force software decoding if a GPU driver causes video issues.
+- **Record performance log (.jsonl)** writes 1 Hz engine telemetry (frame
+  times, hitches, guest wait share, per-thread CPU, syscalls, GPU usage, and
+  JIT activity) beside the native runtime log.
+
+Use **Open logs** in **Games**, **Setup**, or **Settings** to open the log
+folder, **Check last log…** to run a quick health summary on the newest native
+log, and **Perf report…** to summarize the newest `.jsonl` performance log.
 In **Settings**, **Preview support report** shows the exact text you can save
 as a diagnostic ZIP using **Save ZIP…**. The report includes setup checks,
-VPX display settings, the last three app launches, and excerpts from the
-controller and native engine logs. The preview removes user profile paths
-and email addresses.
+VPX display settings, the last three app launches, log-health findings, and
+excerpts from the controller and native engine logs. The preview removes user
+profile paths and email addresses.
+
+Under **Settings → Library and support**, **Clear table cache** shows the size
+of `%LOCALAPPDATA%\Spike2Vpx\native-tables` and removes cached prepared copies.
 
 ### Back up or restore the library
 

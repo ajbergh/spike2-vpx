@@ -25,7 +25,10 @@ python tools/spike2_emu/vpx/padvpx.py patch "C:\Tables\Godzilla limited edition.
 
 The PowerShell launcher accepts a `-VpxExe` override. Use
 `-NativeRuntime` with `-Card` to bench a staged Windows engine from a
-source checkout. `-Distro` applies to the older WSL release.
+source checkout. Pass `-PerfLog` to write a 1 Hz `.jsonl` performance log
+beside the native runtime log (summarize it with
+`python tools/native-engine/perf-report.py`), or `-SoftwareVideo` to force
+software video decoding instead of GPU DXVA.
 Use `-VpxArguments` to pass a single line of custom VPX arguments. Use
 Windows command-line quoting inside the PowerShell string for arguments
 that contain spaces. Batch scripts exported from the desktop player
@@ -133,7 +136,7 @@ To build and check one on Linux (needs git, cmake, g++ and curl):
 
 ```sh
 scripts/build-linux-release.sh            # VERSION, into dist/
-scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.3-Linux-x64.tar.gz
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.4-Linux-x64.tar.gz
 ```
 
 The archive is built from the commit, so uncommitted changes aren't in it.

@@ -1,7 +1,7 @@
 # SPIKE 2 VPX — Upstream integration review and roadmap
 
 - **Review date:** 2026-12-08 (revalidated same day; extended 2026-12-10 through upstream `v1.772.0` on `release/0.8.4`)
-- **Status:** Engineering roadmap (`release/0.8.3` PRs `#54`–`#57` merged; `release/0.8.4` adds `PAD-1976` Linux `hwshim.c`, `PAD-1993`/`PAD-1994` Rush fixes, `PAD-2018` `nfozzy_arming`, and `PAD-2023`/`PAD-2027` TMNT Glider Remix + `vpxmerge`; live VPX/card/PinCab validation and remaining P1/P2 items pending)
+- **Status:** Engineering roadmap (`release/0.8.3` PRs `#54`–`#57` merged; `release/0.8.4` adds `PAD-1976` Linux `hwshim.c`, `PAD-1993`/`PAD-1994` Rush fixes, `PAD-2018` `nfozzy_arming`, `PAD-2023`/`PAD-2027` TMNT Glider Remix + `vpxmerge`, UnSpike `4f4a30fc` DXVA video decode / seek-storm `reposition()` / `--perf`, `native-tables` cache pruning, LCD z-order guard, and Settings/diagnostics UI; live VPX/card/PinCab validation and remaining P1/P2 items pending)
 - **Downstream:** [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx), `release/0.8.3` at [3b95fde](https://github.com/ajbergh/spike2-vpx/commit/3b95fde8e), `release/0.8.4` working tree
 - **Upstream:** [Pinball Asset Decryptor (PAD)](https://github.com/davidvanderburgh/pinball-asset-decryptor), `1.772.0` at [834a0a7](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/834a0a77f) (prior watermark `1.745.0` at [3492109](https://github.com/davidvanderburgh/pinball-asset-decryptor/commit/3492109909c1c690aae8789f4f75e73270fc8fe1))
 

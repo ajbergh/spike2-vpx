@@ -71,7 +71,7 @@
 
 - [ ] **9. Transient Tcl/Tk init errors across consecutive `Tk()` tests in `UnsavedChangesTest`**
   - **Location:** [`tests/test_spike2_vpx_setup.py`](../tests/test_spike2_vpx_setup.py) (`Tk()` at lines 408 and 435, in `UnsavedChangesTest`; line 475, in `test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode`)
-  - **Details:** Intermittent `TclError` reading `init.tcl` / `button.tcl` / `en.msg`, reported on GitHub `windows-2025` (Python 3.13.17) and locally under Python 3.14.6 when running consecutive `Tk()` calls or parallel test runs. It passes on a clean rerun. The CI observation was not reproduced in this re-verification. The local interpreter here is 3.14.6, while `AGENTS.md` specifies 3.13 to match CI, so reproduce under 3.13 first.
+  - **Details:** Intermittent `TclError` reading `init.tcl` / `button.tcl` / `en.msg` (or `invalid command name "tcl_findLibrary"`), reported on GitHub `windows-2025` (Python 3.13.17) and reproduced locally under both Python 3.14.6 and Python 3.13 when running consecutive `Tk()` calls across the full suite. It passes on a clean rerun of `tests/test_spike2_vpx_setup.py`.
 
 - [x] **10. `cfbwrite.py` writes `END` (`0xFFFFFFFE`) instead of `0` for a storage's starting sector**
   - **Location:** [`tools/spike2_emu/vpx/cfbwrite.py`](../tools/spike2_emu/vpx/cfbwrite.py) (`write`, directory-entry packing, line 178: `node.start if node.size or node.kind == 5 else END`)
