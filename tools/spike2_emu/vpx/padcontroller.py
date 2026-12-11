@@ -516,7 +516,7 @@ class VpxMap:
         self.load_mapping(mapping)
         self.base_dof_events = self.existing_dof_events()
         session_dir = os.environ.get("PAD_NATIVE_SESSION")
-        if session_dir and padlaunch.kit_load().get("native_stern_dof"):
+        if session_dir and padlaunch.kit_load().get("native_stern_dof", True):
             from native_session import dof_context
 
             if dof_context(session_dir)[2] == "native":
@@ -2702,7 +2702,7 @@ class Bridge:
 
     def shadow_dof_init(self, native_run="", *, legacy_player=False, rom=""):
         """Start a host for scripted tables when B2S does not supply DOF."""
-        from native_session import configured_runtime
+        from native_session import configured_runtime, dof_context
 
         self._shadow_owns_dof = False
         if not native_run and configured_runtime() is None:
@@ -2710,7 +2710,8 @@ class Bridge:
         self._dof_disabled = _dof_backend_preference() == "disabled"
         if self._dof_disabled:
             return False
-        if self.b2s and self.b2s.up:
+        session_backend = dof_context(native_run)[2] if native_run else ""
+        if self.b2s and self.b2s.up and not session_backend:
             modern_b2s = not legacy_player and _vpx_10_9_info()[-1] == "1"
             if not modern_b2s and any(
                 os.path.isfile(os.path.join(folder, arch, "DirectOutput.dll"))

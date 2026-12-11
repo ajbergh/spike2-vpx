@@ -99,6 +99,23 @@ def test_native_shadow_routes_dof_through_one_host(legacy_player, use_b2s, tmp_p
         send.assert_called_once_with("E", 126, 1)
 
 
+def test_managed_10_8_session_owns_dof_even_with_classic_b2s_plugin(tmp_path, monkeypatch):
+    bridge = pc.Bridge()
+    bridge.title = "cabinet_rom"
+    bridge.b2s = Mock(up=True)
+    init = Mock(return_value=True)
+    monkeypatch.setattr(bridge, "dof_init", init)
+    monkeypatch.setattr(pc, "_dof_backend_preference", lambda: "native")
+    monkeypatch.setattr(pc, "_dof_dirs", lambda **_: [tmp_path])
+    (tmp_path / "DirectOutput.dll").touch()
+    import native_session
+    monkeypatch.setattr(native_session, "dof_context",
+                        lambda _session: ("cabinet_rom", "base", "native", "vpx109"))
+
+    assert bridge.shadow_dof_init("managed-session", legacy_player=True)
+    init.assert_called_once_with("cabinet_rom", "", native_run="managed-session")
+
+
 @pytest.mark.parametrize("native", [False, True])
 def test_failed_cabinet_off_retries_without_a_new_poll(native):
     released, rejected = Event(), Event()

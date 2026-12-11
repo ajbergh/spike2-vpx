@@ -523,6 +523,8 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
                     table_settings[target] = item
                 if suffix == ".directb2s" and not table.with_suffix(".directb2s").is_file():
                     copyfile(item, staged_table.with_suffix(".directb2s"))
+        elif item.is_file() and name == "b2stablesettings.xml":
+            copyfile(item, stage / item.name)
     # Before the staging folder goes (callbacks run last first).
     for staged_ini, original_ini in table_settings.items():
         cleanup.callback(keep_table_settings(staged_ini, original_ini))
@@ -884,8 +886,14 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
     if use_native_dof and padlaunch.kit_load().get("native_dof_disable_b2s"):
         # Optional user toggle to keep B2S Server from opening a second DOF instance.
         disable_b2s = True
-    if Path(table).resolve() != Path(launch.original_table):
+    staged_table = Path(table).resolve() != Path(launch.original_table)
+    if staged_table:
         _stage_native_dof_scripts(Path(table), use_native=use_native_dof)
+        if not disable_b2s and launch.dof_backend != "disabled":
+            import padcabinet
+
+            if padcabinet.set_b2s_plugins(Path(table).parent, False):
+                padlaunch.log("B2S: plugins off for this SPIKE 2 session; backglass remains on")
     with ExitStack() as cleanup:
         ini = None
         if plugin:

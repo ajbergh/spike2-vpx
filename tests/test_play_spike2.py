@@ -224,6 +224,8 @@ class PrepareInPlaceTest(unittest.TestCase):
             (root / "PADSPIKE2.vbs").write_bytes(b"helper")
             (root / (root.name + ".directb2s")).write_bytes(b"backglass")
             (root / "Table.ini").write_bytes(b"preferences")
+            b2s_settings = root / "B2STableSettings.xml"
+            b2s_settings.write_bytes(b"<B2STableSettings><ArePluginsOn>1</ArePluginsOn></B2STableSettings>")
             (root / "music").mkdir()
             (root / "music" / "theme.ogg").write_bytes(b"music")
             with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \
@@ -233,12 +235,15 @@ class PrepareInPlaceTest(unittest.TestCase):
                 self.assertEqual(staged.with_name("PADSPIKE2.vbs").read_bytes(), b"helper")
                 self.assertEqual(staged.with_suffix(".directb2s").read_bytes(), b"backglass")
                 self.assertEqual(staged.with_suffix(".ini").read_bytes(), b"preferences")
+                self.assertEqual((staged.parent / "B2STableSettings.xml").read_bytes(),
+                                 b2s_settings.read_bytes())
                 self.assertEqual((staged.parent / "music" / "theme.ogg").read_bytes(), b"music")
                 self.assertEqual(configure.call_args.args[0], str(staged))
                 self.assertEqual(configure.call_args.kwargs, {"native": True, "vr": True})
                 staged.write_bytes(b"changed")
             self.assertFalse(staged.exists())
             self.assertEqual(table.read_bytes(), b"original")
+            self.assertIn(b"<ArePluginsOn>1</ArePluginsOn>", b2s_settings.read_bytes())
 
     def stage_and_play(self, table, vpx_saves):
         with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \

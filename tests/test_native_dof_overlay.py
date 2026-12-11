@@ -288,8 +288,9 @@ def test_vpx_map_extends_stern_dof_only_for_native_sessions(tmp_path, monkeypatc
 
     session = tmp_path / "session"
     session.mkdir()
+    settings = {}
     monkeypatch.setenv("PAD_NATIVE_SESSION", str(session))
-    monkeypatch.setattr(pc.padlaunch, "kit_load", lambda: {"native_stern_dof": True})
+    monkeypatch.setattr(pc.padlaunch, "kit_load", lambda: settings)
 
     # Legacy session must NOT load stern_dof_maps.json extensions (e.g. Deadpool S891..S895).
     (session / "session.json").write_text(
@@ -299,13 +300,15 @@ def test_vpx_map_extends_stern_dof_only_for_native_sessions(tmp_path, monkeypatc
     legacy_map = pc.VpxMap("deadpool_pro_v7")
     assert 891 not in legacy_map.dof_sols
 
-    # Native session with native_stern_dof=True loads stern_dof_maps.json extensions.
+    # Native sessions load stern_dof_maps.json extensions by default.
     (session / "session.json").write_text(
         json.dumps({"session": str(session), "dof_backend": "native"}),
         encoding="utf-8",
     )
     native_map = pc.VpxMap("deadpool_pro_v7")
     assert native_map.dof_sols[891] == (8, 2)
+    settings["native_stern_dof"] = False
+    assert 891 not in pc.VpxMap("deadpool_pro_v7").dof_sols
 
 
 def test_dof_install_apply_is_idempotent_and_creates_backup(tmp_path):
@@ -366,19 +369,26 @@ def test_play_native_respects_native_dof_disable_b2s(tmp_path, monkeypatch, kit,
     monkeypatch.setattr(play_spike2, "_launch_dof_base", lambda *_args: str(tmp_path))
     monkeypatch.setattr(play_spike2.padcontroller, "_native_dof_eligible", lambda *_args, **_kw: (True, str(tmp_path)))
     monkeypatch.setattr(play_spike2.padlaunch, "kit_load", lambda: dict(kit))
+    monkeypatch.setattr(play_spike2, "_stage_native_dof_scripts", lambda *_args, **_kwargs: None)
 
     def fake_bgfx_ini(exe, cleanup, disable_b2s, **_kwargs):
         seen.append(disable_b2s)
+        if not disable_b2s:
+            settings = table.parent / "B2STableSettings.xml"
+            assert b"<ArePluginsOn>0</ArePluginsOn>" in settings.read_bytes()
         raise _Abort("stop after checking disable_b2s")
 
     monkeypatch.setattr(play_spike2, "bgfx_launch_ini", fake_bgfx_ini)
     launch = SimpleNamespace(data=tmp_path, original_table="", dof_base="", dof_player_dir="",
                              dof_backend="", display_rect=None)
-    table = tmp_path / "T.vpx"
+    table = tmp_path / "stage" / "T.vpx"
+    table.parent.mkdir()
     table.write_bytes(b"")
+    original = tmp_path / "Original.vpx"
+    original.write_bytes(b"")
     exe = tmp_path / "VPinballX_BGFX64.exe"
     exe.write_bytes(b"")
 
     with pytest.raises(_Abort):
-        play_spike2.play_native(launch, exe, table, 5, original_table=table)
+        play_spike2.play_native(launch, exe, table, 5, original_table=original)
     assert seen == [expected_disable_b2s]

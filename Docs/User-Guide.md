@@ -279,8 +279,11 @@ directory, configures `[Plugin.DOF]` in VPX 10.9's INI for conventional VPX
 10.9 tables, and keeps your VPX 10.8 installation and legacy DirectOutput files
 unchanged. During SPIKE 2 play, SPIKE 2 VPX uses a session-only VPX INI copy
 with `[Plugin.DOF] Enable = 0` for VPX 10.9. SPIKE 2 normally drives cabinet
-output through its standalone DOF host. Scripted tables keep the existing
-B2S output route when a classic B2S installation supplies DirectOutput.
+output through its standalone DOF host. B2S continues to display the
+backglass, while a temporary per-session
+`B2STableSettings.xml` disables B2S Server plugins so classic
+`DirectOutput.dll` cannot compete for the same hardware. The permanent B2S
+settings are unchanged.
 
 Use the **DOF** tab to switch backends (**Automatic**, **Native libdof**,
 **Legacy DirectOutput**, or **Disabled**), **Repair / Refresh…** after updating
@@ -315,14 +318,15 @@ speaker output follows the game at the configured speaker brightness (25% by
 default). If the speaker and topper share an output, both use that brightness.
 See the [Native DOF configuration requirements](DOF-Migration-Guide.md#expression-lighting-isolation).
 
-When Native DOF is active, **Native DOF cabinet options** can also enable
-Stern ROM cabinet, button, and matrix mappings. These mappings are off by
-default. **Stern ROM matrix award captions** are a separate experimental,
-off-by-default option. **Preserve existing speaker & matrix rules** controls
-speaker-rule preservation while syncing Expression Lighting. Use **Disable
-B2S backglass during Native DOF play** when a classic B2S Server also loads a
-DirectOutput plugin and could compete for cabinet hardware. Side-strip and
-speaker brightness can be set independently in **LED brightness (%)**.
+When Native DOF is active, supported Stern ROM cabinet, button, and matrix
+mappings are enabled by default. **Stern ROM matrix award captions** remain a
+separate experimental, off-by-default option. **Preserve existing speaker &
+matrix rules** controls speaker-rule preservation while syncing Expression
+Lighting. **Disable B2S backglass during Native DOF play** is a fallback for an
+unusual B2S installation that ignores the automatic per-session plugin setting;
+normal VPX 10.8 setups should leave it off so the backglass remains visible.
+Side-strip and speaker brightness can be set independently in **LED brightness
+(%)**.
 
 If an earlier beta replaced matrix, undercab, or topper rules with Expression
 colors, SPIKE 2 VPX uses a matching backup to restore them. Without one,
@@ -512,10 +516,10 @@ The session copy contains the generated [Expression Lighting](#expression-lighti
 rules when **DOF light strips** is set to **Automatic** and a recognized source
 and cabinet output mapping are available.
 
-For supported cards, the session copy can add cabinet output rules for the
-Stern shaker, playfield mechanisms, buttons, and letter inserts. **Enable Stern
-ROM cabinet, button, and matrix mappings** in the DOF tab to opt into these
-mappings; they are off by default. The rules use output labels from DOF Config
+For supported cards, the session copy adds cabinet output rules for the Stern
+shaker, playfield mechanisms, buttons, and letter inserts by default. Clear
+**Enable Stern ROM cabinet, button, and matrix mappings** in the DOF tab to
+disable these supported mappings. The rules use output labels from DOF Config
 Tool or unambiguous cabinet wiring. **Enable Stern ROM matrix award captions**
 is a separate experimental option, also off by default. Metallica's nine
 letters and Iron Maiden's MUMMY inserts use the configured matrix size and
@@ -526,7 +530,8 @@ the `libdof` library bundled with VPX 10.9 and require hardware it supports.
 The options affect the temporary per-session copy. To persist enabled mappings
 and Expression Lighting changes in your active Native DOF configuration, use
 **Apply to Native DOF INIs…** on the DOF tab; the app creates and reports a
-backup before writing. **Disable B2S backglass during Native DOF play** is
-available for setups where B2S also loads a DirectOutput plugin. Otherwise,
-switch off B2S in the SPIKE 2 launcher if you want the backglass server
-disabled; the controller still starts Native DOF for the prepared game.
+backup before writing. During VPX 10.8 play, SPIKE 2 also creates a staged
+`B2STableSettings.xml` with B2S plugins off. This keeps the B2S backglass while
+making SPIKE 2 the only DOF hardware owner. **Disable B2S backglass during
+Native DOF play** is only a fallback for B2S installations that ignore that
+per-session setting.
