@@ -390,6 +390,7 @@ Entries marked **Ported (code/maps)** have been merged into `release/0.8.3` with
 | PAD-2018 / 6af5162f2 | Automatic nFozzy flipper arming & `.vbs` warning | Port | Ported (`release/0.8.4`) | `vpxshadow.py`, `tests/test_nfozzy_arming.py` (including `cscript` edge test) |
 | PAD-2023 / 4f6ef905f, ae09667cc, d0a332cf8 | `raw_coil_rewrite`, `gi_leds` `9/0` & `9/1` exclusion, multi-key `launch_key` | Port | Ported (`release/0.8.4`) | `padcontroller.py`, `vpxshadow.py`, `turtles_le.vpxmap.json`, `tests/test_pad2023_tmnt_glider.py`, `tests/test_tmnt_backport.py` |
 | PAD-2027 / ad295e482 | TMNT with Glider Remix, `vpxmerge`, `builds_on`, `rebase` | Port & adapt | Ported (`release/0.8.4`) | `vpxmerge.py`, `cfbwrite.py`, `vpxfile.py`, `patch_turtles_le.py`, `turtles_le_glider.vpxmap.json`, `padvpx.py`, `vpxsetup.py`, `spike2_vpx/player.py`, `tests/test_pad2027_tmnt_glider_remix.py` |
+| UnSpike `4f4a30fc` | GPU video decode (DXVA), `reposition()` seek-storm fix, and `--perf` / `UNSPIKE_PERF` engine monitor + `perf-report.py` | Port engine & report tool; skip `src/vpx/controller.cpp` | Ported (`release/0.8.4`) | `tools/native-engine/unspike.patch`, `tools/native-engine/perf-report.py`, `tests/test_native_perf.py`; live VPX/Metallica validation pending |
 | PAD-1987..2029 (non-VPX/out-of-scope) | JJP modes/UI, Spike 3 custom modes/co-op/Pokemon 0.88, Emulate/Practice/Write-tab card edits, CGC spaces, PAD updater/remote send | Skip | Skipped (`v1.745.0`–`v1.772.0`) | Outside Windows-native read-only Stern SPIKE 2 VPX scope |
 
 ### Ongoing process
