@@ -197,10 +197,10 @@ def write(path, streams, storages=()):
     return total
 
 
-def copy_with(src_ole, dst, replace):
+def copy_with(src_ole, dst, replace, drop=()):
     """Write `dst` holding every stream and storage of the open olefile
     `src_ole`, with `replace` ({path tuple: bytes}) replacing or adding
-    streams."""
+    streams and `drop` removing streams."""
     streams, storages = {}, []
     for entry in src_ole.listdir(streams=True, storages=True):
         t = tuple(entry)
@@ -208,5 +208,7 @@ def copy_with(src_ole, dst, replace):
             storages.append(t)
         else:
             streams[t] = src_ole.openstream(entry).read()
+    for path in drop:
+        streams.pop(tuple(path), None)
     streams.update({tuple(k): v for k, v in replace.items()})
     write(dst, streams, storages)

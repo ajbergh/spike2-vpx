@@ -110,6 +110,44 @@ with patch.object(padpath, '_wsl', side_effect=AssertionError('WSL probe during 
                 prepare.assert_not_called()
                 self.assertIn("Requires 10.9 table features.", "".join(call.args[0] for call in stderr.write.call_args_list))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows launcher")
+    def test_standalone_launcher_forwards_perf_log_and_software_video(self):
+        import native_session
+        import vpxsetup
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "Table.vpx"
+            table.touch()
+            dx9 = root / "VPinballX64.exe"
+            dx9.touch()
+            card = root / "card.raw"
+            card.touch()
+            seen = {}
+
+            def fake_launch(title, card_arg, *, runtime=None, hardware_video=True, perf_log=False, **_kw):
+                seen.update(title=title, card=card_arg, runtime=runtime,
+                            hardware_video=hardware_video, perf_log=perf_log)
+                return SimpleNamespace()
+
+            argv = ["play_spike2", "--table", str(table), "--card", str(card),
+                    "--vpx-exe", str(dx9), "--native-runtime", str(root),
+                    "--perf-log", "--software-video"]
+            with patch.object(sys, "argv", argv), \
+                    patch.object(play, "embedded_script", return_value=""), \
+                    patch.object(play, "read_title", return_value="godzilla_le"), \
+                    patch.object(play.padlaunch, "table_map", return_value={"platform": "spike2", "table": {}}), \
+                    patch.object(vpxsetup, "vpx_file_version", return_value=(10, 8, 0, 2051)), \
+                    patch.object(vpxsetup, "_is_amd64_pe", return_value=True), \
+                    patch.object(vpxsetup, "vpx_is_bgfx", return_value=False), \
+                    patch.object(play, "prune_table_cache"), \
+                    patch.object(play, "prepare_launch_table", return_value=(table, [])), \
+                    patch.object(native_session, "NativeLaunch", side_effect=fake_launch), \
+                    patch.object(play, "play_native", return_value=0):
+                self.assertEqual(play.main(), 0)
+            self.assertEqual(seen, {"title": "godzilla_le", "card": card, "runtime": root,
+                                    "hardware_video": False, "perf_log": True})
+
 
 class PrepareInPlaceTest(unittest.TestCase):
     def test_native_10_8_does_not_reuse_the_plugin_table(self):
@@ -308,6 +346,105 @@ class PrepareInPlaceTest(unittest.TestCase):
                 patch("scoredisplay.hide_in_place") as later, self.assertRaises(RuntimeError):
             play.prepare_in_place(Path("Table.vpx"), "script", "godzilla_le", False)
         later.assert_not_called()
+
+    def test_switching_mode_or_updating_table_leaves_only_active_cache_file(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "Table.vpx"
+            cache = root / "native-tables"
+            table.write_bytes(b"v1")
+
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]):
+                with ExitStack() as cleanup:
+                    play.prepare_launch_table(cleanup, table, "script", "godzilla_le", True, True, cache_dir=cache)
+                scope_dir = cache / play.table_cache_scope(table)
+                vr_files = list(scope_dir.glob("*.vpx"))
+                self.assertEqual(len(vr_files), 1)
+                self.assertTrue(vr_files[0].name.startswith("vr-"))
+                (scope_dir / "leftover.tmp").write_bytes(b"junk")
+
+                with ExitStack() as cleanup:
+                    play.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache)
+                desktop_files = list(scope_dir.glob("*.vpx"))
+                self.assertEqual(len(desktop_files), 1)
+                self.assertTrue(desktop_files[0].name.startswith("desktop-"))
+                self.assertFalse(vr_files[0].exists())
+                self.assertFalse((scope_dir / "leftover.tmp").exists())
+                self.assertTrue((scope_dir / play._SCOPE_META).is_file())
+
+    def test_prune_table_cache_removes_legacy_stale_and_superseded_cli_scopes(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            cache = root / "native-tables"
+            old_v1 = root / "Godzilla v1 (PAD).vpx"
+            new_v2 = root / "Godzilla v2 (PAD).vpx"
+            saved_table = root / "Saved (PAD).vpx"
+            old_v1.write_bytes(b"v1")
+            new_v2.write_bytes(b"v2")
+            saved_table.write_bytes(b"saved")
+
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]):
+                for table in (old_v1, new_v2, saved_table):
+                    with ExitStack() as cleanup:
+                        play.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache)
+
+            legacy_scope = cache / ("a" * 24)
+            legacy_scope.mkdir()
+            (legacy_scope / "desktop-legacy.vpx").write_bytes(b"old")
+            smoke_file = cache / "smoke.vpx"
+            smoke_file.write_bytes(b"fixture")
+
+            old_scope = cache / play.table_cache_scope(old_v1)
+            new_scope = cache / play.table_cache_scope(new_v2)
+            saved_scope = cache / play.table_cache_scope(saved_table)
+
+            # Corrupt app_hash on a stale scope and remove source of another? First test CLI prune:
+            with patch.object(play, "_saved_library_tables", return_value={saved_scope.name}):
+                play.prune_table_cache(cache, active_title="godzilla_le", keep_scope=new_scope.name)
+
+            self.assertFalse(legacy_scope.exists())
+            self.assertFalse(old_scope.exists())
+            self.assertTrue(new_scope.exists())
+            self.assertTrue(saved_scope.exists())
+            self.assertTrue(smoke_file.is_file())
+
+            # Mutating source on disk invalidates its cache entry on prune.
+            new_v2.write_bytes(b"v2 modified")
+            play.prune_table_cache(cache, active_tables=[new_v2, saved_table])
+            self.assertFalse(new_scope.exists())
+            self.assertTrue(saved_scope.exists())
+
+            # Unmounted library drive is preserved by CLI prune when in protected_scopes,
+            # while a missing file inside a mounted parent folder is removed.
+            unmounted_dir = root / "usb-drive"
+            unmounted_table = unmounted_dir / "MissingDrive (PAD).vpx"
+            unmounted_dir.mkdir()
+            unmounted_table.write_bytes(b"usb")
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]):
+                with ExitStack() as cleanup:
+                    play.prepare_launch_table(cleanup, unmounted_table, "script", "rush_le",
+                                              False, True, cache_dir=cache)
+            usb_scope = cache / play.table_cache_scope(unmounted_table)
+            unmounted_table.unlink()
+            unmounted_dir.rmdir()
+            with patch.object(play, "_saved_library_tables", return_value={saved_scope.name, usb_scope.name}):
+                play.prune_table_cache(cache, active_title="godzilla_le", keep_scope=saved_scope.name)
+            self.assertTrue(usb_scope.exists())
+            unmounted_dir.mkdir()
+            with patch.object(play, "_saved_library_tables", return_value={saved_scope.name, usb_scope.name}):
+                play.prune_table_cache(cache, active_title="godzilla_le", keep_scope=saved_scope.name)
+            self.assertFalse(usb_scope.exists())
+
+            count, total_bytes = play.table_cache_usage(cache)
+            self.assertEqual(count, 1)
+            self.assertGreater(total_bytes, 0)
+            play.clear_table_cache(cache)
+            self.assertEqual(play.table_cache_usage(cache), (0, 0))
+            self.assertFalse(saved_scope.exists())
+            self.assertTrue(smoke_file.is_file())
 
 
 class DesktopLaunchTest(unittest.TestCase):

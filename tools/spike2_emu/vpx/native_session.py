@@ -288,7 +288,8 @@ def dof_context(session):
 
 
 class NativeLaunch:
-    def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None):
+    def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None,
+                 hardware_video=True, perf_log=False):
         self.title = title
         self.card = Path(card).resolve()
         self.runtime = Path(runtime or runtime_folder()).resolve()
@@ -296,6 +297,9 @@ class NativeLaunch:
         self.mains_hz = mains_hz
         self.owner = owner
         self.direct = owner is not None
+        self.hardware_video = bool(hardware_video)
+        self.perf_log = bool(perf_log)
+        self.perf_file = None
         self.display_rect = None
         self.original_table = ""
         self.dof_strips = None
@@ -303,6 +307,8 @@ class NativeLaunch:
         self.dof_backend = ""
         self.dof_player_dir = ""
         self.cancelled = threading.Event()
+        self._cleanup_lock = threading.Lock()
+        self._stopped = False
         self._cleanup = ExitStack()
         self._attempt = ExitStack()
         if owner is not None:
@@ -319,7 +325,10 @@ class NativeLaunch:
     def start(self):
         native = self.data / "native"
         try:
-            session_lock(self._cleanup, native / "locks" / "session.lock")
+            with self._cleanup_lock:
+                if self._stopped or self.cancelled.is_set() or not self.owner_alive():
+                    raise RuntimeError("The native launch was cancelled.")
+                session_lock(self._cleanup, native / "locks" / "session.lock")
             scratch_root = native / "sessions"
             _reap_crashed_sessions(scratch_root)
             derive_kwargs = {}
@@ -328,22 +337,23 @@ class NativeLaunch:
             self.profile = native_card.derive_profile(self.runtime, self.card, self.title,
                                                       native / "profiles", **derive_kwargs)
             self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
-            if self.cancelled.is_set() or not self.owner_alive():
-                raise RuntimeError("The native launch was cancelled.")
-            session_lock(self._cleanup, native / "locks" / (self.profile.game + ".lock"))
-            self.upper = native / "saves" / self.profile.game / self.profile.elf_sha256
-            self.upper.mkdir(parents=True, exist_ok=True)
-            if self.profile.node_identities:
-                identity = self.upper / "unspike" / "node_ident.txt"
-                identity.parent.mkdir(exist_ok=True)
-                identity.write_text(self.profile.node_identities, encoding="ascii")
-            self.firmware_retry_available = (
-                self.profile.build_label == native_card.UNTESTED_CARD_BUILD
-                and bool(self.profile.node_identities)
-                and not native_card.engine_environment(self.profile).get("PAD_NB_HEXREG", "1").startswith("0")
-            )
-            self._cleanup.callback(self._attempt.close)
-            self._start_attempt(self.profile)
+            with self._cleanup_lock:
+                if self._stopped or self.cancelled.is_set() or not self.owner_alive():
+                    raise RuntimeError("The native launch was cancelled.")
+                session_lock(self._cleanup, native / "locks" / (self.profile.game + ".lock"))
+                self.upper = native / "saves" / self.profile.game / self.profile.elf_sha256
+                self.upper.mkdir(parents=True, exist_ok=True)
+                if self.profile.node_identities:
+                    identity = self.upper / "unspike" / "node_ident.txt"
+                    identity.parent.mkdir(exist_ok=True)
+                    identity.write_text(self.profile.node_identities, encoding="ascii")
+                self.firmware_retry_available = (
+                    self.profile.build_label == native_card.UNTESTED_CARD_BUILD
+                    and bool(self.profile.node_identities)
+                    and not native_card.engine_environment(self.profile).get("PAD_NB_HEXREG", "1").startswith("0")
+                )
+                self._cleanup.callback(self._attempt.close)
+                self._start_attempt(self.profile)
         except BaseException:
             self.stop()
             raise
@@ -409,6 +419,15 @@ class NativeLaunch:
         else:
             for key in ("PAD_NATIVE_MECHGUARD", "PAD_NATIVE_PLUNGER_SAVE", "PAD_NATIVE_MECHGUARD_READY"):
                 env.pop(key, None)
+        if not self.hardware_video:
+            env["UNSPIKE_VIDEO_HW"] = "0"
+        if self.perf_log and not env.get("UNSPIKE_PERF"):
+            self.perf_file = logs / f"{stamp}-{profile.game}-{self.session.name}.jsonl"
+            env["UNSPIKE_PERF"] = str(self.perf_file)
+        elif env.get("UNSPIKE_PERF"):
+            self.perf_file = Path(env["UNSPIKE_PERF"])
+        else:
+            self.perf_file = None
         job, self.process, self.pid = start_engine(command, self.logfile, env)
         self._attempt.callback(self._close_engine, job, self.process)
         self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": profile.game,
@@ -448,11 +467,20 @@ class NativeLaunch:
             # starve the emulator's dynarmic JIT/scene loads past Stern's 10 s
             # dispatch watchdog (exit 5).
             flags = win32con.CREATE_SUSPENDED | subprocess.CREATE_NEW_PROCESS_GROUP
-            process, thread, pid, _ = win32process.CreateProcess(
-                command[0], subprocess.list2cmdline(command), None, None, False,
-                flags, env,
-                str(Path(command[0]).parent), win32process.STARTUPINFO(),
-            )
+            try:
+                process, thread, pid, _ = win32process.CreateProcess(
+                    command[0], subprocess.list2cmdline(command), None, None, False,
+                    flags, env,
+                    str(Path(command[0]).parent), win32process.STARTUPINFO(),
+                )
+            except pywintypes.error as exc:
+                if exc.winerror == 740:
+                    raise RuntimeError(
+                        f"{Path(command[0]).name} is set to run as Administrator (Windows error 740). "
+                        "SPIKE 2 VPX runs as a normal user and cannot launch an elevated VPX process. "
+                        "Clear 'Run this program as an administrator' in its Properties -> Compatibility tab."
+                    ) from exc
+                raise
             handles.callback(process.Close)
             try:
                 try:
@@ -632,24 +660,85 @@ class NativeLaunch:
         import win32con
         import win32gui
         import win32process
+        try:
+            import pywintypes
+            win_error = pywintypes.error
+        except ImportError:
+            win_error = OSError
 
         x, y, right, bottom = self.display_rect
 
         def place(window, _):
-            if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
-                    and win32gui.GetClassName(window) == "unspike-display"):
-                win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
-                win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
-                                      win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+            try:
+                if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
+                        and win32gui.GetClassName(window) == "unspike-display"):
+                    win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
+                    win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
+                                          win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+            except win_error:
+                pass
 
         win32gui.EnumWindows(place, None)
 
-    def stop(self):
+    def keep_display_on_top(self):
+        """Raise the Stern LCD again when another window (such as a B2S
+        backglass) has been stacked above it. Never activates or moves it."""
+        if not self.display_rect:
+            return
+        import win32con
+        import win32gui
+        import win32process
         try:
-            self._cleanup.close()
-        finally:
-            self.process = None
-            self.owner = None
+            import pywintypes
+            win_error = pywintypes.error
+        except ImportError:
+            win_error = OSError
+
+        window = getattr(self, "_display_hwnd", None)
+        if not window or not win32gui.IsWindow(window):
+            window = None
+
+            def find(candidate, _):
+                nonlocal window
+                try:
+                    if (win32process.GetWindowThreadProcessId(candidate)[1] == self.pid
+                            and win32gui.GetClassName(candidate) == "unspike-display"):
+                        window = candidate
+                except win_error:
+                    pass
+
+            try:
+                win32gui.EnumWindows(find, None)
+            except win_error:
+                return
+            self._display_hwnd = window
+        if not window:
+            return
+        x, y, right, bottom = self.display_rect
+        try:
+            above = win32gui.GetWindow(window, win32con.GW_HWNDPREV)
+            while above:
+                if win32gui.IsWindowVisible(above):
+                    left, top, r, b = win32gui.GetWindowRect(above)
+                    if left < right and r > x and top < bottom and b > y:
+                        win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                                              win32con.SWP_NOACTIVATE | win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
+                        return
+                above = win32gui.GetWindow(above, win32con.GW_HWNDPREV)
+        except win_error:
+            if not win32gui.IsWindow(window):
+                self._display_hwnd = None
+
+    def stop(self):
+        with self._cleanup_lock:
+            if self._stopped:
+                return
+            self._stopped = True
+            try:
+                self._cleanup.close()
+            finally:
+                self.process = None
+                self.owner = None
 
 
 if os.name != "nt":

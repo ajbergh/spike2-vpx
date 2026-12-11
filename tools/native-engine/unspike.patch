@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0b36d58..49cfec4 100644
+index 0b36d58..642cfb4 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -42,13 +42,13 @@ add_executable(unspike
+@@ -42,13 +42,14 @@ add_executable(unspike
      src/cpu.cpp
      src/syscall.cpp
      src/util.cpp
@@ -10,19 +10,26 @@ index 0b36d58..49cfec4 100644
 +    src/display.cpp src/input.cpp src/spike2_lcd.cpp
      src/video.cpp
      src/audio.cpp
++    src/perf.cpp
      src/unspike.rc
  )
  target_include_directories(unspike PRIVATE src)
 -target_link_libraries(unspike PRIVATE dynarmic Synchronization dbghelp onecore mfplat mfreadwrite mfuuid shlwapi shell32 propsys ole32 windowscodecs)
-+target_link_libraries(unspike PRIVATE dynarmic Synchronization dbghelp onecore mfplat mfreadwrite mfuuid shlwapi shell32 propsys ole32 windowscodecs ws2_32)
++target_link_libraries(unspike PRIVATE dynarmic Synchronization dbghelp onecore mfplat mfreadwrite mfuuid d3d11 dxgi shlwapi shell32 propsys ole32 windowscodecs ws2_32)
  set_target_properties(unspike PROPERTIES OUTPUT_NAME ${S2_EXE_NAME})
  target_compile_definitions(unspike PRIVATE S2_JIT_NAME="${S2_JIT_NAME}")
  if(MSVC)
 diff --git a/src/audio.cpp b/src/audio.cpp
-index 92f7f99..3257c8c 100644
+index 92f7f99..90561c3 100644
 --- a/src/audio.cpp
 +++ b/src/audio.cpp
-@@ -22,7 +22,10 @@
+@@ -17,12 +17,16 @@
+ // permanent lateness (alsastub.c's notes measured multi-second lag with a
+ // 1 MB pipe). The player keeps at most ~120 ms queued and drops the oldest
+ // sound beyond that.
++#include "perf.h"
+ #include "unspike.h"
+ 
  #include <audioclient.h>
  #include <mmdeviceapi.h>
  
@@ -33,7 +40,7 @@ index 92f7f99..3257c8c 100644
  #include <string_view>
  #include <thread>
  
-@@ -48,6 +51,26 @@ std::wstring g_fmt_path;
+@@ -48,6 +52,26 @@ std::wstring g_fmt_path;
  // "[alsa] game volume" line on stderr (audio_note_stderr).
  std::atomic<float> g_makeup{1.0f};
  
@@ -60,7 +67,7 @@ index 92f7f99..3257c8c 100644
  void set_codec_volume(long val) {
      if (val <= 0) { g_makeup = 1.0f; return; }  // muted by the game already
      const double codec = pow(10.0, (val - 192) * 0.5 / 20.0);
-@@ -129,10 +152,12 @@ void play_session(u32 rate, u32 ch) {
+@@ -129,10 +153,12 @@ void play_session(u32 rate, u32 ch) {
      const size_t trim_to = size_t(rate) * frame * 60 / 1000;  // what is left after a trim
      const UINT32 target = std::min<UINT32>(cap, rate * 50 / 1000);  // ~50 ms in the device
      u64 next_fmt_check = mono_ns() + 500000000ULL;
@@ -73,7 +80,7 @@ index 92f7f99..3257c8c 100644
              u32 r2, c2;
              if (read_fmt(r2, c2) && (r2 != rate || c2 != ch)) break;
          }
-@@ -158,7 +183,7 @@ void play_session(u32 rate, u32 ch) {
+@@ -158,7 +184,7 @@ void play_session(u32 rate, u32 ch) {
              static u64 t_rep = mono_ns() + 8000000000ULL;
              static int peak;
              const short* s = reinterpret_cast<const short*>(out);
@@ -82,7 +89,7 @@ index 92f7f99..3257c8c 100644
              for (size_t i = 0; i < got / 2; i++) peak = std::max(peak, int(std::min(32767.f, std::abs(s[i] * m))));
              if (reports < 2 && mono_ns() > t_rep) {
                  reports++;
-@@ -168,7 +193,7 @@ void play_session(u32 rate, u32 ch) {
+@@ -168,7 +194,7 @@ void play_session(u32 rate, u32 ch) {
                  peak = 0;
              }
          }
@@ -91,13 +98,87 @@ index 92f7f99..3257c8c 100644
              short* s = reinterpret_cast<short*>(out);
              for (size_t i = 0; i < got / 2; i++) {
                  const float v = s[i] * m;
+@@ -183,6 +209,7 @@ void play_session(u32 rate, u32 ch) {
+ }
+ 
+ void player() {
++    perf::name_this_thread(L"host audio");
+     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+     for (;;) {
+         u32 rate = 0, ch = 0;
 diff --git a/src/cpu.cpp b/src/cpu.cpp
-index 3dbaffc..e9b012f 100644
+index 3dbaffc..9f35143 100644
 --- a/src/cpu.cpp
 +++ b/src/cpu.cpp
-@@ -190,6 +190,10 @@ void Thread::halt() { impl->jit->HaltExecution(); }
+@@ -9,6 +9,7 @@
+ #include <dynarmic/interface/A32/coprocessor.h>
+ #include <dynarmic/interface/exclusive_monitor.h>
+ 
++#include "perf.h"
+ #include "unspike.h"
+ 
+ namespace unspike {
+@@ -140,6 +141,14 @@ struct Thread::Impl final : Dynarmic::A32::UserCallbacks {
+         fatal("tid %u: interpreter fallback at %08x (%zu instructions) - not supported", t.tid, pc, n);
+     }
+     void CallSVC(u32) override {
++        if (perf::g_on) {  // the monitor: calls and time per syscall
++            const u32 nr = jit->Regs()[7];
++            const u64 t0 = perf::ticks();
++            const s64 r = p.syscall(t);
++            perf::syscall_done(nr, t0);
++            if (r != NORET) jit->Regs()[0] = u32(r);
++            return;
++        }
+         const s64 r = p.syscall(t);
+         if (r != NORET) jit->Regs()[0] = u32(r);
+     }
+@@ -177,7 +186,31 @@ Thread::Thread(Process& p, size_t id) : proc(p), cpu_id(id), impl(std::make_uniq
+     impl->jit = std::make_unique<Dynarmic::A32::Jit>(c);
+ }
+ 
+-Thread::~Thread() = default;
++Thread::~Thread() {
++    if (host) CloseHandle(static_cast<HANDLE>(host));
++}
++
++// The host thread's description, which debuggers and the performance monitor
++// show: the game's name for the thread, the main thread "main", else "(unnamed)".
++// Called with proc.thr_mu held (name and host are guarded by it).
++void Thread::describe() {
++    const std::string n = !name.empty() ? name : tid == proc.pid ? "main" : "(unnamed)";
++    perf::name_thread(host, L"guest " + widen(n) + L" [" + std::to_wstring(tid) + L"]");
++}
++
++void Process::set_thread_name(u32 tid, const std::string& name) {
++    std::lock_guard lk(thr_mu);  // held throughout: the thread may end (and be freed) meanwhile
++    auto it = threads.find(tid);
++    if (it == threads.end()) return;
++    it->second->name = name;
++    it->second->describe();
++}
++
++std::string Process::thread_name(u32 tid) {
++    std::lock_guard lk(thr_mu);
++    auto it = threads.find(tid);
++    return it == threads.end() ? std::string() : it->second->name;
++}
+ 
+ u32* Thread::regs() { return impl->jit->Regs().data(); }
+ u32* Thread::ext_regs() { return impl->jit->ExtRegs().data(); }
+@@ -189,7 +222,20 @@ void Thread::halt() { impl->jit->HaltExecution(); }
+ 
  void Thread::run() {
      t_current = this;
++    {  // this host thread, for its name (a pooled Thread runs on a new host thread each time)
++        HANDLE h = nullptr;
++        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h,
++                        THREAD_SET_LIMITED_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, FALSE, 0);
++        std::lock_guard lk(proc.thr_mu);
++        if (host) CloseHandle(static_cast<HANDLE>(host));
++        host = h;
++        describe();
++    }
      while (!exited && !proc.exiting) {
 +        if (proc.paused) {
 +            Sleep(5);
@@ -106,19 +187,50 @@ index 3dbaffc..e9b012f 100644
          impl->jit->Run();
          impl->jit->ClearHalt();
      }
+@@ -238,6 +284,7 @@ void Thread::reset_for_reuse() {
+     waiting_set = 0;
+     halt_req = false;
+     exited = false;
++    name.clear();  // (under thr_mu: new_thread holds it)
+     impl->jit->Reset();
+     impl->jit->ClearExclusiveState();
+ }
+@@ -251,10 +298,12 @@ Thread* Process::new_thread() {
+         t = thread_pool.back();
+         thread_pool.pop_back();
+         t->reset_for_reuse();
++        perf::count(perf::THR_REUSE);
+     } else {
+         lk.unlock();
+         t = new Thread(*this, alloc_cpu());
+         lk.lock();
++        perf::count(perf::THR_NEW);
+     }
+     t->tid = next_tid++;
+     threads[t->tid] = t;
+@@ -263,6 +312,8 @@ Thread* Process::new_thread() {
+ }
+ 
+ void Process::invalidate_code(u32 a, u32 l) {
++    perf::count(perf::INVAL);
++    perf::count(perf::INVAL_BYTES, l);
+     std::lock_guard lk(thr_mu);
+     for (auto& [tid, t] : threads) t->impl->jit->InvalidateCacheRange(a, l);
+     for (Thread* t : thread_pool) t->impl->jit->InvalidateCacheRange(a, l);
 diff --git a/src/display.cpp b/src/display.cpp
-index 4eda6b7..8e22a8a 100644
+index 4eda6b7..54fd6a9 100644
 --- a/src/display.cpp
 +++ b/src/display.cpp
-@@ -29,6 +29,7 @@
+@@ -29,6 +29,8 @@
  #include <vector>
  
  #include "keys.h"
 +#include "padlcdframe.h"
++#include "perf.h"
  #include "unspike.h"
  #include "version.h"
  
-@@ -41,6 +42,8 @@ std::wstring g_display_shot;        // --shot <file.bmp>: one frame at the game'
+@@ -41,6 +43,8 @@ std::wstring g_display_shot;        // --shot <file.bmp>: one frame at the game'
  double g_display_shot_at = 60;      // --shot-at <s>: that long after the screen opened
  std::wstring g_display_ctl;         // --shot-ctl <dir>: driven by <dir>\cmd.txt (press / shot), for tools
  std::string g_display_press;        // --shot-press <action>@<s>,...: cabinet keys pressed, timed like --shot-at
@@ -127,7 +239,7 @@ index 4eda6b7..8e22a8a 100644
  bool input_key(unsigned vk, bool down);
  void input_release_all();
  unsigned input_vk(const char* action);
-@@ -127,6 +130,12 @@ struct Egl {
+@@ -127,6 +131,12 @@ struct Egl {
      X(void, BlitFramebuffer, (int, int, int, int, int, int, int, int, unsigned, unsigned))          \
      X(const unsigned char*, GetString, (unsigned)) X(void, PixelStorei, (unsigned, int))             \
      X(void, ReadPixels, (int, int, int, int, unsigned, unsigned, void*))                             \
@@ -140,7 +252,7 @@ index 4eda6b7..8e22a8a 100644
      X(void, DeleteFramebuffers, (int, const unsigned*))
  
  struct Gl {
-@@ -450,7 +459,7 @@
+@@ -450,7 +460,7 @@ struct Guide {
      }
      static std::vector<Line> content() {
          std::vector<Line> l;
@@ -149,7 +261,7 @@ index 4eda6b7..8e22a8a 100644
          l.push_back({SUB, g_display_noactivate ? L"Visual Pinball table  \x00B7  quick guide" : L"Test run  \x00B7  quick guide"});
          l.push_back({HEAD, L"This screen"});
          l.push_back({BODY, L"Drag anywhere to move it, drag an edge or a corner to resize it, double-click to maximize "
-@@ -719,7 +728,7 @@
+@@ -719,7 +729,7 @@ struct Splash {
              SetTextColor(dc, RGB(220, 220, 220));
              RECT tr{0, 0, W, text_h};
              FillRect(dc, &tr, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
@@ -158,7 +270,7 @@ index 4eda6b7..8e22a8a 100644
              GdiFlush();
              const int text_y = H * 22 / 100;
              for (int y = 0; y < text_h; y++) {
-@@ -1090,6 +1099,53 @@ struct Renderer {
+@@ -1090,6 +1100,53 @@ struct Renderer {
  
      // guest FBO 0 is an offscreen texture of the game's size; the window gets
      // it scaled to fit, letterboxed, at every swap
@@ -212,7 +324,7 @@ index 4eda6b7..8e22a8a 100644
      void present() {
          frames++;
          if (const float a = splash_alpha(); a > 0.f) {
-@@ -1167,7 +1223,10 @@ struct Renderer {
+@@ -1167,7 +1224,10 @@ struct Renderer {
          switch (op) {
          case OP_SWAP:
              if (++swaps == trace_at) trace_left = 1;
@@ -224,7 +336,7 @@ index 4eda6b7..8e22a8a 100644
              hdr->frame_ack++;
              break;
          case OP_TARGET:  // a second display (not on this title): rendered offscreen, not shown
-@@ -1532,7 +1591,7 @@ struct Renderer {
+@@ -1532,7 +1592,7 @@ struct Renderer {
          }
          if (m == WM_KEYDOWN && w == VK_F2 && !(l & (1 << 30))) {  // F2: the guide on/off, remembered
              g_guide_on = !g_guide_on;
@@ -233,7 +345,7 @@ index 4eda6b7..8e22a8a 100644
              return 0;
          }
          // the window's place, saved when a move or a resize ends, and on maximize / restore
-@@ -1577,11 +1636,12 @@ struct Renderer {
+@@ -1577,11 +1637,12 @@ struct Renderer {
          if (cw > maxw) { ch = ch * maxw / cw; cw = maxw; }
          if (ch > maxh) { cw = cw * maxh / ch; ch = maxh; }
          // always on top: the game's screen stays over the Visual Pinball table (or any other window)
@@ -248,7 +360,7 @@ index 4eda6b7..8e22a8a 100644
          if (!g_display_shot.empty() || !g_display_ctl.empty()) {  // screenshots: stats panel on from the start, so its numbers are settled
              g_guide_on = false;
              g_hud_on = true;
-@@ -1592,10 +1652,11 @@ struct Renderer {
+@@ -1592,10 +1653,11 @@ struct Renderer {
          // the launcher starts unspike hidden (it has no console to show).
          // --no-activate (a run Visual Pinball started): shown without taking the
          // keyboard from the table
@@ -262,7 +374,7 @@ index 4eda6b7..8e22a8a 100644
              // no way to show a window maximized without activating it: mark it
              // maximized and give it its monitor's work area, without activation
              // (a double-click restores it to its saved rectangle as usual)
-@@ -1634,6 +1695,29 @@ struct Renderer {
+@@ -1634,12 +1696,36 @@ struct Renderer {
          logf("[display] %s / %s\n", reinterpret_cast<const char*>(gl.GetString(0x1F01)),
               reinterpret_cast<const char*>(gl.GetString(0x1F02)));
          fbo_screen = make_target(tex_screen);
@@ -292,6 +404,36 @@ index 4eda6b7..8e22a8a 100644
          map_fbo[0] = fbo_screen;
          gl.BindFramebuffer(0x8D40, fbo_screen);
          return true;
+     }
+ 
+     void run() {
++        perf::name_this_thread(L"host screen");
+         std::string why;
+         if (!load_gl(why) || !open_window(why)) {
+             logf("[display] no screen: %s\n", why.c_str());
+@@ -1660,6 +1746,7 @@ struct Renderer {
+         u64 last_frames = 0;
+         u64 last_report = mono_ns();
+         u64 last_splash = 0;
++        u64 perf_bytes = 0, perf_cmds = 0, perf_waited = 0;  // since the last swap (the monitor's frame record)
+         if (!g_display_shot.empty()) plan_presses(shot_at - u64(g_display_shot_at * 1e9));
+         for (;;) {
+             run_presses();
+@@ -1706,7 +1793,14 @@ struct Renderer {
+             if (c.len) ring_get(tail + sizeof c, payload.data(), c.len);
+             dispatch(c.op, payload.data(), c.len);
+             hdr->tail = tail + adv;
++            perf_bytes += adv;
++            perf_cmds++;
+             if (c.op == OP_SWAP) {
++                if (perf::g_on) {
++                    perf::frame(u32(std::min<u64>(perf_bytes, 0xffffffffu)), u32(perf_cmds), waited_ns - perf_waited);
++                    perf_bytes = perf_cmds = 0;
++                    perf_waited = waited_ns;
++                }
+                 if (!pump()) return;
+                 const u64 now = mono_ns();
+                 if (now - last_report >= 10000000000ULL) {
 diff --git a/src/loader.cpp b/src/loader.cpp
 index 8d6bd32..9e84ee6 100644
 --- a/src/loader.cpp
@@ -396,10 +538,19 @@ index 51531e5..2bd8a7e 100644
          u32 ino;
          return walk(sub_.empty() ? "/" : sub_, ino);
 diff --git a/src/main.cpp b/src/main.cpp
-index 9473b80..aad2ec7 100644
+index 9473b80..ab0582c 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -29,7 +29,13 @@
+@@ -21,6 +21,8 @@
+ //         [--switches <function>=<ids>,...]        the cabinet's buttons on the keyboard: which of the
+ //                                                  title's switch ids each function is (compat/roms.ini)
+ //         [--keys <function>=<vk>,...]             which key presses it (default: keys.h)
++//         [--perf <file.jsonl>]                    the performance monitor: one line of numbers a
++//                                                  second (perf.h; UNSPIKE_PERF=<file> does the same)
+ //         [--strace] [-v] [--cwd <guest dir>] [--env K=V]... [--clearenv]
+ //         -- <guest program> [args...]
+ #include <windows.h>
+@@ -29,8 +31,15 @@
  #include <shellapi.h>
  
  #include <cstdio>
@@ -408,17 +559,20 @@ index 9473b80..aad2ec7 100644
  #include <mutex>
 +#include <string_view>
 +#include <thread>
-+
-+#include "padsw.h"
  
++#include "padsw.h"
++
++#include "perf.h"
  #include "unspike.h"
  #include "version.h"
-@@ -93,11 +99,200 @@ static void usage() {
+ 
+@@ -93,11 +102,200 @@ static void usage() {
              "             [--upper <dir>] [--volatile <dir>] [--null-dev <path>]...\n"
              "             [--display [--no-activate] [--splash] [--title <text>]]\n"
              "             [--switches <fn>=<ids>,...] [--keys <fn>=<vk>,...]\n"
+-            "             [--strace] [-v] [--cwd <dir>] [--env K=V]... [--clearenv] -- <guest program> [args...]\n");
 +            "       unspike --inspect-card <card.raw> <partition> <list|link|read> <path>\n"
-             "             [--strace] [-v] [--cwd <dir>] [--env K=V]... [--clearenv] -- <guest program> [args...]\n");
++            "             [--perf <file.jsonl>] [--strace] [-v] [--cwd <dir>] [--env K=V]... [--clearenv] -- <guest program> [args...]\n");
      exit(2);
  }
  
@@ -615,7 +769,50 @@ index 9473b80..aad2ec7 100644
      SetUnhandledExceptionFilter(on_crash);
      AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* e) -> LONG {
          const DWORD c = e->ExceptionRecord->ExceptionCode;
-@@ -228,7 +423,8 @@ int main(int argc, char** argv) {
+@@ -106,6 +304,7 @@ int main(int argc, char** argv) {
+         return EXCEPTION_CONTINUE_SEARCH;
+     });
+     std::string tar, upper, card, vol, switches, keys, cwd = "/";
++    std::wstring wperf;
+     std::vector<std::string> parts, null_devs, overlays;
+     int root_part = 0, boot_part = 0;
+     std::vector<std::string> env = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/home/root", "TERM=dumb"};
+@@ -125,7 +324,10 @@ int main(int argc, char** argv) {
+         else if (a == "--overlay" && i + 1 < argc) overlays.push_back(argv[++i]);
+         else if (a == "--null-dev" && i + 1 < argc) null_devs.push_back(argv[++i]);
+         else if (a == "--cwd" && i + 1 < argc) cwd = argv[++i];
+-        else if (a == "--env" && i + 1 < argc) env.push_back(argv[++i]);
++        else if (a == "--env" && i + 1 < argc) {
++            env.push_back(argv[++i]);
++            if (!strncmp(argv[i], "UNSPIKE_", 8)) _putenv(argv[i]);  // host switches, settable from the launcher's env box
++        }
+         else if (a == "--clearenv") env.clear();
+         else if (a == "--strace") strace = true;
+         else if (a == "--display") display = true;
+@@ -146,6 +348,7 @@ int main(int argc, char** argv) {
+         }
+         else if (a == "--switches" && i + 1 < argc) switches = argv[++i];
+         else if (a == "--keys" && i + 1 < argc) keys = argv[++i];
++        else if (a == "--perf" && i + 1 < argc) wperf = wide_argv[++i];
+         else if (a == "--mains-hz" && i + 1 < argc) mains_hz = atoi(argv[++i]) == 50 ? 50 : 60;
+         else if (a == "-v") g_verbose++;
+         else usage();
+@@ -207,6 +410,14 @@ int main(int argc, char** argv) {
+             if (e.rfind(pre, 0) == 0) return e.substr(pre.size());
+         return {};
+     };
++    // the performance monitor, before the screen and the game start
++    if (wperf.empty()) {
++        if (const wchar_t* e = _wgetenv(L"UNSPIKE_PERF"); e && *e) wperf = e;
++    }
++    if (!wperf.empty()) {
++        const std::string game = getenv_g("PAD_GAME");
++        perf::start(wperf, game.empty() ? gargv[0] : game);
++    }
+     {
+         // the outputs block (padled.h): the guest's shim publishes every LED level,
+         // coil fire and coil rule into the file PAD_LED_SHM names, if it exists and
+@@ -228,7 +439,8 @@ int main(int argc, char** argv) {
              }
          }
      }
@@ -625,7 +822,7 @@ index 9473b80..aad2ec7 100644
          // the keyboard's switch block, before the game starts: it carries the
          // machine at rest (48 V closed, trough full) from the first scan
          std::string sw = getenv_g("PAD_SW_SHM");
-@@ -236,6 +432,10 @@ int main(int argc, char** argv) {
+@@ -236,6 +448,10 @@ int main(int argc, char** argv) {
          if (!start_input(p->vfs.upper_path(path_normalize(sw)), switches, keys))
              logf("[unspike] continuing without the keyboard\n");
      }
@@ -636,7 +833,7 @@ index 9473b80..aad2ec7 100644
      if (display) {
          // the GL ring the guest's glbridge attaches to, at the game's own size
          std::string ring = getenv_g("PAD_GL_BRIDGE");
-@@ -283,6 +483,8 @@ int main(int argc, char** argv) {
+@@ -283,6 +499,8 @@ int main(int argc, char** argv) {
      LoadInfo li;
      if (int r = load_program(*p, prog, li); r < 0) fatal("cannot load %s (%d)", gargv[0].c_str(), r);
      map_vector_page(*p);
@@ -645,9 +842,634 @@ index 9473b80..aad2ec7 100644
      const u32 sp = build_stack(*p, li, gargv, env, gargv[0]);
      if (g_verbose) logf("[unspike] %s: entry %08x, sp %08x, brk %08x, %s dynarmic\n", exe.c_str(), li.entry, sp, li.brk, S2_JIT_NAME);
      const int code = p->run_main(li.entry, sp);
+diff --git a/src/memory.cpp b/src/memory.cpp
+index 67d399f..6823458 100644
+--- a/src/memory.cpp
++++ b/src/memory.cpp
+@@ -4,6 +4,7 @@
+ #include <algorithm>
+ #include <cstdio>
+ 
++#include "perf.h"
+ #include "unspike.h"
+ 
+ namespace unspike {
+@@ -134,6 +135,7 @@ void Memory::regrid(u32 addr, u32 len) {
+ s64 Memory::map_shared(u32 len, int prot, void* file, u64 off) {
+     std::lock_guard lk(mu);
+     len = page_up(len);
++    perf::count(perf::VIEW_BYTES, len);
+     if (!len || (off & 0xffff)) return -L_ENODEV;  // file offsets: 64 KiB granularity on Windows
+     LARGE_INTEGER fsize;
+     if (!GetFileSizeEx(HANDLE(file), &fsize) || u64(fsize.QuadPart) < off + len) return -L_ENODEV;
+@@ -205,6 +207,7 @@ void Memory::unmap_view(u32 addr) {
+ s64 Memory::map_image(u32 len, File& f, u64 off, u32& viewed) {
+     viewed = 0;
+     const u32 l = page_up(len);
++    perf::count(perf::VIEW_BYTES, l);
+     if (!l || (off % GRAN)) return -L_ENODEV;
+     std::vector<ImageRun> runs;
+     HANDLE sec = HANDLE(f.image_runs(off, l, runs));
+@@ -307,6 +310,7 @@ s64 Memory::map(u32 addr, u32 len, int prot, bool fixed) {
+     std::lock_guard lk(mu);
+     if (len == 0) return -L_EINVAL;
+     const u64 l = page_up(len);
++    perf::count(perf::MMAP_BYTES, l);
+     if (l == 0 || l > SPACE) return -L_ENOMEM;
+     len = u32(l);
+     if (fixed) {
+@@ -396,6 +400,7 @@ int Memory::protect(u32 addr, u32 len, int prot) {
+ void Memory::zero(u32 addr, u32 len) {
+     std::lock_guard lk(mu);
+     len = page_up(len);
++    perf::count(perf::ZERO_BYTES, len);
+     note(addr, len, 'z');
+     for (u32 p = addr / PAGE, e = p + len / PAGE; p < e; p++) {
+         if (!(info_[p] & COMMITTED) || (info_[p] & SHARED)) continue;  // a shared page keeps the file's data
+diff --git a/src/perf.cpp b/src/perf.cpp
+new file mode 100644
+index 0000000..95492eb
+--- /dev/null
++++ b/src/perf.cpp
+@@ -0,0 +1,489 @@
++// perf.cpp - the performance monitor: see perf.h. One JSON object per line:
++//
++//   {"hdr":1, ...}                     the run: version, game, CPU, RAM
++//   {"t":12, ...}                      every second: the numbers of that second
++//
++// A second's line: t (s since start), wall (Unix ms, to line up with the Visual
++// Pinball connector's own file), the screen (fps, frame times, hitches: frames
++// more than 50 ms after the previous one, the share of the second the screen
++// waited on the guest, ring kB and GL commands per frame), the process (cores of
++// CPU, private / working set MB, page faults, read / written MB, GPU 3D % and
++// dedicated GPU MB), the machine (busy share of all cores, available MB), the
++// counters of perf.h, the 15 busiest thread groups (CPU ms; threads with one
++// name are one group) and the 12 syscalls that took the most time (calls, ms).
++// "vpx" holds Visual Pinball's process numbers while it runs.
++#include <windows.h>
++#include <pdh.h>
++#include <pdhmsg.h>
++#include <psapi.h>
++#include <tlhelp32.h>
++#include <intrin.h>
++
++#include <algorithm>
++#include <cstdarg>
++#include <cstdio>
++#include <map>
++#include <mutex>
++#include <thread>
++#include <vector>
++
++#include "perf.h"
++#include "unspike.h"
++#include "version.h"
++
++#pragma comment(lib, "pdh.lib")
++
++namespace unspike::perf {
++bool g_on = false;
++std::atomic<u64> g_ctr[COUNTERS];
++
++namespace {
++constexpr u32 NSYS = 512;
++std::atomic<u64> g_sys_n[NSYS], g_sys_t[NSYS];  // calls, QPC ticks
++u32 sys_slot(u32 nr) { return nr < 500 ? nr : nr == 0xf0002 ? 510 : nr == 0xf0005 ? 511 : 509; }
++double g_qpc_ms = 0;  // ms per QPC tick
++
++struct FrameRec {
++    u64 at;
++    u32 ring, cmds;
++    u64 waited;
++};
++std::mutex g_fmu;
++std::vector<FrameRec> g_frames;  // since the last sample
++
++FILE* g_out = nullptr;
++std::string g_game;
++
++void put(std::string& s, const char* fmt, ...) {
++    char b[512];
++    va_list ap;
++    va_start(ap, fmt);
++    const int n = vsnprintf(b, sizeof b, fmt, ap);
++    va_end(ap);
++    if (n > 0) s.append(b, size_t(std::min(n, int(sizeof b) - 1)));
++}
++std::string jstr(const std::string& v) {
++    std::string o = "\"";
++    for (unsigned char c : v) {
++        if (c == '"' || c == '\\') o += '\\', o += char(c);
++        else if (c < 0x20) put(o, "\\u%04x", c);
++        else o += char(c);
++    }
++    return o + "\"";
++}
++u64 ft(const FILETIME& f) { return u64(f.dwHighDateTime) << 32 | f.dwLowDateTime; }
++
++const char* sys_name(u32 slot) {
++    switch (slot) {
++#define N(n, s) case n: return #s;
++    N(1, exit) N(3, read) N(4, write) N(5, open) N(6, close) N(10, unlink) N(19, lseek) N(20, getpid) N(33, access)
++    N(37, kill) N(42, pipe) N(45, brk) N(54, ioctl) N(78, gettimeofday) N(85, readlink) N(91, munmap) N(120, clone)
++    N(125, mprotect) N(140, _llseek) N(142, _newselect) N(146, writev) N(158, sched_yield) N(162, nanosleep)
++    N(163, mremap) N(168, poll) N(172, prctl) N(174, rt_sigaction) N(175, rt_sigprocmask) N(177, rt_sigtimedwait)
++    N(180, pread64) N(181, pwrite64) N(192, mmap2) N(195, stat64) N(196, lstat64) N(197, fstat64) N(220, madvise)
++    N(221, fcntl64) N(224, gettid) N(240, futex) N(256, set_tid_address) N(257, timer_create)
++    N(258, timer_settime) N(259, timer_gettime) N(263, clock_gettime) N(265, clock_nanosleep) N(268, tgkill)
++    N(289, send) N(290, sendto) N(291, recv) N(292, recvfrom) N(322, openat) N(327, fstatat64) N(356, eventfd2)
++    N(510, cacheflush) N(511, set_tls)
++#undef N
++    default: return nullptr;
++    }
++}
++
++// ---- threads: CPU per thread group, by the Windows thread description
++using NtQIT = LONG(NTAPI*)(HANDLE, int, void*, ULONG, ULONG*);
++struct ThreadSlot {
++    HANDLE h = nullptr;
++    u64 last = 0;      // CPU cycles (QueryThreadCycleTime: TSC ticks, not 15.6 ms quanta)
++    bool seen = false;
++    std::string module;  // of its start address, looked up once
++};
++std::map<DWORD, ThreadSlot> g_thr;
++
++std::string start_module(HANDLE h) {
++    static auto q = reinterpret_cast<NtQIT>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread"));
++    void* start = nullptr;
++    if (!q || q(h, 9 /* ThreadQuerySetWin32StartAddress */, &start, sizeof start, nullptr) != 0 || !start) return "?";
++    HMODULE m = nullptr;
++    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                            static_cast<LPCWSTR>(start), &m))
++        return "?";
++    wchar_t p[MAX_PATH];
++    const DWORD n = GetModuleFileNameW(m, p, MAX_PATH);
++    std::wstring s(p, n);
++    return narrow(s.substr(s.find_last_of(L"\\/") + 1));
++}
++
++// a thread's group: its description without the guest tid ("guest Main [1003]" -> "guest Main"),
++// else "(unnamed) <module of its start address>" (the GPU driver's, ANGLE's, the CRT's threads)
++std::string group_of(ThreadSlot& t) {
++    PWSTR d = nullptr;
++    std::wstring s;
++    if (SUCCEEDED(GetThreadDescription(t.h, &d)) && d) {
++        s = d;
++        LocalFree(d);
++    }
++    if (s.empty()) {
++        if (t.module.empty()) t.module = start_module(t.h);
++        return "(unnamed) " + t.module;
++    }
++    if (const size_t b = s.rfind(L" ["); b != std::wstring::npos && s.back() == L']') s.resize(b);
++    return narrow(s);
++}
++
++struct Group {
++    u64 cpu = 0;  // cycles
++    int n = 0;
++};
++std::map<std::string, Group> sample_threads() {
++    std::map<std::string, Group> out;
++    for (auto& [tid, s] : g_thr) s.seen = false;
++    // this process's threads only (a Toolhelp snapshot lists the whole system's: ~70 ms a second)
++    using NtGNT = LONG(NTAPI*)(HANDLE, HANDLE, ACCESS_MASK, ULONG, ULONG, HANDLE*);
++    static auto next = reinterpret_cast<NtGNT>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtGetNextThread"));
++    if (!next) return out;
++    HANDLE cur = nullptr;
++    for (HANDLE nh; next(GetCurrentProcess(), cur, THREAD_QUERY_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, 0, 0,
++                         &nh) == 0;) {
++        if (cur) CloseHandle(cur);
++        cur = nh;
++        ThreadSlot& s = g_thr[GetThreadId(nh)];
++        if (!s.h) DuplicateHandle(GetCurrentProcess(), nh, GetCurrentProcess(), &s.h, 0, FALSE, DUPLICATE_SAME_ACCESS);
++        if (!s.h) continue;
++        ULONG64 now = 0;
++        if (!QueryThreadCycleTime(s.h, &now)) continue;
++        Group& g = out[group_of(s)];
++        g.cpu += now >= s.last ? now - s.last : 0;
++        s.last = now;
++        // an ended thread is still listed while a handle (ours) holds it: its last cycles counted, let it go
++        DWORD code = 0;
++        if (GetExitCodeThread(s.h, &code) && code != STILL_ACTIVE) continue;
++        g.n++;
++        s.seen = true;
++    }
++    if (cur) CloseHandle(cur);
++    for (auto it = g_thr.begin(); it != g_thr.end();) {  // threads that ended
++        if (!it->second.seen) {
++            if (it->second.h) CloseHandle(it->second.h);
++            it = g_thr.erase(it);
++        } else {
++            ++it;
++        }
++    }
++    return out;
++}
++
++// ---- Visual Pinball's process, while it runs
++struct Other {
++    HANDLE h = nullptr;
++    DWORD pid = 0;
++    u64 cpu_last = 0;
++    u64 look_at = 0;  // when to look for it again (ns)
++};
++Other g_vpx;
++
++void find_vpx(u64 now) {
++    if (g_vpx.h) {
++        if (WaitForSingleObject(g_vpx.h, 0) != WAIT_OBJECT_0) return;
++        CloseHandle(g_vpx.h);
++        g_vpx = Other{};
++    }
++    if (now < g_vpx.look_at) return;
++    g_vpx.look_at = now + 2000000000ULL;
++    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
++    if (snap == INVALID_HANDLE_VALUE) return;
++    PROCESSENTRY32W pe{sizeof pe};
++    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
++        if (_wcsnicmp(pe.szExeFile, L"VPinballX", 9) == 0) {
++            g_vpx.h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pe.th32ProcessID);
++            if (g_vpx.h) {
++                g_vpx.pid = pe.th32ProcessID;
++                FILETIME c, e, k, u;
++                if (GetProcessTimes(g_vpx.h, &c, &e, &k, &u)) g_vpx.cpu_last = ft(k) + ft(u);
++            }
++            break;
++        }
++    CloseHandle(snap);
++}
++
++// ---- GPU, per process: the "GPU Engine" and "GPU Process Memory" counters
++struct Gpu {
++    PDH_HQUERY q = nullptr;
++    PDH_HCOUNTER eng = nullptr, mem = nullptr;
++    bool ok = false;
++    std::vector<BYTE> buf;
++    void init() {
++        if (PdhOpenQueryW(nullptr, 0, &q) != ERROR_SUCCESS) return;
++        ok = PdhAddEnglishCounterW(q, L"\\GPU Engine(*)\\Utilization Percentage", 0, &eng) == ERROR_SUCCESS &&
++             PdhAddEnglishCounterW(q, L"\\GPU Process Memory(*)\\Dedicated Usage", 0, &mem) == ERROR_SUCCESS;
++        if (ok) PdhCollectQueryData(q);
++    }
++    // sums, over the instances of pid (pid_<n>_...) whose name holds `kind` (nullptr: all)
++    struct Read {
++        std::map<DWORD, double> d3, vdec, mb;
++    };
++    void sum(PDH_HCOUNTER c, const std::vector<DWORD>& pids, const wchar_t* kind, std::map<DWORD, double>& out,
++             double scale) {
++        DWORD bytes = 0, n = 0;
++        if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &bytes, &n, nullptr) != PDH_MORE_DATA)
++            return;
++        buf.resize(bytes);
++        auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
++        if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &bytes, &n, items) != ERROR_SUCCESS)
++            return;
++        for (DWORD i = 0; i < n; i++) {
++            if (items[i].FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && items[i].FmtValue.CStatus != PDH_CSTATUS_NEW_DATA)
++                continue;
++            const wchar_t* name = items[i].szName;
++            if (wcsncmp(name, L"pid_", 4) != 0) continue;
++            const DWORD pid = wcstoul(name + 4, nullptr, 10);
++            if (std::find(pids.begin(), pids.end(), pid) == pids.end()) continue;
++            if (kind && !wcsstr(name, kind)) continue;
++            out[pid] += items[i].FmtValue.doubleValue * scale;
++        }
++    }
++    Read read(const std::vector<DWORD>& pids) {
++        Read r;
++        if (!ok || PdhCollectQueryData(q) != ERROR_SUCCESS) return r;
++        sum(eng, pids, L"engtype_3D", r.d3, 1);
++        sum(eng, pids, L"engtype_VideoDecode", r.vdec, 1);
++        sum(mem, pids, nullptr, r.mb, 1.0 / 1048576);
++        return r;
++    }
++};
++
++// ---- the sampler
++void sampler() {
++    name_this_thread(L"host perf");
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);  // on time even when the cores are full
++    Gpu gpu;
++    gpu.init();
++    const u64 t0 = mono_ns();
++    u64 last = t0, last_frame_at = 0, ctr_last[COUNTERS] = {}, sys_n_last[NSYS] = {}, sys_t_last[NSYS] = {};
++    u64 cpu_last = 0, pf_last = 0, rd_last = 0, wr_last = 0, idle_last = 0, tot_last = 0;
++    const DWORD me = GetCurrentProcessId();
++    std::vector<FrameRec> frames;
++    u64 tsc_last = __rdtsc();
++    for (u64 tick = 1;; tick++) {
++        const u64 due = t0 + tick * 1000000000ULL, now0 = mono_ns();
++        if (due > now0) sleep_ns(due - now0);
++        const u64 now = mono_ns(), tsc = __rdtsc();
++        const double dt = (now - last) / 1e9;
++        const double tsc_per_ms = (tsc - tsc_last) / (dt * 1000);  // the thread cycle counts' unit
++        last = now;
++        tsc_last = tsc;
++        u64 c_thr = 0, c_gpu = 0;  // the monitor's own cost, QPC ticks
++        const u64 t_sample = ticks();
++        std::string s;
++        FILETIME wall;
++        GetSystemTimeAsFileTime(&wall);
++        put(s, "{\"t\":%llu,\"wall\":%llu", tick, (ft(wall) - 116444736000000000ULL) / 10000);
++
++        // the screen
++        {
++            std::lock_guard lk(g_fmu);
++            frames.swap(g_frames);
++        }
++        if (!frames.empty() || last_frame_at) {
++            std::vector<double> iv;
++            u64 waited = 0, ring = 0, cmds = 0;
++            u32 ring_max = 0;
++            std::string hitches;
++            for (auto& f : frames) {
++                if (last_frame_at) {
++                    const double ms = (f.at - last_frame_at) / 1e6;
++                    iv.push_back(ms);
++                    if (ms > 50) put(hitches, "%s[%.2f,%.0f]", hitches.empty() ? "" : ",", (f.at - t0) / 1e9, ms);
++                }
++                last_frame_at = f.at;
++                waited += f.waited;
++                ring += f.ring;
++                cmds += f.cmds;
++                ring_max = std::max(ring_max, f.ring);
++            }
++            // no frame at all this second: the gap so far is a hitch in progress
++            if (frames.empty()) iv.push_back((now - last_frame_at) / 1e6);
++            std::sort(iv.begin(), iv.end());
++            auto pct = [&](double p) { return iv.empty() ? 0.0 : iv[std::min(iv.size() - 1, size_t(p * iv.size()))]; };
++            double avg = 0;
++            for (double v : iv) avg += v;
++            avg = iv.empty() ? 0 : avg / iv.size();
++            const size_t nf = frames.size();
++            put(s, ",\"fps\":%.1f,\"ft\":{\"avg\":%.1f,\"p50\":%.1f,\"p95\":%.1f,\"max\":%.1f},\"hitch\":[%s]", nf / dt,
++                avg, pct(0.5), pct(0.95), iv.empty() ? 0.0 : iv.back(), hitches.c_str());
++            // (a frame after a long pause brings all of the pause's waiting: at most the whole second)
++            put(s, ",\"wait\":%.2f,\"ring_kb\":%.0f,\"ring_kb_max\":%.0f,\"cmds\":%.0f", std::min(1.0, waited / 1e9 / dt),
++                nf ? ring / 1024.0 / nf : 0.0, ring_max / 1024.0, nf ? double(cmds) / nf : 0.0);
++            frames.clear();
++        }
++
++        // the process and the machine
++        FILETIME c, e, k, u, si, sk, su;
++        GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
++        const u64 cpu = ft(k) + ft(u);
++        PROCESS_MEMORY_COUNTERS_EX pm{};
++        pm.cb = sizeof pm;
++        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof pm);
++        IO_COUNTERS io{};
++        GetProcessIoCounters(GetCurrentProcess(), &io);
++        GetSystemTimes(&si, &sk, &su);
++        const u64 idle = ft(si), tot = ft(sk) + ft(su);  // kernel time includes idle
++        MEMORYSTATUSEX ms{sizeof ms};
++        GlobalMemoryStatusEx(&ms);
++        if (cpu_last) {
++            put(s, ",\"cpu\":%.2f,\"priv_mb\":%.0f,\"ws_mb\":%.0f,\"pf\":%.0f,\"rd_mb\":%.1f,\"wr_mb\":%.1f",
++                (cpu - cpu_last) / 1e7 / dt, pm.PrivateUsage / 1048576.0, pm.WorkingSetSize / 1048576.0,
++                (pm.PageFaultCount - pf_last) / dt, (io.ReadTransferCount - rd_last) / 1048576.0 / dt,
++                (io.WriteTransferCount - wr_last) / 1048576.0 / dt);
++            put(s, ",\"sys_busy\":%.2f,\"avail_mb\":%.0f",
++                tot > tot_last ? 1.0 - double(idle - idle_last) / double(tot - tot_last) : 0.0,
++                ms.ullAvailPhys / 1048576.0);
++        }
++        cpu_last = cpu;
++        pf_last = pm.PageFaultCount;
++        rd_last = io.ReadTransferCount;
++        wr_last = io.WriteTransferCount;
++        idle_last = idle;
++        tot_last = tot;
++
++        // Visual Pinball, and the GPU of both
++        find_vpx(now);
++        std::vector<DWORD> pids = {me};
++        if (g_vpx.h) pids.push_back(g_vpx.pid);
++        const u64 g0 = ticks();
++        const Gpu::Read gr = gpu.read(pids);
++        c_gpu = ticks() - g0;
++        if (gpu.ok)
++            put(s, ",\"gpu3d\":%.1f,\"gpu_vdec\":%.1f,\"gpu_mb\":%.0f", gr.d3.count(me) ? gr.d3.at(me) : 0.0,
++                gr.vdec.count(me) ? gr.vdec.at(me) : 0.0, gr.mb.count(me) ? gr.mb.at(me) : 0.0);
++        if (g_vpx.h) {
++            FILETIME vc, ve, vk, vu;
++            PROCESS_MEMORY_COUNTERS_EX vm{};
++            vm.cb = sizeof vm;
++            if (GetProcessTimes(g_vpx.h, &vc, &ve, &vk, &vu) &&
++                GetProcessMemoryInfo(g_vpx.h, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&vm), sizeof vm)) {
++                const u64 vcpu = ft(vk) + ft(vu);
++                put(s, ",\"vpx\":{\"pid\":%lu,\"cpu\":%.2f,\"priv_mb\":%.0f,\"ws_mb\":%.0f", g_vpx.pid,
++                    (vcpu - g_vpx.cpu_last) / 1e7 / dt, vm.PrivateUsage / 1048576.0, vm.WorkingSetSize / 1048576.0);
++                if (gpu.ok)
++                    put(s, ",\"gpu3d\":%.1f,\"gpu_mb\":%.0f", gr.d3.count(g_vpx.pid) ? gr.d3.at(g_vpx.pid) : 0.0,
++                        gr.mb.count(g_vpx.pid) ? gr.mb.at(g_vpx.pid) : 0.0);
++                s += '}';
++                g_vpx.cpu_last = vcpu;
++            }
++        }
++
++        // counters
++        static const char* cname[COUNTERS] = {"inval", "inval_kb", "thr_new", "thr_reuse", "zero_mb", "mmap_mb", "view_mb"};
++        static const double cdiv[COUNTERS] = {1, 1024, 1, 1, 1048576, 1048576, 1048576};
++        s += ",\"ctr\":{";
++        for (int i = 0; i < COUNTERS; i++) {
++            const u64 v = g_ctr[i].load(std::memory_order_relaxed);
++            put(s, "%s\"%s\":%.6g", i ? "," : "", cname[i], (v - ctr_last[i]) / cdiv[i]);
++            ctr_last[i] = v;
++        }
++        s += '}';
++
++        // threads
++        {
++            const u64 h0 = ticks();
++            auto groups = sample_threads();
++            c_thr = ticks() - h0;
++            std::vector<std::pair<std::string, Group>> v(groups.begin(), groups.end());
++            std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second.cpu > b.second.cpu; });
++            s += ",\"thr\":[";
++            for (size_t i = 0; i < v.size() && i < 15; i++) {
++                if (v[i].second.cpu == 0 && i) break;
++                put(s, "%s[%s,%.1f,%d]", i ? "," : "", jstr(v[i].first).c_str(), v[i].second.cpu / tsc_per_ms / dt,
++                    v[i].second.n);
++            }
++            put(s, "],\"nthr\":%zu", g_thr.size());
++        }
++
++        // syscalls
++        {
++            struct Sc { u32 slot; u64 n, t; };
++            std::vector<Sc> v;
++            u64 total_n = 0;
++            for (u32 i = 0; i < NSYS; i++) {
++                const u64 n = g_sys_n[i].load(std::memory_order_relaxed), t = g_sys_t[i].load(std::memory_order_relaxed);
++                if (n != sys_n_last[i]) v.push_back({i, n - sys_n_last[i], t - sys_t_last[i]}), total_n += n - sys_n_last[i];
++                sys_n_last[i] = n;
++                sys_t_last[i] = t;
++            }
++            std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.t > b.t; });
++            put(s, ",\"sysn\":%llu,\"sys\":[", total_n);
++            for (size_t i = 0; i < v.size() && i < 12; i++) {
++                const char* n = sys_name(v[i].slot);
++                char nb[24];
++                if (!n) { snprintf(nb, sizeof nb, "nr%u", v[i].slot); n = nb; }
++                put(s, "%s[\"%s\",%llu,%.1f]", i ? "," : "", n, v[i].n, v[i].t * g_qpc_ms / dt);
++            }
++            s += ']';
++        }
++        put(s, ",\"self\":{\"thr\":%.1f,\"gpu\":%.1f,\"all\":%.1f}", c_thr * g_qpc_ms, c_gpu * g_qpc_ms,
++            (ticks() - t_sample) * g_qpc_ms);
++        s += "}\n";
++        fputs(s.c_str(), g_out);
++        fflush(g_out);
++    }
++}
++}  // namespace
++
++u64 ticks() {
++    LARGE_INTEGER c;
++    QueryPerformanceCounter(&c);
++    return u64(c.QuadPart);
++}
++
++void syscall_done(u32 nr, u64 t0) {
++    const u32 s = sys_slot(nr);
++    g_sys_n[s].fetch_add(1, std::memory_order_relaxed);
++    g_sys_t[s].fetch_add(ticks() - t0, std::memory_order_relaxed);
++}
++
++void frame(u32 ring_bytes, u32 cmds, u64 waited_ns) {
++    if (!g_on) return;
++    const u64 now = mono_ns();
++    std::lock_guard lk(g_fmu);
++    g_frames.push_back({now, ring_bytes, cmds, waited_ns});
++}
++
++void name_this_thread(const std::wstring& name) { SetThreadDescription(GetCurrentThread(), name.c_str()); }
++void name_thread(void* handle, const std::wstring& name) {
++    if (handle) SetThreadDescription(static_cast<HANDLE>(handle), name.c_str());
++}
++
++bool start(const std::wstring& path, const std::string& game) {
++    g_out = _wfopen(path.c_str(), L"wb");
++    if (!g_out) {
++        logf("[perf] cannot write %s\n", narrow(path).c_str());
++        return false;
++    }
++    g_game = game;
++    LARGE_INTEGER f;
++    QueryPerformanceFrequency(&f);
++    g_qpc_ms = 1000.0 / double(f.QuadPart);
++    int r[4];
++    char brand[49] = {};
++    for (int i = 0; i < 3; i++) {
++        __cpuid(r, int(0x80000002 + i));
++        memcpy(brand + i * 16, r, 16);
++    }
++    MEMORYSTATUSEX ms{sizeof ms};
++    GlobalMemoryStatusEx(&ms);
++    FILETIME wall;
++    GetSystemTimeAsFileTime(&wall);
++    std::string s;
++    put(s, "{\"hdr\":1,\"version\":\"%s\",\"jit\":\"%s\",\"game\":%s,\"cpu\":%s,\"ncpu\":%lu,\"ram_mb\":%.0f,\"wall\":%llu}\n",
++        UNSPIKE_VERSION, S2_JIT_NAME, jstr(game).c_str(), jstr(brand).c_str(), GetActiveProcessorCount(ALL_PROCESSOR_GROUPS),
++        ms.ullTotalPhys / 1048576.0, (ft(wall) - 116444736000000000ULL) / 10000);
++    fputs(s.c_str(), g_out);
++    fflush(g_out);
++    g_on = true;
++    std::thread(sampler).detach();
++    logf("[perf] writing %s\n", narrow(path).c_str());
++    return true;
++}
++
++}  // namespace unspike::perf
+diff --git a/src/perf.h b/src/perf.h
+new file mode 100644
+index 0000000..80d18e2
+--- /dev/null
++++ b/src/perf.h
+@@ -0,0 +1,51 @@
++// perf.h - the performance monitor (--perf <file>): once a second, one JSON line
++// of what the run cost and where: the screen's frame times and hitches, CPU per
++// host thread (guest threads carry the name the game gave them), the busiest
++// syscalls, memory, I/O, GPU, JIT churn, and the same process-level numbers for
++// Visual Pinball when it runs beside. tools/perf-report.py reads the file.
++//
++// Off (the default), every hook below is one predictable branch on g_on.
++#pragma once
++#include <atomic>
++#include <cstdint>
++#include <string>
++
++namespace unspike::perf {
++using u32 = uint32_t;
++using u64 = uint64_t;
++
++extern bool g_on;  // set once at start, before any guest thread runs
++
++// starts the sampler thread writing to `path` (one line per second, flushed)
++bool start(const std::wstring& path, const std::string& game);
++
++// names the calling host thread (Windows thread description: debuggers and the
++// sampler both see it); done whether perf is on or not
++void name_this_thread(const std::wstring& name);
++void name_thread(void* handle, const std::wstring& name);
++
++// counters
++enum Counter {
++    INVAL,         // JIT code-cache invalidations (all threads, one per range)
++    INVAL_BYTES,
++    THR_NEW,       // a guest thread got a new jit (compiles everything again)
++    THR_REUSE,     // ... or a pooled one
++    ZERO_BYTES,    // madvise(DONTNEED) zeroing
++    MMAP_BYTES,    // private anonymous mappings made
++    VIEW_BYTES,    // card-image / shared views made
++    COUNTERS
++};
++extern std::atomic<u64> g_ctr[COUNTERS];
++inline void count(Counter c, u64 n = 1) {
++    if (g_on) g_ctr[c].fetch_add(n, std::memory_order_relaxed);
++}
++
++// syscalls: time in the call (wall time: a blocking futex counts its wait)
++u64 ticks();
++void syscall_done(u32 nr, u64 t0);
++
++// the screen, at each presented frame: the ring bytes and commands it took and
++// how long the screen thread waited on the guest since the previous one
++void frame(u32 ring_bytes, u32 cmds, u64 waited_ns);
++
++}  // namespace unspike::perf
+diff --git a/src/proc.cpp b/src/proc.cpp
+index 4c0ef4a..aeac113 100644
+--- a/src/proc.cpp
++++ b/src/proc.cpp
+@@ -46,6 +46,14 @@ static std::string maps(Process& p) {
+ void install_proc(Process& p, const std::vector<std::string>& argv) {
+     std::string cmdline;
+     for (auto& a : argv) cmdline += a + '\0';
++    // pthread_setname_np for another thread: /proc/self/task/<tid>/comm (or /proc/<pid>/task/...)
++    p.vfs.proc_write = [&p](const std::string& c, const std::string& data) {
++        const size_t t = c.find("/task/");
++        if (t == std::string::npos || c.size() < 5 || c.compare(c.size() - 5, 5, "/comm") != 0) return;
++        std::string n = data.substr(0, 15);
++        while (!n.empty() && (n.back() == '\n' || n.back() == '\0')) n.pop_back();
++        p.set_thread_name(u32(strtoul(c.c_str() + t + 6, nullptr, 10)), n);
++    };
+     p.vfs.proc_gen = [&p, cmdline](const std::string& c, std::string& out) -> bool {
+         auto self = [&](const char* tail) {
+             return c == std::string("/proc/self/") + tail || c == "/proc/" + std::to_string(p.pid) + "/" + tail;
+@@ -54,7 +62,8 @@ void install_proc(Process& p, const std::vector<std::string>& argv) {
+         if (self("cmdline")) { out = cmdline; return true; }
+         if (self("comm")) { out = "game\n"; return true; }
+         if (c.rfind("/proc/self/task/", 0) == 0 && c.size() > 5 && c.compare(c.size() - 5, 5, "/comm") == 0) {
+-            out = "game\n";
++            const std::string n = p.thread_name(u32(strtoul(c.c_str() + 16, nullptr, 10)));
++            out = (n.empty() ? "game" : n) + "\n";
+             return true;
+         }
+         if (c == "/proc/meminfo") {  // the host's memory, as the reference saw WSL's
 diff --git a/src/spike2_lcd.cpp b/src/spike2_lcd.cpp
 new file mode 100644
-index 0000000..488b322
+index 0000000..2173a7f
 --- /dev/null
 +++ b/src/spike2_lcd.cpp
 @@ -0,0 +1,142 @@
@@ -793,11 +1615,64 @@ index 0000000..488b322
 +    }
 +}
 +}  // namespace unspike
+diff --git a/src/syscall.cpp b/src/syscall.cpp
+index eeea098..4673bb6 100644
+--- a/src/syscall.cpp
++++ b/src/syscall.cpp
+@@ -438,7 +438,18 @@ s64 Process::syscall(Thread& t) {
+     case 205: ret = 0; break;                       // getgroups32
+     case 256: t.clear_child_tid = a0; ret = t.tid; break;  // set_tid_address
+     case 338: t.robust_list = a0; ret = 0; break;   // set_robust_list
+-    case 172: ret = 0; break;                       // prctl
++    case 172: {  // prctl: the thread's name (PR_SET_NAME / PR_GET_NAME, 16 bytes with the NUL); the rest succeeds
++        ret = 0;
++        if (a0 == 15) {
++            char nm[17] = {};
++            for (u32 k = 0; k < 16 && mem.check(a1 + k, 1, P_R) && (nm[k] = char(*mem.ptr(a1 + k))); k++) {}
++            set_thread_name(t.tid, nm);
++        } else if (a0 == 16) {
++            const std::string nm = thread_name(t.tid).substr(0, 15);
++            if (!mem.copy_out(a1, nm.c_str(), u32(nm.size() + 1))) ret = -L_EFAULT;
++        }
++        break;
++    }
+     case 60: ret = 022; break;                      // umask
+     case 114: ret = -L_ECHILD; break;               // wait4
+     case 11: ret = -L_ENOSYS; break;                // execve (fork is not supported either)
+diff --git a/src/timer.cpp b/src/timer.cpp
+index 3777391..b464048 100644
+--- a/src/timer.cpp
++++ b/src/timer.cpp
+@@ -10,6 +10,7 @@
+ #include <chrono>
+ #include <thread>
+ 
++#include "perf.h"
+ #include "unspike.h"
+ 
+ namespace unspike {
+@@ -35,6 +36,7 @@ struct Timers {
+         std::thread([this] { loop(); }).detach();
+     }
+     void loop() {
++        perf::name_this_thread(L"host timers");
+         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+         for (;;) {
+             std::vector<std::pair<PTimer, int>> fire;
 diff --git a/src/unspike.h b/src/unspike.h
-index ed1ca6c..f355ee1 100644
+index ed1ca6c..3209981 100644
 --- a/src/unspike.h
 +++ b/src/unspike.h
-@@ -249,6 +249,7 @@ public:
+@@ -193,6 +193,8 @@ public:
+     std::map<std::string, std::function<FilePtr()>> dev_hooks;
+     // contents of a synthesised /proc or /sys file ("" + false = absent)
+     std::function<bool(const std::string& canon, std::string& out)> proc_gen;
++    // what is written to one (a thread's name into /proc/self/task/<tid>/comm)
++    std::function<void(const std::string& canon, const std::string& data)> proc_write;
+     int open(const std::string& abs, int flags, u32 mode, FilePtr& out);
+     int stat(const std::string& abs, Stat& st, bool follow);
+     int readlink(const std::string& abs, std::string& out);
+@@ -249,6 +251,7 @@ public:
      std::vector<Thread*> thread_pool;
      std::atomic<u32> next_tid{1000};
      std::atomic<bool> exiting{false};
@@ -805,7 +1680,27 @@ index ed1ca6c..f355ee1 100644
      std::atomic<int> exit_code{0};
      std::atomic<int> live_threads{0};
      u32 pid = 1000;
-@@ -316,6 +317,7 @@ struct LoadInfo {
+@@ -268,6 +271,9 @@ public:
+     int run_main(u32 entry, u32 sp);
+     Thread* new_thread();
+     void invalidate_code(u32 addr, u32 len);
++    // the name the game gave a thread (prctl PR_SET_NAME, /proc/self/task/<tid>/comm)
++    void set_thread_name(u32 tid, const std::string& name);
++    std::string thread_name(u32 tid);
+     s64 syscall(Thread& t);
+     bool strace = false;
+ };
+@@ -296,6 +302,9 @@ public:
+     size_t cpu_id;
+     std::atomic<bool> halt_req{false};
+     bool exited = false;
++    std::string name;      // the game's name for it (guarded by proc.thr_mu)
++    void* host = nullptr;  // its host thread (a HANDLE), while it runs
++    void describe();       // the host thread's description, "guest <name> [<tid>]" (thr_mu held)
+     u32* regs();         // r0..r15
+     u32* ext_regs();     // s0..s63 / d0..d31
+     u32 cpsr();
+@@ -316,6 +325,7 @@ struct LoadInfo {
      u32 entry = 0;        // where to start (interpreter entry if any)
      u32 prog_entry = 0;   // AT_ENTRY
      u32 phdr = 0, phnum = 0, phent = 0;
@@ -814,7 +1709,7 @@ index ed1ca6c..f355ee1 100644
      u32 brk = 0;
  };
 diff --git a/src/unspike.rc b/src/unspike.rc
-index cf17bae..ecbfb7f 100644
+index f88fe1e..7af01ba 100644
 --- a/src/unspike.rc
 +++ b/src/unspike.rc
 @@ -1,6 +1,2 @@
@@ -826,132 +1721,470 @@ index cf17bae..ecbfb7f 100644
 -101 RCDATA "../assets/logo.png"
 +// Resource 1 supplies the SPIKE 2 VPX icon for the executable and LCD window.
 +1 ICON "../assets/spike2_vpx.ico"
+diff --git a/src/vfs.cpp b/src/vfs.cpp
+index d9165e5..cc11271 100644
+--- a/src/vfs.cpp
++++ b/src/vfs.cpp
+@@ -296,7 +296,8 @@ std::vector<std::pair<std::string, u8>> Vfs::list_dir(const std::string& canon)
+ // ---------------------------------------------------------------- files
+ class StringFile : public File {  // a synthesised /proc or /sys file
+ public:
+-    explicit StringFile(std::string s) : s_(std::move(s)) {}
++    explicit StringFile(std::string s, const std::function<void(const std::string&, const std::string&)>* on_write = nullptr)
++        : s_(std::move(s)), on_write_(on_write) {}
+     s64 read(void* b, u32 n) override { s64 r = pread(b, n, pos_); if (r > 0) pos_ += r; return r; }
+     s64 pread(void* b, u32 n, s64 off) override {
+         if (off < 0) return -L_EINVAL;
+@@ -305,7 +306,10 @@ public:
+         memcpy(b, s_.data() + off, k);
+         return s64(k);
+     }
+-    s64 write(const void*, u32 n) override { return n; }  // e.g. /proc/self/task/N/comm
++    s64 write(const void* b, u32 n) override {  // e.g. /proc/self/task/N/comm
++        if (on_write_ && *on_write_) (*on_write_)(path, std::string(static_cast<const char*>(b), n));
++        return n;
++    }
+     s64 lseek(s64 off, int whence) override {
+         const s64 np = whence == 0 ? off : whence == 1 ? pos_ + off : s64(s_.size()) + off;
+         if (np < 0) return -L_EINVAL;
+@@ -315,6 +319,7 @@ public:
+ private:
+     std::string s_;
+     s64 pos_ = 0;
++    const std::function<void(const std::string&, const std::string&)>* on_write_;
+ };
+ 
+ class HostFile : public File {
+@@ -541,7 +546,7 @@ int Vfs::open(const std::string& abs, int flags, u32 mode, FilePtr& out) {
+         } else {
+             std::string s;
+             if (!proc_gen || !proc_gen(canon, s)) return -L_ENOENT;
+-            out = std::make_shared<StringFile>(std::move(s));
++            out = std::make_shared<StringFile>(std::move(s), &proc_write);
+         }
+         out->path = canon;
+         return 0;
 diff --git a/src/video.cpp b/src/video.cpp
+index 6954e6b..7b1d69a 100644
 --- a/src/video.cpp
 +++ b/src/video.cpp
-@@ -32,6 +32,7 @@
+@@ -1,5 +1,6 @@
+ // video.cpp - the host half of the video bridge: decodes the game's clips with
+-// Windows' own H.264 decoder (Media Foundation) into the padvid block that the
++// Windows' own H.264 decoder (Media Foundation, on the GPU when it can: see
++// Gpu below) into the padvid block that the
+ // guest half (spike2-vpx's gstvid.c in hwshim.so, MIT, (c) A. J. Bergh) reads.
+ //
+ // The game plays its videos through GStreamer, filesrc -> qtdemux -> vpudec,
+@@ -21,8 +22,11 @@
+ // own file system, so nothing is extracted to disk. The screen (display.cpp)
+ // reads frames straight out of the ring too: the GL bridge names a ring offset
+ // instead of copying 1.5 MB of pixels through the GL ring (video_ring()).
++#include "perf.h"
+ #include "unspike.h"
+ 
++#include <d3d11.h>
++#include <dxgi.h>
+ #include <mfapi.h>
+ #include <mferror.h>
+ #include <mfidl.h>
+@@ -32,6 +36,7 @@
  #include <winioctl.h>
  
  #include <atomic>
-+#include <memory>
++#include <mutex>
  #include <thread>
  
  namespace unspike {
-@@ -76,7 +77,7 @@
+@@ -60,6 +65,7 @@ static_assert(sizeof(Chan) == 564 && sizeof(Shm) <= HDR, "padvid.h layout");
+ u8* g_base;  // the whole block
+ std::function<FilePtr(const std::string&)> g_open;
+ bool g_verbose_vid;
++bool g_reopen;  // UNSPIKE_VIDEO_REOPEN=1: reopen the clip on every request, as before 1.0.2
+ 
+ Shm* shm() { return reinterpret_cast<Shm*>(g_base); }
+ u32 get(volatile u32& f) { return f; }
+@@ -67,16 +73,78 @@ void put(volatile u32& f, u32 v) { MemoryBarrier(); f = v; }
+ 
+ template <class T> struct Com {  // a minimal COM pointer
+     T* p = nullptr;
+-    ~Com() { if (p) p->Release(); }
++    Com() = default;
++    Com(const Com&) = delete;
++    Com& operator=(const Com&) = delete;
++    ~Com() { reset(); }
++    void reset() { if (p) p->Release(); p = nullptr; }
+     T** operator&() { return &p; }
+     T* operator->() const { return p; }
+     explicit operator bool() const { return p != nullptr; }
+ };
+ 
++// The GPU decoder: one D3D11 device for all the channels, made at the first
++// clip. Media Foundation's H.264 decoder decodes on it (DXVA) when the source
++// reader is given its device manager; frames come back as D3D11 textures and
++// are copied back to memory through a staging texture (Clip::next). Any
++// failure falls back to the software decoder, per clip; after 3 the GPU is
++// left alone for the session. UNSPIKE_VIDEO_HW=0 never tries it.
++struct Gpu {
++    std::mutex mu;  // the device's immediate context, shared by the channels
++    bool tried = false;
++    Com<ID3D11Device> dev;
++    Com<ID3D11DeviceContext> ctx;
++    Com<IMFDXGIDeviceManager> mgr;
++    std::atomic<int> fails{0};
++} g_gpu;
++
++IMFDXGIDeviceManager* gpu_manager() {
++    std::lock_guard<std::mutex> lk(g_gpu.mu);
++    if (!g_gpu.tried) {
++        g_gpu.tried = true;
++        const char* why = nullptr;
++        const char* env = getenv("UNSPIKE_VIDEO_HW");
++        UINT token = 0;
++        if (env && *env == '0') why = "UNSPIKE_VIDEO_HW=0";
++        else if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
++                                          D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
++                                          nullptr, 0, D3D11_SDK_VERSION, &g_gpu.dev, nullptr, &g_gpu.ctx)))
++            why = "no D3D11 video device";
++        else if (FAILED(MFCreateDXGIDeviceManager(&token, &g_gpu.mgr)) ||
++                 FAILED(g_gpu.mgr->ResetDevice(g_gpu.dev.p, token)))
++            why = "no DXGI device manager";
++        if (!why) {
++            Com<ID3D10Multithread> mt;  // the decoder and the channels share the device
++            if (SUCCEEDED(g_gpu.dev->QueryInterface(IID_PPV_ARGS(&mt)))) mt->SetMultithreadProtected(TRUE);
++            char name[128] = "?";
++            Com<IDXGIDevice> dd;
++            Com<IDXGIAdapter> ad;
++            DXGI_ADAPTER_DESC desc;
++            if (SUCCEEDED(g_gpu.dev->QueryInterface(IID_PPV_ARGS(&dd))) && SUCCEEDED(dd->GetAdapter(&ad)) &&
++                SUCCEEDED(ad->GetDesc(&desc)))
++                WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof name, nullptr, nullptr);
++            logf("[video] decoder: hardware (%s)\n", name);
++        } else {
++            g_gpu.mgr.reset();
++            g_gpu.ctx.reset();
++            g_gpu.dev.reset();
++            logf("[video] decoder: software (%s)\n", why);
++        }
++    }
++    return g_gpu.fails < 3 ? g_gpu.mgr.p : nullptr;
++}
++void gpu_failed(u32 c, const char* why) {
++    const int n = ++g_gpu.fails;
++    logf("[video] ch%u GPU decoding failed (%s): software for this clip%s\n", c, why,
++         n == 3 ? "; the GPU is not used again this session" : "");
++}
++
  // A clip, decoded frame by frame as I420 at its visible size.
  class Clip {
  public:
 -    bool open(const std::string& guest_path, u32 start_ms) {
-+    bool open(const std::string& guest_path) {
++    // gpu: decode on it (its device manager), or null for software
++    bool open(const std::string& guest_path, u32 start_ms, IMFDXGIDeviceManager* gpu) {
++        hw_ = gpu != nullptr;
          FilePtr f = g_open(guest_path);
          if (!f) { why_ = "cannot open"; return false; }
          Stat st;
-@@ -139,13 +140,16 @@
-             nframes_ = u32((dur.uhVal.QuadPart * num + u64(den) * 5000000) / (u64(den) * 10000000));
-         PropVariantClear(&dur);
- 
--        if (start_ms) {  // to the keyframe before; frames before the time are skipped
--            PROPVARIANT pos;
--            InitPropVariantFromInt64(s64(start_ms) * 10000, &pos);
--            rd_->SetCurrentPosition(GUID_NULL, pos);
--            PropVariantClear(&pos);
--            skip_until_ = s64(start_ms) * 10000 - 5000;
--        }
-+        return true;
-+    }
-+    // The reader seeks to the preceding keyframe. Skip samples before the requested time.
-+    bool seek(u32 start_ms) {
-+        PROPVARIANT pos;
-+        InitPropVariantFromInt64(s64(start_ms) * 10000, &pos);
-+        const HRESULT hr = rd_->SetCurrentPosition(GUID_NULL, pos);
-+        PropVariantClear(&pos);
-+        if (FAILED(hr)) { why_ = "cannot seek"; return false; }
-+        skip_until_ = s64(start_ms) * 10000 - 5000;
+@@ -96,8 +164,14 @@ public:
+             if (SUCCEEDED(bs->QueryInterface(IID_PPV_ARGS(&ba)))) ba->SetString(MF_BYTESTREAM_CONTENT_TYPE, L"video/mp4");
+         }
+         Com<IMFAttributes> attr;
+-        MFCreateAttributes(&attr, 2);
+-        attr->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);  // any decoder output -> NV12
++        MFCreateAttributes(&attr, 3);
++        if (gpu) {
++            attr->SetUnknown(MF_SOURCE_READER_D3D_MANAGER, gpu);
++            attr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
++            attr->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);  // the D3D-aware converter
++        } else {
++            attr->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);  // any decoder output -> NV12
++        }
+         if (FAILED(MFCreateSourceReaderFromByteStream(bs.p, attr.p, &rd_.p))) { why_ = "not a media file"; return false; }
+         rd_->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+         rd_->SetStreamSelection(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), TRUE);
+@@ -145,6 +219,7 @@ public:
+             rd_->SetCurrentPosition(GUID_NULL, pos);
+             PropVariantClear(&pos);
+             skip_until_ = s64(start_ms) * 10000 - 5000;
++            floor_ = s64(start_ms) * 10000;
+         }
          return true;
      }
-     // the next frame into dst (w*h*3/2 bytes); false at the end of the clip
-@@ -209,7 +213,8 @@
+@@ -154,13 +229,24 @@ public:
+             DWORD fl = 0;
+             LONGLONG ts = 0;
+             Com<IMFSample> s;
+-            if (FAILED(rd_->ReadSample(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, nullptr, &fl, &ts, &s)))
++            if (FAILED(rd_->ReadSample(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0, nullptr, &fl, &ts, &s))) {
++                hw_error_ = hw_;
+                 return false;
++            }
+             if (fl & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) read_type();
+-            if (fl & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) return false;
+-            if (!s || ts < skip_until_) continue;
++            if (fl & MF_SOURCE_READERF_ERROR) { hw_error_ = hw_; return false; }
++            if (fl & MF_SOURCE_READERF_ENDOFSTREAM) return false;
++            if (!s || ts < skip_until_) continue;  // a skipped frame never leaves the GPU
++            floor_ = ts + 1;
+             Com<IMFMediaBuffer> b;
+-            if (FAILED(s->GetBufferByIndex(0, &b))) return false;
++            if (FAILED(s->GetBufferByIndex(0, &b))) { hw_error_ = hw_; return false; }
++            if (hw_) {
++                Com<IMFDXGIBuffer> db;
++                if (SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&db)))) {
++                    if (!from_gpu(db.p, dst)) { hw_error_ = true; return false; }
++                    return true;
++                }
++            }
+             Com<IMF2DBuffer> b2;
+             BYTE* p = nullptr;
+             LONG pitch = 0;
+@@ -170,16 +256,76 @@ public:
+                 if (FAILED(b->Lock(&p, nullptr, &len))) return false;
+                 pitch = stride_;
+             }
+-            nv12_to_i420(p, pitch, dst);
++            nv12_to_i420(p, pitch, plane_h_, dst);
+             if (locked2d) b2->Unlock2D();
+             else b->Unlock();
+             return true;
+         }
+     }
++    // A new request for this same clip: from start_ms on. The game steps a clip
++    // it is syncing to its own clock a few hundred ms ahead at a time (Metallica:
++    // every ~320 ms during play); reopening and decoding from the keyframe
++    // before each time made every step take 200+ ms, so the game fell further
++    // behind and stepped again, at 6 fps. A short step forward reads on from
++    // where the decoder is; anything else seeks this reader.
++    bool reposition(u32 start_ms) {
++        const s64 target = s64(start_ms) * 10000;
++        const s64 frame = s64(10000000) * den_ / num_;
++        if (target >= floor_ - frame / 2 && target - floor_ <= 20000000) {  // up to 2 s ahead: read on
++            skip_until_ = target - 5000;
++            return true;
++        }
++        PROPVARIANT pos;
++        InitPropVariantFromInt64(target, &pos);
++        const HRESULT hr = rd_->SetCurrentPosition(GUID_NULL, pos);
++        PropVariantClear(&pos);
++        if (FAILED(hr)) return false;
++        skip_until_ = target - 5000;
++        floor_ = target;  // the reader starts at the keyframe before; frames before target are skipped
++        return true;
++    }
++    u32 position_ms() const { return u32(std::max<s64>(floor_, 0) / 10000); }
+     u32 w_ = 0, h_ = 0, num_ = 0, den_ = 0, nframes_ = 0;
+     const char* why_ = "";
++    bool hw_ = false;        // opened on the GPU
++    bool hw_error_ = false;  // next() failed on the GPU: worth reopening in software
+ 
+ private:
++    // A decoded frame still on the GPU: copied to a staging texture, mapped,
++    // and converted from there. The decoder's texture is padded (1080 -> 1088
++    // rows); its UV plane starts after all of its rows.
++    bool from_gpu(IMFDXGIBuffer* db, u8* dst) {
++        Com<ID3D11Texture2D> tex;
++        UINT sub = 0;
++        if (FAILED(db->GetResource(IID_PPV_ARGS(&tex))) || FAILED(db->GetSubresourceIndex(&sub))) return false;
++        D3D11_TEXTURE2D_DESC d;
++        tex->GetDesc(&d);
++        if (d.Format != DXGI_FORMAT_NV12 || d.Width < w_ || d.Height < h_) return false;
++        if (!stage_ || stage_w_ != d.Width || stage_h_ != d.Height) {
++            stage_.reset();
++            D3D11_TEXTURE2D_DESC sd{};
++            sd.Width = d.Width;
++            sd.Height = d.Height;
++            sd.MipLevels = sd.ArraySize = 1;
++            sd.Format = DXGI_FORMAT_NV12;
++            sd.SampleDesc.Count = 1;
++            sd.Usage = D3D11_USAGE_STAGING;
++            sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++            if (FAILED(g_gpu.dev->CreateTexture2D(&sd, nullptr, &stage_))) return false;
++            stage_w_ = d.Width;
++            stage_h_ = d.Height;
++        }
++        D3D11_MAPPED_SUBRESOURCE m;
++        {
++            std::lock_guard<std::mutex> lk(g_gpu.mu);
++            g_gpu.ctx->CopySubresourceRegion(stage_.p, 0, 0, 0, 0, tex.p, sub, nullptr);
++            if (FAILED(g_gpu.ctx->Map(stage_.p, 0, D3D11_MAP_READ, 0, &m))) return false;
++        }
++        nv12_to_i420(static_cast<const u8*>(m.pData), LONG(m.RowPitch), d.Height, dst);
++        std::lock_guard<std::mutex> lk(g_gpu.mu);
++        g_gpu.ctx->Unmap(stage_.p, 0);
++        return true;
++    }
+     void read_type() {
+         Com<IMFMediaType> t;
+         if (FAILED(rd_->GetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &t))) return;
+@@ -189,10 +335,11 @@ private:
+         stride_ = LONG(MFGetAttributeUINT32(t.p, MF_MT_DEFAULT_STRIDE, fw));
+         if (stride_ <= 0) stride_ = LONG(fw);
+     }
+-    void nv12_to_i420(const u8* src, LONG pitch, u8* dst) const {
++    // rows: the source's luma rows, padding included (where its UV plane starts)
++    void nv12_to_i420(const u8* src, LONG pitch, u32 rows, u8* dst) const {
+         const u32 w = w_, h = h_;
+         for (u32 y = 0; y < h; y++) memcpy(dst + size_t(y) * w, src + size_t(y) * pitch, w);
+-        const u8* uv = src + size_t(pitch) * plane_h_;
++        const u8* uv = src + size_t(pitch) * rows;
+         u8* U = dst + size_t(w) * h;
+         u8* V = U + size_t(w / 2) * (h / 2);
+         for (u32 y = 0; y < h / 2; y++) {
+@@ -206,8 +353,39 @@ private:
+     u32 plane_h_ = 0;
+     LONG stride_ = 0;
+     s64 skip_until_ = 0;
++    s64 floor_ = 0;  // the earliest time the next frame can have
++    Com<ID3D11Texture2D> stage_;  // GPU frames come back through it
++    u32 stage_w_ = 0, stage_h_ = 0;
  };
  
++// Each channel keeps its last clip open, so the game's steps through a clip
++// it is already playing (and its restarts of a looping one) need no reopen.
++struct Open {
++    std::string path;
++    std::unique_ptr<Clip> clip;
++    std::vector<u8> frame;
++    u64 idle_since = 0;
++};
++Open g_clips[CHANNELS];
++
++// Opens o's clip at path from at_ms: on the GPU when there is one, else (or
++// when that fails while software works) in software.
++bool open_clip(u32 c, Open& o, const char* path, u32 at_ms, bool software) {
++    o.clip.reset();  // the old decoder goes before the new one comes
++    o.path = path;
++    IMFDXGIDeviceManager* gpu = software ? nullptr : gpu_manager();
++    o.clip = std::make_unique<Clip>();
++    if (gpu) {
++        if (o.clip->open(path, at_ms, gpu)) return true;
++        const char* why = o.clip->why_;
++        o.clip = std::make_unique<Clip>();
++        if (!o.clip->open(path, at_ms, nullptr)) return false;  // not the GPU's fault
++        gpu_failed(c, why);
++        return true;
++    }
++    return o.clip->open(path, at_ms, nullptr);
++}
++
  // Serves one request until the guest stops, asks again, or the clip ends.
--void serve(u32 c, u32 gen, u32 old_read) {
-+void serve(u32 c, u32 gen, u32 old_read, std::unique_ptr<Clip>& reader,
-+           std::string& reader_path) {
+ void serve(u32 c, u32 gen, u32 old_read) {
      Chan& ch = shm()->ch[c];
-     char path[PATH_MAX_ + 1];
-     memcpy(path, const_cast<const char*>(ch.path), PATH_MAX_);
-@@ -219,13 +224,21 @@
+@@ -219,25 +397,32 @@ void serve(u32 c, u32 gen, u32 old_read) {
      put(ch.read_idx, 0);
      put(ch.eos, 0);
      const u64 t0 = mono_ns();
 -    Clip clip;
 -    if (!clip.open(path, start_ms)) {
 -        logf("[video] ch%u %s: %s\n", c, path, clip.why_);
--        put(ch.status, ERR);
--        put(ch.ack_gen, gen);
--        return;
--    }
-+    // A seek of the current clip needs a new ring generation, but it does not
-+    // need another full read of the MP4 or another Media Foundation decoder.
-+    const bool reused = reader && reader_path == path && reader->seek(start_ms);
-+    if (!reused) {
-+        reader = std::make_unique<Clip>();
-+        if (!reader->open(path) || (start_ms && !reader->seek(start_ms))) {
-+            logf("[video] ch%u %s: %s\n", c, path, reader->why_);
-+            reader.reset();
-+            put(ch.status, ERR);
-+            put(ch.ack_gen, gen);
-+            return;
-+        }
-+        reader_path = path;
-+    }
-+    Clip& clip = *reader;
-     const u32 fb = clip.w_ * clip.h_ * 3 / 2;
-     put(ch.width, clip.w_);
-     put(ch.height, clip.h_);
-@@ -237,7 +250,7 @@
++    Open& o = g_clips[c];
++    const bool reused = !g_reopen && o.clip && o.path == path && o.clip->reposition(start_ms);
++    if (!reused && !open_clip(c, o, path, start_ms, false)) {
++        logf("[video] ch%u %s: %s\n", c, path, o.clip->why_);
++        o.clip.reset();
+         put(ch.status, ERR);
+         put(ch.ack_gen, gen);
+         return;
+     }
+-    const u32 fb = clip.w_ * clip.h_ * 3 / 2;
+-    put(ch.width, clip.w_);
+-    put(ch.height, clip.h_);
+-    put(ch.nframes, clip.nframes_);
+-    put(ch.fps_num, clip.num_);
+-    put(ch.fps_den, clip.den_);
++    Clip* clip = o.clip.get();
++    const u32 fb = clip->w_ * clip->h_ * 3 / 2;
++    put(ch.width, clip->w_);
++    put(ch.height, clip->h_);
++    put(ch.nframes, clip->nframes_);
++    put(ch.fps_num, clip->num_);
++    put(ch.fps_den, clip->den_);
+     put(ch.frame_bytes, fb);
+     put(ch.status, OK);
      put(ch.ack_gen, gen);
++    // always: a few lines a minute, and what to look at when a wrong clip shows
++    const char* tail = strstr(path, "auto_loaded/");
++    logf("[video] ch%u %s at %u ms: %s, ready in %.0f ms, %s\n", c, tail ? tail + 12 : path, start_ms,
++         reused ? "same clip" : "opened", (mono_ns() - t0) / 1e6, clip->hw_ ? "hw" : "sw");
      if (g_verbose_vid)
-         logf("[video] ch%u %ux%u %u frames %.2f fps (ready in %.0f ms) %s%s\n", c, clip.w_, clip.h_, clip.nframes_,
+-        logf("[video] ch%u %ux%u %u frames %.2f fps (ready in %.0f ms) %s%s\n", c, clip.w_, clip.h_, clip.nframes_,
 -             double(clip.num_) / clip.den_, (mono_ns() - t0) / 1e6, path, start_ms ? " (seek)" : "");
-+             double(clip.num_) / clip.den_, (mono_ns() - t0) / 1e6, path, reused ? " (reused decoder)" : start_ms ? " (seek)" : "");
++        logf("[video] ch%u %ux%u %u frames %.2f fps %s\n", c, clip->w_, clip->h_, clip->nframes_,
++             double(clip->num_) / clip->den_, path);
  
      u8* ring0 = g_base + HDR + size_t(c) * SLOTS * SLOT_BYTES;
      // The slot the game was showing before this request: not overwritten for
-@@ -254,7 +267,9 @@
-     std::vector<u8> frame(fb);
+@@ -251,18 +436,33 @@ void serve(u32 c, u32 gen, u32 old_read) {
+         if (produced - r >= SLOTS - 1) return true;  // one slot apart from the frame on screen
+         return guard != ~0u && produced && r == 0 && produced % SLOTS == guard && mono_ns() < guard_end;
+     };
+-    std::vector<u8> frame(fb);
++    std::vector<u8>& frame = o.frame;  // kept: 1.5 MB of fresh pages a request otherwise
++    frame.resize(fb);
      for (u32 produced = 0;;) {
          if (gone()) return;
 -        if (!clip.next(frame.data())) { put(ch.eos, 1); return; }
-+        const bool has_frame = clip.next(frame.data());
-+        if (gone()) return;
-+        if (!has_frame) { put(ch.eos, 1); return; }
++        if (!clip->next(frame.data())) {
++            if (gone()) return;
++            // the GPU failed mid-clip: the same clip in software, from where it was
++            if (clip->hw_error_) {
++                const u32 at = clip->position_ms();
++                gpu_failed(c, "decode error");
++                if (open_clip(c, o, path, at, true) && o.clip->w_ * o.clip->h_ * 3 / 2 == fb) {
++                    clip = o.clip.get();
++                    continue;
++                }
++                o.clip.reset();
++            }
++            put(ch.eos, 1);
++            return;
++        }
          while (must_wait(produced)) {
              if (gone()) return;
              sleep_ns(2000000);
-@@ -272,15 +287,22 @@
+         }
+         if (g_verbose_vid && produced == 30) {  // is the picture there at all
+             u64 sum = 0;
+-            for (u32 i = 0; i < clip.w_ * clip.h_; i += 97) sum += frame[i];
+-            logf("[video] ch%u frame 30: mean luma %u\n", c, u32(sum / (clip.w_ * clip.h_ / 97 + 1)));
++            for (u32 i = 0; i < clip->w_ * clip->h_; i += 97) sum += frame[i];
++            logf("[video] ch%u frame 30: mean luma %u\n", c, u32(sum / (clip->w_ * clip->h_ / 97 + 1)));
+         }
+         memcpy(ring0 + size_t(produced % SLOTS) * SLOT_BYTES, frame.data(), fb);
+         put(ch.write_idx, ++produced);
+@@ -270,17 +470,25 @@ void serve(u32 c, u32 gen, u32 old_read) {
+ }
+ 
  void chan_loop(u32 c) {
++    perf::name_this_thread(L"host video " + std::to_wstring(c));
      CoInitializeEx(nullptr, COINIT_MULTITHREADED);
      Chan& ch = shm()->ch[c];
-+    std::unique_ptr<Clip> reader;
-+    std::string reader_path;
      u64 hot_until = 0;
-+    u64 reader_until = 0;
      for (;;) {
-+        const u64 now = mono_ns();
          const u32 req = get(ch.req_gen);
          if (req == get(ch.ack_gen)) {
 -            sleep_ns(mono_ns() < hot_until ? 1000000 : 10000000);
-+            if (reader && now >= reader_until) reader.reset();
++            const u64 now = mono_ns();
++            Open& o = g_clips[c];  // a clip idle for 10 s gives its decoder's memory back
++            if (o.clip && now - o.idle_since > 10000000000ULL) {
++                o.clip.reset();
++                o.frame = {};
++            }
 +            sleep_ns(now < hot_until ? 1000000 : 10000000);
              continue;
          }
--        hot_until = mono_ns() + 250000000ULL;
--        serve(c, req, get(ch.read_idx));
-+        hot_until = now + 250000000ULL;
-+        serve(c, req, get(ch.read_idx), reader, reader_path);
-+        // Keep the reader through a loop or seek, then release large idle clips.
-+        reader_until = mono_ns() + 1000000000ULL;
+         hot_until = mono_ns() + 250000000ULL;
+         serve(c, req, get(ch.read_idx));
++        g_clips[c].idle_since = mono_ns();
      }
  }
  
+@@ -322,6 +530,7 @@ bool start_video(const std::wstring& host_path, std::function<FilePtr(const std:
+     g_base = static_cast<u8*>(v);
+     g_open = std::move(open_clip);
+     g_verbose_vid = g_verbose > 0 || getenv("UNSPIKE_VIDEO_LOG");
++    g_reopen = getenv("UNSPIKE_VIDEO_REOPEN") && *getenv("UNSPIKE_VIDEO_REOPEN") == '1';
+     memset(g_base, 0, HDR);
+     shm()->version = VERSION;
+     MemoryBarrier();

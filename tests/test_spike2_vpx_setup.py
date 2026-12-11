@@ -241,6 +241,215 @@ class StandaloneSetupTest(unittest.TestCase):
             self.app.controller("register")
         self.assertIn("--per-user", run.call_args.args[0])
 
+    def test_stale_controller_signature_requires_missing_app_and_exact_server_metadata(self):
+        import standalone_controller as controller
+
+        old = Path(self.app.data) / "removed-install"
+        kit = old / "tools" / "spike2_emu" / "vpx"
+        server_exe = old / "python" / "pythonw.exe"
+        server_script = old / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        server = f'"{server_exe}" "{server_script}" {controller.controller_id.CLSID}'
+        description = "SPIKE 2 VPX controller for Visual Pinball"
+        owner = controller.stale_registration_candidate(
+            "", description, "padcontroller.PadController", str(kit), server)
+        self.assertEqual(owner, old)
+
+        (kit / "padcontroller.py").parent.mkdir(parents=True)
+        (kit / "padcontroller.py").touch()
+        self.assertIsNone(controller.stale_registration_candidate(
+            controller.controller_id.CLSID, description, "padcontroller.PadController", str(kit), server))
+        (kit / "padcontroller.py").unlink()
+        self.assertIsNone(controller.stale_registration_candidate(
+            "", description, "other.Controller", str(kit), server))
+        self.assertIsNone(controller.stale_registration_candidate(
+            "", "PAD Spike 2 emulator controller for Visual Pinball",
+            "padcontroller.PadController", str(kit), server))
+
+    def test_cleanup_removes_only_a_stale_spike_registration(self):
+        import standalone_controller as controller
+
+        class FakeRegistry:
+            HKEY_CURRENT_USER = "HKCU"
+            HKEY_LOCAL_MACHINE = "HKLM"
+            KEY_READ = 0x20019
+            KEY_WOW64_64KEY = 0x100
+            KEY_WOW64_32KEY = 0x200
+
+            class Key:
+                def __init__(self, root, view, path):
+                    self.root, self.view, self.path = root, view, path
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+            def __init__(self):
+                self.nodes = set()
+                self.values = {}
+
+            def add(self, root, view, path, value=None):
+                parts = path.split("\\")
+                for index in range(1, len(parts) + 1):
+                    self.nodes.add((root, view, "\\".join(parts[:index])))
+                if value is not None:
+                    self.values[(root, view, path)] = value
+
+            def OpenKey(self, root, path, _reserved, access):
+                view = access & (self.KEY_WOW64_64KEY | self.KEY_WOW64_32KEY)
+                if (root, view, path) not in self.nodes:
+                    raise FileNotFoundError(path)
+                return self.Key(root, view, path)
+
+            def QueryValueEx(self, key, _name):
+                entry = (key.root, key.view, key.path)
+                if entry not in self.values:
+                    raise FileNotFoundError(key.path)
+                return self.values[entry], 1
+
+            def EnumKey(self, key, index):
+                prefix = key.path + "\\"
+                children = sorted({
+                    path[len(prefix):].split("\\", 1)[0]
+                    for root, view, path in self.nodes
+                    if root == key.root and view == key.view and path.startswith(prefix)
+                })
+                if index >= len(children):
+                    error = OSError("no more keys")
+                    error.winerror = 259
+                    raise error
+                return children[index]
+
+            def DeleteKeyEx(self, root, path, view):
+                self.nodes.remove((root, view, path))
+                self.values.pop((root, view, path), None)
+
+        registry = FakeRegistry()
+        view = registry.KEY_WOW64_64KEY
+        clsid = controller.controller_id.CLSID
+        clsid_key = rf"CLSID\{clsid}"
+        old = Path(self.app.data) / "removed-install"
+        kit = old / "tools" / "spike2_emu" / "vpx"
+        exe = old / "python" / "pythonw.exe"
+        script = old / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        register = registry.add
+        for root in (registry.HKEY_CURRENT_USER, registry.HKEY_LOCAL_MACHINE):
+            register(root, view, controller.CLASSES + rf"{controller.controller_id.PROGID}\CLSID", clsid)
+            register(root, view, controller.CLASSES + clsid_key,
+                     "SPIKE 2 VPX controller for Visual Pinball")
+            register(root, view, controller.CLASSES + clsid_key + r"\PythonCOM", "padcontroller.PadController")
+            register(root, view, controller.CLASSES + clsid_key + r"\PythonCOMPath", str(kit))
+            register(root, view, controller.CLASSES + clsid_key + r"\LocalServer32",
+                     f'"{exe}" "{script}" {clsid}')
+            register(root, view, controller.CLASSES + clsid_key + r"\Debugging")
+        user = registry.HKEY_CURRENT_USER
+        register(user, view, controller.CLASSES + r"PAD.Controller\CLSID", "{unrelated}")
+        with patch.dict(sys.modules, {"winreg": registry}), \
+                patch.object(controller, "ctypes_admin", return_value=True):
+            controller.cleanup_stale_controller_registrations()
+
+        for root in (registry.HKEY_CURRENT_USER, registry.HKEY_LOCAL_MACHINE):
+            self.assertNotIn((root, view, controller.CLASSES + clsid_key), registry.nodes)
+            self.assertNotIn((root, view, controller.CLASSES + controller.controller_id.PROGID), registry.nodes)
+        self.assertIn((user, view, controller.CLASSES + r"PAD.Controller\CLSID"), registry.nodes)
+
+    def test_cleanup_leaves_live_spike_registration_untouched(self):
+        import standalone_controller as controller
+
+        class FakeRegistry:
+            HKEY_CURRENT_USER = "HKCU"
+            HKEY_LOCAL_MACHINE = "HKLM"
+            KEY_READ = 0x20019
+            KEY_WOW64_64KEY = 0x100
+            KEY_WOW64_32KEY = 0x200
+
+            class Key:
+                def __init__(self, root, view, path):
+                    self.root, self.view, self.path = root, view, path
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_args):
+                    return False
+
+            def __init__(self):
+                self.nodes = set()
+                self.values = {}
+
+            def add(self, root, view, path, value=None):
+                parts = path.split("\\")
+                for index in range(1, len(parts) + 1):
+                    self.nodes.add((root, view, "\\".join(parts[:index])))
+                if value is not None:
+                    self.values[(root, view, path)] = value
+
+            def OpenKey(self, root, path, _reserved, access):
+                view = access & (self.KEY_WOW64_64KEY | self.KEY_WOW64_32KEY)
+                if (root, view, path) not in self.nodes:
+                    raise FileNotFoundError(path)
+                return self.Key(root, view, path)
+
+            def QueryValueEx(self, key, _name):
+                entry = (key.root, key.view, key.path)
+                if entry not in self.values:
+                    raise FileNotFoundError(key.path)
+                return self.values[entry], 1
+
+        registry = FakeRegistry()
+        view = registry.KEY_WOW64_64KEY
+        clsid = controller.controller_id.CLSID
+        clsid_key = rf"CLSID\{clsid}"
+        live = Path(self.app.data) / "Previous SPIKE2 VPX"
+        kit = live / "tools" / "spike2_emu" / "vpx"
+        exe = live / "python" / "pythonw.exe"
+        script = live / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        (kit).mkdir(parents=True)
+        (kit / "padcontroller.py").touch()
+        (live / "Spike2Vpx.pyw").touch()
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        script.parent.mkdir(parents=True)
+        script.touch()
+
+        user = registry.HKEY_CURRENT_USER
+        registry.add(user, view, controller.CLASSES + rf"{controller.controller_id.PROGID}\CLSID", clsid)
+        registry.add(user, registry.KEY_WOW64_32KEY,
+                     controller.CLASSES + rf"{controller.controller_id.PROGID}\CLSID", clsid)
+        registry.add(user, view, controller.CLASSES + clsid_key, "SPIKE 2 VPX controller for Visual Pinball")
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOM", "padcontroller.PadController")
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOMPath", str(kit))
+        short_app = live.with_name("PREVIO~1")
+        short_exe = short_app / "python" / "pythonw.exe"
+        short_script = short_app / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\LocalServer32",
+                     f'{short_exe} "{short_script}" {clsid}')
+
+        with patch.dict(sys.modules, {"winreg": registry}):
+            stale, unrecognized = controller.stale_controller_registrations()
+            self.assertEqual((stale, unrecognized), ([], False))
+            controller.cleanup_stale_controller_registrations()
+        self.assertIn((user, view, controller.CLASSES + clsid_key), registry.nodes)
+
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOM", "other.Controller")
+        with patch.dict(sys.modules, {"winreg": registry}):
+            with self.assertRaisesRegex(RuntimeError, "could not be verified"):
+                controller.cleanup_stale_controller_registrations()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows registry")
+    def test_orphaned_stale_controller_is_reported_as_repairable(self):
+        import standalone_controller as controller
+
+        with patch.object(controller.padcontroller, "pythoncom", Mock()), \
+                patch.object(controller, "registration", return_value="foreign"), \
+                patch.object(controller, "stale_controller_registrations",
+                             return_value=([("HKCU", 1, 2)], False)), \
+                patch.object(controller, "replacement_candidate", return_value=None):
+            check = controller.check()
+        self.assertEqual(check[0], "Missing")
+        self.assertIn("Set up can clean it up", check[1])
+
     def test_controller_repair_checks_activation_after_replacing_verified_install(self):
         old = str(self.app.data / "Previous Install")
         probe = result(output=setup.json.dumps(
@@ -494,4 +703,62 @@ class UnsavedChangesTest(unittest.TestCase):
             report = self.desktop["support"].report(app, app.checks())
             self.assertIn("Runtime: Windows-native", report)
             self.assertNotIn("Runtime package version", report)
+
+    def test_settings_diagnostics_cache_clear_and_glider_details(self):
+        tk = self.desktop["tk"]
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            if "init.tcl" in str(exc) or "Tcl wasn't installed properly" in str(exc):
+                self.skipTest(f"Tcl/Tk is unavailable on this runner: {exc}")
+            raise
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder:
+            app = setup.Setup(folder, log_to_file=False)
+            with patch.object(self.desktop["PlayerWindow"], "check_again"):
+                window = self.desktop["PlayerWindow"](root, app)
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+
+            window.hardware_video_var.set(False)
+            window.toggle_hardware_video()
+            window.perf_log_var.set(True)
+            window.toggle_perf_log()
+            self.assertFalse(app.hardware_video_enabled())
+            self.assertTrue(app.perf_log_enabled())
+
+            # Glider row shows builds_on guidance in Supported Tables.
+            glider = next(row for row in window.table_rows if row.map_id == "turtles_le_glider")
+            window.catalog.selection_set(glider.map_key)
+            window.show_supported_table()
+            self.assertIn("Teenage Mutant Ninja Turtles with Glider (PAD).vpx",
+                          window.catalog_detail.cget("text"))
+
+            # Cache summary and Clear table cache action.
+            scope = Path(folder) / "native-tables" / ("a" * 24)
+            scope.mkdir(parents=True)
+            (scope / "desktop-test.vpx").write_bytes(b"cached")
+            window.refresh_cache_summary()
+            self.assertIn("1 table", window.cache_summary.cget("text"))
+            window.clear_table_cache()
+            self.assertEqual(window.cache_summary.cget("text"), "Prepared table cache: empty")
+            self.assertFalse(scope.exists())
+
+            # Check last log and Perf report dialogs inspect logs/native.
+            native_logs = Path(folder) / "logs" / "native"
+            native_logs.mkdir(parents=True)
+            (native_logs / "run.log").write_text("[video] decoder: software (no D3D11 video device)\n",
+                                                 encoding="utf-8")
+            (native_logs / "run.jsonl").write_text(
+                '{"hdr":1,"version":"1.0.0","jit":"vita3k","game":"godzilla_le","cpu":"CPU","ncpu":8,"ram_mb":16384,"wall":1000}\n'
+                '{"t":2,"wall":3000,"fps":60.0,"ft":{"avg":16.6,"p50":16.6,"p95":17.0,"max":18.0},"hitch":[],"wait":0.1,"ring_kb":50,"ring_kb_max":60,"cmds":20,"cpu":1.0,"priv_mb":200,"ws_mb":220,"pf":5,"rd_mb":0.1,"wr_mb":0.0,"sys_busy":0.1,"avail_mb":10000,"ctr":{"inval":0,"inval_kb":0,"thr_new":0,"thr_reuse":0,"zero_mb":0,"mmap_mb":0,"view_mb":0},"thr":[["guest main",100.0,1]],"sysn":10,"sys":[["futex",5,1.0]]}\n',
+                encoding="utf-8",
+            )
+            shown = []
+            with patch.object(window, "_show_text_dialog", side_effect=lambda *a: shown.append(a)):
+                window.check_last_log()
+                window.show_perf_report()
+            self.assertEqual(len(shown), 2)
+            self.assertIn("no D3D11 video device", shown[0][2])
+            self.assertIn("godzilla_le", shown[1][2])
 

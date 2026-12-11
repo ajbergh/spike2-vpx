@@ -25,7 +25,10 @@ python tools/spike2_emu/vpx/padvpx.py patch "C:\Tables\Godzilla limited edition.
 
 The PowerShell launcher accepts a `-VpxExe` override. Use
 `-NativeRuntime` with `-Card` to bench a staged Windows engine from a
-source checkout. `-Distro` applies to the older WSL release.
+source checkout. Pass `-PerfLog` to write a 1 Hz `.jsonl` performance log
+beside the native runtime log (summarize it with
+`python tools/native-engine/perf-report.py`), or `-SoftwareVideo` to force
+software video decoding instead of GPU DXVA.
 Use `-VpxArguments` to pass a single line of custom VPX arguments. Use
 Windows command-line quoting inside the PowerShell string for arguments
 that contain spaces. Batch scripts exported from the desktop player
@@ -62,7 +65,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.8.3`. You can enter another version for a
+`VERSION` file, currently `0.8.4`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -84,7 +87,9 @@ stable tags such as `v0.8.3` create a normal draft release.
 
 Build and stage the [pinned native engine](../tools/native-engine/README.md).
 Then run the Windows installer builder with x64 Python including Tcl/Tk,
-CMake, Visual C++, and Inno Setup 6.3 or later.
+CMake, Visual C++, Clang with LLD, and Inno Setup 6.3 or later. The engine
+build cross-compiles the ARM guest shim from this checkout using pinned,
+public link-only libraries; it does not need game files.
 
 ```powershell
 .\scripts\build-windows-installer.ps1 -NativeEngineDir C:\work\spike2-native
@@ -131,7 +136,7 @@ To build and check one on Linux (needs git, cmake, g++ and curl):
 
 ```sh
 scripts/build-linux-release.sh            # VERSION, into dist/
-scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.3-Linux-x64.tar.gz
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.4-Linux-x64.tar.gz
 ```
 
 The archive is built from the commit, so uncommitted changes aren't in it.

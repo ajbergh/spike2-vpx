@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RIG = os.path.dirname(HERE)
@@ -65,6 +66,7 @@ def maps(*, include_revision=False):
                           "table": m.get("table") or {},
                           "detect_not": m.get("detect_not", []),
                           "output": m.get("output", ""), "model": m.get("model", ""),
+                          "builds_on": m.get("builds_on"),
                           "preferred": bool(m.get("preferred")),
                           # a ROM table's map names its own patcher
                           "patcher": m.get("patcher", "patch_godzilla.py"),
@@ -283,37 +285,245 @@ def patch(table_path, outdir=None, card=None, title=None, log=None, *,
               % (title, " (%s)" % info["model"] if info["model"] else "",
                  " or ".join(others), others[0]))
     outdir = outdir or os.path.dirname(os.path.abspath(table_path))
-    py = padlaunch.win_python() or sys.executable
-    if info["kind"] == "shadow":
-        cmd = [py, os.path.join(HERE, "vpxshadow.py"), info["map"], table_path, outdir]
-    else:
-        cmd = [py, os.path.join(HERE, info["patcher"]), table_path, outdir]
-        if info.get("patcher_takes_map"):
-            cmd += ["--map", info["map"]]
+    out = os.path.join(outdir, info["output"] or
+                       os.path.splitext(os.path.basename(table_path))[0] + " (PAD).vpx")
+    # PAD-1872: patching again over a (PAD) table made from this download
+    # patches into a scratch folder first, then keeps the player's own
+    # changes to the old one (keep_edits)
+    # PAD-2027: or a player's own (PAD) copy of this same table, shared as a
+    # file (Msaint30's TMNT with Glider), whose record names another download
+    again = os.path.isfile(out) and (same_download(out, table_path) or patch_of_this(out, fits))
+    builds_on = maps_json(info).get("builds_on")
+    if builds_on and not again:
+        # PAD-2027: this title is made on top of someone's own table: without
+        # it the patch would be the plain table under another name
+        print("%s is made on top of %s. Put that table in your tables folder as \"%s\" (from %s), "
+              "then patch again."
+              % (title, builds_on.get("what", "the author's own table"), os.path.basename(out),
+                 builds_on.get("url", "its author")))
+        return 2
+    work = tempfile.mkdtemp(prefix=".pad-repatch-", dir=outdir) if again else outdir
+    cmd = patch_cmd(info, table_path, work)
     print("recognised %s: %s" % (title, " ".join(info["detect"])))
-    if log is None:
-        r = subprocess.run(cmd)
-    else:
-        r = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT,
-                           stdin=subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW)
+    made = None
+    try:
+        if log is None:
+            r = subprocess.run(cmd)
+        else:
+            r = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT,
+                               stdin=subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW)
+        if r.returncode == 0:
+            try:
+                import vpxmerge
+                made = vpxmerge.fingerprints(os.path.join(work, os.path.basename(out)))
+            except Exception:
+                made = None
+        if r.returncode == 0 and again:
+            try:
+                keep_edits(table_path, out, os.path.join(work, os.path.basename(out)),
+                           work, fits, log=log)
+            except Exception as exc:                        # noqa: BLE001
+                print("could not keep your own changes to %s (%s); the table is as it was. "
+                      "To patch it afresh from the download, delete it and patch again."
+                      % (os.path.basename(out), exc))
+                return 1
+    finally:
+        if again:
+            shutil.rmtree(work, ignore_errors=True)
     if r.returncode == 0 and card:
         padlaunch.remember_card(title, os.path.abspath(card))
         print("card for %s: %s" % (title, os.path.abspath(card)))
     if r.returncode == 0:
-        out = os.path.join(outdir, info["output"] or
-                           os.path.splitext(os.path.basename(table_path))[0] + " (PAD).vpx")
         b2s = copy_backglass(table_path, out)
         if b2s:
             print("backglass: %s" % b2s)
             if configure_cabinet:
                 for line in cabinet_res(out):
                     print(line)
-        remember_patch(out, table_path, title)
+        remember_patch(out, table_path, title, made)
         if prepare_for_vpx:
             for line in prepare(out):
                 print(line)
         print("open \"%s\" in Visual Pinball; the game starts with it when its card is known" % out)
     return r.returncode
+
+
+def maps_json(info):
+    """The map file itself, {} when it cannot be read."""
+    try:
+        with open(info["map"], encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def patch_cmd(info, table_path, outdir):
+    """The patcher's command line for one map."""
+    py = padlaunch.win_python() or sys.executable
+    if info["kind"] == "shadow":
+        return [py, os.path.join(HERE, "vpxshadow.py"), info["map"], table_path, outdir]
+    cmd = [py, os.path.join(HERE, info["patcher"]), table_path, outdir]
+    if info.get("patcher_takes_map"):
+        cmd += ["--map", info["map"]]
+    return cmd
+
+
+#: the title a patched script was made for (as vpxsetup.GAMENAME_RES)
+_TITLE_RES = (re.compile(r'^\s*Controller\.GameName\s*=\s*"([^"]+)"', re.M),
+              re.compile(r'^\s*Const\s+cGameName\s*=\s*"([^"]+)"', re.M | re.I))
+
+
+def script_title(text):
+    """`turtles_pro` from a patched script; "" when it names none."""
+    for rx in _TITLE_RES:
+        m = rx.search(text or "")
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _table_script(path):
+    try:
+        t = vpxfile.VpxTable(path)
+    except (OSError, ValueError):
+        return ""
+    try:
+        return t.script()
+    finally:
+        t.ole.close()
+
+
+def patch_of_this(out_vpx, fits):
+    """PAD-2027: whether the (PAD) table `out_vpx` is PAD's patch of the table
+    these maps fit, made for one of them: its script names that title and
+    still has the map's detect words. A player who shares a table he improved
+    as a (PAD) file (Msaint30's TMNT with Glider: PAD's TMNT Pro patch with
+    a glider he built in) has no record of the download it came from."""
+    text = _table_script(out_vpx)
+    by = dict(fits)
+    info = by.get(script_title(text))
+    low = text.lower()
+    return bool(info and info["detect"] and all(w.lower() in low for w in info["detect"]))
+
+
+#: PAD-1872: where Patch again keeps a hand-edited (PAD) table as it was,
+#: under the tables folder (patched_in() lists only the folder's own files)
+BACKUPS = "PAD backups"
+
+
+def same_download(out_vpx, table_path):
+    """Whether the (PAD) table `out_vpx` was patched from `table_path`: the
+    patch record names it (remember_patch), or, for a table patched before
+    the record, its name and version are the download's and it has most of
+    the download's objects. Another download (a newer version of the table)
+    is patched afresh, as before."""
+    try:
+        with open(patch_record_path(out_vpx), encoding="utf-8") as f:
+            src = json.load(f).get("source") or ""
+    except (OSError, ValueError, AttributeError):
+        src = ""
+    if src:
+        return os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(table_path))
+    try:
+        o, e = vpxfile.VpxTable(table_path), vpxfile.VpxTable(out_vpx)
+    except (OSError, ValueError):
+        return False
+    try:
+        info = ("TableName", "TableVersion")
+        if any(o.info.get(k) != e.info.get(k) for k in info):
+            return False
+        names = {o.item_info(d)[1].lower() for d in o.items}
+        have = {e.item_info(d)[1].lower() for d in e.items}
+        return bool(names) and len(names & have) >= 0.8 * len(names)
+    finally:
+        o.ole.close()
+        e.ole.close()
+
+
+def keep_edits(table_path, out, fresh, work, fits=None, *, log=None):
+    """PAD-1872: put the fresh patch `fresh` (in the scratch folder `work`)
+    in place of the (PAD) table `out`, keeping what the player changed in
+    `out` by hand (vpxmerge). A table nobody edited is simply replaced, as
+    Patch again always did; an edited one is first moved to BACKUPS, then
+    rebuilt from it with PAD's new script and fixes. The script written
+    beside the table stays the patch's own, the base the next merge tells
+    the player's script changes from."""
+    import vpxmerge
+
+    side = out[:-4] + ".script.vbs"
+    try:
+        with open(side, encoding="utf-8", errors="replace", newline="") as f:
+            base = f.read()
+    except OSError:
+        base = None
+    try:
+        with open(patch_record_path(out), encoding="utf-8") as f:
+            rec = json.load(f)
+        made = rec.get("items")
+        rec_title = rec.get("title") or ""
+    except (OSError, ValueError, AttributeError):
+        made, rec_title = None, ""
+    # PAD-2027: the table was patched for another title than the script and
+    # record beside it say (a player's Pro copy at the Glider's name): the
+    # base its changes are told from is that title's own patch, made afresh
+    made_for = script_title(_table_script(out))
+    by = dict(fits or [])
+    if made_for in by and (script_title(base) != made_for or (rec_title and rec_title != made_for)):
+        base, made = rebase(table_path, by[made_for], os.path.dirname(out), log=log)
+        print("your table was patched as %s: its changes are kept on top of this patch" % made_for)
+    p = vpxmerge.plan(table_path, out, fresh, base_script=base,
+                      base_items=made if isinstance(made, dict) else None)
+    if p["edits"]:
+        keep = os.path.join(os.path.dirname(out), BACKUPS)
+        os.makedirs(keep, exist_ok=True)
+        old = os.path.join(keep, os.path.basename(out))
+        os.replace(out, old)
+        try:
+            t = vpxmerge.write(old, out, p)
+            ok = t.verify()
+            t.ole.close()
+        except Exception:
+            if os.path.isfile(out):
+                os.remove(out)
+            os.replace(old, out)
+            raise
+        if not ok:
+            os.remove(out)
+            os.replace(old, out)
+            raise RuntimeError("the merged table did not verify; your table is as it was")
+        for ln in vpxmerge.report(p):
+            print(ln)
+        print("your table as it was is in %s" % os.path.join(BACKUPS, os.path.basename(out)))
+    else:
+        os.replace(fresh, out)
+    for f in os.listdir(work):
+        if f != os.path.basename(fresh):
+            os.replace(os.path.join(work, f), os.path.join(os.path.dirname(out), f))
+
+
+def rebase(table_path, info, outdir, *, log=None):
+    """PAD-2027: (script, item fingerprints) of a fresh patch of
+    `table_path` with the map `info`, made in a scratch folder: the base a
+    table patched with that map is merged from. Raises when it fails."""
+    import vpxmerge
+
+    tmp = tempfile.mkdtemp(prefix=".pad-rebase-", dir=outdir)
+    try:
+        cmd = patch_cmd(info, table_path, tmp)
+        if log is None:
+            r = subprocess.run(cmd, stdout=subprocess.DEVNULL)
+        else:
+            r = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT,
+                               stdin=subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW)
+        if r.returncode != 0:
+            raise RuntimeError("the patch it was made from could not be made again")
+        name = [f for f in os.listdir(tmp) if f.lower().endswith(".vpx")][0]
+        with open(os.path.join(tmp, name[:-4] + ".script.vbs"), encoding="utf-8",
+                  errors="replace", newline="") as f:
+            base = f.read()
+        return base, vpxmerge.fingerprints(os.path.join(tmp, name))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def prepare(path):
@@ -355,13 +565,18 @@ def patch_record_path(out_vpx):
     return out_vpx[:-4] + ".patch.json"
 
 
-def remember_patch(out_vpx, table_path, title):
+def remember_patch(out_vpx, table_path, title, items=None):
     """PAD-939: which download a (PAD) table was patched from, so the tab's
-    Patch again runs on it without asking for it once more. Never in the
+    Patch again runs on it without asking for it once more. `items`
+    (PAD-1868): the fingerprint of each object the patch wrote, so the next
+    Patch again tells PAD's own objects from the player's. Never in the
     patch's way."""
     try:
+        data = {"source": os.path.abspath(table_path), "title": title}
+        if items is not None:
+            data["items"] = items
         with open(patch_record_path(out_vpx), "w", encoding="utf-8") as f:
-            json.dump({"source": os.path.abspath(table_path), "title": title}, f)
+            json.dump(data, f)
     except OSError:
         pass
 

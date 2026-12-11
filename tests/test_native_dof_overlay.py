@@ -191,7 +191,7 @@ def test_all_bundled_card_maps_publish_a_stern_shaker_event():
 
     maps = sorted(path for path in Path(pc.HERE).glob("*.json")
                   if path.name.endswith((".vpxmap.json", ".shadow.json")))
-    assert len(maps) == 33
+    assert len(maps) == 34
     for path in maps:
         mapping = pc.VpxMap()
         mapping.load(path)

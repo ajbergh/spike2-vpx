@@ -38,7 +38,9 @@ def test_catalog_lists_bundled_table_versions_for_supported_game_editions():
     assert anniversary.player_compatibility("10.8-dx9")[0] == "verified"
     assert anniversary.player_compatibility("10.8-opengl")[0] == "untested"
     assert {"Foo Fighters LE", "Foo Fighters Pro"} <= {row.game for row in rows}
-    assert "Turtles LE" not in {row.game for row in rows}
+    map_ids = {row.map_id for row in rows}
+    assert {"turtles_le", "dungeons_and_dragons_le"}.isdisjoint(map_ids)
+    assert "turtles_le_glider" in map_ids
 
 
 def test_imported_variant_needs_its_own_player_evidence(tmp_path):
@@ -1270,6 +1272,233 @@ def test_audio_test_sends_a_bounded_tone_to_the_windows_default_output(monkeypat
     monkeypatch.setitem(sys.modules, "winsound", Mock(PlaySound=play, SND_FILENAME=1, SND_NODEFAULT=2))
     support.test_tone(50)
     assert len(used) == 1 and not used[0].exists()
+
+
+def test_player_prunes_superseded_and_removed_native_table_caches(tmp_path):
+    from contextlib import ExitStack
+    from unittest.mock import patch
+    import play_spike2
+
+    cache_dir = play_spike2.native_table_cache(tmp_path)
+    table_v1 = tmp_path / "Godzilla v1 (PAD).vpx"
+    table_v2 = tmp_path / "Godzilla v2 (PAD).vpx"
+    other_table = tmp_path / "Rush (PAD).vpx"
+    for p in (table_v1, table_v2, other_table):
+        p.write_bytes(p.name.encode("utf-8"))
+
+    with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
+            patch("vrfit.backbox_in_place", return_value=[]):
+        for p in (table_v1, table_v2, other_table):
+            with ExitStack() as cleanup:
+                play_spike2.prepare_launch_table(cleanup, p, "script", "godzilla_le", False, True, cache_dir=cache_dir)
+
+    scope_v1 = cache_dir / play_spike2.table_cache_scope(table_v1)
+    scope_v2 = cache_dir / play_spike2.table_cache_scope(table_v2)
+    scope_other = cache_dir / play_spike2.table_cache_scope(other_table)
+
+    # Pre-populate a legacy pre-0.8.4 cache folder and a stale script-upgrade marker.
+    legacy = cache_dir / ("0" * 24)
+    legacy.mkdir(parents=True)
+    (legacy / "desktop-old.vpx").write_bytes(b"legacy")
+    upgrades = cache_dir / "script-upgrades"
+    upgrades.mkdir()
+    (upgrades / ("1" * 64)).write_text("bad", encoding="ascii")
+
+    setup = Setup(tmp_path, log_to_file=False)
+    g1 = Game("godzilla_le", str(tmp_path / "g.raw"), str(table_v1))
+    g2 = Game("rush_le", str(tmp_path / "r.raw"), str(other_table))
+    setup.settings["games"] = [
+        {"title": g1.title, "image": g1.image, "table": g1.table},
+        {"title": g2.title, "image": g2.image, "table": g2.table},
+    ]
+    setup.save()
+
+    # Opening Player prunes legacy/unlisted scopes and stale script-upgrade markers, keeping active ones.
+    p = Player(setup)
+    assert not legacy.exists()
+    assert not upgrades.exists()
+    assert scope_v1.exists()
+    assert scope_other.exists()
+    assert not scope_v2.exists()
+
+    # Re-create v2 cache as if freshly prepared, then supersede g1's table with table_v2 via save().
+    with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
+            patch("vrfit.backbox_in_place", return_value=[]):
+        with ExitStack() as cleanup:
+            play_spike2.prepare_launch_table(cleanup, table_v2, "script", "godzilla_le", False, True, cache_dir=cache_dir)
+    assert scope_v2.exists()
+
+    p.save(Game("godzilla_le", g1.image, str(table_v2)))
+    assert not scope_v1.exists()
+    assert scope_v2.exists()
+    assert scope_other.exists()
+
+    # Removing Rush removes Rush's cache folder too.
+    p.remove(g2)
+    assert not scope_other.exists()
+    assert scope_v2.exists()
+
+
+def test_player_prepare_table_prefers_ready_builds_on_map_and_updates_in_place(player, tmp_path, monkeypatch):
+    import padvpx
+
+    remix = tmp_path / "TMNT Remix.vpx"
+    remix.write_bytes(b"remix")
+    glider = tmp_path / "Teenage Mutant Ninja Turtles with Glider (PAD).vpx"
+    glider.write_bytes(b"authors glider")
+    glider.with_name(glider.stem + ".script.vbs").write_text("' old script\n", encoding="utf-8")
+    glider.with_name(glider.stem + ".patch.json").write_text('{"title": "turtles_pro"}', encoding="utf-8")
+
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX_BGFX64.exe")
+    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: (10, 9, 0, 7122))
+    monkeypatch.setattr("play_spike2.embedded_script", lambda p: (
+        'Controller.GameName = "turtles_le_glider"\nCreateObject("Spike2Vpx.Controller")'
+        if Path(p) != remix else "tmnt_104 Bigus / Cheese3075"))
+
+    seen = {}
+
+    def fake_patch(src, outdir, *, title=None, **_kwargs):
+        seen["src"] = Path(src)
+        seen["title"] = title
+        out_dir = Path(outdir)
+        assert (out_dir / glider.name).read_bytes() == b"authors glider"
+        assert (out_dir / (glider.stem + ".script.vbs")).is_file()
+        assert (out_dir / (glider.stem + ".patch.json")).is_file()
+        backup = out_dir / padvpx.BACKUPS / glider.name
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        backup.write_bytes(b"authors glider")
+        (out_dir / glider.name).write_bytes(b"merged glider")
+        (out_dir / (glider.stem + ".script.vbs")).write_text("' merged script\n", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(padvpx, "patch", fake_patch)
+    monkeypatch.setattr(padvpx, "require_table_player", lambda *_args, **_kwargs: None)
+    prepared = player.prepare_table(Game("turtles_le", str(tmp_path / "card.raw")), remix, Mock())
+
+    assert seen == {"src": remix, "title": "turtles_le_glider"}
+    assert Path(prepared.table) == glider
+    assert glider.read_bytes() == b"merged glider"
+    assert (tmp_path / padvpx.BACKUPS / glider.name).read_bytes() == b"authors glider"
+    assert not tmp_path.joinpath("Teenage Mutant Ninja Turtles with Glider 2 (PAD).vpx").exists()
+
+
+def test_supported_tables_exposes_builds_on_and_prepare_table_calls_choose_map(player, tmp_path, monkeypatch):
+    import padvpx
+
+    glider_row = next(row for row in supported_tables() if row.map_id == "turtles_le_glider")
+    assert "Teenage Mutant Ninja Turtles with Glider (PAD).vpx" in glider_row.builds_on
+
+    remix = tmp_path / "TMNT Remix.vpx"
+    remix.write_bytes(b"remix")
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX_BGFX64.exe")
+    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: (10, 9, 0, 7122))
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: "tmnt_104 Bigus / Cheese3075")
+    monkeypatch.setattr(padvpx, "require_table_player", lambda *_args, **_kwargs: None)
+
+    picked = []
+
+    def fake_choose(matches):
+        picked.extend(title for title, _ in matches)
+        return next(item for item in matches if item[0] == "turtles_le")
+
+    def fake_patch(src, outdir, *, title=None, **_kwargs):
+        out = Path(outdir) / padvpx.maps()[title]["output"]
+        out.write_bytes(b"patched")
+        return 0
+
+    monkeypatch.setattr(padvpx, "patch", fake_patch)
+    monkeypatch.setattr(player, "compatible", Mock())
+    prepared = player.prepare_table(Game("turtles_le", str(tmp_path / "card.raw")), remix, Mock(),
+                                    choose_map=fake_choose)
+    assert set(picked) >= {"turtles_le", "turtles_le_glider"}
+    assert Path(prepared.table).name == padvpx.maps()["turtles_le"]["output"]
+
+
+def test_player_cache_usage_clear_and_diagnostic_preferences(player, tmp_path):
+    from contextlib import ExitStack
+    from unittest.mock import patch
+    import play_spike2
+
+    cache_dir = play_spike2.native_table_cache(tmp_path)
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.write_bytes(b"table-bytes")
+    with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
+            patch("vrfit.backbox_in_place", return_value=[]):
+        with ExitStack() as cleanup:
+            play_spike2.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache_dir)
+    count, size = player.table_cache_usage()
+    assert count == 1 and size >= len(b"table-bytes")
+    player.clear_table_cache()
+    assert player.table_cache_usage() == (0, 0)
+
+    assert player.setup.hardware_video_enabled() is True
+    assert player.setup.perf_log_enabled() is False
+    player.setup.set_hardware_video(False)
+    player.setup.set_perf_log(True)
+    assert player.setup.hardware_video_enabled() is False
+    assert player.setup.perf_log_enabled() is True
+
+
+def test_prepare_table_preserves_matching_readonly_helper_and_updates_stale_readonly(player, tmp_path, monkeypatch):
+    import stat
+    import padvpx
+    from spike2_vpx.player import RIG, _install_helper
+
+    foo = tmp_path / "Foo Fighters (Original).vpx"
+    foo.write_bytes(b"foo")
+    helper_bytes = (RIG / "vpx" / "PADSPIKE2.vbs").read_bytes()
+    dest_helper = tmp_path / "PADSPIKE2.vbs"
+    dest_helper.write_bytes(helper_bytes)
+    dest_helper.chmod(stat.S_IREAD)
+
+    try:
+        monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX_BGFX64.exe")
+        monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: (10, 9, 0, 7122))
+        monkeypatch.setattr("play_spike2.embedded_script", lambda _: "foo_fighters_pro")
+        monkeypatch.setattr(padvpx, "require_table_player", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(padvpx, "fitting", lambda *_args, **_kwargs: [
+            ("foo_fighters_pro", {"game": "foo_fighters_pro", "output": "Foo Fighters Pro (PAD).vpx", "table": {}})
+        ])
+
+        def fake_patch(src, outdir, *, title=None, **_kwargs):
+            (Path(outdir) / "Foo Fighters Pro (PAD).vpx").write_bytes(b"prepared")
+            return 0
+
+        monkeypatch.setattr(padvpx, "patch", fake_patch)
+        monkeypatch.setattr(player, "compatible", Mock())
+
+        prepared = player.prepare_table(Game("foo_fighters_pro", str(tmp_path / "card.raw")), foo, Mock())
+        assert Path(prepared.table).name == "Foo Fighters Pro (PAD).vpx"
+        assert dest_helper.read_bytes() == helper_bytes
+
+        stale_dest = tmp_path / "stale" / "PADSPIKE2.vbs"
+        stale_dest.parent.mkdir()
+        stale_dest.write_bytes(b"stale-helper")
+        stale_dest.chmod(stat.S_IREAD)
+        staged = tmp_path / "staged-PADSPIKE2.vbs"
+        staged.write_bytes(helper_bytes)
+        _install_helper(staged, stale_dest)
+        assert stale_dest.read_bytes() == helper_bytes
+
+        locked_src = tmp_path / "locked-PADSPIKE2.vbs"
+        locked_src.write_bytes(b"new-helper")
+        locked_dest = tmp_path / "locked" / "PADSPIKE2.vbs"
+        locked_dest.parent.mkdir()
+        locked_dest.write_bytes(b"old-helper")
+        monkeypatch.setattr(Path, "replace", Mock(side_effect=PermissionError(13, "Access is denied")))
+        _install_helper(locked_src, locked_dest)
+        assert locked_dest.read_bytes() == b"new-helper"
+
+        monkeypatch.setattr("shutil.copyfile", Mock(side_effect=PermissionError(13, "Access is denied")))
+        locked_dest.write_bytes(b"still-different")
+        with pytest.raises(PermissionError, match="Could not update .*PADSPIKE2\\.vbs"):
+            _install_helper(locked_src, locked_dest)
+    finally:
+        for path in (dest_helper, tmp_path / "stale" / "PADSPIKE2.vbs"):
+            if path.exists():
+                path.chmod(stat.S_IWRITE)
+
+
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")

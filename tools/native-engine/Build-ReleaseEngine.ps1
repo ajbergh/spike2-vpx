@@ -20,7 +20,7 @@ function Get-Source([string]$Name, [string]$Repository, [string]$Revision) {
 }
 
 function Invoke-WithVisualStudio([string]$DeveloperCommand, [scriptblock]$Build) {
-    $toolDirectories = foreach ($name in @('git.exe', 'cmake.exe', 'ninja.exe')) {
+    $toolDirectories = foreach ($name in @('git.exe', 'cmake.exe', 'ninja.exe', 'clang.exe', 'python.exe')) {
         $tool = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($tool) { Split-Path -Parent $tool.Source }
     }

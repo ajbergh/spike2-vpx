@@ -8,7 +8,8 @@ import json
 import os
 from pathlib import Path
 import re
-from shutil import copyfile, copytree
+from shutil import copyfile, copytree, rmtree
+import stat
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -76,8 +77,42 @@ def prepare_in_place(table, script, title, vr, *, cache_dir=None):
     return lines
 
 
+_CACHE_MODULES = ("play_spike2", "padmigrate", "vrfit", "scoredisplay", "vpxfile")
+_SCOPE_RE = re.compile(r"^[0-9a-f]{24}$")
+_SCOPE_META = "source.json"
+
+
 def native_table_cache(data=None):
     return Path(padlaunch.DATA_ROOT if data is None else data) / "native-tables"
+
+
+def _cache_app_hash():
+    digest = sha256()
+    for module in _CACHE_MODULES:
+        digest.update(Path(__file__).with_name(module + ".py").read_bytes())
+    return digest.hexdigest()
+
+
+def table_cache_scope(source):
+    path = Path(source)
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = Path(os.path.abspath(path))
+    return sha256(str(resolved).encode("utf-8")).hexdigest()[:24]
+
+
+def _is_plain_directory(path):
+    for component in (*reversed(path.parents), path):
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISDIR(info.st_mode) or (
+            getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        ):
+            return False
+    return True
 
 
 def _prepared_table_path(cache_dir, source, script, mapping, vr, native_lcd):
@@ -85,13 +120,200 @@ def _prepared_table_path(cache_dir, source, script, mapping, vr, native_lcd):
     info = source.stat()
     key = sha256(json.dumps((str(source), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
                              info.st_ctime_ns, script, mapping, vr, native_lcd), sort_keys=True).encode("utf-8"))
-    for module in ("play_spike2", "padmigrate", "vrfit", "scoredisplay", "vpxfile"):
+    for module in _CACHE_MODULES:
         key.update(Path(__file__).with_name(module + ".py").read_bytes())
     scope = sha256(str(source).encode("utf-8")).hexdigest()[:24]
     return cache_dir / scope / (("vr-" if vr else "desktop-") + key.hexdigest() + ".vpx")
 
 
-def _cache_prepared_table(table, target):
+def _write_scope_meta(scope_dir, source, info, title, target_name):
+    meta = {
+        "source": str(source),
+        "size": info.st_size,
+        "mtime_ns": info.st_mtime_ns,
+        "ctime_ns": info.st_ctime_ns,
+        "app_hash": _cache_app_hash(),
+        "cache_name": target_name,
+        "title": title,
+    }
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=scope_dir, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            json.dump(meta, stream, sort_keys=True)
+            stream.close()
+            pending.replace(scope_dir / _SCOPE_META)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def _read_scope_meta(scope_dir):
+    try:
+        data = json.loads((scope_dir / _SCOPE_META).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _remove_cache_entry(entry):
+    try:
+        info = entry.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode) or (
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    ):
+        return
+    if stat.S_ISDIR(info.st_mode):
+        rmtree(entry, ignore_errors=True)
+    else:
+        try:
+            entry.unlink()
+        except OSError:
+            pass
+
+
+def _prune_scope_dir(scope_dir, *, keep_name=None):
+    if not _is_plain_directory(scope_dir):
+        return
+    if keep_name is None:
+        _remove_cache_entry(scope_dir)
+        return
+    keep = {keep_name, _SCOPE_META}
+    for entry in list(scope_dir.iterdir()):
+        if entry.name not in keep:
+            _remove_cache_entry(entry)
+
+
+def _scope_is_current(scope_dir, expected_source=None, *, allow_unmounted=False):
+    meta = _read_scope_meta(scope_dir)
+    if meta is None:
+        return False
+    cache_name = meta.get("cache_name")
+    if not isinstance(cache_name, str) or not cache_name.endswith(".vpx") or "/" in cache_name or "\\" in cache_name:
+        return False
+    if not (scope_dir / cache_name).is_file():
+        return False
+    if meta.get("app_hash") != _cache_app_hash():
+        return False
+    source_str = meta.get("source")
+    if not isinstance(source_str, str) or not source_str:
+        return False
+    source = expected_source if expected_source is not None else Path(source_str)
+    if source.is_file():
+        info = source.stat()
+        return (
+            info.st_size == meta.get("size")
+            and info.st_mtime_ns == meta.get("mtime_ns")
+            and info.st_ctime_ns == meta.get("ctime_ns")
+        )
+    if expected_source is None and not allow_unmounted:
+        return False
+    return not source.parent.is_dir()
+
+
+def _saved_library_tables():
+    try:
+        settings = json.loads((Path(padlaunch.DATA_ROOT) / "setup.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    games = settings.get("games") if isinstance(settings, dict) else None
+    if not isinstance(games, list):
+        return set()
+    tables = set()
+    for row in games:
+        if isinstance(row, dict) and isinstance(row.get("table"), str) and row["table"]:
+            tables.add(table_cache_scope(row["table"]))
+    return tables
+
+
+def prune_table_cache(cache_dir, *, active_tables=None, active_title=None, keep_scope=None):
+    cache_dir = Path(cache_dir)
+    if not _is_plain_directory(cache_dir):
+        return
+    active_by_scope = None
+    script_keys = set()
+    if active_tables is not None:
+        active_by_scope = {}
+        for table in active_tables:
+            if not table:
+                continue
+            path = Path(table)
+            resolved = path.resolve() if path.exists() else Path(os.path.abspath(path))
+            active_by_scope[table_cache_scope(resolved)] = resolved
+            script_keys.add(sha256(os.fsencode(resolved)).hexdigest())
+    protected_scopes = _saved_library_tables() if active_tables is None and active_title else set()
+    for entry in list(cache_dir.iterdir()):
+        if not _is_plain_directory(entry):
+            continue
+        if _SCOPE_RE.fullmatch(entry.name):
+            if keep_scope is not None and entry.name == keep_scope:
+                continue
+            if active_by_scope is not None:
+                expected = active_by_scope.get(entry.name)
+                if expected is None or not _scope_is_current(entry, expected_source=expected):
+                    _remove_cache_entry(entry)
+                else:
+                    meta = _read_scope_meta(entry)
+                    _prune_scope_dir(entry, keep_name=meta["cache_name"])
+            else:
+                meta = _read_scope_meta(entry)
+                superseded_cli = (
+                    active_title is not None
+                    and meta is not None
+                    and meta.get("title") == active_title
+                    and entry.name not in protected_scopes
+                )
+                if superseded_cli or not _scope_is_current(entry, allow_unmounted=entry.name in protected_scopes):
+                    _remove_cache_entry(entry)
+        elif entry.name == "script-upgrades" and active_by_scope is not None:
+            for marker in list(entry.iterdir()):
+                if marker.name not in script_keys:
+                    _remove_cache_entry(marker)
+            try:
+                if next(entry.iterdir(), None) is None:
+                    entry.rmdir()
+            except OSError:
+                pass
+
+
+def table_cache_usage(cache_dir):
+    """Return (cached_table_count, total_bytes) for managed entries in `cache_dir`."""
+    cache_dir = Path(cache_dir)
+    if not _is_plain_directory(cache_dir):
+        return 0, 0
+    count = 0
+    total = 0
+    for entry in cache_dir.iterdir():
+        if not _is_plain_directory(entry):
+            continue
+        if _SCOPE_RE.fullmatch(entry.name):
+            vpx_count = 0
+            for child in entry.iterdir():
+                try:
+                    info = child.lstat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+                    if child.suffix.casefold() == ".vpx":
+                        vpx_count += 1
+            count += vpx_count
+    return count, total
+
+
+def clear_table_cache(cache_dir):
+    """Remove all managed prepared-table scopes and upgrade markers in `cache_dir`."""
+    cache_dir = Path(cache_dir)
+    if not _is_plain_directory(cache_dir):
+        return
+    for entry in list(cache_dir.iterdir()):
+        if not _is_plain_directory(entry):
+            continue
+        if _SCOPE_RE.fullmatch(entry.name) or entry.name == "script-upgrades":
+            _remove_cache_entry(entry)
+
+
+def _cache_prepared_table(table, target, *, source=None, info=None, title=""):
     target.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
         pending = Path(stream.name)
@@ -100,12 +322,9 @@ def _cache_prepared_table(table, target):
         pending.replace(target)
     finally:
         pending.unlink(missing_ok=True)
-    for stale in target.parent.glob(target.name.split("-", 1)[0] + "-*.vpx"):
-        if stale != target:
-            try:
-                stale.unlink()
-            except OSError:
-                pass
+    if source is not None and info is not None:
+        _write_scope_meta(target.parent, source, info, title, target.name)
+    _prune_scope_dir(target.parent, keep_name=target.name)
 
 
 def _stage_media(source, dest):
@@ -308,14 +527,24 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
     for staged_ini, original_ini in table_settings.items():
         cleanup.callback(keep_table_settings(staged_ini, original_ini))
     if cached is not None:
+        _prune_scope_dir(cache_path.parent, keep_name=cache_path.name)
+        if _read_scope_meta(cache_path.parent) is None:
+            try:
+                resolved = table.resolve()
+                _write_scope_meta(cache_path.parent, resolved, resolved.stat(), title, cache_path.name)
+            except OSError:
+                pass
         return staged_table, padmigrate.companion_in_place(staged_table, script)
+    if cache_path is not None and cache_path.parent.is_dir():
+        _prune_scope_dir(cache_path.parent, keep_name=None)
     lines = prepare_in_place(staged_table, script, title, False)
     if native_lcd:
         lines += vrfit.backbox_in_place(str(staged_table), mapping, native=True, vr=vr)
     if cache_path is not None and not any(line.startswith(padmigrate.BATCH_RETRY) for line in lines):
         try:
             if _prepared_table_path(cache_dir, table, script, mapping, vr, native_lcd) == cache_path:
-                _cache_prepared_table(staged_table, cache_path)
+                resolved = table.resolve()
+                _cache_prepared_table(staged_table, cache_path, source=resolved, info=resolved.stat(), title=title)
         except OSError:
             pass
     return staged_table, lines
@@ -719,10 +948,13 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
                         if progress:
                             progress("Playing in Visual Pinball X", True)
                 win32event.WaitForSingleObject(vpx, 100)
+                if launch.ready:
+                    launch.keep_display_on_top()
             return win32process.GetExitCodeProcess(vpx)
 
 
-def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None):
+def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None,
+                  hardware_video=None, perf_log=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     from spike2_vpx.player import Game, Player
     from spike2_vpx_setup import Setup
@@ -734,7 +966,8 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None):
         for warning in player.preflight(game):
             print(warning, file=sys.stderr, flush=True)
         return player.play(game, lambda message, _: print(message, flush=True), timeout,
-                           vpx_arguments=vpx_arguments, vr=vr)
+                           vpx_arguments=vpx_arguments, vr=vr,
+                           hardware_video=hardware_video, perf_log=perf_log)
     finally:
         for handler in setup.log.handlers:
             handler.close()
@@ -754,6 +987,10 @@ def main():
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
     parser.add_argument("--vpx-arguments-base64", help=argparse.SUPPRESS)
     parser.add_argument("--startup-timeout", type=int, default=180)
+    parser.add_argument("--perf-log", action="store_true",
+                        help="Write a 1 Hz JSON-lines engine performance log beside the native runtime log")
+    parser.add_argument("--software-video", action="store_true",
+                        help="Decode game video clips in software instead of using GPU DXVA")
     args = parser.parse_args()
     cleanup = ExitStack()
     try:
@@ -773,7 +1010,9 @@ def main():
             if args.native_lcd:
                 raise ValueError("Use -NativeLcd with -Card and -Table without -AppGame.")
             return play_app_game(args.app_game, args.card, args.table, args.startup_timeout,
-                                 vpx_arguments, vr=True if args.vr else None)
+                                 vpx_arguments, vr=True if args.vr else None,
+                                 hardware_video=False if args.software_video else None,
+                                 perf_log=True if args.perf_log else None)
         native = args.native_runtime or configured_runtime()
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
@@ -804,11 +1043,14 @@ def main():
         if not card:
             raise ValueError(f"Select or register a Windows-local SPIKE 2 card for {title}.")
         original_table = table
+        cache_dir = native_table_cache()
+        prune_table_cache(cache_dir, active_title=title, keep_scope=table_cache_scope(original_table))
         table, lines = prepare_launch_table(cleanup, table, script, title, args.vr, native_lcd,
-                                            cache_dir=native_table_cache(), stage_table=True)
+                                            cache_dir=cache_dir, stage_table=True)
         for line in lines:
             print(line, flush=True)
-        launch = NativeLaunch(title, card, runtime=native)
+        launch = NativeLaunch(title, card, runtime=native,
+                              hardware_video=not args.software_video, perf_log=args.perf_log)
         return play_native(launch, exe, table, args.startup_timeout, vr=args.vr,
                            progress=lambda message, _: print(message, flush=True),
                            vpx_arguments=vpx_arguments or "", original_table=original_table)

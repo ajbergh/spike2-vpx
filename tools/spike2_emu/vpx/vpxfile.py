@@ -330,10 +330,11 @@ def set_fields(data, fields):
     return bytes(out)
 
 
-def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=None):
+def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=None, drop=()):
     """Copy `src` to `dst`, then replace GameData (optionally with a new
     script), append `new_items` (GameItem streams), replace `streams`
-    ({name under GameStg: bytes}, unhashed ones such as Sound<n>) and re-sign."""
+    ({name under GameStg: bytes}, unhashed ones such as Sound<n>), take out
+    the streams named in `drop` and re-sign."""
     try:
         import pythoncom
         from win32com import storagecon as sc
@@ -353,7 +354,12 @@ def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=No
     if pythoncom is None:
         import cfbwrite
         try:
-            cfbwrite.copy_with(table.ole, dst, {("GameStg", name): data for name, data in changed})
+            cfbwrite.copy_with(
+                table.ole,
+                dst,
+                {("GameStg", name): data for name, data in changed},
+                drop={("GameStg", name) for name in drop},
+            )
         finally:
             table.ole.close()
         return mac
@@ -370,6 +376,8 @@ def write_patched(src, dst, gamedata=None, new_items=(), script=None, streams=No
             stm.Write(data)
             stm.Commit(0)
             stm = None
+        for name in drop:
+            stg.DestroyElement(name)
         stg.Commit(0)
         root.Commit(0)
     finally:

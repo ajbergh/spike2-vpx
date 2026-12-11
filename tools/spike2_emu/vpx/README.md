@@ -2,16 +2,14 @@
 
 `padvpx.py tables` lists the bundled SPIKE 2 table maps. Run
 `padvpx.py patch <table.vpx>` on a matching table to create a separate
-`(PAD)` copy. The kit writes the associated `PADSPIKE2.vbs` into the output
-folder. Godzilla LE uses `godzilla_le.vpxmap.json` and the Godzilla patcher.
+`(PAD)` copy (and merge hand-edited `(PAD)` tables via `vpxmerge.py`, including
+`builds_on` tables such as `turtles_le_glider`). The kit writes the associated
+`PADSPIKE2.vbs` into the output folder when needed.
 
 Use the [Setup window](../../../Docs/User-Guide.md#set-up) to register the bundled
 `Spike2Vpx.Controller` (Pinball Asset Decryptor's is `PAD.Controller`;
-`controller_id.py` says why this one has its own). Use `Play-Spike2Vpx.ps1` to
-start the game before opening the table and to stop the game when VPX exits.
-
-If the WSL link drops and Windows can still read the runtime's files, the
-controller keeps polling the files and sending switches through its fallback.
-It retries the link after five seconds, with a maximum delay of one minute
-between attempts.
-The held switch states transfer to the replacement link when it reconnects.
+`controller_id.py` explains why this one has its own). On Windows 0.8.x,
+`Play-Spike2Vpx.ps1` invokes `play_spike2.py` and `native_session.py` to launch
+`s2v-engine.exe` directly, stage and prune cached prepared tables in
+`native-tables`, pass `--perf-log` / `--software-video` options, and stop the
+runtime cleanly when VPX exits.

@@ -268,7 +268,9 @@ class Setup:
         if vpxsetup.legacy_native_player_supported(exe):
             self.vr = self.vr_status()
             version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe))
-            return Check("Ready", f"VPX {version} · {exe.parent} · Separate Stern LCD window · VR unavailable")
+            advice = vpxsetup.renderer_advice(exe)
+            return Check("Ready", f"VPX {version} · {exe.parent} · Separate Stern LCD window · VR unavailable"
+                         + (f". {advice}" if advice else ""))
         if not vpxsetup.native_player_supported(exe):
             self.vr = "", "Choose VPX 10.9 BGFX x64 (build 7092+) for VR."
             return Check("Needs attention", f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.")
@@ -316,6 +318,20 @@ class Setup:
 
     def set_vr(self, on):
         self.settings["vr"] = bool(on)
+        self.save()
+
+    def hardware_video_enabled(self):
+        return self.settings.get("hardware_video") is not False
+
+    def set_hardware_video(self, on):
+        self.settings["hardware_video"] = bool(on)
+        self.save()
+
+    def perf_log_enabled(self):
+        return self.settings.get("perf_log") is True
+
+    def set_perf_log(self, on):
+        self.settings["perf_log"] = bool(on)
         self.save()
 
     def native_lcd_available(self):

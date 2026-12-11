@@ -2,8 +2,8 @@
 
 **Audit date:** 2026-12-08  
 - **Initial audit:** `release/0.8.3` at `21457fe9e`
-- **Status updated:** 2026-12-08 against `faab82581` (`release/0.8.3` after PRs #59–#63 merged).
-- **Status:** Resolved (merged): items 1, 3, 6, 10, and 11. Remaining open: items 2, 4, 5, 7, 8, and 9.
+- **Status updated:** 2026-12-10 against `release/0.8.4` (items 2, 4, 5, and 8 patched on `release/0.8.4`; items 1, 3, 6, 10, and 11 merged in `0.8.3`).
+- **Status:** Resolved: items 1, 2, 3, 4, 5, 6, 8, 10, and 11. Remaining open: items 7 (hardware/live PinCab validation) and 9 (transient Tcl/Tk test init).
 
 **Not covered:** `59c364d82` (table controller repair/switch in `standalone_controller.py`, `spike2_vpx_setup.py` and `Spike2Vpx.pyw`) landed after the original audit. Its diff was read but not audited in depth.
 
@@ -19,13 +19,13 @@
   - **Patch:** Fixed and merged to `release/0.8.3` in [PR #61](https://github.com/ajbergh/spike2-vpx/pull/61).
   - **Related:** The Bridge-started direct launch in [`padcontroller.py`](../tools/spike2_emu/vpx/padcontroller.py) (line 2956) also calls `legacy_native_target()` with no board. It uses the default data root, so it is only affected if that path gains a data override.
 
-- [ ] **2. Linux `Sidecar::Close` and `s2v-engine` `SIGTERM` shutdown race / orphan risk**
+- [x] **2. Linux `Sidecar::Close` and `s2v-engine` `SIGTERM` shutdown race / orphan risk**
   - **Locations:** [`plugins/spike2/spike2plugin.cpp`](../plugins/spike2/spike2plugin.cpp) (`Sidecar::Close`, line 406), [`tools/spike2_emu/vpx/native_posix.py`](../tools/spike2_emu/vpx/native_posix.py) (`close_engine`, line 117; `STOP_GRACE_S`, line 114), [`tools/spike2_emu/vpx/padsidecar.py`](../tools/spike2_emu/vpx/padsidecar.py) (`main`, line 166) and [`tools/spike2_emu/linux-engine/s2v-engine`](../tools/spike2_emu/linux-engine/s2v-engine) (`end`, line 206; `follow`, line 161)
   - **Details:**
     1. **Timeout mismatch (confirmed, the main risk).** The plugin closes the sidecar's stdin, and `Sidecar::Close` waits only `waitMs = 15000` ms (15 s) before `SIGKILL`ing `padsidecar.py`. On stdin EOF the sidecar runs `bridge.stop()`, which reaches `native_posix.close_engine`. That sends `SIGTERM` to the engine's process group (a separate session, from `start_new_session=True`) and waits `STOP_GRACE_S = 60` s. If the game takes longer than 15 s to stop, the sidecar is killed mid-shutdown and `s2v-engine` / `watch.sh` / `qemu` can be orphaned in their own process group.
     2. **Blocking signal handler (confirmed, low likelihood of the cited error).** `s2v-engine`'s `SIGTERM`/`SIGINT` handler (`end`) calls `say()` and then runs `killgame.sh` (`timeout=120`) and `riglock.sh` (`timeout=30`) synchronously inside the Python signal handler. A `RuntimeError: reentrant call` needs the main thread to be interrupted inside its own stdout write. The main thread only writes in `say()` before the handlers are installed and once after `watch.wait()` returns, so the window is narrow. The `follow` thread writes from a different thread and does not trigger it. The handler also blocks the main thread for up to 150 s.
     3. **Unguarded `stat()` (confirmed, depends on the rig).** `follow()` calls `path.stat()` (line 179) without catching `FileNotFoundError`. This matters only if the rig deletes and recreates the log rather than truncating it, as the comment in `follow` says it does. If it is hit, the daemon tail thread dies silently and log forwarding stops. `watch.sh` opens the log in append/truncate mode (`: >> "$LOG"`, line 306, and a `> "$LOG"` redirect at start) and was not seen deleting it, so confirm that the rig actually removes the file before treating this as reachable.
-  - **Suggested fix:** Set a `threading.Event` in `s2v-engine`'s signal handler and run `killgame.sh` / `riglock.sh` on the main thread. Guard `FileNotFoundError` in `follow()`. Make the `Sidecar::Close` wait at least `STOP_GRACE_S` plus margin, or have `close_engine` use a shorter grace.
+  - **Patch (`release/0.8.4`):** Reduced `STOP_GRACE_S` to `10` s in `native_posix.py`, raised `Sidecar::Close` default `waitMs` to `20000` ms in `spike2plugin.cpp`, moved `killgame.sh` / `riglock.sh` / `say()` from the signal handler onto the main thread in `s2v-engine`, and guarded `FileNotFoundError` in `follow()`. Added contract and unit coverage in `tests/test_linux_engine.py`.
 
 ---
 
@@ -36,14 +36,17 @@
   - **Details:** `ln -s "$plugin" "$dest"` (line 83) fails under `set -e` if `$vpx/plugins` does not exist yet, because `mkdir -p "$vpx/plugins"` is missing. The VPX commit (`rev`) is parsed only from the folder name (line 40). A renamed VPX directory exits with `can't read VPX's commit from the folder name`, and there is no CLI override. The failure is explicit, not silent.
   - **Patch:** Fixed and merged to `release/0.8.3` in [PR #59](https://github.com/ajbergh/spike2-vpx/pull/59).
 
-- [ ] **4. `hwshim.c` `nb_fw_title` `d_name` offset and `DT_UNKNOWN` handling not ported on Linux (`PAD-1976`)**
-  - **Location:** [`tools/spike2_emu/hwshim.c`](../tools/spike2_emu/hwshim.c) (`nb_fw_title`, line 5654; the `+19` read, line 5673)
-  - **Details:** Linux VPX runs `tools/spike2_emu/hwshim.c` via `watch.sh`. Upstream `PAD-1976` (`8df336e`) fixed `nb_fw_title` reading `d_name` at `+19` (the `readdir64` layout) from a plain `readdir` result (`+11`), which truncated the first 8 characters of firmware names. `nb_fw_title` still resolves plain `readdir` and reads `d_name` at `+19`, so the offset fix is not ported. `hwshim.c` has no `d_type` / `DT_UNKNOWN` handling.
-  - **Scope:** [`Docs/Upstream-Integration.md`](./Upstream-Integration.md) (line 210) says the upstream `DT_UNKNOWN` root cause is the `fuse2fs` mount, which may not exist in the native Windows engine. It also says to treat downstream `hwshim.c` as legacy/reference code unless its active use is established. This is a Linux-only item, not a 0.8.x Windows-native regression. The upstream commit contents were not re-fetched; the description follows that document.
+- [x] **4. `hwshim.c` `nb_fw_title` `d_name` offset and `DT_UNKNOWN` handling not ported on Linux (`PAD-1976`)**
+  - **Location:** [`tools/spike2_emu/hwshim.c`](../tools/spike2_emu/hwshim.c) (`nb_fw_title`, `dt_fill`, `shim_readdir*`)
+  - **Patch (`release/0.8.4`):** Ported `PAD-1976` (`8df336e`) to `tools/spike2_emu/hwshim.c`: `nb_fw_title` now reads `d_name` at `+11` for plain `readdir`, and `shim_readdir`/`shim_readdir64`/`shim_readdir_r`/`shim_readdir64_r` fill `DT_UNKNOWN` via `dt_fill`. Covered by `tests/test_linux_engine.py`.
 
-- [ ] **5. `Bridge.stop()` skips `self.launch.stop()` if `_thread.join(2)` times out for `direct` launches**
-  - **Location:** [`tools/spike2_emu/vpx/padcontroller.py`](../tools/spike2_emu/vpx/padcontroller.py) (`Bridge.stop`, line 3267; `_poll_loop`, line 3642)
-  - **Details:** When `direct` (`NativeLaunch`) is active and `self._thread.join(timeout=2)` leaves the thread alive (`pending = True`), `Bridge.stop()` skips `self.launch.stop()` and sets `self.launch = None`. It relies on `_poll_loop`'s `finally:` block (`direct.stop()`) to stop the engine. This is deliberate: it avoids a double stop, and `running = False` makes the loop exit. If `_poll_loop` is blocked in a slow I/O or `DofHost` call, `Bridge.stop()` returns while the engine is still running, and nothing else stops it.
+- [x] **4a. Switch-table scan skipped data segments over 64 MB (Metallica Remastered, Rush LE)**
+  - **Location:** [`tools/spike2_emu/hwshim.c`](../tools/spike2_emu/hwshim.c) (switch-table scan using `sw_entry_ok`)
+  - **Patch (`release/0.8.4`):** Backported UnSpike `3b0c0919`: the scan now accepts writable mappings under 256 MiB (their tables sit in 117 MB and 179 MB `.data`/`.bss`). Pinned by `tests/test_linux_engine.py`. The Windows engine build recompiles the guest shim from this checkout and records its hash in the runtime manifest. Live Windows card testing remains necessary.
+
+- [x] **5. `Bridge.stop()` skips `self.launch.stop()` if `_thread.join(2)` times out for `direct` launches**
+  - **Location:** [`tools/spike2_emu/vpx/padcontroller.py`](../tools/spike2_emu/vpx/padcontroller.py) (`Bridge.stop`) and [`tools/spike2_emu/vpx/native_session.py`](../tools/spike2_emu/vpx/native_session.py) (`NativeLaunch.start`, `NativeLaunch.stop`)
+  - **Patch (`release/0.8.4`):** Synchronized `NativeLaunch.start()` and `NativeLaunch.stop()` with `_cleanup_lock` / `_stopped` so `NativeLaunch.stop()` is idempotent and thread-safe, and updated `Bridge.stop()` to always call `self.launch.stop()`. Covered by `test_bridge_stop_stops_direct_launch_when_poll_thread_is_busy` in `tests/test_native_windows.py`.
 
 - [x] **6. `padmigrate.companion_in_place` only refreshes `PADSPIKE2.vbs` when it still holds the legacy `PAD.Controller` ProgID**
   - **Locations:** [`tools/spike2_emu/vpx/padmigrate.py`](../tools/spike2_emu/vpx/padmigrate.py) (`companion_in_place`, line 305; `_LEGACY`, line 32) vs [`tools/spike2_emu/vpx/padvpx.py`](../tools/spike2_emu/vpx/padvpx.py) (`prepare`, line 347)
@@ -62,13 +65,13 @@
 
 ## Minor / Hygiene
 
-- [ ] **8. `Test-NativeInstaller.ps1` reassigns `$work` mid-script and leaves temp folders behind**
-  - **Location:** [`installer/Test-NativeInstaller.ps1`](../installer/Test-NativeInstaller.ps1) (lines 36 and 75)
-  - **Details:** `$work` is first created (line 36) holding `setup.log` and the initial `$target`. It is then reassigned to a second GUID (line 75) that holds `older-install`, the card fixtures, the relocated install and the new cache. The second folder is created only implicitly, by `New-Item` on a child path. Neither folder is removed on exit, and `$log` still points into the first. `Remove-Item` is used only for registry keys and fixtures.
+- [x] **8. `Test-NativeInstaller.ps1` reassigns `$work` mid-script and leaves temp folders behind**
+  - **Location:** [`installer/Test-NativeInstaller.ps1`](../installer/Test-NativeInstaller.ps1)
+  - **Patch (`release/0.8.4`):** Removed the duplicate `$work` reassignment so `$target`, `$log`, and all test artifacts share one temporary directory, and wrapped the smoke run in a `try/finally` block that deletes `$work`.
 
 - [ ] **9. Transient Tcl/Tk init errors across consecutive `Tk()` tests in `UnsavedChangesTest`**
   - **Location:** [`tests/test_spike2_vpx_setup.py`](../tests/test_spike2_vpx_setup.py) (`Tk()` at lines 408 and 435, in `UnsavedChangesTest`; line 475, in `test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode`)
-  - **Details:** Intermittent `TclError` reading `init.tcl` / `button.tcl` / `en.msg`, reported on GitHub `windows-2025` (Python 3.13.17) and locally under Python 3.14.6 when running consecutive `Tk()` calls or parallel test runs. It passes on a clean rerun. The CI observation was not reproduced in this re-verification. The local interpreter here is 3.14.6, while `AGENTS.md` specifies 3.13 to match CI, so reproduce under 3.13 first.
+  - **Details:** Intermittent `TclError` reading `init.tcl` / `button.tcl` / `en.msg` (or `invalid command name "tcl_findLibrary"`), reported on GitHub `windows-2025` (Python 3.13.17) and reproduced locally under both Python 3.14.6 and Python 3.13 when running consecutive `Tk()` calls across the full suite. It passes on a clean rerun of `tests/test_spike2_vpx_setup.py`.
 
 - [x] **10. `cfbwrite.py` writes `END` (`0xFFFFFFFE`) instead of `0` for a storage's starting sector**
   - **Location:** [`tools/spike2_emu/vpx/cfbwrite.py`](../tools/spike2_emu/vpx/cfbwrite.py) (`write`, directory-entry packing, line 178: `node.start if node.size or node.kind == 5 else END`)

@@ -23,6 +23,7 @@ import padcabinet  # noqa: E402
 import padisplay   # noqa: E402
 import padlaunch   # noqa: E402
 import padvpx      # noqa: E402
+import vpxfile     # noqa: E402
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -181,6 +182,20 @@ def legacy_native_player_supported(exe):
         return False
     version = vpx_file_version(exe)
     return bool(version and version[:2] == VPX_MIN[:2] and _is_amd64_pe(exe))
+
+
+def renderer_advice(exe):
+    """A non-blocking hint when the OpenGL player is chosen for flat play and
+    a DirectX 9 player sits beside it, else ""."""
+    player = vpx_player(exe)
+    if not player or player["id"] != "10.8-opengl":
+        return ""
+    sibling = next(p for p in VPX_EXES if p["id"] == "10.8-dx9")
+    candidate = Path(exe).with_name(sibling["name"])
+    if candidate.is_file() and legacy_native_player_supported(candidate):
+        return ("VPX 10.8 OpenGL is selected. Native VR is not available on VPX 10.8, so "
+                "choose the DirectX 9 player (VPinballX64.exe) in the VPX version list for flat play.")
+    return ""
 
 
 NATIVE_PLAYER_REQUIREMENT = "VPX 10.9 BGFX x64 (build 7092+) or VPX 10.8 DirectX 9 or OpenGL x64"
@@ -425,18 +440,35 @@ def script_title(text):
             return match.group(1)
     return ""
 
+def patched_script(tables_dir, out_name):
+    """The script of a (PAD) table: the one written beside it, else (a
+    (PAD) table someone shared as a file, PAD-2027) the table's own. ""
+    when neither can be read."""
+    try:
+        with open(os.path.join(tables_dir, out_name[:-4] + ".script.vbs"),
+                  encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        pass
+    try:
+        t = vpxfile.VpxTable(os.path.join(tables_dir, out_name))
+    except Exception:                                       # noqa: BLE001
+        return ""
+    try:
+        return t.script()
+    except Exception:                                       # noqa: BLE001
+        return ""
+    finally:
+        t.ole.close()
+
+
 def patched_title(tables_dir, out_name):
     """The title a (PAD) table was patched for, from the script every patcher
     writes beside it (`<name>.script.vbs`): an earlier patch may be for another
     model than Patch takes now (PAD-900: Bond's table, patched for the LE
     before the Pro map). "" when the script is not there or names none; a
     name that is none of the row's titles is the table's own, not a model."""
-    try:
-        text = open(os.path.join(tables_dir, out_name[:-4] + ".script.vbs"),
-                    encoding="utf-8", errors="replace").read()
-    except OSError:
-        return ""
-    return script_title(text)
+    return script_title(patched_script(tables_dir, out_name))
 
 GENERIC_REPATCH = [
     {"old": "' PAD: no FlexDMD here",
@@ -459,10 +491,8 @@ def missed_fixes(tables_dir, out_name, marks):
     missed when the script lacks it."""
     if not marks:
         return []
-    try:
-        text = open(os.path.join(tables_dir, out_name[:-4] + ".script.vbs"),
-                    encoding="utf-8", errors="replace").read()
-    except OSError:
+    text = patched_script(tables_dir, out_name)
+    if not text:
         return []
     squash = lambda t: re.sub(r"\s+", " ", t).lower()      # noqa: E731
     text = squash(text)

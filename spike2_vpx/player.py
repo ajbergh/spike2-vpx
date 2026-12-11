@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 from urllib.parse import urlsplit
@@ -64,6 +65,7 @@ class SupportedTable:
     player_statuses: tuple[tuple[str, str, str], ...] = ()
     map_id: str = ""
     map_key: str = ""
+    builds_on: str = ""
 
     def player_compatibility(self, player_id):
         return next(((status, note) for key, status, note in self.player_statuses if key == player_id),
@@ -78,6 +80,35 @@ class TableTestBuild:
 
     def result_key(self, row):
         return f"{row.map_key}/{self.player_id}/{self.version}"
+
+
+def _install_helper(helper, destination):
+    """Place PADSPIKE2.vbs beside the prepared table, leaving matching copies untouched."""
+    try:
+        want = helper.read_bytes()
+        if destination.is_file() and destination.read_bytes() == want:
+            return
+    except OSError:
+        pass
+    try:
+        helper.replace(destination)
+        return
+    except PermissionError:
+        pass
+    if destination.exists():
+        try:
+            os.chmod(destination, stat.S_IWRITE)
+            helper.replace(destination)
+            return
+        except OSError:
+            pass
+    try:
+        shutil.copyfile(helper, destination)
+    except PermissionError as exc:
+        raise PermissionError(
+            f"Could not update {destination} (access denied). "
+            "Check that the file is not read-only, open in another program, or owned by Administrator."
+        ) from exc
 
 
 def artwork_paths(game):
@@ -147,8 +178,19 @@ def supported_tables(user_maps=None):
         author = metadata.get("by")
         statuses = padvpx.table_player_compatibility(mapping)
         player_statuses = tuple((key, entry["status"], entry.get("note", "")) for key, entry in sorted(statuses.items()))
+        builds_on = mapping.get("builds_on")
+        builds_on_note = ""
+        if isinstance(builds_on, dict):
+            what = builds_on.get("what") or "the author's (PAD) table"
+            output = mapping.get("output")
+            needed = f'"{output}"' if isinstance(output, str) and output else "the author's (PAD) table"
+            base_from = (mapping.get("table") or {}).get("patched_from")
+            base_name = base_from.get("name") if isinstance(base_from, dict) else ""
+            builds_on_note = (f"Requires {needed} ({what}) and {base_name} in the same folder."
+                              if base_name else f"Requires {needed} ({what}) plus the base download.")
         rows.add(SupportedTable(Game(mapping["game"], "").name, name.strip(),
-                                author if isinstance(author, str) else "", url, player_statuses, title, map_key))
+                                author if isinstance(author, str) else "", url, player_statuses,
+                                title, map_key, builds_on_note))
     return sorted(rows, key=lambda row: (row.game.casefold(), row.table.casefold(), row.url, row.map_id, row.map_key))
 
 
@@ -194,6 +236,27 @@ class Player:
         self.setup = setup
         self.log_path = setup.log_path.with_name("player.log")
         self.audio_path = setup.data / "audio.json"
+        self.last_runtime_log = None
+        self.last_perf_log = None
+        self.last_session_started = False
+        self.prune_table_cache()
+
+    def table_cache_usage(self):
+        return play_spike2.table_cache_usage(play_spike2.native_table_cache(self.setup.data))
+
+    def clear_table_cache(self):
+        play_spike2.clear_table_cache(play_spike2.native_table_cache(self.setup.data))
+
+    def prune_table_cache(self, *, extra_tables=()):
+        cache_dir = play_spike2.native_table_cache(self.setup.data)
+        if not cache_dir.is_dir():
+            return
+        active = [row.table for row in self.library() if row.table]
+        active.extend(table for table in extra_tables if table)
+        try:
+            play_spike2.prune_table_cache(cache_dir, active_tables=active)
+        except OSError:
+            self.setup.log.warning("Could not prune stale prepared tables in %s", cache_dir, exc_info=True)
 
     def table_test_build(self):
         exe = self.setup.vpx_executable()
@@ -244,6 +307,7 @@ class Player:
                  if (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
+        self.prune_table_cache()
 
     def update_game(self, game, **changes):
         updated = replace(game, **changes)
@@ -279,6 +343,7 @@ class Player:
     def remove(self, game):
         self.setup.settings["games"] = [asdict(row) for row in self.library() if row != game]
         self.setup.save()
+        self.prune_table_cache()
 
     def relink_image(self, previous, image):
         if image.title != previous.title:
@@ -288,6 +353,7 @@ class Player:
                  (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
+        self.prune_table_cache()
         return game
 
     def managed_card(self, game):
@@ -715,7 +781,7 @@ class Player:
             previous_path.unlink(missing_ok=True)
         return destination
 
-    def prepare_table(self, game, path, progress):
+    def prepare_table(self, game, path, progress, *, choose_map=None):
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         script = play_spike2.embedded_script(table)
@@ -731,13 +797,44 @@ class Player:
             raise ValueError(f"No patch map matches this table and {game.name}. Choose a compatible VPX file.")
         imported = [match for match in matches if match[1].get("imported")]
         source_matches = [match for match in imported if match[1].get("source_matched")]
-        title, info = padvpx.choose(source_matches or imported or matches, title=game.title)
+        if source_matches or imported:
+            title, info = padvpx.choose(source_matches or imported, title=game.title)
+        elif len(matches) > 1 and choose_map is not None:
+            chosen = choose_map(matches)
+            if chosen is None:
+                raise ValueError("Table preparation was cancelled.")
+            title, info = chosen
+        else:
+            ready_builds_on = [
+                match for match in matches
+                if padvpx.maps_json(match[1]).get("builds_on") and match[1]["output"]
+                and table.with_name(match[1]["output"]).is_file()
+            ]
+            if len(ready_builds_on) == 1:
+                title, info = ready_builds_on[0]
+            else:
+                title, info = padvpx.choose(matches, title=game.title)
         padvpx.require_table_player(info, exe)
         if not info["output"]:
             raise ValueError("This table map does not name a prepared output file.")
         progress(f"Creating a playable copy for {game.name}…", False)
-        with TemporaryDirectory(prefix=".spike2-vpx-", dir=table.parent) as stage:
+        builds_on = padvpx.maps_json(info).get("builds_on")
+        if builds_on and not table.with_name(info["output"]).is_file():
+            what = builds_on.get("what", "the author's own table")
+            url = builds_on.get("url", "its author")
+            raise ValueError(
+                f'{title} is made on top of {what}. Put "{info["output"]}" '
+                f'in {table.parent} (from {url}), then choose this table again.'
+            )
+        with TemporaryDirectory(prefix=".spike2-vpx-", dir=table.parent, ignore_cleanup_errors=True) as stage:
             stage = Path(stage)
+            if builds_on:
+                base_table = table.with_name(info["output"])
+                shutil.copy2(base_table, stage / base_table.name)
+                for extra_suffix in (".script.vbs", ".patch.json"):
+                    side = base_table.with_name(base_table.stem + extra_suffix)
+                    if side.is_file():
+                        shutil.copy2(side, stage / side.name)
             with self.log_path.open("ab") as log:
                 if padvpx.patch(str(table), outdir=str(stage), title=title, log=log,
                                 configure_cabinet=False, user_maps=user_maps):
@@ -757,31 +854,40 @@ class Player:
                           if file.name.startswith(prepared.stem + ".") and file != prepared]
             suffixes = [file.name[len(prepared.stem):] for file in companions]
             target = table.with_name(prepared.name)
-            copy_number = 2
-            while any(os.path.lexists(target.with_name(target.stem + suffix))
-                      for suffix in (*suffixes, ".vpx", ".ini", ".pov", ".res", ".directb2s", ".vbs")):
-                name = prepared.stem.removesuffix(" (PAD)")
-                target = table.with_name(f"{name} {copy_number} (PAD).vpx")
-                copy_number += 1
+            if builds_on:
+                backup = stage / padvpx.BACKUPS / prepared.name
+                if backup.is_file():
+                    dest_backup = table.parent / padvpx.BACKUPS / prepared.name
+                    dest_backup.parent.mkdir(parents=True, exist_ok=True)
+                    backup.replace(dest_backup)
+            else:
+                copy_number = 2
+                while any(os.path.lexists(target.with_name(target.stem + suffix))
+                          for suffix in (*suffixes, ".vpx", ".ini", ".pov", ".res", ".directb2s", ".vbs")):
+                    name = prepared.stem.removesuffix(" (PAD)")
+                    target = table.with_name(f"{name} {copy_number} (PAD).vpx")
+                    copy_number += 1
 
             published = []
             try:
                 for file, suffix in zip(companions, suffixes):
                     destination = target.with_name(target.stem + suffix)
-                    file.rename(destination)
+                    file.replace(destination)
                     published.append(destination)
-                helper.replace(table.parent / helper.name)
-                prepared.rename(target)
+                _install_helper(helper, table.parent / helper.name)
+                prepared.replace(target)
             except OSError:
                 for file in published:
-                    file.unlink(missing_ok=True)
+                    if not builds_on:
+                        file.unlink(missing_ok=True)
                 raise
         if target.with_suffix(".directb2s").is_file():
             padvpx.cabinet_res(str(target))
         return replace(game, table=str(target),
                        table_release=info["table"].get("name") or prepared.stem)
 
-    def play(self, game, progress, timeout=180, *, vpx_arguments=None, vr=None):
+    def play(self, game, progress, timeout=180, *, vpx_arguments=None, vr=None,
+             hardware_video=None, perf_log=None):
         if vpx_arguments is None:
             vpx_arguments = self.vpx_arguments()
         begun = monotonic()
@@ -802,20 +908,27 @@ class Player:
 
         self.setup.log.info("%s %s: %s, table %s, SD card %s", LAUNCH, BEGINS, game.title,
                             Path(game.table).name, game.image_version or "of unknown version")
+        self.last_runtime_log = None
+        self.last_perf_log = None
+        self.last_session_started = False
         try:
             with ExitStack() as cleanup:
-                result = self._play(cleanup, game, report, timeout, vpx_arguments, vr=vr)
+                result = self._play(cleanup, game, report, timeout, vpx_arguments, vr=vr,
+                                    hardware_video=hardware_video, perf_log=perf_log)
         except BaseException as exc:
             ended(str(exc) or type(exc).__name__)
             raise
         ended(f"VPX exit code {result}")
         return result
 
-    def _play(self, cleanup, game, progress, timeout, vpx_arguments, *, vr=None):
+    def _play(self, cleanup, game, progress, timeout, vpx_arguments, *, vr=None,
+              hardware_video=None, perf_log=None):
         native = native_session.configured_runtime()
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
         vr = self.setup.vr_wanted() if vr is None else bool(vr)
+        hardware_video = self.setup.hardware_video_enabled() if hardware_video is None else bool(hardware_video)
+        perf_log = self.setup.perf_log_enabled() if perf_log is None else bool(perf_log)
         if self.setup.check_vpx().state != "Ready":
             raise ValueError(f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT} in Setup.")
         exe = self.setup.vpx_executable(vr=vr)
@@ -843,6 +956,7 @@ class Player:
         title = play_spike2.read_title(table, script)
         progress("Preparing table", False)
         original_table = table
+        self.prune_table_cache(extra_tables=(original_table,))
         table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, plugin,
                                                        cache_dir=play_spike2.native_table_cache(self.setup.data),
                                                        stage_table=True)
@@ -867,10 +981,16 @@ class Player:
             started = started or playing
             progress(message, playing)
 
-        launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data)
-        result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
-                                         disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments,
-                                         original_table=original_table)
+        launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data,
+                                             hardware_video=hardware_video, perf_log=perf_log)
+        try:
+            result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
+                                             disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments,
+                                             original_table=original_table)
+        finally:
+            self.last_runtime_log = getattr(launch, "logfile", None)
+            self.last_perf_log = getattr(launch, "perf_file", None)
+            self.last_session_started = started
         if started:
             try:
                 self.record_played(game)
@@ -930,3 +1050,4 @@ class Player:
             except OSError:
                 self.setup.log.exception("Could not restore preferences after a failed backup import")
             raise
+        self.prune_table_cache()

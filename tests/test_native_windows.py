@@ -779,6 +779,32 @@ def test_direct_poll_cleans_up_when_player_is_killed(tmp_path, monkeypatch):
         launch.stop()
 
 
+def test_bridge_stop_stops_direct_launch_when_poll_thread_is_busy(tmp_path):
+    from unittest.mock import Mock
+    from padcontroller import Bridge
+
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw")
+    closed = []
+    launch._cleanup.callback(lambda: closed.append("stopped"))
+
+    busy_thread = Mock()
+    busy_thread.is_alive.return_value = True
+
+    bridge = Bridge()
+    bridge.launch = launch
+    bridge.running = True
+    bridge._thread = busy_thread
+
+    bridge.stop()
+    assert launch.cancelled.is_set()
+    assert closed == ["stopped"]
+    assert bridge.launch is None
+
+    # Idempotent if the poll loop finally block calls stop() afterward.
+    launch.stop()
+    assert closed == ["stopped"]
+
+
 def test_discover_without_active_session_does_not_require_pywintypes(tmp_path, monkeypatch):
     monkeypatch.setattr(native_rig.padlaunch, "DATA_ROOT", str(tmp_path))
     monkeypatch.delenv("PAD_NATIVE_SESSION", raising=False)
@@ -1106,3 +1132,127 @@ def test_analysis_omits_unverified_boot_switches_and_uses_aerosmith_map(tmp_path
     resolved = dict(item.split("=") for item in native_card.boot_switches_for(profile, "aerosmith").split(","))
     assert resolved["interlock"] == "33"
     assert set(map(int, resolved["trough"].split("+"))) == set(range(71, 77))
+
+def test_display_is_raised_again_when_a_window_overlaps_it(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.display_rect = (0, 0, 640, 360)
+    launch.pid = 7
+    raised = []
+    stack = {1: 2, 2: 3, 3: 0}  # LCD (1) is below the B2S (2) and a far-away window (3).
+    rects = {2: (100, 100, 800, 500), 3: (2000, 0, 3000, 500)}
+    fake_gui = SimpleNamespace(
+        IsWindow=lambda _: True, IsWindowVisible=lambda _: True, GetClassName=lambda _: "unspike-display",
+        EnumWindows=lambda callback, extra: callback(1, extra),
+        GetWindow=lambda window, _: stack[window], GetWindowRect=lambda window: rects[window],
+        SetWindowPos=lambda *args: raised.append(args[0]))
+    fake_con = SimpleNamespace(GW_HWNDPREV=3, HWND_TOPMOST=-1, SWP_NOACTIVATE=16, SWP_NOMOVE=2, SWP_NOSIZE=1)
+    fake_process = SimpleNamespace(GetWindowThreadProcessId=lambda _: (0, 7))
+    monkeypatch.setitem(sys.modules, "win32gui", fake_gui)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+    monkeypatch.setitem(sys.modules, "win32process", fake_process)
+    launch.keep_display_on_top()
+    assert raised == [1]
+    raised.clear()
+    rects[2] = (2000, 0, 3000, 500)
+    launch.keep_display_on_top()
+    assert raised == []
+
+
+def test_keep_display_on_top_ignores_vanished_window_errors(tmp_path, monkeypatch):
+    class FakeWinError(OSError):
+        pass
+
+    def raise_win_error(*_args):
+        raise FakeWinError(1400, "GetWindowRect", "Invalid window handle")
+
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.display_rect = (0, 0, 640, 360)
+    launch.pid = 7
+    fake_pywintypes = SimpleNamespace(error=FakeWinError)
+    fake_gui = SimpleNamespace(
+        IsWindow=lambda hwnd: hwnd == 1,
+        IsWindowVisible=lambda _: True,
+        GetClassName=lambda _: "unspike-display",
+        EnumWindows=lambda callback, extra: callback(1, extra),
+        GetWindow=lambda window, _: 2 if window == 1 else 0,
+        GetWindowRect=raise_win_error,
+        SetWindowPos=lambda *_args: None,
+    )
+    fake_con = SimpleNamespace(GW_HWNDPREV=3, HWND_TOPMOST=-1, SWP_NOACTIVATE=16, SWP_NOMOVE=2, SWP_NOSIZE=1)
+    fake_process = SimpleNamespace(GetWindowThreadProcessId=lambda _: (0, 7))
+    monkeypatch.setitem(sys.modules, "pywintypes", fake_pywintypes)
+    monkeypatch.setitem(sys.modules, "win32gui", fake_gui)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+    monkeypatch.setitem(sys.modules, "win32process", fake_process)
+    launch.keep_display_on_top()
+    assert launch._display_hwnd == 1
+
+    fake_gui.IsWindow = lambda _: False
+    fake_gui.GetWindow = raise_win_error
+    launch.keep_display_on_top()
+    assert launch._display_hwnd is None
+
+
+def test_native_launch_sets_software_video_and_perf_log_env(tmp_path, monkeypatch):
+    card = tmp_path / "card.raw"
+    card.write_bytes(b"card")
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla", "elf", {}, "", False)
+    seen = {}
+
+    def fake_start_engine(command, logfile, env):
+        seen["env"] = dict(env)
+        return SimpleNamespace(Close=lambda: None), SimpleNamespace(Close=lambda: None), 123
+
+    monkeypatch.delenv("UNSPIKE_PERF", raising=False)
+    monkeypatch.delenv("UNSPIKE_VIDEO_HW", raising=False)
+    monkeypatch.setattr(native_session, "_reap_crashed_sessions", lambda _: None)
+    monkeypatch.setattr(native_card, "derive_profile", lambda *_a, **_kw: profile)
+    monkeypatch.setattr(native_card, "boot_switches_for", lambda *_a: "")
+    monkeypatch.setattr(native_session, "session_lock", lambda *_a: None)
+    monkeypatch.setattr(native_session, "start_engine", fake_start_engine)
+    monkeypatch.setattr(native_session, "process_stamp", lambda _: "stamp")
+    monkeypatch.setattr(native_session.NativeLaunch, "_close_engine", staticmethod(lambda *_a: None))
+
+    launch = native_session.NativeLaunch("godzilla_le", card, runtime=runtime, data=tmp_path,
+                                         hardware_video=False, perf_log=True)
+    launch.start()
+    try:
+        assert seen["env"]["UNSPIKE_VIDEO_HW"] == "0"
+        assert launch.perf_file is not None
+        assert seen["env"]["UNSPIKE_PERF"] == str(launch.perf_file)
+        assert launch.perf_file.parent == tmp_path / "logs" / "native"
+        assert launch.perf_file.suffix == ".jsonl"
+    finally:
+        launch.stop()
+
+
+def test_native_player_reports_elevation_required_clearly(tmp_path, monkeypatch):
+    class FakeWinError(OSError):
+        def __init__(self, winerror, funcname, strerror):
+            super().__init__(winerror, strerror)
+            self.winerror = winerror
+
+    fake_pywintypes = SimpleNamespace(error=FakeWinError)
+    fake_con = SimpleNamespace(CREATE_SUSPENDED=4)
+    fake_process = SimpleNamespace(
+        STARTUPINFO=lambda: None,
+        CreateProcess=lambda *_a, **_kw: (_ for _ in ()).throw(
+            FakeWinError(740, "CreateProcess", "The requested operation requires elevation.")
+        ),
+    )
+    fake_job = SimpleNamespace(Close=lambda: None)
+
+    monkeypatch.setitem(sys.modules, "pywintypes", fake_pywintypes)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+    monkeypatch.setitem(sys.modules, "win32event", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "win32job", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "win32process", fake_process)
+    monkeypatch.setattr(native_session, "_kill_on_close_job", lambda **_kw: fake_job)
+
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", data=tmp_path)
+    with pytest.raises(RuntimeError, match=r"VPinballX64\.exe.*Administrator.*740.*Compatibility") as exc_info:
+        with launch.player([r"C:\Visual Pinball\VPinballX64.exe", "-play", "table.vpx"], {}):
+            pass
+    assert "run SPIKE 2 VPX as Administrator" not in str(exc_info.value)
