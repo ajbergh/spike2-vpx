@@ -309,6 +309,75 @@ class PrepareInPlaceTest(unittest.TestCase):
             play.prepare_in_place(Path("Table.vpx"), "script", "godzilla_le", False)
         later.assert_not_called()
 
+    def test_switching_mode_or_updating_table_leaves_only_active_cache_file(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "Table.vpx"
+            cache = root / "native-tables"
+            table.write_bytes(b"v1")
+
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]):
+                with ExitStack() as cleanup:
+                    play.prepare_launch_table(cleanup, table, "script", "godzilla_le", True, True, cache_dir=cache)
+                scope_dir = cache / play.table_cache_scope(table)
+                vr_files = list(scope_dir.glob("*.vpx"))
+                self.assertEqual(len(vr_files), 1)
+                self.assertTrue(vr_files[0].name.startswith("vr-"))
+                (scope_dir / "leftover.tmp").write_bytes(b"junk")
+
+                with ExitStack() as cleanup:
+                    play.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache)
+                desktop_files = list(scope_dir.glob("*.vpx"))
+                self.assertEqual(len(desktop_files), 1)
+                self.assertTrue(desktop_files[0].name.startswith("desktop-"))
+                self.assertFalse(vr_files[0].exists())
+                self.assertFalse((scope_dir / "leftover.tmp").exists())
+                self.assertTrue((scope_dir / play._SCOPE_META).is_file())
+
+    def test_prune_table_cache_removes_legacy_stale_and_superseded_cli_scopes(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            cache = root / "native-tables"
+            old_v1 = root / "Godzilla v1 (PAD).vpx"
+            new_v2 = root / "Godzilla v2 (PAD).vpx"
+            saved_table = root / "Saved (PAD).vpx"
+            old_v1.write_bytes(b"v1")
+            new_v2.write_bytes(b"v2")
+            saved_table.write_bytes(b"saved")
+
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]):
+                for table in (old_v1, new_v2, saved_table):
+                    with ExitStack() as cleanup:
+                        play.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache)
+
+            legacy_scope = cache / ("a" * 24)
+            legacy_scope.mkdir()
+            (legacy_scope / "desktop-legacy.vpx").write_bytes(b"old")
+            smoke_file = cache / "smoke.vpx"
+            smoke_file.write_bytes(b"fixture")
+
+            old_scope = cache / play.table_cache_scope(old_v1)
+            new_scope = cache / play.table_cache_scope(new_v2)
+            saved_scope = cache / play.table_cache_scope(saved_table)
+
+            # Corrupt app_hash on a stale scope and remove source of another? First test CLI prune:
+            with patch.object(play, "_saved_library_tables", return_value={saved_scope.name}):
+                play.prune_table_cache(cache, active_title="godzilla_le", keep_scope=new_scope.name)
+
+            self.assertFalse(legacy_scope.exists())
+            self.assertFalse(old_scope.exists())
+            self.assertTrue(new_scope.exists())
+            self.assertTrue(saved_scope.exists())
+            self.assertTrue(smoke_file.is_file())
+
+            # Mutating source on disk invalidates its cache entry on prune.
+            new_v2.write_bytes(b"v2 modified")
+            play.prune_table_cache(cache, active_tables=[new_v2, saved_table])
+            self.assertFalse(new_scope.exists())
+            self.assertTrue(saved_scope.exists())
+
 
 class DesktopLaunchTest(unittest.TestCase):
     INI = "[Player]\nCaptureExternalDMD = 0\n[PlayerVR]\nAskToTurnOn = 1\nTableX = 5\n"

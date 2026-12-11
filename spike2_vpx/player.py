@@ -194,6 +194,18 @@ class Player:
         self.setup = setup
         self.log_path = setup.log_path.with_name("player.log")
         self.audio_path = setup.data / "audio.json"
+        self.prune_table_cache()
+
+    def prune_table_cache(self, *, extra_tables=()):
+        cache_dir = play_spike2.native_table_cache(self.setup.data)
+        if not cache_dir.is_dir():
+            return
+        active = [row.table for row in self.library() if row.table]
+        active.extend(table for table in extra_tables if table)
+        try:
+            play_spike2.prune_table_cache(cache_dir, active_tables=active)
+        except OSError:
+            self.setup.log.warning("Could not prune stale prepared tables in %s", cache_dir, exc_info=True)
 
     def table_test_build(self):
         exe = self.setup.vpx_executable()
@@ -244,6 +256,7 @@ class Player:
                  if (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
+        self.prune_table_cache()
 
     def update_game(self, game, **changes):
         updated = replace(game, **changes)
@@ -279,6 +292,7 @@ class Player:
     def remove(self, game):
         self.setup.settings["games"] = [asdict(row) for row in self.library() if row != game]
         self.setup.save()
+        self.prune_table_cache()
 
     def relink_image(self, previous, image):
         if image.title != previous.title:
@@ -288,6 +302,7 @@ class Player:
                  (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
+        self.prune_table_cache()
         return game
 
     def managed_card(self, game):
@@ -858,6 +873,7 @@ class Player:
         title = play_spike2.read_title(table, script)
         progress("Preparing table", False)
         original_table = table
+        self.prune_table_cache(extra_tables=(original_table,))
         table, lines = play_spike2.prepare_launch_table(cleanup, table, script, title, vr, plugin,
                                                        cache_dir=play_spike2.native_table_cache(self.setup.data),
                                                        stage_table=True)
@@ -945,3 +961,4 @@ class Player:
             except OSError:
                 self.setup.log.exception("Could not restore preferences after a failed backup import")
             raise
+        self.prune_table_cache()

@@ -1274,6 +1274,72 @@ def test_audio_test_sends_a_bounded_tone_to_the_windows_default_output(monkeypat
     assert len(used) == 1 and not used[0].exists()
 
 
+def test_player_prunes_superseded_and_removed_native_table_caches(tmp_path):
+    from contextlib import ExitStack
+    from unittest.mock import patch
+    import play_spike2
+
+    cache_dir = play_spike2.native_table_cache(tmp_path)
+    table_v1 = tmp_path / "Godzilla v1 (PAD).vpx"
+    table_v2 = tmp_path / "Godzilla v2 (PAD).vpx"
+    other_table = tmp_path / "Rush (PAD).vpx"
+    for p in (table_v1, table_v2, other_table):
+        p.write_bytes(p.name.encode("utf-8"))
+
+    with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
+            patch("vrfit.backbox_in_place", return_value=[]):
+        for p in (table_v1, table_v2, other_table):
+            with ExitStack() as cleanup:
+                play_spike2.prepare_launch_table(cleanup, p, "script", "godzilla_le", False, True, cache_dir=cache_dir)
+
+    scope_v1 = cache_dir / play_spike2.table_cache_scope(table_v1)
+    scope_v2 = cache_dir / play_spike2.table_cache_scope(table_v2)
+    scope_other = cache_dir / play_spike2.table_cache_scope(other_table)
+
+    # Pre-populate a legacy pre-0.8.4 cache folder and a stale script-upgrade marker.
+    legacy = cache_dir / ("0" * 24)
+    legacy.mkdir(parents=True)
+    (legacy / "desktop-old.vpx").write_bytes(b"legacy")
+    upgrades = cache_dir / "script-upgrades"
+    upgrades.mkdir()
+    (upgrades / ("1" * 64)).write_text("bad", encoding="ascii")
+
+    setup = Setup(tmp_path, log_to_file=False)
+    g1 = Game("godzilla_le", str(tmp_path / "g.raw"), str(table_v1))
+    g2 = Game("rush_le", str(tmp_path / "r.raw"), str(other_table))
+    setup.settings["games"] = [
+        {"title": g1.title, "image": g1.image, "table": g1.table},
+        {"title": g2.title, "image": g2.image, "table": g2.table},
+    ]
+    setup.save()
+
+    # Opening Player prunes legacy/unlisted scopes and stale script-upgrade markers, keeping active ones.
+    p = Player(setup)
+    assert not legacy.exists()
+    assert not upgrades.exists()
+    assert scope_v1.exists()
+    assert scope_other.exists()
+    assert not scope_v2.exists()
+
+    # Re-create v2 cache as if freshly prepared, then supersede g1's table with table_v2 via save().
+    with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
+            patch("vrfit.backbox_in_place", return_value=[]):
+        with ExitStack() as cleanup:
+            play_spike2.prepare_launch_table(cleanup, table_v2, "script", "godzilla_le", False, True, cache_dir=cache_dir)
+    assert scope_v2.exists()
+
+    p.save(Game("godzilla_le", g1.image, str(table_v2)))
+    assert not scope_v1.exists()
+    assert scope_v2.exists()
+    assert scope_other.exists()
+
+    # Removing Rush removes Rush's cache folder too.
+    p.remove(g2)
+    assert not scope_other.exists()
+    assert scope_v2.exists()
+
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")
 @pytest.mark.parametrize("arguments", ["", r'-c1 "C:\Cartes é & !%PATH%\VPX" -c2 "say \"hello\""'])
 def test_export_preserves_paths_arguments_and_exit_code(player, tmp_path, monkeypatch, arguments):
