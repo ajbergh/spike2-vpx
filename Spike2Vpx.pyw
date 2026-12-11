@@ -1345,11 +1345,13 @@ class PlayerWindow:
 
     def remove_game(self):
         if not messagebox.askyesno("Remove pairing", f"Remove {self.game.name} from the library? "
-                                   "Its image and table files will stay in place.", parent=self.root):
+                                   "An unused cached image will be deleted; source image and table files stay in place.",
+                                   parent=self.root):
             return
         try:
             self.player.remove(self.game)
         except OSError as exc:
+            self.reload_library()
             messagebox.showerror("Remove pairing", str(exc), parent=self.root)
             return
         self.reload_library()

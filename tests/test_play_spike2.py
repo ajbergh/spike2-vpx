@@ -366,14 +366,14 @@ class PrepareInPlaceTest(unittest.TestCase):
                 scope_dir = cache / play.table_cache_scope(table)
                 vr_files = list(scope_dir.glob("*.vpx"))
                 self.assertEqual(len(vr_files), 1)
-                self.assertTrue(vr_files[0].name.startswith("vr-"))
+                self.assertTrue(vr_files[0].name.startswith("godzilla_le-table-vr-"))
                 (scope_dir / "leftover.tmp").write_bytes(b"junk")
 
                 with ExitStack() as cleanup:
                     play.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache)
                 desktop_files = list(scope_dir.glob("*.vpx"))
                 self.assertEqual(len(desktop_files), 1)
-                self.assertTrue(desktop_files[0].name.startswith("desktop-"))
+                self.assertTrue(desktop_files[0].name.startswith("godzilla_le-table-desktop-"))
                 self.assertFalse(vr_files[0].exists())
                 self.assertFalse((scope_dir / "leftover.tmp").exists())
                 self.assertTrue((scope_dir / play._SCOPE_META).is_file())

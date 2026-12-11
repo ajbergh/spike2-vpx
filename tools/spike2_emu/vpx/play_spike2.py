@@ -115,7 +115,12 @@ def _is_plain_directory(path):
     return True
 
 
-def _prepared_table_path(cache_dir, source, script, mapping, vr, native_lcd):
+def _cache_name_part(value, fallback):
+    part = re.sub(r"[^a-z0-9_-]+", "-", str(value).casefold()).strip("-_")
+    return part[:48] or fallback
+
+
+def _prepared_table_path(cache_dir, source, script, mapping, title, vr, native_lcd):
     source = source.resolve()
     info = source.stat()
     key = sha256(json.dumps((str(source), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
@@ -123,7 +128,10 @@ def _prepared_table_path(cache_dir, source, script, mapping, vr, native_lcd):
     for module in _CACHE_MODULES:
         key.update(Path(__file__).with_name(module + ".py").read_bytes())
     scope = sha256(str(source).encode("utf-8")).hexdigest()[:24]
-    return cache_dir / scope / (("vr-" if vr else "desktop-") + key.hexdigest() + ".vpx")
+    game = _cache_name_part(title, "game")
+    table = _cache_name_part(source.stem, "table")
+    mode = "vr" if vr else "desktop"
+    return cache_dir / scope / f"{game}-{table}-{mode}-{key.hexdigest()}.vpx"
 
 
 def _write_scope_meta(scope_dir, source, info, title, target_name):
@@ -486,7 +494,7 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
     cache_path = None
     if cache_dir is not None:
         try:
-            cache_path = _prepared_table_path(cache_dir, table, script, mapping, vr, native_lcd)
+            cache_path = _prepared_table_path(cache_dir, table, script, mapping, title, vr, native_lcd)
             copyfile(cache_path, staged_table)
             cached = cache_path
         except OSError:
@@ -544,7 +552,7 @@ def prepare_launch_table(cleanup, table, script, title, vr, native_lcd, *, cache
         lines += vrfit.backbox_in_place(str(staged_table), mapping, native=True, vr=vr)
     if cache_path is not None and not any(line.startswith(padmigrate.BATCH_RETRY) for line in lines):
         try:
-            if _prepared_table_path(cache_dir, table, script, mapping, vr, native_lcd) == cache_path:
+            if _prepared_table_path(cache_dir, table, script, mapping, title, vr, native_lcd) == cache_path:
                 resolved = table.resolve()
                 _cache_prepared_table(staged_table, cache_path, source=resolved, info=resolved.stat(), title=title)
         except OSError:

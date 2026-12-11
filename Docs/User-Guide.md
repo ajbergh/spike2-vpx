@@ -184,7 +184,11 @@ the native runtime reads it in place. When you import a `.zip` containing one
 as a compact **sparse** file: unused and all-zero blocks take no disk space on
 NTFS, so a cached card is roughly half the size of the source image. Importing
 the same unchanged ZIP from the same location reuses its verified local image
-while that copy is available. After import, SPIKE 2 VPX reads the card checksum
+while that copy is available. Newly extracted files use a readable name with
+the game edition and detected card version, such as
+`godzilla_le-1.12.0-<unique-id>.raw`; the version is `unknown` if it cannot be
+detected. The unique suffix lets separate imports coexist. After import,
+SPIKE 2 VPX reads the card checksum
 in the background to label the pairing as a **Tested card build** or **Untested
 card build**.
 
@@ -202,7 +206,8 @@ Play updates a prepared table copy as needed so the Stern LCD flasher is ready
 without altering your original `.vpx` file. Cached prepared tables are stored
 under `%LOCALAPPDATA%\Spike2Vpx\native-tables`; superseded, outdated, and
 removed table caches are pruned automatically, and you can clear them on
-demand from **Settings → Clear table cache**. See
+demand from **Settings → Clear table cache**. Their filenames include the game
+edition, source table name, and play mode. See
 [PowerShell launches](Development.md#launch-from-powershell) for command-line
 use.
 
@@ -418,8 +423,10 @@ and an SD image version when its filename has one. **Show details** reveals
 paths and logs. Add favorites and optional local PNG or GIF artwork, and use
 **Recently played** to find games you launched.
 
-Use **Remove pairing…** to remove an entry from the library and keep its
-image and table files on disk.
+Use **Remove pairing…** to remove an entry from the library. An unused SD-card
+image and its prepared VPX cache are deleted; source images and original table
+files outside the cache, and cached files still used by another pairing, are
+kept.
 
 The app can use the main image from the matching `.directb2s` file as its
 preview. You can override it using **Choose artwork…** or reset it with

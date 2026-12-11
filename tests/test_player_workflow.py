@@ -734,7 +734,7 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
         cache = parent / "SPIKE2-VPX-SD-Cache"
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
-        archive.writestr("../../card.RAW", b"card")
+        archive.writestr("../../godzilla_1_12_0.RAW", b"card")
         archive.writestr("readme.txt", b"instructions")
     original = source.read_bytes()
 
@@ -746,6 +746,7 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
     events = Mock()
     game, _ = player.prepare_image(source, progress=events)
     assert game.title == "godzilla_le"
+    assert Path(game.image).name.startswith("godzilla_le-1.12.0-")
     assert Path(game.image).parent == cache
     assert Path(game.image).read_bytes() == b"card"
     assert list(cache.iterdir()) == [Path(game.image)]
@@ -1102,6 +1103,47 @@ def test_frontend_play_does_not_restore_a_removed_pairing(player, tmp_path):
     assert not Player(Setup(tmp_path, log_to_file=False)).library()
 
 
+def test_remove_pairing_deletes_unshared_managed_card(player, tmp_path):
+    image = tmp_path / "images" / "godzilla_le-1.12.0-card.raw"
+    image.parent.mkdir()
+    image.write_bytes(b"card")
+    table = tmp_path / "Godzilla.vpx"
+    table.write_bytes(b"table")
+    game = Game("godzilla_le", str(image), str(table))
+    player.save(game)
+
+    player.remove(game)
+
+    assert not image.exists()
+    assert table.is_file()
+    assert not player.library()
+
+
+def test_remove_pairing_keeps_external_and_still_referenced_images(player, tmp_path):
+    cached = tmp_path / "images" / "shared.raw"
+    cached.parent.mkdir()
+    cached.write_bytes(b"cached card")
+    first = Game("godzilla_le", str(cached), "first.vpx")
+    second = Game("godzilla_le", str(cached), "second.vpx")
+    player.setup.settings["games"] = [
+        {"title": first.title, "image": first.image, "table": first.table},
+        {"title": second.title, "image": second.image, "table": second.table},
+    ]
+
+    player.remove(first)
+
+    assert cached.is_file()
+    assert player.library() == [second]
+
+    external = tmp_path / "source.raw"
+    external.write_bytes(b"source card")
+    game = Game("godzilla_pro", str(external))
+    player.save(game)
+    player.remove(game)
+
+    assert external.is_file()
+
+
 def test_game_metadata_and_backup_round_trip_without_machine_registration(player, tmp_path):
     from spike2_vpx import support
     from spike2_vpx import player as module
@@ -1288,9 +1330,10 @@ def test_player_prunes_superseded_and_removed_native_table_caches(tmp_path):
 
     with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
             patch("vrfit.backbox_in_place", return_value=[]):
-        for p in (table_v1, table_v2, other_table):
+        for p, title in ((table_v1, "godzilla_le"), (table_v2, "godzilla_le"),
+                         (other_table, "rush_le")):
             with ExitStack() as cleanup:
-                play_spike2.prepare_launch_table(cleanup, p, "script", "godzilla_le", False, True, cache_dir=cache_dir)
+                play_spike2.prepare_launch_table(cleanup, p, "script", title, False, True, cache_dir=cache_dir)
 
     scope_v1 = cache_dir / play_spike2.table_cache_scope(table_v1)
     scope_v2 = cache_dir / play_spike2.table_cache_scope(table_v2)
@@ -1320,6 +1363,9 @@ def test_player_prunes_superseded_and_removed_native_table_caches(tmp_path):
     assert scope_v1.exists()
     assert scope_other.exists()
     assert not scope_v2.exists()
+    cached_other = list(scope_other.glob("*.vpx"))
+    assert len(cached_other) == 1
+    assert cached_other[0].name.startswith("rush_le-rush-pad-desktop-")
 
     # Re-create v2 cache as if freshly prepared, then supersede g1's table with table_v2 via save().
     with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
@@ -1336,6 +1382,7 @@ def test_player_prunes_superseded_and_removed_native_table_caches(tmp_path):
     # Removing Rush removes Rush's cache folder too.
     p.remove(g2)
     assert not scope_other.exists()
+    assert not cached_other[0].exists()
     assert scope_v2.exists()
 
 

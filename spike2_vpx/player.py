@@ -344,6 +344,7 @@ class Player:
         self.setup.settings["games"] = [asdict(row) for row in self.library() if row != game]
         self.setup.save()
         self.prune_table_cache()
+        self.retire_card(game, strict=True)
 
     def relink_image(self, previous, image):
         if image.title != previous.title:
@@ -391,7 +392,7 @@ class Player:
             removed_version = previous.image_version
         return saved, removed_version
 
-    def retire_card(self, game):
+    def retire_card(self, game, *, strict=False):
         try:
             old = self.managed_card(game)
             if old is None:
@@ -401,9 +402,11 @@ class Player:
                 return False
             old.unlink()
         except OSError:
-            self.setup.log.warning("Could not remove superseded card image %s", game.image, exc_info=True)
+            self.setup.log.warning("Could not remove app-managed card image %s", game.image, exc_info=True)
+            if strict:
+                raise
             return False
-        self.setup.log.info("Removed superseded %s %s import at %s", game.title, game.image_version, old)
+        self.setup.log.info("Removed app-managed %s %s card image at %s", game.title, game.image_version, old)
         return True
 
     def inspect_image(self, path, expected=None):
@@ -442,10 +445,11 @@ class Player:
                         self.check_image_title(game, expected)
                         return game
                 with archive.open(member) as data:
-                    game = self.extract_card(data, member.file_size, expected, progress=progress)
+                    version = image_version(Path(member.filename).name) or image_version(source.name)
+                    game = self.extract_card(data, member.file_size, expected, version=version, progress=progress)
         except (BadZipFile, RuntimeError, NotImplementedError) as exc:
             raise ValueError(f"Unable to extract this ZIP. Download it again or extract the .raw manually. {exc}") from exc
-        game = replace(game, image_version=image_version(Path(member.filename).name) or image_version(source.name))
+        game = replace(game, image_version=version)
         imports[key] = {"signature": signature, "game": asdict(game)}
         self.setup.settings["zip_imports"] = imports
         self.setup.save()
@@ -483,7 +487,7 @@ class Player:
         out.truncate(size)
         return holes
 
-    def extract_card(self, data, size, expected, *, progress=None):
+    def extract_card(self, data, size, expected, *, version="", progress=None):
         directory = storage.native_image_dir(self.setup.data, self.setup.settings)
         directory.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=directory) as stage:
@@ -510,7 +514,8 @@ class Player:
                 progress("Verifying the SD-card image…")
             game = self.inspect_image(extracted, expected)
             self.check_image_title(game, expected)
-            destination = directory / (uuid4().hex + ".raw")
+            title = re.sub(r"[^a-z0-9_-]+", "_", game.title.casefold()).strip("_") or "game"
+            destination = directory / f"{title}-{version or 'unknown'}-{uuid4().hex}.raw"
             extracted.replace(destination)
         return replace(game, image=str(destination))
 
