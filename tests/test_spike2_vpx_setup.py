@@ -792,7 +792,7 @@ class UnsavedChangesTest(unittest.TestCase):
             glider = next(row for row in window.table_rows if row.map_id == "turtles_le_glider")
             window.catalog.selection_set(glider.map_key)
             window.show_supported_table()
-            self.assertIn("Teenage Mutant Ninja Turtles with Glider (PAD).vpx",
+            self.assertIn("Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx",
                           window.catalog_detail.cget("text"))
 
             # Cache summary and Clear table cache action.

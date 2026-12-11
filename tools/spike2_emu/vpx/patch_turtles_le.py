@@ -135,8 +135,8 @@ def gen_lamp_lines(m):
     return out
 
 
-#: PAD-2027: a glider table patched before the machine steered its glider gets Patch again
-GLIDER_MARK = "' PAD: the glider follows the machine's servo and reports its ball on GLIDER LOCK OPTO"
+#: PAD-2027: a glider table patched before the machine steered and centred its glider gets Patch again
+GLIDER_MARK = "' PAD: the glider follows the machine's servo, centre too, and reports its ball on GLIDER LOCK OPTO"
 
 
 def glider_subs(g):
@@ -146,10 +146,13 @@ def glider_subs(g):
     turns GLIDER DIVERTER SERVO, read as a lamp (raw_coil_rewrite): low
     levels point left, high ones right, the middle is centred. His own
     GL_Timer, which caught and steered the ball by itself, is switched off.
-    A table without his glider leaves the timer off and nothing else."""
+    Its newer GL_SetDiverter only turns left or right, so a centred servo
+    centres the diverter and models directly. A table without his glider
+    leaves the timer off and nothing else."""
     x0, x1 = g["deck"]["x"]
     y0, y1 = g["deck"]["y"]
     z = g["deck"]["z_above"]
+    c = g.get("centre") or {"angle": 4, "model": 4}
     return [
         "",
         GLIDER_MARK,
@@ -167,15 +170,22 @@ def glider_subs(g):
         "\tOn Error Resume Next",
         "\tGL_Timer.Enabled = False",
         "\tErr.Clear",
-        "\tGL_SetDiverter 0",
+        "\tGL_SetDiverter 1",
         "\tIf Err.Number = 0 Then padGliderOn = 1",
         "\tOn Error GoTo 0",
+        "\tIf padGliderOn = 1 Then PadGliderSteer 0",
         "\tIf padGliderOn = 0 Then PadGliderTimer.Enabled = False",
         "End Sub",
         "Sub PadGliderSteer(dir)",
         "\tpadGliderDir = dir",
         "\tOn Error Resume Next",
-        "\tGL_SetDiverter dir",
+        "\tIf dir = 0 Then",
+        "\t\tGL_Diverter.StartAngle = %s : GL_Diverter.EndAngle = %s : GL_Diverter.RotateToEnd"
+        % (c["angle"], c["angle"]),
+        "\t\tGL_primGlider.RotY = %s : GL_primGlider2.RotY = %s" % (c["model"], c["model"]),
+        "\tElse",
+        "\t\tGL_SetDiverter dir",
+        "\tEnd If",
         "\tOn Error GoTo 0",
         "\tIf dir <> 0 Then padGliderHeld.RemoveAll",
         "End Sub",

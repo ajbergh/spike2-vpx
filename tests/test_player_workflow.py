@@ -1391,8 +1391,10 @@ def test_player_prepare_table_prefers_ready_builds_on_map_and_updates_in_place(p
 
     remix = tmp_path / "TMNT Remix.vpx"
     remix.write_bytes(b"remix")
-    glider = tmp_path / "Teenage Mutant Ninja Turtles with Glider (PAD).vpx"
+    glider = tmp_path / "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx"
     glider.write_bytes(b"authors glider")
+    legacy_glider = tmp_path / "Teenage Mutant Ninja Turtles with Glider (PAD).vpx"
+    legacy_glider.write_bytes(b"previous prepared table")
     glider.with_name(glider.stem + ".script.vbs").write_text("' old script\n", encoding="utf-8")
     glider.with_name(glider.stem + ".patch.json").write_text('{"title": "turtles_pro"}', encoding="utf-8")
 
@@ -1425,15 +1427,16 @@ def test_player_prepare_table_prefers_ready_builds_on_map_and_updates_in_place(p
     assert seen == {"src": remix, "title": "turtles_le_glider"}
     assert Path(prepared.table) == glider
     assert glider.read_bytes() == b"merged glider"
+    assert legacy_glider.read_bytes() == b"previous prepared table"
     assert (tmp_path / padvpx.BACKUPS / glider.name).read_bytes() == b"authors glider"
-    assert not tmp_path.joinpath("Teenage Mutant Ninja Turtles with Glider 2 (PAD).vpx").exists()
+    assert not tmp_path.joinpath("Teenage Mutant Ninja Turtles LE with Glider 2 (PAD).vpx").exists()
 
 
 def test_supported_tables_exposes_builds_on_and_prepare_table_calls_choose_map(player, tmp_path, monkeypatch):
     import padvpx
 
     glider_row = next(row for row in supported_tables() if row.map_id == "turtles_le_glider")
-    assert "Teenage Mutant Ninja Turtles with Glider (PAD).vpx" in glider_row.builds_on
+    assert "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx" in glider_row.builds_on
 
     remix = tmp_path / "TMNT Remix.vpx"
     remix.write_bytes(b"remix")
