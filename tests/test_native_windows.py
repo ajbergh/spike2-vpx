@@ -1132,3 +1132,27 @@ def test_analysis_omits_unverified_boot_switches_and_uses_aerosmith_map(tmp_path
     resolved = dict(item.split("=") for item in native_card.boot_switches_for(profile, "aerosmith").split(","))
     assert resolved["interlock"] == "33"
     assert set(map(int, resolved["trough"].split("+"))) == set(range(71, 77))
+
+def test_display_is_raised_again_when_a_window_overlaps_it(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.display_rect = (0, 0, 640, 360)
+    launch.pid = 7
+    raised = []
+    stack = {1: 2, 2: 3, 3: 0}  # LCD (1) is below the B2S (2) and a far-away window (3).
+    rects = {2: (100, 100, 800, 500), 3: (2000, 0, 3000, 500)}
+    fake_gui = SimpleNamespace(
+        IsWindow=lambda _: True, IsWindowVisible=lambda _: True, GetClassName=lambda _: "unspike-display",
+        EnumWindows=lambda callback, extra: callback(1, extra),
+        GetWindow=lambda window, _: stack[window], GetWindowRect=lambda window: rects[window],
+        SetWindowPos=lambda *args: raised.append(args[0]))
+    fake_con = SimpleNamespace(GW_HWNDPREV=3, HWND_TOPMOST=-1, SWP_NOACTIVATE=16, SWP_NOMOVE=2, SWP_NOSIZE=1)
+    fake_process = SimpleNamespace(GetWindowThreadProcessId=lambda _: (0, 7))
+    monkeypatch.setitem(sys.modules, "win32gui", fake_gui)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+    monkeypatch.setitem(sys.modules, "win32process", fake_process)
+    launch.keep_display_on_top()
+    assert raised == [1]
+    raised.clear()
+    rects[2] = (2000, 0, 3000, 500)
+    launch.keep_display_on_top()
+    assert raised == []

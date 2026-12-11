@@ -719,6 +719,8 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
                         if progress:
                             progress("Playing in Visual Pinball X", True)
                 win32event.WaitForSingleObject(vpx, 100)
+                if launch.ready:
+                    launch.keep_display_on_top()
             return win32process.GetExitCodeProcess(vpx)
 
 

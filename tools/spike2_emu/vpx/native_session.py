@@ -650,6 +650,40 @@ class NativeLaunch:
 
         win32gui.EnumWindows(place, None)
 
+    def keep_display_on_top(self):
+        """Raise the Stern LCD again when another window (such as a B2S
+        backglass) has been stacked above it. Never activates or moves it."""
+        if not self.display_rect:
+            return
+        import win32con
+        import win32gui
+        import win32process
+
+        window = getattr(self, "_display_hwnd", None)
+        if not window or not win32gui.IsWindow(window):
+            window = None
+
+            def find(candidate, _):
+                nonlocal window
+                if (win32process.GetWindowThreadProcessId(candidate)[1] == self.pid
+                        and win32gui.GetClassName(candidate) == "unspike-display"):
+                    window = candidate
+
+            win32gui.EnumWindows(find, None)
+            self._display_hwnd = window
+        if not window:
+            return
+        x, y, right, bottom = self.display_rect
+        above = win32gui.GetWindow(window, win32con.GW_HWNDPREV)
+        while above:
+            if win32gui.IsWindowVisible(above):
+                left, top, r, b = win32gui.GetWindowRect(above)
+                if left < right and r > x and top < bottom and b > y:
+                    win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                                          win32con.SWP_NOACTIVATE | win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
+                    return
+            above = win32gui.GetWindow(above, win32con.GW_HWNDPREV)
+
     def stop(self):
         with self._cleanup_lock:
             if self._stopped:
