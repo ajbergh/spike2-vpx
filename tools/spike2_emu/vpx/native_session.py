@@ -638,15 +638,23 @@ class NativeLaunch:
         import win32con
         import win32gui
         import win32process
+        try:
+            import pywintypes
+            win_error = pywintypes.error
+        except ImportError:
+            win_error = OSError
 
         x, y, right, bottom = self.display_rect
 
         def place(window, _):
-            if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
-                    and win32gui.GetClassName(window) == "unspike-display"):
-                win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
-                win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
-                                      win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+            try:
+                if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
+                        and win32gui.GetClassName(window) == "unspike-display"):
+                    win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
+                    win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
+                                          win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+            except win_error:
+                pass
 
         win32gui.EnumWindows(place, None)
 
@@ -658,6 +666,11 @@ class NativeLaunch:
         import win32con
         import win32gui
         import win32process
+        try:
+            import pywintypes
+            win_error = pywintypes.error
+        except ImportError:
+            win_error = OSError
 
         window = getattr(self, "_display_hwnd", None)
         if not window or not win32gui.IsWindow(window):
@@ -665,24 +678,34 @@ class NativeLaunch:
 
             def find(candidate, _):
                 nonlocal window
-                if (win32process.GetWindowThreadProcessId(candidate)[1] == self.pid
-                        and win32gui.GetClassName(candidate) == "unspike-display"):
-                    window = candidate
+                try:
+                    if (win32process.GetWindowThreadProcessId(candidate)[1] == self.pid
+                            and win32gui.GetClassName(candidate) == "unspike-display"):
+                        window = candidate
+                except win_error:
+                    pass
 
-            win32gui.EnumWindows(find, None)
+            try:
+                win32gui.EnumWindows(find, None)
+            except win_error:
+                return
             self._display_hwnd = window
         if not window:
             return
         x, y, right, bottom = self.display_rect
-        above = win32gui.GetWindow(window, win32con.GW_HWNDPREV)
-        while above:
-            if win32gui.IsWindowVisible(above):
-                left, top, r, b = win32gui.GetWindowRect(above)
-                if left < right and r > x and top < bottom and b > y:
-                    win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, 0, 0, 0, 0,
-                                          win32con.SWP_NOACTIVATE | win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
-                    return
-            above = win32gui.GetWindow(above, win32con.GW_HWNDPREV)
+        try:
+            above = win32gui.GetWindow(window, win32con.GW_HWNDPREV)
+            while above:
+                if win32gui.IsWindowVisible(above):
+                    left, top, r, b = win32gui.GetWindowRect(above)
+                    if left < right and r > x and top < bottom and b > y:
+                        win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                                              win32con.SWP_NOACTIVATE | win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
+                        return
+                above = win32gui.GetWindow(above, win32con.GW_HWNDPREV)
+        except win_error:
+            if not win32gui.IsWindow(window):
+                self._display_hwnd = None
 
     def stop(self):
         with self._cleanup_lock:

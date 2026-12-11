@@ -1156,3 +1156,38 @@ def test_display_is_raised_again_when_a_window_overlaps_it(tmp_path, monkeypatch
     rects[2] = (2000, 0, 3000, 500)
     launch.keep_display_on_top()
     assert raised == []
+
+
+def test_keep_display_on_top_ignores_vanished_window_errors(tmp_path, monkeypatch):
+    class FakeWinError(OSError):
+        pass
+
+    def raise_win_error(*_args):
+        raise FakeWinError(1400, "GetWindowRect", "Invalid window handle")
+
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.display_rect = (0, 0, 640, 360)
+    launch.pid = 7
+    fake_pywintypes = SimpleNamespace(error=FakeWinError)
+    fake_gui = SimpleNamespace(
+        IsWindow=lambda hwnd: hwnd == 1,
+        IsWindowVisible=lambda _: True,
+        GetClassName=lambda _: "unspike-display",
+        EnumWindows=lambda callback, extra: callback(1, extra),
+        GetWindow=lambda window, _: 2 if window == 1 else 0,
+        GetWindowRect=raise_win_error,
+        SetWindowPos=lambda *_args: None,
+    )
+    fake_con = SimpleNamespace(GW_HWNDPREV=3, HWND_TOPMOST=-1, SWP_NOACTIVATE=16, SWP_NOMOVE=2, SWP_NOSIZE=1)
+    fake_process = SimpleNamespace(GetWindowThreadProcessId=lambda _: (0, 7))
+    monkeypatch.setitem(sys.modules, "pywintypes", fake_pywintypes)
+    monkeypatch.setitem(sys.modules, "win32gui", fake_gui)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+    monkeypatch.setitem(sys.modules, "win32process", fake_process)
+    launch.keep_display_on_top()
+    assert launch._display_hwnd == 1
+
+    fake_gui.IsWindow = lambda _: False
+    fake_gui.GetWindow = raise_win_error
+    launch.keep_display_on_top()
+    assert launch._display_hwnd is None

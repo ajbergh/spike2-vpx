@@ -378,6 +378,28 @@ class PrepareInPlaceTest(unittest.TestCase):
             self.assertFalse(new_scope.exists())
             self.assertTrue(saved_scope.exists())
 
+            # Unmounted library drive is preserved by CLI prune when in protected_scopes,
+            # while a missing file inside a mounted parent folder is removed.
+            unmounted_dir = root / "usb-drive"
+            unmounted_table = unmounted_dir / "MissingDrive (PAD).vpx"
+            unmounted_dir.mkdir()
+            unmounted_table.write_bytes(b"usb")
+            with patch.object(play, "prepare_in_place", return_value=[]), \
+                    patch("vrfit.backbox_in_place", return_value=[]):
+                with ExitStack() as cleanup:
+                    play.prepare_launch_table(cleanup, unmounted_table, "script", "rush_le",
+                                              False, True, cache_dir=cache)
+            usb_scope = cache / play.table_cache_scope(unmounted_table)
+            unmounted_table.unlink()
+            unmounted_dir.rmdir()
+            with patch.object(play, "_saved_library_tables", return_value={saved_scope.name, usb_scope.name}):
+                play.prune_table_cache(cache, active_title="godzilla_le", keep_scope=saved_scope.name)
+            self.assertTrue(usb_scope.exists())
+            unmounted_dir.mkdir()
+            with patch.object(play, "_saved_library_tables", return_value={saved_scope.name, usb_scope.name}):
+                play.prune_table_cache(cache, active_title="godzilla_le", keep_scope=saved_scope.name)
+            self.assertFalse(usb_scope.exists())
+
 
 class DesktopLaunchTest(unittest.TestCase):
     INI = "[Player]\nCaptureExternalDMD = 0\n[PlayerVR]\nAskToTurnOn = 1\nTableX = 5\n"

@@ -1339,6 +1339,50 @@ def test_player_prunes_superseded_and_removed_native_table_caches(tmp_path):
     assert scope_v2.exists()
 
 
+def test_player_prepare_table_prefers_ready_builds_on_map_and_updates_in_place(player, tmp_path, monkeypatch):
+    import padvpx
+
+    remix = tmp_path / "TMNT Remix.vpx"
+    remix.write_bytes(b"remix")
+    glider = tmp_path / "Teenage Mutant Ninja Turtles with Glider (PAD).vpx"
+    glider.write_bytes(b"authors glider")
+    glider.with_name(glider.stem + ".script.vbs").write_text("' old script\n", encoding="utf-8")
+    glider.with_name(glider.stem + ".patch.json").write_text('{"title": "turtles_pro"}', encoding="utf-8")
+
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX_BGFX64.exe")
+    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: (10, 9, 0, 7122))
+    monkeypatch.setattr("play_spike2.embedded_script", lambda p: (
+        'Controller.GameName = "turtles_le_glider"\nCreateObject("Spike2Vpx.Controller")'
+        if Path(p) != remix else "tmnt_104 Bigus / Cheese3075"))
+
+    seen = {}
+
+    def fake_patch(src, outdir, *, title=None, **_kwargs):
+        seen["src"] = Path(src)
+        seen["title"] = title
+        out_dir = Path(outdir)
+        assert (out_dir / glider.name).read_bytes() == b"authors glider"
+        assert (out_dir / (glider.stem + ".script.vbs")).is_file()
+        assert (out_dir / (glider.stem + ".patch.json")).is_file()
+        backup = out_dir / padvpx.BACKUPS / glider.name
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        backup.write_bytes(b"authors glider")
+        (out_dir / glider.name).write_bytes(b"merged glider")
+        (out_dir / (glider.stem + ".script.vbs")).write_text("' merged script\n", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(padvpx, "patch", fake_patch)
+    monkeypatch.setattr(padvpx, "require_table_player", lambda *_args, **_kwargs: None)
+    prepared = player.prepare_table(Game("turtles_le", str(tmp_path / "card.raw")), remix, Mock())
+
+    assert seen == {"src": remix, "title": "turtles_le_glider"}
+    assert Path(prepared.table) == glider
+    assert glider.read_bytes() == b"merged glider"
+    assert (tmp_path / padvpx.BACKUPS / glider.name).read_bytes() == b"authors glider"
+    assert not tmp_path.joinpath("Teenage Mutant Ninja Turtles with Glider 2 (PAD).vpx").exists()
+
+
+
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")
 @pytest.mark.parametrize("arguments", ["", r'-c1 "C:\Cartes é & !%PATH%\VPX" -c2 "say \"hello\""'])

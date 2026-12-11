@@ -746,7 +746,18 @@ class Player:
             raise ValueError(f"No patch map matches this table and {game.name}. Choose a compatible VPX file.")
         imported = [match for match in matches if match[1].get("imported")]
         source_matches = [match for match in imported if match[1].get("source_matched")]
-        title, info = padvpx.choose(source_matches or imported or matches, title=game.title)
+        if source_matches or imported:
+            title, info = padvpx.choose(source_matches or imported, title=game.title)
+        else:
+            ready_builds_on = [
+                match for match in matches
+                if padvpx.maps_json(match[1]).get("builds_on") and match[1]["output"]
+                and table.with_name(match[1]["output"]).is_file()
+            ]
+            if len(ready_builds_on) == 1:
+                title, info = ready_builds_on[0]
+            else:
+                title, info = padvpx.choose(matches, title=game.title)
         padvpx.require_table_player(info, exe)
         if not info["output"]:
             raise ValueError("This table map does not name a prepared output file.")
@@ -787,24 +798,32 @@ class Player:
                           if file.name.startswith(prepared.stem + ".") and file != prepared]
             suffixes = [file.name[len(prepared.stem):] for file in companions]
             target = table.with_name(prepared.name)
-            copy_number = 2
-            while any(os.path.lexists(target.with_name(target.stem + suffix))
-                      for suffix in (*suffixes, ".vpx", ".ini", ".pov", ".res", ".directb2s", ".vbs")):
-                name = prepared.stem.removesuffix(" (PAD)")
-                target = table.with_name(f"{name} {copy_number} (PAD).vpx")
-                copy_number += 1
+            if builds_on:
+                backup = stage / padvpx.BACKUPS / prepared.name
+                if backup.is_file():
+                    dest_backup = table.parent / padvpx.BACKUPS / prepared.name
+                    dest_backup.parent.mkdir(parents=True, exist_ok=True)
+                    backup.replace(dest_backup)
+            else:
+                copy_number = 2
+                while any(os.path.lexists(target.with_name(target.stem + suffix))
+                          for suffix in (*suffixes, ".vpx", ".ini", ".pov", ".res", ".directb2s", ".vbs")):
+                    name = prepared.stem.removesuffix(" (PAD)")
+                    target = table.with_name(f"{name} {copy_number} (PAD).vpx")
+                    copy_number += 1
 
             published = []
             try:
                 for file, suffix in zip(companions, suffixes):
                     destination = target.with_name(target.stem + suffix)
-                    file.rename(destination)
+                    file.replace(destination)
                     published.append(destination)
                 helper.replace(table.parent / helper.name)
-                prepared.rename(target)
+                prepared.replace(target)
             except OSError:
                 for file in published:
-                    file.unlink(missing_ok=True)
+                    if not builds_on:
+                        file.unlink(missing_ok=True)
                 raise
         if target.with_suffix(".directb2s").is_file():
             padvpx.cabinet_res(str(target))

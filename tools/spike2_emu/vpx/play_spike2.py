@@ -184,7 +184,7 @@ def _prune_scope_dir(scope_dir, *, keep_name=None):
             _remove_cache_entry(entry)
 
 
-def _scope_is_current(scope_dir, expected_source=None):
+def _scope_is_current(scope_dir, expected_source=None, *, allow_unmounted=False):
     meta = _read_scope_meta(scope_dir)
     if meta is None:
         return False
@@ -206,7 +206,7 @@ def _scope_is_current(scope_dir, expected_source=None):
             and info.st_mtime_ns == meta.get("mtime_ns")
             and info.st_ctime_ns == meta.get("ctime_ns")
         )
-    if expected_source is None:
+    if expected_source is None and not allow_unmounted:
         return False
     return not source.parent.is_dir()
 
@@ -263,7 +263,7 @@ def prune_table_cache(cache_dir, *, active_tables=None, active_title=None, keep_
                     and meta.get("title") == active_title
                     and entry.name not in protected_scopes
                 )
-                if superseded_cli or not _scope_is_current(entry):
+                if superseded_cli or not _scope_is_current(entry, allow_unmounted=entry.name in protected_scopes):
                     _remove_cache_entry(entry)
         elif entry.name == "script-upgrades" and active_by_scope is not None:
             for marker in list(entry.iterdir()):
