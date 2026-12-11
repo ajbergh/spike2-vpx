@@ -61,7 +61,7 @@ Assert-Exit 'Configuring UnSpike'
 cmake --build $build --target unspike
 Assert-Exit 'Building UnSpike'
 
-# Use the verified upstream binaries and notices for the ANGLE and guest runtime.
+# Use the verified upstream binaries and notices for ANGLE and the guest runtime.
 $upstream = Join-Path $build 'unspike-release'
 Expand-Archive -LiteralPath $archive -DestinationPath $upstream
 $release = Join-Path $upstream 'UnSpike-1.0.0'
@@ -69,6 +69,22 @@ New-Item -Path $output -ItemType Directory -Force | Out-Null
 foreach ($item in @('libEGL.dll', 'libGLESv2.dll', 'runtime', 'licenses')) {
     Copy-Item -LiteralPath (Join-Path $release $item) -Destination $output -Recurse
 }
+# Rebuild the guest shim from this checkout, using link-only public ARM libraries.
+$guest = Join-Path $PSScriptRoot '../spike2_emu'
+$sysroot = Join-Path $build 'guest-sysroot'
+python.exe (Join-Path $PSScriptRoot 'prepare_guest_sysroot.py') $sysroot
+Assert-Exit 'Preparing the ARM guest sysroot'
+$clang = Get-Command clang.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
+$guestSources = @('hwshim.c', 'alsastub.c', 'gststub.c', 'gstvid.c')
+$guestInputs = $guestSources + @('padvid.h')
+$guestOutput = Join-Path $output 'runtime/guest/lib/hwshim.so'
+& $clang '--target=armv7a-linux-gnueabihf' -mfloat-abi=hard -mfpu=neon -mthumb -std=gnu17 `
+    -funwind-tables -fno-stack-protector -shared -fPIC -O2 -nostdlib -fuse-ld=lld `
+    -Wno-incompatible-library-redeclaration -Werror=implicit-function-declaration `
+    "-I$(Join-Path $source 'guest/include')" "-I$guest" '-Wl,-soname,hwshim.so' -o $guestOutput `
+    @($guestSources | ForEach-Object { Join-Path $guest $_ }) "-L$(Join-Path $sysroot 'lib')" `
+    '-l:libdl.so.2' '-l:libc.so.6' '-l:libgcc_s.so.1'
+Assert-Exit 'Building the ARM guest shim'
 # The VC++ redistributable DLLs ship under the redist root in a versioned CRT
 # folder such as Microsoft.VC143.CRT. Package all DLLs from the same folder.
 $crtDlls = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
@@ -91,6 +107,10 @@ Get-ChildItem -LiteralPath $output -Recurse -File | Sort-Object FullName | ForEa
     $entries[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $patchDigest = (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash.ToLowerInvariant()
+$guestDigests = [ordered]@{}
+foreach ($file in $guestInputs) {
+    $guestDigests[$file] = (Get-FileHash -LiteralPath (Join-Path $guest $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 [ordered]@{ unspike = $revision; dynarmic = $dynarmicRevision; upstream = $archiveDigest
-            patch = $patchDigest; files = $entries } |
+            patch = $patchDigest; guest_sources = $guestDigests; files = $entries } |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'manifest.json') -Encoding UTF8

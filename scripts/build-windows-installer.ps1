@@ -10,7 +10,7 @@ to an existing staged runtime. Engine build files are kept under installer\build
 .\scripts\build-windows-installer.ps1
 
 .EXAMPLE
-.\scripts\build-windows-installer.ps1 -AppVersion 0.8.3 -NativeEngineDir C:\work\spike2-native
+.\scripts\build-windows-installer.ps1 -AppVersion 0.8.4 -NativeEngineDir C:\work\spike2-native
 #>
 [CmdletBinding()]
 param(

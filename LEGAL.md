@@ -19,8 +19,11 @@ The Windows-native build fetches UnSpike v1.0.0 at commit
 `5593939cc09480655f437fb255fef1cc3a5e1734` and applies the project's
 patch. UnSpike is Copyright (c) 2026 **mGGk** and is distributed under the
 MIT License. The native installer bundles the upstream license notices under
-`native-engine/licenses` along with the ANGLE and guest runtime files from
-the verified release archive. The build uses Dynarmic and Boost headers.
+`native-engine/licenses` along with the ANGLE and guest runtime files. The
+hardware shim is rebuilt from this project's source; the remaining guest
+libraries come from the verified release archive. Debian ARM libraries are
+used only for linking and are not distributed. The build uses Dynarmic and
+Boost headers.
 [UnSpike license](https://github.com/mGGk-fr/unspike-emulator/blob/5593939cc09480655f437fb255fef1cc3a5e1734/LICENSE)
 
 ## Game images and tables

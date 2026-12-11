@@ -40,6 +40,10 @@
   - **Location:** [`tools/spike2_emu/hwshim.c`](../tools/spike2_emu/hwshim.c) (`nb_fw_title`, `dt_fill`, `shim_readdir*`)
   - **Patch (`release/0.8.4`):** Ported `PAD-1976` (`8df336e`) to `tools/spike2_emu/hwshim.c`: `nb_fw_title` now reads `d_name` at `+11` for plain `readdir`, and `shim_readdir`/`shim_readdir64`/`shim_readdir_r`/`shim_readdir64_r` fill `DT_UNKNOWN` via `dt_fill`. Covered by `tests/test_linux_engine.py`.
 
+- [x] **4a. Switch-table scan skipped data segments over 64 MB (Metallica Remastered, Rush LE)**
+  - **Location:** [`tools/spike2_emu/hwshim.c`](../tools/spike2_emu/hwshim.c) (switch-table scan using `sw_entry_ok`)
+  - **Patch (`release/0.8.4`):** Backported UnSpike `3b0c0919`: the scan now accepts writable mappings under 256 MiB (their tables sit in 117 MB and 179 MB `.data`/`.bss`). Pinned by `tests/test_linux_engine.py`. The Windows engine build recompiles the guest shim from this checkout and records its hash in the runtime manifest. Live Windows card testing remains necessary.
+
 - [x] **5. `Bridge.stop()` skips `self.launch.stop()` if `_thread.join(2)` times out for `direct` launches**
   - **Location:** [`tools/spike2_emu/vpx/padcontroller.py`](../tools/spike2_emu/vpx/padcontroller.py) (`Bridge.stop`) and [`tools/spike2_emu/vpx/native_session.py`](../tools/spike2_emu/vpx/native_session.py) (`NativeLaunch.start`, `NativeLaunch.stop`)
   - **Patch (`release/0.8.4`):** Synchronized `NativeLaunch.start()` and `NativeLaunch.stop()` with `_cleanup_lock` / `_stopped` so `NativeLaunch.stop()` is idempotent and thread-safe, and updated `Bridge.stop()` to always call `self.launch.stop()`. Covered by `test_bridge_stop_stops_direct_launch_when_poll_thread_is_busy` in `tests/test_native_windows.py`.

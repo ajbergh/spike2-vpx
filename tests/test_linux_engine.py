@@ -198,6 +198,11 @@ class LinuxShutdownAndShimContractTest(unittest.TestCase):
         self.assertIn("void *shim_readdir(void *d)", hwshim)
         self.assertIn("void *shim_readdir64(void *d)", hwshim)
 
+    def test_hwshim_switch_scan_accepts_data_segments_up_to_256_mib(self):
+        hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
+        scan = hwshim[hwshim.index("sw_entry_ok((const unsigned char *)(unsigned long)a)") - 400:]
+        self.assertIn("hi - lo < 0x10000000UL", scan[:400])
+
 
 if __name__ == "__main__":
     unittest.main()

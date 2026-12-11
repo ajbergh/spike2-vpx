@@ -7790,8 +7790,10 @@ static int sw_find_table_scan(void)
                     hi = hi * 16 + (unsigned long)c;
                 }
             }
-            /* rw-, inside the guest's own range, and not enormous. */
-            if (hi > lo && hi - lo < 0x4000000UL && lo >= 0x8000UL
+            /* rw-, inside the guest's own range, and not enormous. Up to
+             * 256 MB: metallica_spike's and rush_le's .data/.bss, where
+             * their switch tables live, are 117 and 179 MB (UnSpike). */
+            if (hi > lo && hi - lo < 0x10000000UL && lo >= 0x8000UL
                 && hi < 0xf0000000UL && p[0] == ' ' && p[1] == 'r' && p[2] == 'w') {
                 unsigned a;
                 for (a = (unsigned)lo; a + 32 * 32 < (unsigned)hi; a += 4) {

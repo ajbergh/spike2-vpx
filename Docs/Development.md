@@ -62,7 +62,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.8.3`. You can enter another version for a
+`VERSION` file, currently `0.8.4`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -84,7 +84,9 @@ stable tags such as `v0.8.3` create a normal draft release.
 
 Build and stage the [pinned native engine](../tools/native-engine/README.md).
 Then run the Windows installer builder with x64 Python including Tcl/Tk,
-CMake, Visual C++, and Inno Setup 6.3 or later.
+CMake, Visual C++, Clang with LLD, and Inno Setup 6.3 or later. The engine
+build cross-compiles the ARM guest shim from this checkout using pinned,
+public link-only libraries; it does not need game files.
 
 ```powershell
 .\scripts\build-windows-installer.ps1 -NativeEngineDir C:\work\spike2-native

@@ -64,6 +64,7 @@ jobs:
       - name: Build pinned native engine
         shell: powershell
         run: |
+          Get-Command clang.exe -ErrorAction Stop | Out-Null
           .\tools\native-engine\Build-ReleaseEngine.ps1 -WorkDirectory (Join-Path $env:RUNNER_TEMP 'spike2-engine')
 
       - name: Fetch the pinned VPX plugin SDK

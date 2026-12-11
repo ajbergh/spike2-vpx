@@ -32,6 +32,17 @@ $patch = Join-Path $project 'tools/native-engine/unspike.patch'
 if ($manifest.patch -ne (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash) {
     throw 'The staged native engine was not built with this checkout''s patch. Rebuild the pinned runtime.'
 }
+foreach ($name in @('hwshim.c', 'alsastub.c', 'gststub.c', 'gstvid.c', 'padvid.h')) {
+    $file = Join-Path $project "tools/spike2_emu/$name"
+    if (!$manifest.guest_sources -or $manifest.guest_sources.$name -ne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) {
+        throw "The staged native engine was not built with this checkout's guest source $name. Rebuild the pinned runtime."
+    }
+}
+$shim = Join-Path $NativeEngineDir 'runtime/guest/lib/hwshim.so'
+if (!(Test-Path -LiteralPath $shim -PathType Leaf) -or
+    $manifest.files.'runtime/guest/lib/hwshim.so' -ne (Get-FileHash -LiteralPath $shim -Algorithm SHA256).Hash) {
+    throw 'The staged ARM guest shim failed manifest verification. Rebuild the pinned runtime.'
+}
 if (-not $InnoSetupPath) {
     $InnoSetupPath = (Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
                      Select-Object -First 1 -ExpandProperty Source)
