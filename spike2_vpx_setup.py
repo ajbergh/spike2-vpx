@@ -320,6 +320,20 @@ class Setup:
         self.settings["vr"] = bool(on)
         self.save()
 
+    def hardware_video_enabled(self):
+        return self.settings.get("hardware_video") is not False
+
+    def set_hardware_video(self, on):
+        self.settings["hardware_video"] = bool(on)
+        self.save()
+
+    def perf_log_enabled(self):
+        return self.settings.get("perf_log") is True
+
+    def set_perf_log(self, on):
+        self.settings["perf_log"] = bool(on)
+        self.save()
+
     def native_lcd_available(self):
         exe = self.vpx_executable()
         return (vpxsetup.vpx_is_bgfx(exe)

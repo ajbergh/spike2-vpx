@@ -91,34 +91,17 @@ def fmt_table(rows, header):
     return "\n".join(out)
 
 
-def main():
-    args = sys.argv[1:]
-    vpx_arg, skip, pos = None, 20, []
-    i = 0
-    while i < len(args):
-        if args[i] == "--vpx":
-            if i + 1 >= len(args):
-                sys.exit("--vpx requires a file path")
-            vpx_arg = args[i + 1]
-            i += 2
-        elif args[i] == "--skip":
-            if i + 1 >= len(args):
-                sys.exit("--skip requires an integer number of seconds")
-            skip = int(args[i + 1])
-            i += 2
-        else:
-            pos.append(args[i])
-            i += 1
-    game_path, vpx_path = pick_files(pos[0] if pos else None, vpx_arg)
+def format_report(game_path, vpx_path=None, skip=20):
     hdr, allrows = load(game_path)
     rows = [r for r in allrows if r.get("t", 0) > skip]
     if not rows:
-        sys.exit(f"{game_path}: nothing after the first {skip} s ({len(allrows)} s in all)")
+        raise ValueError(f"{game_path}: nothing after the first {skip} s ({len(allrows)} s in all)")
     vhdr, vrows_all = load(vpx_path) if vpx_path else ({}, [])
     t_wall0 = allrows[0]["wall"] - allrows[0]["t"] * 1000
     vrows = [v for v in vrows_all if (v["wall"] - t_wall0) / 1000 > skip]
 
-    p = print
+    out_lines = []
+    p = out_lines.append
     p(f"== {os.path.basename(game_path)}")
     p(f"   {hdr.get('game', '?')}  UnSpike {hdr.get('version', '?')} ({hdr.get('jit', '?')})  "
       f"{hdr.get('cpu', '?').strip()}, {hdr.get('ncpu', '?')} threads, {hdr.get('ram_mb', 0) / 1024:.0f} GB")
@@ -306,6 +289,32 @@ def main():
                     round(chunk[-1].get("priv_mb", 0)),
                     round(chunk[-1]["vpx"]["priv_mb"]) if "vpx" in chunk[-1] else "-"))
     p(fmt_table(out, ["s", "fps", "hitch", "vpx gaps", "cpu", "vpx cpu", "busy %", "priv MB", "vpx MB"]))
+    return "\n".join(out_lines)
+
+
+def main():
+    args = sys.argv[1:]
+    vpx_arg, skip, pos = None, 20, []
+    i = 0
+    while i < len(args):
+        if args[i] == "--vpx":
+            if i + 1 >= len(args):
+                sys.exit("--vpx requires a file path")
+            vpx_arg = args[i + 1]
+            i += 2
+        elif args[i] == "--skip":
+            if i + 1 >= len(args):
+                sys.exit("--skip requires an integer number of seconds")
+            skip = int(args[i + 1])
+            i += 2
+        else:
+            pos.append(args[i])
+            i += 1
+    game_path, vpx_path = pick_files(pos[0] if pos else None, vpx_arg)
+    try:
+        print(format_report(game_path, vpx_path, skip=skip))
+    except ValueError as exc:
+        sys.exit(str(exc))
 
 
 if __name__ == "__main__":

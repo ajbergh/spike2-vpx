@@ -49,7 +49,7 @@ For a bench run, register this checkout's `Spike2Vpx.Controller`, install the LC
 
 The patched `s2v-engine.exe` decodes video on the GPU with Media Foundation + DXVA on a shared D3D11 device (falling back to software per clip, and for the session after three failures) and steps forward within 2 s in an already-open clip without reopening or keyframe-seeking (`reposition`). Set `UNSPIKE_VIDEO_HW=0` to force software decoding, or `UNSPIKE_VIDEO_REOPEN=1` to restore per-request reopening.
 
-To record 1 Hz JSON-lines performance metrics (frame times, hitches, guest wait share, per-thread CPU including guest thread names, syscalls, GPU 3D/video decode, JIT counters, and `VPinballX` process usage), set `UNSPIKE_PERF=<path\to\run.jsonl>` in the environment or pass `--perf <path\to\run.jsonl>` to `s2v-engine.exe`, then summarize the file:
+To record 1 Hz JSON-lines performance metrics (frame times, hitches, guest wait share, per-thread CPU including guest thread names, syscalls, GPU 3D/video decode, JIT counters, and `VPinballX` process usage), enable **Record performance log (.jsonl)** in **Settings**, pass `-PerfLog` to `Play-Spike2Vpx.ps1`, set `UNSPIKE_PERF=<path\to\run.jsonl>`, or pass `--perf <path\to\run.jsonl>` to `s2v-engine.exe`, then open **Perf report…** in **Settings** or run:
 
 ```powershell
 python tools/native-engine/perf-report.py C:\path\to\run.jsonl

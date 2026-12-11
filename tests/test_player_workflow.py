@@ -1382,6 +1382,63 @@ def test_player_prepare_table_prefers_ready_builds_on_map_and_updates_in_place(p
     assert not tmp_path.joinpath("Teenage Mutant Ninja Turtles with Glider 2 (PAD).vpx").exists()
 
 
+def test_supported_tables_exposes_builds_on_and_prepare_table_calls_choose_map(player, tmp_path, monkeypatch):
+    import padvpx
+
+    glider_row = next(row for row in supported_tables() if row.map_id == "turtles_le_glider")
+    assert "Teenage Mutant Ninja Turtles with Glider (PAD).vpx" in glider_row.builds_on
+
+    remix = tmp_path / "TMNT Remix.vpx"
+    remix.write_bytes(b"remix")
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX_BGFX64.exe")
+    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: (10, 9, 0, 7122))
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: "tmnt_104 Bigus / Cheese3075")
+    monkeypatch.setattr(padvpx, "require_table_player", lambda *_args, **_kwargs: None)
+
+    picked = []
+
+    def fake_choose(matches):
+        picked.extend(title for title, _ in matches)
+        return next(item for item in matches if item[0] == "turtles_le")
+
+    def fake_patch(src, outdir, *, title=None, **_kwargs):
+        out = Path(outdir) / padvpx.maps()[title]["output"]
+        out.write_bytes(b"patched")
+        return 0
+
+    monkeypatch.setattr(padvpx, "patch", fake_patch)
+    monkeypatch.setattr(player, "compatible", Mock())
+    prepared = player.prepare_table(Game("turtles_le", str(tmp_path / "card.raw")), remix, Mock(),
+                                    choose_map=fake_choose)
+    assert set(picked) >= {"turtles_le", "turtles_le_glider"}
+    assert Path(prepared.table).name == padvpx.maps()["turtles_le"]["output"]
+
+
+def test_player_cache_usage_clear_and_diagnostic_preferences(player, tmp_path):
+    from contextlib import ExitStack
+    from unittest.mock import patch
+    import play_spike2
+
+    cache_dir = play_spike2.native_table_cache(tmp_path)
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.write_bytes(b"table-bytes")
+    with patch.object(play_spike2, "prepare_in_place", return_value=[]), \
+            patch("vrfit.backbox_in_place", return_value=[]):
+        with ExitStack() as cleanup:
+            play_spike2.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache_dir)
+    count, size = player.table_cache_usage()
+    assert count == 1 and size >= len(b"table-bytes")
+    player.clear_table_cache()
+    assert player.table_cache_usage() == (0, 0)
+
+    assert player.setup.hardware_video_enabled() is True
+    assert player.setup.perf_log_enabled() is False
+    player.setup.set_hardware_video(False)
+    player.setup.set_perf_log(True)
+    assert player.setup.hardware_video_enabled() is False
+    assert player.setup.perf_log_enabled() is True
+
+
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")

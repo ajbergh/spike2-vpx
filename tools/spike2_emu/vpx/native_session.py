@@ -288,7 +288,8 @@ def dof_context(session):
 
 
 class NativeLaunch:
-    def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None):
+    def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None,
+                 hardware_video=True, perf_log=False):
         self.title = title
         self.card = Path(card).resolve()
         self.runtime = Path(runtime or runtime_folder()).resolve()
@@ -296,6 +297,9 @@ class NativeLaunch:
         self.mains_hz = mains_hz
         self.owner = owner
         self.direct = owner is not None
+        self.hardware_video = bool(hardware_video)
+        self.perf_log = bool(perf_log)
+        self.perf_file = None
         self.display_rect = None
         self.original_table = ""
         self.dof_strips = None
@@ -415,6 +419,15 @@ class NativeLaunch:
         else:
             for key in ("PAD_NATIVE_MECHGUARD", "PAD_NATIVE_PLUNGER_SAVE", "PAD_NATIVE_MECHGUARD_READY"):
                 env.pop(key, None)
+        if not self.hardware_video:
+            env["UNSPIKE_VIDEO_HW"] = "0"
+        if self.perf_log and not env.get("UNSPIKE_PERF"):
+            self.perf_file = logs / f"{stamp}-{profile.game}-{self.session.name}.jsonl"
+            env["UNSPIKE_PERF"] = str(self.perf_file)
+        elif env.get("UNSPIKE_PERF"):
+            self.perf_file = Path(env["UNSPIKE_PERF"])
+        else:
+            self.perf_file = None
         job, self.process, self.pid = start_engine(command, self.logfile, env)
         self._attempt.callback(self._close_engine, job, self.process)
         self.record = {"pid": self.pid, "created": process_stamp(self.process), "title": profile.game,

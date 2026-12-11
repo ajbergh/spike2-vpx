@@ -621,3 +621,61 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertIn("Runtime: Windows-native", report)
             self.assertNotIn("Runtime package version", report)
 
+    def test_settings_diagnostics_cache_clear_and_glider_details(self):
+        tk = self.desktop["tk"]
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            if "init.tcl" in str(exc) or "Tcl wasn't installed properly" in str(exc):
+                self.skipTest(f"Tcl/Tk is unavailable on this runner: {exc}")
+            raise
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder:
+            app = setup.Setup(folder, log_to_file=False)
+            with patch.object(self.desktop["PlayerWindow"], "check_again"):
+                window = self.desktop["PlayerWindow"](root, app)
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+
+            window.hardware_video_var.set(False)
+            window.toggle_hardware_video()
+            window.perf_log_var.set(True)
+            window.toggle_perf_log()
+            self.assertFalse(app.hardware_video_enabled())
+            self.assertTrue(app.perf_log_enabled())
+
+            # Glider row shows builds_on guidance in Supported Tables.
+            glider = next(row for row in window.table_rows if row.map_id == "turtles_le_glider")
+            window.catalog.selection_set(glider.map_key)
+            window.show_supported_table()
+            self.assertIn("Teenage Mutant Ninja Turtles with Glider (PAD).vpx",
+                          window.catalog_detail.cget("text"))
+
+            # Cache summary and Clear table cache action.
+            scope = Path(folder) / "native-tables" / ("a" * 24)
+            scope.mkdir(parents=True)
+            (scope / "desktop-test.vpx").write_bytes(b"cached")
+            window.refresh_cache_summary()
+            self.assertIn("1 table", window.cache_summary.cget("text"))
+            window.clear_table_cache()
+            self.assertEqual(window.cache_summary.cget("text"), "Prepared table cache: empty")
+            self.assertFalse(scope.exists())
+
+            # Check last log and Perf report dialogs inspect logs/native.
+            native_logs = Path(folder) / "logs" / "native"
+            native_logs.mkdir(parents=True)
+            (native_logs / "run.log").write_text("[video] decoder: software (no D3D11 video device)\n",
+                                                 encoding="utf-8")
+            (native_logs / "run.jsonl").write_text(
+                '{"hdr":1,"version":"1.0.0","jit":"vita3k","game":"godzilla_le","cpu":"CPU","ncpu":8,"ram_mb":16384,"wall":1000}\n'
+                '{"t":2,"wall":3000,"fps":60.0,"ft":{"avg":16.6,"p50":16.6,"p95":17.0,"max":18.0},"hitch":[],"wait":0.1,"ring_kb":50,"ring_kb_max":60,"cmds":20,"cpu":1.0,"priv_mb":200,"ws_mb":220,"pf":5,"rd_mb":0.1,"wr_mb":0.0,"sys_busy":0.1,"avail_mb":10000,"ctr":{"inval":0,"inval_kb":0,"thr_new":0,"thr_reuse":0,"zero_mb":0,"mmap_mb":0,"view_mb":0},"thr":[["guest main",100.0,1]],"sysn":10,"sys":[["futex",5,1.0]]}\n',
+                encoding="utf-8",
+            )
+            shown = []
+            with patch.object(window, "_show_text_dialog", side_effect=lambda *a: shown.append(a)):
+                window.check_last_log()
+                window.show_perf_report()
+            self.assertEqual(len(shown), 2)
+            self.assertIn("no D3D11 video device", shown[0][2])
+            self.assertIn("godzilla_le", shown[1][2])
+

@@ -47,3 +47,18 @@ def test_renderer_advice_only_for_opengl_with_directx9_beside_it(tmp_path, monke
     (tmp_path / "VPinballX64.exe").touch()
     assert "DirectX 9" in vpxsetup.renderer_advice(gl)
     assert vpxsetup.renderer_advice(tmp_path / "VPinballX64.exe") == ""
+
+
+def test_summary_tracks_host_display_fps_video_gpu_fallback_and_vr_advice():
+    text = "\n".join((
+        "[video] decoder: software (no D3D11 video device)",
+        "[video] ch0 GPU decoding failed (decode error): software for this clip",
+        "[display] 20.5 fps (1200 frames)",
+    ))
+    desktop = "\n".join(log_health.summarize(text))
+    vr = "\n".join(log_health.summarize(text, vr=True))
+    assert "software (no D3D11 video device)" in desktop
+    assert "GPU video decoding failed 1 time(s)" in desktop
+    assert "DirectX 9 player" in desktop
+    assert "DirectX 9 player" not in vr
+    assert "20.5 fps" in vr

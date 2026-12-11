@@ -64,6 +64,7 @@ class SupportedTable:
     player_statuses: tuple[tuple[str, str, str], ...] = ()
     map_id: str = ""
     map_key: str = ""
+    builds_on: str = ""
 
     def player_compatibility(self, player_id):
         return next(((status, note) for key, status, note in self.player_statuses if key == player_id),
@@ -147,8 +148,19 @@ def supported_tables(user_maps=None):
         author = metadata.get("by")
         statuses = padvpx.table_player_compatibility(mapping)
         player_statuses = tuple((key, entry["status"], entry.get("note", "")) for key, entry in sorted(statuses.items()))
+        builds_on = mapping.get("builds_on")
+        builds_on_note = ""
+        if isinstance(builds_on, dict):
+            what = builds_on.get("what") or "the author's (PAD) table"
+            output = mapping.get("output")
+            needed = f'"{output}"' if isinstance(output, str) and output else "the author's (PAD) table"
+            base_from = (mapping.get("table") or {}).get("patched_from")
+            base_name = base_from.get("name") if isinstance(base_from, dict) else ""
+            builds_on_note = (f"Requires {needed} ({what}) and {base_name} in the same folder."
+                              if base_name else f"Requires {needed} ({what}) plus the base download.")
         rows.add(SupportedTable(Game(mapping["game"], "").name, name.strip(),
-                                author if isinstance(author, str) else "", url, player_statuses, title, map_key))
+                                author if isinstance(author, str) else "", url, player_statuses,
+                                title, map_key, builds_on_note))
     return sorted(rows, key=lambda row: (row.game.casefold(), row.table.casefold(), row.url, row.map_id, row.map_key))
 
 
@@ -194,7 +206,15 @@ class Player:
         self.setup = setup
         self.log_path = setup.log_path.with_name("player.log")
         self.audio_path = setup.data / "audio.json"
+        self.last_runtime_log = None
+        self.last_perf_log = None
         self.prune_table_cache()
+
+    def table_cache_usage(self):
+        return play_spike2.table_cache_usage(play_spike2.native_table_cache(self.setup.data))
+
+    def clear_table_cache(self):
+        play_spike2.clear_table_cache(play_spike2.native_table_cache(self.setup.data))
 
     def prune_table_cache(self, *, extra_tables=()):
         cache_dir = play_spike2.native_table_cache(self.setup.data)
@@ -730,7 +750,7 @@ class Player:
             previous_path.unlink(missing_ok=True)
         return destination
 
-    def prepare_table(self, game, path, progress):
+    def prepare_table(self, game, path, progress, *, choose_map=None):
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         script = play_spike2.embedded_script(table)
@@ -748,6 +768,11 @@ class Player:
         source_matches = [match for match in imported if match[1].get("source_matched")]
         if source_matches or imported:
             title, info = padvpx.choose(source_matches or imported, title=game.title)
+        elif len(matches) > 1 and choose_map is not None:
+            chosen = choose_map(matches)
+            if chosen is None:
+                raise ValueError("Table preparation was cancelled.")
+            title, info = chosen
         else:
             ready_builds_on = [
                 match for match in matches
@@ -830,7 +855,8 @@ class Player:
         return replace(game, table=str(target),
                        table_release=info["table"].get("name") or prepared.stem)
 
-    def play(self, game, progress, timeout=180, *, vpx_arguments=None, vr=None):
+    def play(self, game, progress, timeout=180, *, vpx_arguments=None, vr=None,
+             hardware_video=None, perf_log=None):
         if vpx_arguments is None:
             vpx_arguments = self.vpx_arguments()
         begun = monotonic()
@@ -853,18 +879,22 @@ class Player:
                             Path(game.table).name, game.image_version or "of unknown version")
         try:
             with ExitStack() as cleanup:
-                result = self._play(cleanup, game, report, timeout, vpx_arguments, vr=vr)
+                result = self._play(cleanup, game, report, timeout, vpx_arguments, vr=vr,
+                                    hardware_video=hardware_video, perf_log=perf_log)
         except BaseException as exc:
             ended(str(exc) or type(exc).__name__)
             raise
         ended(f"VPX exit code {result}")
         return result
 
-    def _play(self, cleanup, game, progress, timeout, vpx_arguments, *, vr=None):
+    def _play(self, cleanup, game, progress, timeout, vpx_arguments, *, vr=None,
+              hardware_video=None, perf_log=None):
         native = native_session.configured_runtime()
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
         vr = self.setup.vr_wanted() if vr is None else bool(vr)
+        hardware_video = self.setup.hardware_video_enabled() if hardware_video is None else bool(hardware_video)
+        perf_log = self.setup.perf_log_enabled() if perf_log is None else bool(perf_log)
         if self.setup.check_vpx().state != "Ready":
             raise ValueError(f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT} in Setup.")
         exe = self.setup.vpx_executable(vr=vr)
@@ -917,10 +947,15 @@ class Player:
             started = started or playing
             progress(message, playing)
 
-        launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data)
-        result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
-                                         disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments,
-                                         original_table=original_table)
+        launch = native_session.NativeLaunch(title, game.image, runtime=native, data=self.setup.data,
+                                             hardware_video=hardware_video, perf_log=perf_log)
+        try:
+            result = play_spike2.play_native(launch, exe.resolve(), table, timeout, progress=report,
+                                             disable_b2s=disable_b2s, vr=vr, vpx_arguments=vpx_arguments,
+                                             original_table=original_table)
+        finally:
+            self.last_runtime_log = getattr(launch, "logfile", None)
+            self.last_perf_log = getattr(launch, "perf_file", None)
         if started:
             try:
                 self.record_played(game)

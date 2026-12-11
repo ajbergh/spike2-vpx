@@ -10,6 +10,8 @@ param(
     [string]$AppGame,
     [switch]$Vr,
     [switch]$NativeLcd,
+    [switch]$PerfLog,
+    [switch]$SoftwareVideo,
     [string]$VpxArguments,
     [ValidateRange(1, 3600)][int]$StartupTimeout = 180
 )
@@ -36,6 +38,8 @@ if ($NativeRuntime) { $launchArgs += @('--native-runtime', $NativeRuntime) }
 if ($AppGame) { $launchArgs += @('--app-game', $AppGame) }
 if ($Vr) { $launchArgs += @('--vr') }
 if ($NativeLcd) { $launchArgs += @('--native-lcd') }
+if ($PerfLog) { $launchArgs += @('--perf-log') }
+if ($SoftwareVideo) { $launchArgs += @('--software-video') }
 if ($PSBoundParameters.ContainsKey('VpxArguments')) {
     # Keep quotes, Unicode and empty input intact across Windows PowerShell's native invocation.
     $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($VpxArguments))

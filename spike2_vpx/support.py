@@ -386,7 +386,8 @@ def report(setup, checks):
     health = []
     for path in native_logs[:1]:
         try:
-            health.extend(log_health.summarize(_tail(path, 2**20).decode("utf-8", errors="replace")))
+            health.extend(log_health.summarize(_tail(path, 2**20).decode("utf-8", errors="replace"),
+                                               vr=setup.vr_wanted()))
         except OSError:
             pass
     try:

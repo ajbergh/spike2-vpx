@@ -276,6 +276,43 @@ def prune_table_cache(cache_dir, *, active_tables=None, active_title=None, keep_
                 pass
 
 
+def table_cache_usage(cache_dir):
+    """Return (cached_table_count, total_bytes) for managed entries in `cache_dir`."""
+    cache_dir = Path(cache_dir)
+    if not _is_plain_directory(cache_dir):
+        return 0, 0
+    count = 0
+    total = 0
+    for entry in cache_dir.iterdir():
+        if not _is_plain_directory(entry):
+            continue
+        if _SCOPE_RE.fullmatch(entry.name):
+            vpx_count = 0
+            for child in entry.iterdir():
+                try:
+                    info = child.lstat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+                    if child.suffix.casefold() == ".vpx":
+                        vpx_count += 1
+            count += vpx_count
+    return count, total
+
+
+def clear_table_cache(cache_dir):
+    """Remove all managed prepared-table scopes and upgrade markers in `cache_dir`."""
+    cache_dir = Path(cache_dir)
+    if not _is_plain_directory(cache_dir):
+        return
+    for entry in list(cache_dir.iterdir()):
+        if not _is_plain_directory(entry):
+            continue
+        if _SCOPE_RE.fullmatch(entry.name) or entry.name == "script-upgrades":
+            _remove_cache_entry(entry)
+
+
 def _cache_prepared_table(table, target, *, source=None, info=None, title=""):
     target.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
@@ -916,7 +953,8 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
             return win32process.GetExitCodeProcess(vpx)
 
 
-def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None):
+def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None,
+                  hardware_video=None, perf_log=None):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     from spike2_vpx.player import Game, Player
     from spike2_vpx_setup import Setup
@@ -928,7 +966,8 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None):
         for warning in player.preflight(game):
             print(warning, file=sys.stderr, flush=True)
         return player.play(game, lambda message, _: print(message, flush=True), timeout,
-                           vpx_arguments=vpx_arguments, vr=vr)
+                           vpx_arguments=vpx_arguments, vr=vr,
+                           hardware_video=hardware_video, perf_log=perf_log)
     finally:
         for handler in setup.log.handlers:
             handler.close()
@@ -948,6 +987,10 @@ def main():
     parser.add_argument("--app-game", help="Launch an exported app pairing using the app settings")
     parser.add_argument("--vpx-arguments-base64", help=argparse.SUPPRESS)
     parser.add_argument("--startup-timeout", type=int, default=180)
+    parser.add_argument("--perf-log", action="store_true",
+                        help="Write a 1 Hz JSON-lines engine performance log beside the native runtime log")
+    parser.add_argument("--software-video", action="store_true",
+                        help="Decode game video clips in software instead of using GPU DXVA")
     args = parser.parse_args()
     cleanup = ExitStack()
     try:
@@ -967,7 +1010,9 @@ def main():
             if args.native_lcd:
                 raise ValueError("Use -NativeLcd with -Card and -Table without -AppGame.")
             return play_app_game(args.app_game, args.card, args.table, args.startup_timeout,
-                                 vpx_arguments, vr=True if args.vr else None)
+                                 vpx_arguments, vr=True if args.vr else None,
+                                 hardware_video=False if args.software_video else None,
+                                 perf_log=True if args.perf_log else None)
         native = args.native_runtime or configured_runtime()
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
@@ -1004,7 +1049,8 @@ def main():
                                             cache_dir=cache_dir, stage_table=True)
         for line in lines:
             print(line, flush=True)
-        launch = NativeLaunch(title, card, runtime=native)
+        launch = NativeLaunch(title, card, runtime=native,
+                              hardware_video=not args.software_video, perf_log=args.perf_log)
         return play_native(launch, exe, table, args.startup_timeout, vr=args.vr,
                            progress=lambda message, _: print(message, flush=True),
                            vpx_arguments=vpx_arguments or "", original_table=original_table)

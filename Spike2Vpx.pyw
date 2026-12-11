@@ -4,6 +4,7 @@ import os
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import importlib.util
 import json
 from pathlib import Path
 import queue
@@ -18,8 +19,9 @@ from spike2_vpx.player import (STERN_IMAGES, TABLE_TEST_LABELS, Player, artwork_
                                supported_tables)
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, VPX_NATIVE_RELEASES, Setup
 from native_card import card_label, hash_image
-from spike2_vpx import backglass, cabinet, dof, support
+from spike2_vpx import backglass, cabinet, dof, log_health, support
 import padisplay
+import padvpx
 import play_spike2
 import vpxsetup
 
@@ -421,6 +423,8 @@ class PlayerWindow:
                 details.append(f"Local result on {build.label} · {TABLE_TEST_LABELS[result]}")
             if row.author:
                 details.append(f"Table by {row.author}.")
+            if row.builds_on:
+                details.append(row.builds_on)
             for player in self.catalog_players:
                 _, note = row.player_compatibility(player["id"])
                 if note:
@@ -891,16 +895,42 @@ class PlayerWindow:
         ttk.Separator(page).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 12))
         ttk.Button(page, text="VPX and runtime setup…",
                    command=lambda: self.tabs.select(self.setup_page)).grid(row=5, column=0, sticky="w")
-        ttk.Button(page, text="Open logs", command=self.open_logs).grid(row=5, column=1, sticky="w", padx=16)
+        log_actions = ttk.Frame(page)
+        log_actions.grid(row=5, column=1, sticky="w", padx=16)
+        ttk.Button(log_actions, text="Open logs", command=self.open_logs).pack(side="left")
+        ttk.Button(log_actions, text="Check last log…", command=self.check_last_log).pack(side="left", padx=(8, 0))
+        ttk.Button(log_actions, text="Perf report…", command=self.show_perf_report).pack(side="left", padx=(8, 0))
         ttk.Separator(page).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(16, 12))
-        ttk.Label(page, text="Library and support", style="Section.TLabel").grid(row=7, column=0, sticky="w")
+        ttk.Label(page, text="Native video and diagnostics", style="Section.TLabel").grid(
+            row=7, column=0, sticky="w")
+        diag = ttk.Frame(page)
+        diag.grid(row=7, column=1, sticky="w", padx=16)
+        self.hardware_video_var = tk.BooleanVar(value=self.setup.hardware_video_enabled())
+        self.hardware_video_check = ttk.Checkbutton(
+            diag, text="Hardware video decoding (DXVA)", variable=self.hardware_video_var,
+            command=self.toggle_hardware_video)
+        self.hardware_video_check.pack(anchor="w")
+        self.perf_log_var = tk.BooleanVar(value=self.setup.perf_log_enabled())
+        self.perf_log_check = ttk.Checkbutton(
+            diag, text="Record performance log (.jsonl)", variable=self.perf_log_var,
+            command=self.toggle_perf_log)
+        self.perf_log_check.pack(anchor="w", pady=(4, 0))
+        ttk.Separator(page).grid(row=8, column=0, columnspan=2, sticky="ew", pady=(16, 12))
+        ttk.Label(page, text="Library and support", style="Section.TLabel").grid(row=9, column=0, sticky="w")
         actions = ttk.Frame(page)
-        actions.grid(row=8, column=0, columnspan=2, sticky="w", pady=8)
+        actions.grid(row=10, column=0, columnspan=2, sticky="w", pady=8)
         self.backup_button = ttk.Button(actions, text="Back up library…", command=self.backup_library)
         self.backup_button.pack(side="left")
         self.restore_button = ttk.Button(actions, text="Restore backup…", command=self.restore_library)
         self.restore_button.pack(side="left", padx=8)
         ttk.Button(actions, text="Preview support report…", command=self.preview_support).pack(side="left")
+        cache_row = ttk.Frame(page)
+        cache_row.grid(row=11, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        self.clear_cache_button = ttk.Button(cache_row, text="Clear table cache", command=self.clear_table_cache)
+        self.clear_cache_button.pack(side="left")
+        self.cache_summary = ttk.Label(cache_row, text="", style="Hint.TLabel")
+        self.cache_summary.pack(side="left", padx=12)
+        self.refresh_cache_summary()
 
     def backup_library(self):
         path = filedialog.asksaveasfilename(parent=self.root, title="Back up your SPIKE 2 VPX library",
@@ -933,11 +963,146 @@ class PlayerWindow:
             return
         self.volume.set(self.setup.settings.get("volume", 100))
         self.vpx_arguments.set(self.player.vpx_arguments())
+        self.hardware_video_var.set(self.setup.hardware_video_enabled())
+        self.perf_log_var.set(self.setup.perf_log_enabled())
         self.profile.set(self.setup.settings.get("display_profile", "Desktop"))
         self.set_screen_choices(self.player.layout(self.screens))
         self.library_filter.set("All games")
         self.reload_library()
+        self.refresh_cache_summary()
         self.summary.configure(text="Backup restored. Use Locate on any game whose files moved.")
+
+    def toggle_hardware_video(self):
+        try:
+            self.setup.set_hardware_video(self.hardware_video_var.get())
+        except OSError as exc:
+            self.hardware_video_var.set(self.setup.hardware_video_enabled())
+            messagebox.showerror("Hardware video decoding", str(exc), parent=self.root)
+        else:
+            mode = "Hardware (DXVA)" if self.hardware_video_var.get() else "Software"
+            self.summary.configure(text=f"Native video decoding set to {mode}.")
+
+    def toggle_perf_log(self):
+        try:
+            self.setup.set_perf_log(self.perf_log_var.get())
+        except OSError as exc:
+            self.perf_log_var.set(self.setup.perf_log_enabled())
+            messagebox.showerror("Performance log", str(exc), parent=self.root)
+        else:
+            state = "enabled" if self.perf_log_var.get() else "disabled"
+            self.summary.configure(text=f"Engine performance logging {state} for the next launch.")
+
+    def refresh_cache_summary(self):
+        try:
+            count, total_bytes = self.player.table_cache_usage()
+        except OSError:
+            count, total_bytes = 0, 0
+        if count:
+            mb = total_bytes / (1024 * 1024)
+            noun = "table" if count == 1 else "tables"
+            self.cache_summary.configure(text=f"Prepared table cache: {mb:.1f} MB ({count} {noun})")
+        else:
+            self.cache_summary.configure(text="Prepared table cache: empty")
+
+    def clear_table_cache(self):
+        count, _ = self.player.table_cache_usage()
+        if not count:
+            self.refresh_cache_summary()
+            self.summary.configure(text="Prepared table cache is already empty.")
+            return
+        try:
+            self.player.clear_table_cache()
+        except OSError as exc:
+            messagebox.showerror("Clear table cache", str(exc), parent=self.root)
+        else:
+            self.refresh_cache_summary()
+            self.summary.configure(text="Cleared cached prepared tables.")
+
+    def _show_text_dialog(self, title, subtitle, content):
+        dialog = tk.Toplevel(self.root)
+        dialog.title(title)
+        dialog.geometry("720x500")
+        dialog.transient(self.root)
+        body = ttk.Frame(dialog, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=subtitle).pack(anchor="w")
+        text = tk.Text(body, wrap="word", background=SURFACE, foreground=TEXT, takefocus=True)
+        text.insert("1.0", content)
+        text.configure(state="disabled")
+        text.pack(fill="both", expand=True, pady=10)
+        close = ttk.Button(body, text="Close", command=dialog.destroy)
+        close.pack(side="right")
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        close.focus_set()
+
+    def _latest_native_file(self, suffix, exclude_suffix=None):
+        native_dir = self.setup.log_path.parent / "native"
+        if not native_dir.is_dir():
+            return None
+        candidates = [
+            path for path in native_dir.iterdir()
+            if path.is_file() and path.name.endswith(suffix)
+            and (not exclude_suffix or not path.name.endswith(exclude_suffix))
+        ]
+        return max(candidates, key=lambda path: path.stat().st_mtime) if candidates else None
+
+    def _recent_log_attention(self):
+        log_path = self.player.last_runtime_log
+        if not log_path or not Path(log_path).is_file():
+            log_path = self._latest_native_file(".log")
+        if not log_path or not Path(log_path).is_file():
+            return None
+        try:
+            tail = support._tail(Path(log_path), 2**20).decode("utf-8", errors="replace")
+        except OSError:
+            return None
+        findings = log_health.summarize(tail, vr=self.setup.vr_wanted())
+        return next((item for item in findings if item.startswith("Attention:")), None)
+
+    def check_last_log(self):
+        log_path = self.player.last_runtime_log or self._latest_native_file(".log")
+        if not log_path or not Path(log_path).is_file():
+            messagebox.showinfo("Check last log", "No native runtime log has been recorded yet.", parent=self.root)
+            return
+        try:
+            tail = support._tail(Path(log_path), 2**20).decode("utf-8", errors="replace")
+        except OSError as exc:
+            messagebox.showerror("Check last log", str(exc), parent=self.root)
+            return
+        findings = log_health.summarize(tail, vr=self.setup.vr_wanted())
+        controller_log = self.setup.log_path.parent / "play" / "controller.log"
+        if controller_log.is_file():
+            try:
+                findings.extend(log_health.dof_hints(
+                    support._tail(controller_log, 32768).decode("utf-8", errors="replace")))
+            except OSError:
+                pass
+        body = "\n".join(findings) if findings else "No warnings or frame-rate drops found in this log."
+        self._show_text_dialog("Last native log check", Path(log_path).name, body)
+
+    def show_perf_report(self):
+        perf_path = self.player.last_perf_log or self._latest_native_file(".jsonl", exclude_suffix="-vpx.jsonl")
+        if not perf_path or not Path(perf_path).is_file():
+            messagebox.showinfo(
+                "Performance report",
+                "No performance log (.jsonl) found yet. Enable Record performance log in Settings and play a game.",
+                parent=self.root,
+            )
+            return
+        script = Path(__file__).resolve().parent / "tools" / "native-engine" / "perf-report.py"
+        try:
+            spec = importlib.util.spec_from_file_location("perf_report", script)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _, vpx_path = module.pick_files(str(perf_path), None)
+            try:
+                report = module.format_report(str(perf_path), vpx_path, skip=20)
+            except ValueError:
+                report = module.format_report(str(perf_path), vpx_path, skip=0)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Performance report", str(exc), parent=self.root)
+            return
+        self._show_text_dialog("Performance report", Path(perf_path).name, report)
 
     def show_credits(self):
         dialog = tk.Toplevel(self.root)
@@ -1038,6 +1203,7 @@ class PlayerWindow:
             (self.browse, True), (self.save_options, True), (self.save_cabinet, True),
             (self.load_profile_button, True), (self.tone_button, True), (self.cabinet_play, True),
             (self.backup_button, True), (self.restore_button, True),
+            (self.clear_cache_button, True),
             (self.favorite_button, self.game is not None and self.game in self.saved),
             (self.art_button, self.game is not None and self.game in self.saved),
             (self.clear_art, self.game is not None and bool(self.game.artwork)),
@@ -1128,6 +1294,8 @@ class PlayerWindow:
             self.dof.refresh_async(scan=True)
         if self.tabs.select() == str(self.tables_page):
             self.filter_supported_tables()
+        if self.tabs.select() == str(self.settings_page):
+            self.refresh_cache_summary()
         self.update_buttons()
 
     def reload_library(self, select=None):
@@ -1648,6 +1816,50 @@ class PlayerWindow:
 
         dialog.after(100, refresh)
 
+    def choose_map_variant(self, matches):
+        ready = threading.Event()
+        result = [None]
+
+        def prompt():
+            dialog = tk.Toplevel(self.root)
+            dialog.title("Choose table version")
+            dialog.geometry("620x320")
+            dialog.transient(self.root)
+            pane = ttk.Frame(dialog, padding=12)
+            pane.pack(fill="both", expand=True)
+            ttk.Label(pane, text="More than one table map matches this VPX file. Choose one:").pack(anchor="w")
+            choices = tk.Listbox(pane, exportselection=False)
+            choices.pack(fill="both", expand=True, pady=8)
+            for title, info in matches:
+                name = (info.get("table") or {}).get("name") or title
+                builds_on = info.get("builds_on") or padvpx.maps_json(info).get("builds_on")
+                suffix = f" (builds on {info['output']})" if isinstance(builds_on, dict) and info.get("output") else ""
+                choices.insert("end", f"{name} [{title}]{suffix}")
+
+            def finish(choice):
+                result[0] = choice
+                dialog.destroy()
+                ready.set()
+
+            def accept(_event=None):
+                selected = choices.curselection()
+                if selected:
+                    finish(matches[selected[0]])
+
+            choices.bind("<Double-1>", accept)
+            choices.bind("<Return>", accept)
+            dialog.protocol("WM_DELETE_WINDOW", lambda: finish(None))
+            ttk.Button(pane, text="Choose map", command=accept).pack(side="right")
+            ttk.Button(pane, text="Cancel", command=lambda: finish(None)).pack(side="right", padx=8)
+            dialog.bind("<Escape>", lambda _event: finish(None))
+            choices.selection_set(0)
+            choices.focus_set()
+            dialog.grab_set()
+
+        self.root.after(0, prompt)
+        ready.wait()
+        return result[0]
+
     def choose_table(self):
         game = self.game
         path = filedialog.askopenfilename(parent=self.root, title=f"Choose a VPX table for {game.name}",
@@ -1656,13 +1868,19 @@ class PlayerWindow:
             return
 
         def work():
-            prepared = self.player.prepare_table(game, path, self.report)
+            prepared = self.player.prepare_table(game, path, self.report, choose_map=self.choose_map_variant)
             self.player.save(prepared)
             return prepared
 
         def done(prepared):
             self.reload_library(prepared)
-            self.summary.configure(text=f"Saved {prepared.name} to the game library.")
+            side_vbs = Path(prepared.table).with_suffix(".vbs")
+            if side_vbs.is_file():
+                self.summary.configure(
+                    text=f"Saved {prepared.name}. Note: {side_vbs.name} is beside it and VPX runs that script instead."
+                )
+            else:
+                self.summary.configure(text=f"Saved {prepared.name} to the game library.")
 
         self.start(work, done, "Checking table compatibility…")
 
@@ -1701,9 +1919,15 @@ class PlayerWindow:
 
         def done(code):
             self.launch_text.set("")
+            self.refresh_cache_summary()
+            attention = self._recent_log_attention()
             if code:
                 text = f"VPX exited with code {code}. Open logs in Settings for details."
+                if attention:
+                    text = f"{text} {attention}"
                 failed(RuntimeError(text))
+            elif attention:
+                self.summary.configure(text=f"Game ended. {attention}")
             else:
                 self.summary.configure(text="Game ended. The runtime has stopped.")
             updated = next((row for row in self.player.library() if row.title == game.title
@@ -1712,6 +1936,9 @@ class PlayerWindow:
 
         def failed(error):
             text = str(error)
+            attention = self._recent_log_attention()
+            if attention and attention not in text:
+                text = f"{text}\n{attention}"
             self.launch_error_game = game
             self.summary.configure(text=text)
             self.launch_text.set(f"Stopped at {self.last_stage.lower()}\n{text}")

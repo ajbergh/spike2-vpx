@@ -66,6 +66,7 @@ def maps(*, include_revision=False):
                           "table": m.get("table") or {},
                           "detect_not": m.get("detect_not", []),
                           "output": m.get("output", ""), "model": m.get("model", ""),
+                          "builds_on": m.get("builds_on"),
                           "preferred": bool(m.get("preferred")),
                           # a ROM table's map names its own patcher
                           "patcher": m.get("patcher", "patch_godzilla.py"),

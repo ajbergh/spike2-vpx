@@ -110,6 +110,44 @@ with patch.object(padpath, '_wsl', side_effect=AssertionError('WSL probe during 
                 prepare.assert_not_called()
                 self.assertIn("Requires 10.9 table features.", "".join(call.args[0] for call in stderr.write.call_args_list))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows launcher")
+    def test_standalone_launcher_forwards_perf_log_and_software_video(self):
+        import native_session
+        import vpxsetup
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / "Table.vpx"
+            table.touch()
+            dx9 = root / "VPinballX64.exe"
+            dx9.touch()
+            card = root / "card.raw"
+            card.touch()
+            seen = {}
+
+            def fake_launch(title, card_arg, *, runtime=None, hardware_video=True, perf_log=False, **_kw):
+                seen.update(title=title, card=card_arg, runtime=runtime,
+                            hardware_video=hardware_video, perf_log=perf_log)
+                return SimpleNamespace()
+
+            argv = ["play_spike2", "--table", str(table), "--card", str(card),
+                    "--vpx-exe", str(dx9), "--native-runtime", str(root),
+                    "--perf-log", "--software-video"]
+            with patch.object(sys, "argv", argv), \
+                    patch.object(play, "embedded_script", return_value=""), \
+                    patch.object(play, "read_title", return_value="godzilla_le"), \
+                    patch.object(play.padlaunch, "table_map", return_value={"platform": "spike2", "table": {}}), \
+                    patch.object(vpxsetup, "vpx_file_version", return_value=(10, 8, 0, 2051)), \
+                    patch.object(vpxsetup, "_is_amd64_pe", return_value=True), \
+                    patch.object(vpxsetup, "vpx_is_bgfx", return_value=False), \
+                    patch.object(play, "prune_table_cache"), \
+                    patch.object(play, "prepare_launch_table", return_value=(table, [])), \
+                    patch.object(native_session, "NativeLaunch", side_effect=fake_launch), \
+                    patch.object(play, "play_native", return_value=0):
+                self.assertEqual(play.main(), 0)
+            self.assertEqual(seen, {"title": "godzilla_le", "card": card, "runtime": root,
+                                    "hardware_video": False, "perf_log": True})
+
 
 class PrepareInPlaceTest(unittest.TestCase):
     def test_native_10_8_does_not_reuse_the_plugin_table(self):
@@ -399,6 +437,14 @@ class PrepareInPlaceTest(unittest.TestCase):
             with patch.object(play, "_saved_library_tables", return_value={saved_scope.name, usb_scope.name}):
                 play.prune_table_cache(cache, active_title="godzilla_le", keep_scope=saved_scope.name)
             self.assertFalse(usb_scope.exists())
+
+            count, total_bytes = play.table_cache_usage(cache)
+            self.assertEqual(count, 1)
+            self.assertGreater(total_bytes, 0)
+            play.clear_table_cache(cache)
+            self.assertEqual(play.table_cache_usage(cache), (0, 0))
+            self.assertFalse(saved_scope.exists())
+            self.assertTrue(smoke_file.is_file())
 
 
 class DesktopLaunchTest(unittest.TestCase):

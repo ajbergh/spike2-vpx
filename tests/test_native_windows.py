@@ -1191,3 +1191,38 @@ def test_keep_display_on_top_ignores_vanished_window_errors(tmp_path, monkeypatc
     fake_gui.GetWindow = raise_win_error
     launch.keep_display_on_top()
     assert launch._display_hwnd is None
+
+
+def test_native_launch_sets_software_video_and_perf_log_env(tmp_path, monkeypatch):
+    card = tmp_path / "card.raw"
+    card.write_bytes(b"card")
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla", "elf", {}, "", False)
+    seen = {}
+
+    def fake_start_engine(command, logfile, env):
+        seen["env"] = dict(env)
+        return SimpleNamespace(Close=lambda: None), SimpleNamespace(Close=lambda: None), 123
+
+    monkeypatch.delenv("UNSPIKE_PERF", raising=False)
+    monkeypatch.delenv("UNSPIKE_VIDEO_HW", raising=False)
+    monkeypatch.setattr(native_session, "_reap_crashed_sessions", lambda _: None)
+    monkeypatch.setattr(native_card, "derive_profile", lambda *_a, **_kw: profile)
+    monkeypatch.setattr(native_card, "boot_switches_for", lambda *_a: "")
+    monkeypatch.setattr(native_session, "session_lock", lambda *_a: None)
+    monkeypatch.setattr(native_session, "start_engine", fake_start_engine)
+    monkeypatch.setattr(native_session, "process_stamp", lambda _: "stamp")
+    monkeypatch.setattr(native_session.NativeLaunch, "_close_engine", staticmethod(lambda *_a: None))
+
+    launch = native_session.NativeLaunch("godzilla_le", card, runtime=runtime, data=tmp_path,
+                                         hardware_video=False, perf_log=True)
+    launch.start()
+    try:
+        assert seen["env"]["UNSPIKE_VIDEO_HW"] == "0"
+        assert launch.perf_file is not None
+        assert seen["env"]["UNSPIKE_PERF"] == str(launch.perf_file)
+        assert launch.perf_file.parent == tmp_path / "logs" / "native"
+        assert launch.perf_file.suffix == ".jsonl"
+    finally:
+        launch.stop()
