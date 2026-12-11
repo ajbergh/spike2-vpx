@@ -61,7 +61,11 @@ player are required.** No WSL or virtualization features are
 needed. When the installer opens the app, setup checks the Windows-native
 **SPIKE 2 runtime**, **Visual Pinball X**, and the per-user **Table controller**
 registration. Select **Set up** to register the controller if needed, or
-**Check again** to refresh the checklist after making a change.
+**Check again** to refresh the checklist after making a change. While the first
+check runs, the game library shows **Checking…** on each game. A change on the
+**DOF** tab refreshes the checklist but keeps the runtime result from the last
+verification. **Check again** and **Set up** always verify every runtime file
+again.
 
 If **Table controller** points to a previous copy whose controller files are
 missing, select **Repair table controller** to register this copy. If the

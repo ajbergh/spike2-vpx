@@ -1586,3 +1586,63 @@ def test_export_preserves_paths_arguments_and_exit_code(player, tmp_path, monkey
     assert argv[argv.index("--app-game") + 1] == "godzilla_le"
     encoded = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("--vpx-arguments-base64="))
     assert b64decode(encoded).decode("utf-8") == arguments
+
+
+def test_deferred_player_does_not_prune_on_construction(tmp_path, monkeypatch):
+    prune = Mock()
+    monkeypatch.setattr(Player, "prune_table_cache", prune)
+    setup = Setup(tmp_path)
+    try:
+        Player(setup, prune=False)
+        prune.assert_not_called()
+        Player(setup)
+        prune.assert_called_once_with()
+    finally:
+        setup.log.handlers[0].close()
+
+
+def test_library_saves_prune_the_table_cache_only_when_tables_change(player, tmp_path, monkeypatch):
+    prune = Mock()
+    monkeypatch.setattr(player, "prune_table_cache", prune)
+    game = Game("godzilla_le", str(tmp_path / "godzilla.raw"), table=str(tmp_path / "Godzilla.vpx"))
+    player.save(game)                                    # a new table
+    assert prune.call_count == 1
+    game = player.update_game(game, favorite=True)       # same tables
+    game = player.update_game(game, artwork=str(tmp_path / "art.png"))
+    assert prune.call_count == 1
+    game = player.update_game(game, table=str(tmp_path / "Godzilla v2.vpx"))
+    assert prune.call_count == 2
+    player.remove(game)
+    assert prune.call_count == 3
+    assert player.library() == []
+
+
+def test_bundled_maps_are_cached_until_a_map_file_changes(tmp_path, monkeypatch):
+    import padlaunch
+    import padvpx
+
+    kit = Path(padvpx.HERE)
+    for name in ("godzilla_le.vpxmap.json", "turtles_le.vpxmap.json", "turtles_le_glider.vpxmap.json"):
+        (tmp_path / name).write_bytes((kit / name).read_bytes())
+    monkeypatch.setattr(padvpx, "HERE", str(tmp_path))
+    reads = Mock(side_effect=padlaunch.read_table_map)
+    monkeypatch.setattr(padlaunch, "read_table_map", reads)
+
+    first = padvpx.maps()
+    assert set(first) == {"godzilla_le", "turtles_le", "turtles_le_glider"}
+    assert reads.call_count == 3
+    first["godzilla_le"]["detect"].append("changed by a caller")
+    second = padvpx.maps()
+    assert reads.call_count == 3                          # served from the cache
+    assert "changed by a caller" not in second["godzilla_le"]["detect"]
+    assert "map_revision" in padvpx.maps(include_revision=True)["godzilla_le"]
+    assert reads.call_count == 6                          # cached separately with revisions
+
+    edited = tmp_path / "godzilla_le.vpxmap.json"
+    mapping = json.loads(edited.read_text(encoding="utf-8-sig"))
+    mapping["output"] = "Edited (PAD).vpx"
+    edited.write_text(json.dumps(mapping), encoding="utf-8")
+    os.utime(edited, ns=(time.time_ns(), time.time_ns() + 10**9))
+    assert padvpx.maps()["godzilla_le"]["output"] == "Edited (PAD).vpx"
+    (tmp_path / "turtles_le_glider.vpxmap.json").unlink()
+    assert "turtles_le_glider" not in padvpx.maps()

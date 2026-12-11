@@ -2,7 +2,7 @@
 
 import os
 from base64 import b64encode
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 import importlib.util
 import json
@@ -31,6 +31,13 @@ BACKGROUND, SURFACE, TEXT, MUTED, ACCENT = "#11151c", "#1b2330", "#edf2f7", "#ac
 LCD_FULLSCREEN_MODE = "Borderless fullscreen"
 LCD_REGION_MODE = "Borderless region"
 LCD_IN_TABLE_MODE = "In-table (VPX)"
+
+
+def file_exists(path):
+    try:
+        return Path(path).is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def window_title():
@@ -147,8 +154,15 @@ class PlayerWindow:
     def __init__(self, root, setup, *, auto_setup=False):
         self.root = root
         self.setup = setup
-        self.player = Player(setup)
+        # The prepared-table cache is pruned by the first setup check, off the UI thread.
+        self.player = Player(setup, prune=False)
+        self.prune_pending = True
         self.results = queue.Queue()
+        self.saved = []
+        self.visible_games = []
+        self.card_buttons = []
+        self.file_snapshot = None
+        self.presence = None
         self.preview_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="backglass-preview")
         self.preview_identity = None
         self.preview_job = None
@@ -207,7 +221,7 @@ class PlayerWindow:
             lambda: getattr(self.game, "table", ""),
             lambda: [game.table for game in getattr(self, "saved", ()) if game.table],
             setup=self.setup,
-            on_changed=self.check_again,
+            on_changed=self.recheck_after_dof,
         )
         self.build_settings()
         self.build_cabinet_mode()
@@ -218,11 +232,13 @@ class PlayerWindow:
         self.summary.pack(fill="x")
         self.build_activity(status)
         self.tabs.select(self.setup_page)
-        self.reload_library()
+        # Start the check first: while it runs, cards say "Checking…" instead of
+        # reading every image and table on the UI thread before the window appears.
         if auto_setup:
             self.repair()
         else:
             self.check_again()
+        self.reload_library()
         self.tabs.bind("<<NotebookTabChanged>>", self.tab_changed, add="+")
 
     def build_activity(self, parent):
@@ -374,10 +390,43 @@ class PlayerWindow:
             button = ttk.Button(test_bar, text=label, command=lambda value=result: self.record_table_test(value))
             button.pack(side="left", padx=(6, 0))
             self.table_test_buttons[result] = button
-        self.table_rows = supported_tables(self.setup.data / "maps")
         self.catalog_rows = {}
+        self.catalog_build = None
         self.catalog.bind("<<TreeviewSelect>>", self.show_supported_table)
         self.table_filter.trace_add("write", self.filter_supported_tables)
+        self.load_supported_tables()
+
+    @property
+    def table_rows(self):
+        """Supported table rows. Waits for the startup load if it has not finished."""
+        if self._table_rows is None:
+            self._table_rows = self._table_rows_job.result()
+        return self._table_rows
+
+    @table_rows.setter
+    def table_rows(self, rows):
+        self._table_rows, self._table_rows_job = rows, None
+
+    def load_supported_tables(self):
+        """Read the bundled and imported maps off the UI thread, then fill the catalog."""
+        job = Future()
+
+        def work():
+            try:
+                job.set_result(supported_tables(self.setup.data / "maps"))
+            except BaseException as exc:  # re-raised where table_rows is read
+                job.set_exception(exc)
+
+        self._table_rows, self._table_rows_job = None, job
+        threading.Thread(target=work, daemon=True, name="supported-tables").start()
+        self.root.after(50, self.show_loaded_tables, job)
+
+    def show_loaded_tables(self, job):
+        if job is not self._table_rows_job:
+            return  # replaced by an imported map's rows
+        if not job.done():
+            self.root.after(50, self.show_loaded_tables, job)
+            return
         self.filter_supported_tables()
 
     def filter_supported_tables(self, *_):
@@ -1314,24 +1363,50 @@ class PlayerWindow:
                                         key=lambda game: game.last_played, reverse=True)
         else:
             self.visible_games = sorted(self.saved, key=lambda game: (not game.favorite, game.name.casefold()))
-        for card in self.cards.winfo_children():
-            card.destroy()
-        self.card_buttons = []
-        for game in self.visible_games:
-            title = ("★ " if game.favorite else "") + game.name
-            card = ttk.Button(self.cards, text=f"{title}\n{self.library_status(game)}",
-                              style="GameCard.TButton", command=lambda item=game: self.select_game(item))
-            card.pack(fill="x", pady=(0, 5), padx=(0, 4))
-            card.bind("<MouseWheel>", self.scroll_library)
-            self.card_buttons.append((game, card))
-        self.library_hint.configure(text="" if self.visible_games else "No games in this view.")
-        self.show_game(select)
+        # A worker that just ran (a setup check or a game) already checked these files.
+        snapshot, self.file_snapshot = self.file_snapshot, None
+        self.presence = dict(snapshot or {})
+        try:
+            self.update_cards()
+            self.library_hint.configure(text="" if self.visible_games else "No games in this view.")
+            self.show_game(select)
+        finally:
+            self.presence = None
         self.reload_cabinet(select)
 
+    def update_cards(self):
+        """Reuse the existing card buttons. Tk widgets are slow to destroy and recreate."""
+        cards = [card for _, card in self.card_buttons]
+        for card in cards[len(self.visible_games):]:
+            card.destroy()
+        self.card_buttons = []
+        for index, game in enumerate(self.visible_games):
+            title = ("★ " if game.favorite else "") + game.name
+            text = f"{title}\n{self.library_status(game)}"
+            command = lambda item=game: self.select_game(item)
+            if index < len(cards):
+                card = cards[index]
+                card.configure(text=text, style="GameCard.TButton", command=command)
+            else:
+                card = ttk.Button(self.cards, text=text, style="GameCard.TButton", command=command)
+                card.pack(fill="x", pady=(0, 5), padx=(0, 4))
+                card.bind("<MouseWheel>", self.scroll_library)
+            self.card_buttons.append((game, card))
+
+    def file_present(self, path):
+        """Look up a file in the current reload's snapshot. Unknown files are checked now."""
+        if self.presence is None:
+            return file_exists(path)
+        if path not in self.presence:
+            self.presence[path] = file_exists(path)
+        return self.presence[path]
+
     def library_status(self, game):
-        if not Path(game.image).is_file():
+        if self.busy and not self.checks:
+            return "Checking…"  # the first setup check is still running
+        if not self.file_present(game.image):
             return "Needs attention"
-        if not game.table or not Path(game.table).is_file():
+        if not game.table or not self.file_present(game.table):
             return "Needs table"
         return "Ready" if self.ready(*REQUIRED_ROWS) else "Needs setup"
 
@@ -1560,11 +1635,44 @@ class PlayerWindow:
             else:
                 self.summary.configure(text=str(value))
                 messagebox.showerror("SPIKE 2 VPX", str(value), parent=self.root)
+            if kind == "error" and not self.checks:
+                self.reload_library(self.game)  # replace the "Checking…" cards
+            self.file_snapshot = None  # only the reload right after its job may use it
             self.update_buttons()
             return
 
     def check_again(self):
-        self.start(self.setup.checks, self.show_checks, "Checking this PC…")
+        self.start(self.with_library_snapshot(self.setup.checks), self.show_checks, "Checking this PC…")
+
+    def recheck_after_dof(self):
+        """Recheck after a DOF change without hashing the verified runtime files again."""
+        runtime = self.checks.get("runtime")
+        self.start(self.with_library_snapshot(lambda: self.setup.checks(verified_runtime=runtime)),
+                   self.show_checks, "Checking this PC…")
+
+    def with_library_snapshot(self, work):
+        """Wrap setup work for a worker thread.
+
+        Before the work, it prunes stale prepared tables (once per session). After the
+        work, it checks which saved images and tables exist. The UI thread does neither.
+        """
+        def run():
+            if self.prune_pending:
+                self.prune_pending = False
+                try:
+                    self.player.prune_table_cache()
+                except Exception:
+                    self.setup.log.exception("Could not prune the prepared table cache")
+            try:
+                return work()
+            finally:
+                self.file_snapshot = self.library_files()
+        return run
+
+    def library_files(self):
+        """Check each saved image and table once. Returns path -> exists."""
+        paths = {path for game in self.player.library() for path in (game.image, game.table) if path}
+        return {path: file_exists(path) for path in paths}
 
     def show_checks(self, checks, *, prompt_vpx=True, stay_on_setup=False):
         self.checks = checks
@@ -1639,8 +1747,8 @@ class PlayerWindow:
         return checks
 
     def repair(self):
-        self.start(lambda: self.run_setup_steps(self.setup.checks()), self.setup_finished,
-                   "Setting up this PC…")
+        self.start(self.with_library_snapshot(lambda: self.run_setup_steps(self.setup.checks())),
+                   self.setup_finished, "Setting up this PC…")
 
     def setup_finished(self, checks):
         self.show_checks(checks, prompt_vpx=False)
@@ -1664,9 +1772,10 @@ class PlayerWindow:
                     "Use the table controller bundled with this copy instead?",
                     parent=self.root, default=messagebox.NO):
                 return
-            self.start(lambda: self.setup.repair(key, check.action, progress=self.report_activity,
-                                                controller_install=check.controller_install),
-                       self.show_checks, f"Setting up {ROWS[key]}…")
+            self.start(self.with_library_snapshot(
+                lambda: self.setup.repair(key, check.action, progress=self.report_activity,
+                                          controller_install=check.controller_install)),
+                self.show_checks, f"Setting up {ROWS[key]}…")
 
     def choose_vpx(self):
         self.vpx_prompted = True
@@ -1692,7 +1801,7 @@ class PlayerWindow:
                 "dof": self.setup.probe("dof", self.setup.check_dof),
             }
 
-        self.start(work, lambda checks: self.show_checks(checks, stay_on_setup=True),
+        self.start(self.with_library_snapshot(work), lambda checks: self.show_checks(checks, stay_on_setup=True),
                    "Checking the selected VPX installation and DOF configuration…")
 
     def choose_image(self, expected=None):
@@ -1898,15 +2007,19 @@ class PlayerWindow:
         if not path:
             return
 
-        def done(_):
-            self.table_rows = supported_tables(self.setup.data / "maps")
+        def work():
+            self.player.import_table_map(path)
+            return supported_tables(self.setup.data / "maps")
+
+        def done(rows):
+            self.table_rows = rows
             if self.table_filter.get():
                 self.table_filter.set("")
             else:
                 self.filter_supported_tables()
             self.summary.configure(text="Map imported into Supported Tables.")
 
-        self.start(lambda: self.player.import_table_map(path), done, "Checking the table map…")
+        self.start(work, done, "Checking the table map…")
 
     def play(self):
         game = self.game
@@ -1953,7 +2066,7 @@ class PlayerWindow:
             self.launch_text.set(f"Stopped at {self.last_stage.lower()}\n{text}")
             self.reload_library(self.game)
 
-        self.start(lambda: self.player.play(game, self.report),
+        self.start(self.with_library_snapshot(lambda: self.player.play(game, self.report)),
                    done, f"Starting {game.name}…", failed)
 
     def attach_backglass(self):

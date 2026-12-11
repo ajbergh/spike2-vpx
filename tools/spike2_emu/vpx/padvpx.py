@@ -12,6 +12,7 @@
 
 Register the controller from the SPIKE 2 VPX Setup window.
 """
+import copy
 import json
 from hashlib import sha256
 import ntpath
@@ -22,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RIG = os.path.dirname(HERE)
@@ -46,23 +48,49 @@ def table_map_revision(title, mapping):
     return sha256(content.encode("utf-8")).hexdigest()
 
 
+_MAPS_LOCK = threading.Lock()
+_MAPS_CACHE = {}
+
+
+def _maps_signature(directory):
+    """Name, size and modification time of every map file, from one directory read."""
+    with os.scandir(directory) as entries:
+        return tuple(sorted(
+            (entry.name, entry.stat().st_size, entry.stat().st_mtime_ns) for entry in entries
+            if entry.name.endswith((".shadow.json", ".vpxmap.json")) and entry.is_file()))
+
+
 def maps(*, include_revision=False):
     """Return bundled SPIKE 2 map metadata keyed by patch title.
 
     Metadata includes the native game ID, output filename, detection markers,
     and supported table release. Maps marked preferred come first.
+
+    The parsed maps are cached until a map file is added, removed or changed.
+    Each call returns its own copy, so callers may change the result.
     """
+    directory = HERE
+    signature = _maps_signature(directory)
+    key = (directory, include_revision)
+    with _MAPS_LOCK:
+        cached = _MAPS_CACHE.get(key)
+        if cached is None or cached[0] != signature:
+            cached = _MAPS_CACHE[key] = (signature, _read_maps(directory, include_revision))
+        return copy.deepcopy(cached[1])
+
+
+def _read_maps(directory, include_revision):
     out = {}
-    for f in sorted(os.listdir(HERE)):
+    for f in sorted(os.listdir(directory)):
         if f.endswith(".shadow.json") or f.endswith(".vpxmap.json"):
-            m = padlaunch.read_table_map(os.path.join(HERE, f))
+            m = padlaunch.read_table_map(os.path.join(directory, f))
             if (m.get("platform") or "spike2").lower() != "spike2":
                 continue
             title = m.get("title") or f.split(".")[0]
             game = m.get("game")            # same rule as padlaunch.game_for
             out[title] = {"kind": "shadow" if f.endswith(".shadow.json") else "mashup",
                           "game": game if isinstance(game, str) and game else title,
-                          "map": os.path.join(HERE, f), "detect": m.get("detect", []),
+                          "map": os.path.join(directory, f), "detect": m.get("detect", []),
                           "table": m.get("table") or {},
                           "detect_not": m.get("detect_not", []),
                           "output": m.get("output", ""), "model": m.get("model", ""),

@@ -448,12 +448,19 @@ class Setup:
                              check.action, check.controller_install)
         return check
 
-    def checks(self):
+    def checks(self, *, verified_runtime=None):
+        """Check every row.
+
+        verified_runtime takes a Ready runtime check from earlier in this session.
+        A DOF change cannot alter the runtime files, so the caller can skip hashing
+        them again. Any other result runs the full runtime verification.
+        """
         if sys.platform != "win32" or sys.getwindowsversion().build < 19044:
             return {key: Check("Unavailable", "Requires Windows 11 or Windows 10 build 19044 or newer.")
                     for key in ROWS}
+        reuse = verified_runtime is not None and verified_runtime.state == "Ready"
         return {
-            "runtime": self.probe("runtime", self.check_native_runtime),
+            "runtime": verified_runtime if reuse else self.probe("runtime", self.check_native_runtime),
             "vpx": self.probe("vpx", self.check_vpx),
             "controller": self.probe("controller", self.check_controller),
             "dof": self.probe("dof", self.check_dof),

@@ -232,14 +232,16 @@ def folder_images(folder):
 
 
 class Player:
-    def __init__(self, setup):
+    def __init__(self, setup, *, prune=True):
+        """Pass prune=False to defer the prepared-table cache cleanup, for example off a UI thread."""
         self.setup = setup
         self.log_path = setup.log_path.with_name("player.log")
         self.audio_path = setup.data / "audio.json"
         self.last_runtime_log = None
         self.last_perf_log = None
         self.last_session_started = False
-        self.prune_table_cache()
+        if prune:
+            self.prune_table_cache()
 
     def table_cache_usage(self):
         return play_spike2.table_cache_usage(play_spike2.native_table_cache(self.setup.data))
@@ -257,6 +259,18 @@ class Player:
             play_spike2.prune_table_cache(cache_dir, active_tables=active)
         except OSError:
             self.setup.log.warning("Could not prune stale prepared tables in %s", cache_dir, exc_info=True)
+
+    def library_tables(self):
+        return {row.table for row in self.library() if row.table}
+
+    def prune_if_tables_changed(self, previous):
+        """Prune only when a library change adds or drops a table.
+
+        Favorites, artwork and image relinks keep the same tables, so they skip the
+        cache walk. Launches and app startup still prune stale prepared tables.
+        """
+        if self.library_tables() != previous:
+            self.prune_table_cache()
 
     def table_test_build(self):
         exe = self.setup.vpx_executable()
@@ -303,11 +317,12 @@ class Player:
         return [game for row in rows if (game := game_from_row(row))]
 
     def save(self, game):
+        previous = self.library_tables()
         games = [row for row in self.library()
                  if (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
-        self.prune_table_cache()
+        self.prune_if_tables_changed(previous)
 
     def update_game(self, game, **changes):
         updated = replace(game, **changes)
@@ -341,20 +356,22 @@ class Player:
         return matches[0] if len(set(matches)) == 1 else table.stem
 
     def remove(self, game):
+        previous = self.library_tables()
         self.setup.settings["games"] = [asdict(row) for row in self.library() if row != game]
         self.setup.save()
-        self.prune_table_cache()
+        self.prune_if_tables_changed(previous)
         self.retire_card(game, strict=True)
 
     def relink_image(self, previous, image):
         if image.title != previous.title:
             raise ValueError(f"Choose an SD-card image for {previous.name}.")
         game = replace(previous, image=image.image, image_version=image.image_version)
+        tables = self.library_tables()
         games = [row for row in self.library() if row != previous and
                  (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
-        self.prune_table_cache()
+        self.prune_if_tables_changed(tables)
         return game
 
     def managed_card(self, game):
