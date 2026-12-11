@@ -334,6 +334,7 @@ def redact_log_paths(text):
 
 def report(setup, checks):
     import padlaunch
+    from spike2_vpx import log_health
 
     lines = ["SPIKE 2 VPX support report", datetime.now(timezone.utc).isoformat(timespec="seconds"),
              f"App version: {app_version()}", "Runtime: Windows-native",
@@ -381,6 +382,19 @@ def report(setup, checks):
                 lines.append(f"Native runtime: {label}")
         except OSError:
             pass
+
+    health = []
+    for path in native_logs[:1]:
+        try:
+            health.extend(log_health.summarize(_tail(path, 2**20).decode("utf-8", errors="replace")))
+        except OSError:
+            pass
+    try:
+        health.extend(log_health.dof_hints(_tail(controller_log, 32768).decode("utf-8", errors="replace")))
+    except OSError:
+        pass
+    if health:
+        lines.extend(("", "== Log health", *health))
 
     lines.extend(("", "== Recent errors"))
     logs = [(name, directory / name) for name in ("setup.log", "player.log",

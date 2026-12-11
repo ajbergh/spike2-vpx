@@ -184,6 +184,20 @@ def legacy_native_player_supported(exe):
     return bool(version and version[:2] == VPX_MIN[:2] and _is_amd64_pe(exe))
 
 
+def renderer_advice(exe):
+    """A non-blocking hint when the OpenGL player is chosen for flat play and
+    a DirectX 9 player sits beside it, else ""."""
+    player = vpx_player(exe)
+    if not player or player["id"] != "10.8-opengl":
+        return ""
+    sibling = next(p for p in VPX_EXES if p["id"] == "10.8-dx9")
+    candidate = Path(exe).with_name(sibling["name"])
+    if candidate.is_file() and legacy_native_player_supported(candidate):
+        return ("VPX 10.8 OpenGL is selected. Native VR is not available on VPX 10.8, so "
+                "choose the DirectX 9 player (VPinballX64.exe) in the VPX version list for flat play.")
+    return ""
+
+
 NATIVE_PLAYER_REQUIREMENT = "VPX 10.9 BGFX x64 (build 7092+) or VPX 10.8 DirectX 9 or OpenGL x64"
 
 

@@ -92,7 +92,8 @@ your executable. If the folder contains several supported players, use the
 stored under `%LOCALAPPDATA%\Spike2Vpx`.
 
 - For VPX 10.8, choose `VPinballX64.exe` (DirectX 9) or `VPinballX_GL64.exe`
-  (OpenGL). The Stern LCD opens on the assigned cabinet LCD display or region.
+  (OpenGL). Prefer DirectX 9: VPX 10.8 has no native VR here, so Setup
+  suggests it when both players are installed. The Stern LCD opens on the assigned cabinet LCD display or region.
   With neither assigned, it opens in the upper-right of the playfield monitor
   or primary display. App launches use borderless or windowed VPX so the LCD
   stays visible. A VPX table must be compatible with 10.8. Backglasses use
