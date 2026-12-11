@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 from urllib.parse import urlsplit
@@ -79,6 +80,35 @@ class TableTestBuild:
 
     def result_key(self, row):
         return f"{row.map_key}/{self.player_id}/{self.version}"
+
+
+def _install_helper(helper, destination):
+    """Place PADSPIKE2.vbs beside the prepared table, leaving matching copies untouched."""
+    try:
+        want = helper.read_bytes()
+        if destination.is_file() and destination.read_bytes() == want:
+            return
+    except OSError:
+        pass
+    try:
+        helper.replace(destination)
+        return
+    except PermissionError:
+        pass
+    if destination.exists():
+        try:
+            os.chmod(destination, stat.S_IWRITE)
+            helper.replace(destination)
+            return
+        except OSError:
+            pass
+    try:
+        shutil.copyfile(helper, destination)
+    except PermissionError as exc:
+        raise PermissionError(
+            f"Could not update {destination} (access denied). "
+            "Check that the file is not read-only, open in another program, or owned by Administrator."
+        ) from exc
 
 
 def artwork_paths(game):
@@ -795,7 +825,7 @@ class Player:
                 f'{title} is made on top of {what}. Put "{info["output"]}" '
                 f'in {table.parent} (from {url}), then choose this table again.'
             )
-        with TemporaryDirectory(prefix=".spike2-vpx-", dir=table.parent) as stage:
+        with TemporaryDirectory(prefix=".spike2-vpx-", dir=table.parent, ignore_cleanup_errors=True) as stage:
             stage = Path(stage)
             if builds_on:
                 base_table = table.with_name(info["output"])
@@ -843,7 +873,7 @@ class Player:
                     destination = target.with_name(target.stem + suffix)
                     file.replace(destination)
                     published.append(destination)
-                helper.replace(table.parent / helper.name)
+                _install_helper(helper, table.parent / helper.name)
                 prepared.replace(target)
             except OSError:
                 for file in published:

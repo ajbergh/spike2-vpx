@@ -1439,6 +1439,66 @@ def test_player_cache_usage_clear_and_diagnostic_preferences(player, tmp_path):
     assert player.setup.perf_log_enabled() is True
 
 
+def test_prepare_table_preserves_matching_readonly_helper_and_updates_stale_readonly(player, tmp_path, monkeypatch):
+    import stat
+    import padvpx
+    from spike2_vpx.player import RIG, _install_helper
+
+    foo = tmp_path / "Foo Fighters (Original).vpx"
+    foo.write_bytes(b"foo")
+    helper_bytes = (RIG / "vpx" / "PADSPIKE2.vbs").read_bytes()
+    dest_helper = tmp_path / "PADSPIKE2.vbs"
+    dest_helper.write_bytes(helper_bytes)
+    dest_helper.chmod(stat.S_IREAD)
+
+    try:
+        monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX_BGFX64.exe")
+        monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: (10, 9, 0, 7122))
+        monkeypatch.setattr("play_spike2.embedded_script", lambda _: "foo_fighters_pro")
+        monkeypatch.setattr(padvpx, "require_table_player", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(padvpx, "fitting", lambda *_args, **_kwargs: [
+            ("foo_fighters_pro", {"game": "foo_fighters_pro", "output": "Foo Fighters Pro (PAD).vpx", "table": {}})
+        ])
+
+        def fake_patch(src, outdir, *, title=None, **_kwargs):
+            (Path(outdir) / "Foo Fighters Pro (PAD).vpx").write_bytes(b"prepared")
+            return 0
+
+        monkeypatch.setattr(padvpx, "patch", fake_patch)
+        monkeypatch.setattr(player, "compatible", Mock())
+
+        prepared = player.prepare_table(Game("foo_fighters_pro", str(tmp_path / "card.raw")), foo, Mock())
+        assert Path(prepared.table).name == "Foo Fighters Pro (PAD).vpx"
+        assert dest_helper.read_bytes() == helper_bytes
+
+        stale_dest = tmp_path / "stale" / "PADSPIKE2.vbs"
+        stale_dest.parent.mkdir()
+        stale_dest.write_bytes(b"stale-helper")
+        stale_dest.chmod(stat.S_IREAD)
+        staged = tmp_path / "staged-PADSPIKE2.vbs"
+        staged.write_bytes(helper_bytes)
+        _install_helper(staged, stale_dest)
+        assert stale_dest.read_bytes() == helper_bytes
+
+        locked_src = tmp_path / "locked-PADSPIKE2.vbs"
+        locked_src.write_bytes(b"new-helper")
+        locked_dest = tmp_path / "locked" / "PADSPIKE2.vbs"
+        locked_dest.parent.mkdir()
+        locked_dest.write_bytes(b"old-helper")
+        monkeypatch.setattr(Path, "replace", Mock(side_effect=PermissionError(13, "Access is denied")))
+        _install_helper(locked_src, locked_dest)
+        assert locked_dest.read_bytes() == b"new-helper"
+
+        monkeypatch.setattr("shutil.copyfile", Mock(side_effect=PermissionError(13, "Access is denied")))
+        locked_dest.write_bytes(b"still-different")
+        with pytest.raises(PermissionError, match="Could not update .*PADSPIKE2\\.vbs"):
+            _install_helper(locked_src, locked_dest)
+    finally:
+        for path in (dest_helper, tmp_path / "stale" / "PADSPIKE2.vbs"):
+            if path.exists():
+                path.chmod(stat.S_IWRITE)
+
+
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")
