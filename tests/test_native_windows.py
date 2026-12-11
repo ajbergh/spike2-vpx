@@ -1226,3 +1226,33 @@ def test_native_launch_sets_software_video_and_perf_log_env(tmp_path, monkeypatc
         assert launch.perf_file.suffix == ".jsonl"
     finally:
         launch.stop()
+
+
+def test_native_player_reports_elevation_required_clearly(tmp_path, monkeypatch):
+    class FakeWinError(OSError):
+        def __init__(self, winerror, funcname, strerror):
+            super().__init__(winerror, strerror)
+            self.winerror = winerror
+
+    fake_pywintypes = SimpleNamespace(error=FakeWinError)
+    fake_con = SimpleNamespace(CREATE_SUSPENDED=4)
+    fake_process = SimpleNamespace(
+        STARTUPINFO=lambda: None,
+        CreateProcess=lambda *_a, **_kw: (_ for _ in ()).throw(
+            FakeWinError(740, "CreateProcess", "The requested operation requires elevation.")
+        ),
+    )
+    fake_job = SimpleNamespace(Close=lambda: None)
+
+    monkeypatch.setitem(sys.modules, "pywintypes", fake_pywintypes)
+    monkeypatch.setitem(sys.modules, "win32con", fake_con)
+    monkeypatch.setitem(sys.modules, "win32event", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "win32job", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "win32process", fake_process)
+    monkeypatch.setattr(native_session, "_kill_on_close_job", lambda **_kw: fake_job)
+
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", data=tmp_path)
+    with pytest.raises(RuntimeError, match=r"VPinballX64\.exe.*Administrator.*740.*Compatibility") as exc_info:
+        with launch.player([r"C:\Visual Pinball\VPinballX64.exe", "-play", "table.vpx"], {}):
+            pass
+    assert "run SPIKE 2 VPX as Administrator" not in str(exc_info.value)

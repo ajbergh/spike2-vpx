@@ -415,10 +415,16 @@ class StandaloneSetupTest(unittest.TestCase):
 
         user = registry.HKEY_CURRENT_USER
         registry.add(user, view, controller.CLASSES + rf"{controller.controller_id.PROGID}\CLSID", clsid)
+        registry.add(user, registry.KEY_WOW64_32KEY,
+                     controller.CLASSES + rf"{controller.controller_id.PROGID}\CLSID", clsid)
         registry.add(user, view, controller.CLASSES + clsid_key, "SPIKE 2 VPX controller for Visual Pinball")
         registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOM", "padcontroller.PadController")
         registry.add(user, view, controller.CLASSES + clsid_key + r"\PythonCOMPath", str(kit))
-        registry.add(user, view, controller.CLASSES + clsid_key + r"\LocalServer32", f'"{exe}" "{script}" {clsid}')
+        short_app = live.with_name("PREVIO~1")
+        short_exe = short_app / "python" / "pythonw.exe"
+        short_script = short_app / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
+        registry.add(user, view, controller.CLASSES + clsid_key + r"\LocalServer32",
+                     f'{short_exe} "{short_script}" {clsid}')
 
         with patch.dict(sys.modules, {"winreg": registry}):
             stale, unrecognized = controller.stale_controller_registrations()

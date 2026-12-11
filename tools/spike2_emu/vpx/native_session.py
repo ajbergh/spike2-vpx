@@ -467,11 +467,20 @@ class NativeLaunch:
             # starve the emulator's dynarmic JIT/scene loads past Stern's 10 s
             # dispatch watchdog (exit 5).
             flags = win32con.CREATE_SUSPENDED | subprocess.CREATE_NEW_PROCESS_GROUP
-            process, thread, pid, _ = win32process.CreateProcess(
-                command[0], subprocess.list2cmdline(command), None, None, False,
-                flags, env,
-                str(Path(command[0]).parent), win32process.STARTUPINFO(),
-            )
+            try:
+                process, thread, pid, _ = win32process.CreateProcess(
+                    command[0], subprocess.list2cmdline(command), None, None, False,
+                    flags, env,
+                    str(Path(command[0]).parent), win32process.STARTUPINFO(),
+                )
+            except pywintypes.error as exc:
+                if exc.winerror == 740:
+                    raise RuntimeError(
+                        f"{Path(command[0]).name} is set to run as Administrator (Windows error 740). "
+                        "SPIKE 2 VPX runs as a normal user and cannot launch an elevated VPX process. "
+                        "Clear 'Run this program as an administrator' in its Properties -> Compatibility tab."
+                    ) from exc
+                raise
             handles.callback(process.Close)
             try:
                 try:

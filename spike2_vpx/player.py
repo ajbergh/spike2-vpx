@@ -238,6 +238,7 @@ class Player:
         self.audio_path = setup.data / "audio.json"
         self.last_runtime_log = None
         self.last_perf_log = None
+        self.last_session_started = False
         self.prune_table_cache()
 
     def table_cache_usage(self):
@@ -907,6 +908,9 @@ class Player:
 
         self.setup.log.info("%s %s: %s, table %s, SD card %s", LAUNCH, BEGINS, game.title,
                             Path(game.table).name, game.image_version or "of unknown version")
+        self.last_runtime_log = None
+        self.last_perf_log = None
+        self.last_session_started = False
         try:
             with ExitStack() as cleanup:
                 result = self._play(cleanup, game, report, timeout, vpx_arguments, vr=vr,
@@ -986,6 +990,7 @@ class Player:
         finally:
             self.last_runtime_log = getattr(launch, "logfile", None)
             self.last_perf_log = getattr(launch, "perf_file", None)
+            self.last_session_started = started
         if started:
             try:
                 self.record_played(game)

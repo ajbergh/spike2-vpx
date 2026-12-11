@@ -1046,17 +1046,22 @@ class PlayerWindow:
         ]
         return max(candidates, key=lambda path: path.stat().st_mtime) if candidates else None
 
+    def _log_renderer_hint(self):
+        exe = self.setup.vpx_executable(vr=self.setup.vr_wanted())
+        return vpxsetup.renderer_advice(exe) if exe else ""
+
     def _recent_log_attention(self):
+        if not getattr(self.player, "last_session_started", False):
+            return None
         log_path = self.player.last_runtime_log
-        if not log_path or not Path(log_path).is_file():
-            log_path = self._latest_native_file(".log")
         if not log_path or not Path(log_path).is_file():
             return None
         try:
             tail = support._tail(Path(log_path), 2**20).decode("utf-8", errors="replace")
         except OSError:
             return None
-        findings = log_health.summarize(tail, vr=self.setup.vr_wanted())
+        findings = log_health.summarize(tail, vr=self.setup.vr_wanted(),
+                                        renderer_hint=self._log_renderer_hint())
         return next((item for item in findings if item.startswith("Attention:")), None)
 
     def check_last_log(self):
@@ -1069,7 +1074,8 @@ class PlayerWindow:
         except OSError as exc:
             messagebox.showerror("Check last log", str(exc), parent=self.root)
             return
-        findings = log_health.summarize(tail, vr=self.setup.vr_wanted())
+        findings = log_health.summarize(tail, vr=self.setup.vr_wanted(),
+                                        renderer_hint=self._log_renderer_hint())
         controller_log = self.setup.log_path.parent / "play" / "controller.log"
         if controller_log.is_file():
             try:
@@ -1936,9 +1942,10 @@ class PlayerWindow:
 
         def failed(error):
             text = str(error)
-            attention = self._recent_log_attention()
-            if attention and attention not in text:
-                text = f"{text}\n{attention}"
+            if getattr(self.player, "last_session_started", False):
+                attention = self._recent_log_attention()
+                if attention and attention not in text:
+                    text = f"{text}\n{attention}"
             self.launch_error_game = game
             self.summary.configure(text=text)
             self.launch_text.set(f"Stopped at {self.last_stage.lower()}\n{text}")

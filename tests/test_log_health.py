@@ -56,9 +56,24 @@ def test_summary_tracks_host_display_fps_video_gpu_fallback_and_vr_advice():
         "[display] 20.5 fps (1200 frames)",
     ))
     desktop = "\n".join(log_health.summarize(text))
-    vr = "\n".join(log_health.summarize(text, vr=True))
+    opengl_with_dx9 = "\n".join(log_health.summarize(text, renderer_hint="Try VPinballX64.exe"))
+    vr = "\n".join(log_health.summarize(text, vr=True, renderer_hint="Try VPinballX64.exe"))
     assert "software (no D3D11 video device)" in desktop
     assert "GPU video decoding failed 1 time(s)" in desktop
-    assert "DirectX 9 player" in desktop
-    assert "DirectX 9 player" not in vr
+    assert "DirectX 9" not in desktop
+    assert "DirectX 9" in opengl_with_dx9
+    assert "DirectX 9" not in vr
     assert "20.5 fps" in vr
+
+
+def test_summary_ignores_display_startup_and_single_transient_dip():
+    boot_only = "[display] 10.3 fps (31 frames)\n"
+    assert log_health.summarize(boot_only) == []
+
+    recovered = "\n".join((
+        "[display] 10.3 fps (31 frames)",
+        "[display] 18.0 fps (90 frames)",
+        "[display] 60.0 fps (180 frames)",
+        "[display] 60.0 fps (180 frames)",
+    ))
+    assert log_health.summarize(recovered) == []

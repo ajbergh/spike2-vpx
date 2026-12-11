@@ -384,10 +384,18 @@ def report(setup, checks):
             pass
 
     health = []
+    renderer_hint = ""
+    try:
+        import vpxsetup
+        exe = setup.vpx_executable(vr=setup.vr_wanted())
+        if exe:
+            renderer_hint = vpxsetup.renderer_advice(exe)
+    except OSError:
+        pass
     for path in native_logs[:1]:
         try:
             health.extend(log_health.summarize(_tail(path, 2**20).decode("utf-8", errors="replace"),
-                                               vr=setup.vr_wanted()))
+                                               vr=setup.vr_wanted(), renderer_hint=renderer_hint))
         except OSError:
             pass
     try:

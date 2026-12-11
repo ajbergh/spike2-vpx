@@ -22,6 +22,46 @@ class RegistrationChanged(RuntimeError):
     pass
 
 
+def _server_script(server):
+    """Extract the localserver.py path from a LocalServer32 command line."""
+    exe = vpxsetup.server_exe(server)
+    rest = (server or "").strip()
+    if rest.startswith('"'):
+        rest = rest[len(exe) + 2:].lstrip()
+    else:
+        rest = rest[len(exe):].lstrip()
+    if rest.startswith('"'):
+        end = rest.find('"', 1)
+        return rest[1:end] if end != -1 else ""
+    return rest.split(None, 1)[0] if rest else ""
+
+
+def _short_part_matches(left, right):
+    left_cf, right_cf = left.casefold(), right.casefold()
+    if left_cf == right_cf:
+        return True
+    for short, long in ((left_cf, right_cf), (right_cf, left_cf)):
+        stem, _, ext = short.partition(".")
+        if "~" in stem and len(stem) <= 8:
+            prefix, _, suffix = stem.partition("~")
+            if prefix and suffix.isdigit():
+                long_stem, _, long_ext = long.partition(".")
+                cleaned = "".join(ch for ch in long_stem if ch not in ' ."+/\\[]:;=,')
+                if cleaned.startswith(prefix) and (not ext or long_ext.startswith(ext)):
+                    return True
+    return False
+
+
+def _same_app_path(left, right):
+    left_resolved = Path(os.path.realpath(left))
+    right_resolved = Path(os.path.realpath(right))
+    if os.path.normcase(str(left_resolved)) == os.path.normcase(str(right_resolved)):
+        return True
+    return len(left_resolved.parts) == len(right_resolved.parts) and all(
+        _short_part_matches(a, b) for a, b in zip(left_resolved.parts, right_resolved.parts)
+    )
+
+
 def _verified_controller_app(progid_clsid, description, pythoncom, com_path, server):
     """Return the SPIKE 2 VPX install root for a verified COM registration, else None."""
     if (progid_clsid and progid_clsid.casefold() != controller_id.CLSID.casefold()
@@ -35,14 +75,18 @@ def _verified_controller_app(progid_clsid, description, pythoncom, com_path, ser
             or tuple(part.casefold() for part in kit.parts[-3:]) != ("tools", "spike2_emu", "vpx")):
         return None
     app = kit.parents[2]
-    script = app / "python" / "Lib" / "site-packages" / "win32com" / "server" / "localserver.py"
     server_exe = Path(vpxsetup.server_exe(server))
-    server_text = ntpath.normcase(server.replace("/", "\\"))
-    expected_script = ntpath.normcase(str(script).replace("/", "\\"))
+    script_str = _server_script(server)
+    script_path = Path(script_str) if script_str else None
+    expected_tail = ("python", "lib", "site-packages", "win32com", "server", "localserver.py")
     if (server_exe.name.casefold() != "pythonw.exe"
             or server_exe.parent.name.casefold() != "python"
-            or expected_script not in server_text
-            or controller_id.CLSID.casefold() not in server_text):
+            or script_path is None
+            or len(script_path.parts) < len(expected_tail) + 1
+            or tuple(part.casefold() for part in script_path.parts[-len(expected_tail):]) != expected_tail
+            or not _same_app_path(server_exe.parents[1], app)
+            or not _same_app_path(script_path.parents[len(expected_tail) - 1], app)
+            or controller_id.CLSID.casefold() not in ntpath.normcase(server)):
         return None
     return app
 
@@ -86,17 +130,28 @@ def stale_controller_registrations(hives=None):
     clsid_key = rf"CLSID\{controller_id.CLSID}"
     progid_key = rf"{controller_id.PROGID}\CLSID"
     for hive_name, root in hives:
+        entries = {}
         for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
-            clsid = _query_default(root, CLASSES + progid_key, view, winreg)
-            description = _query_default(root, CLASSES + clsid_key, view, winreg)
-            pythoncom = _query_default(root, CLASSES + clsid_key + r"\PythonCOM", view, winreg)
-            com_path = _query_default(root, CLASSES + clsid_key + r"\PythonCOMPath", view, winreg)
-            server = _query_default(root, CLASSES + clsid_key + r"\LocalServer32", view, winreg)
-            if not any(value for value in (clsid, description, pythoncom, com_path, server)):
+            entries[view] = (
+                _query_default(root, CLASSES + progid_key, view, winreg),
+                _query_default(root, CLASSES + clsid_key, view, winreg),
+                _query_default(root, CLASSES + clsid_key + r"\PythonCOM", view, winreg),
+                _query_default(root, CLASSES + clsid_key + r"\PythonCOMPath", view, winreg),
+                _query_default(root, CLASSES + clsid_key + r"\LocalServer32", view, winreg),
+            )
+        has_verified_clsid = any(_verified_controller_app(*values) is not None for values in entries.values())
+        for view, values in entries.items():
+            clsid, description, pythoncom, com_path, server = values
+            if not any(values):
                 continue
-            if stale_registration_candidate(clsid, description, pythoncom, com_path, server):
+            if (not any((description, pythoncom, com_path, server))
+                    and clsid and clsid.casefold() == controller_id.CLSID.casefold()
+                    and has_verified_clsid):
+                # ProgID keys are shared across 64-bit and 32-bit registry views.
+                continue
+            if stale_registration_candidate(*values):
                 stale.append((hive_name, root, view))
-            elif _verified_controller_app(clsid, description, pythoncom, com_path, server) is None:
+            elif _verified_controller_app(*values) is None:
                 unrecognized = True
     return stale, unrecognized
 
