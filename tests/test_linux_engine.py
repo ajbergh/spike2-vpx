@@ -203,6 +203,31 @@ class LinuxShutdownAndShimContractTest(unittest.TestCase):
         scan = hwshim[hwshim.index("sw_entry_ok((const unsigned char *)(unsigned long)a)") - 400:]
         self.assertIn("hi - lo < 0x10000000UL", scan[:400])
 
+    def test_nvram_load_recovers_only_complete_generations(self):
+        hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
+        read_start = hwshim.index("static int nv_read_file(const char *path)\n{")
+        load_start = hwshim.index("static void nv_load(void)\n{", read_start)
+        loader = hwshim[read_start:load_start]
+        self.assertIn("got == SLOTSIZE", loader)
+        self.assertIn("real_read(fd, &extra, 1) == 0", loader)
+        save_start = hwshim.index("static void nv_save(void)\n{", load_start)
+        load = hwshim[load_start:save_start]
+        self.assertIn('snprintf(backup, sizeof backup, "%s.prev", path);', load)
+        self.assertIn("nv_recovered = 1", load)
+
+    def test_nvram_save_flushes_a_staged_generation_before_promotion(self):
+        hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
+        save_start = hwshim.index("static void nv_save(void)\n{")
+        save = hwshim[save_start:hwshim.index("/* ITEM 17", save_start)]
+        self.assertIn('snprintf(tmp, sizeof tmp, "%s.tmp", path);', save)
+        self.assertIn("while (written < SLOTSIZE)", save)
+        self.assertIn("real_fsync(fd)", save)
+        self.assertLess(save.index("real_rename(path, backup)"), save.index("real_rename(tmp, path)"))
+        patch = (ROOT / "tools" / "native-engine" / "unspike.patch").read_text(encoding="utf-8")
+        self.assertIn("virtual int sync()", patch)
+        self.assertIn("FlushFileBuffers(h_)", patch)
+        self.assertIn("MOVEFILE_WRITE_THROUGH", patch)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -157,6 +157,25 @@ out:
   start a new `KNOWN_COMMITS` list with it, and test the plugin in that
   build of VPX. Older VPX builds then get the plugin built by `install.sh`.
 
+## Native save durability
+
+The guest shim stores each game's 64 KiB EEPROM in its persistent upper layer.
+On an EEPROM write it writes a temporary generation, checks the complete write,
+flushes it, rotates the current image to `.prev`, and promotes the temporary
+file. Startup accepts only complete images and falls back to `.prev` if the
+current generation is missing or incomplete. The pinned Windows engine maps
+guest `fsync`/`fdatasync` to `FlushFileBuffers` and makes renames write-through.
+Failures are logged; set `PAD_NV_TRACE=1` in the launch environment to log every
+successful EEPROM generation (the default logs the first and each hundredth).
+
+The pinned engine does not expose a cooperative guest save request or
+acknowledgement. Shutdown logging records when teardown begins and ends, but
+cannot flush state a game has kept only in memory or provide a saving indicator
+based on a guest acknowledgement. Validate high scores, audits, and other
+game-specific stores with a reproducible title/card before claiming their
+end-to-end persistence is fixed; file-based stores under `/data/nv/<game>` are
+separate from the EEPROM.
+
 ## Run tests
 
 ```powershell

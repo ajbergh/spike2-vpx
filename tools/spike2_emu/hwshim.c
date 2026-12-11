@@ -4273,6 +4273,8 @@ static const char *nv_path(void)
     return p;
 }
 static int nv_loaded;
+static int nv_recovered;
+static unsigned long nv_save_count;
 
 /* ★ THE CABINET IDENTITY RECORD, EEPROM BYTES 0..51 - AND WHY A BLANK ONE
  * SWITCHED STRANGER THINGS' PROJECTOR OFF (item 80 sweep, 2026-09-05).
@@ -4654,6 +4656,9 @@ static void nv_country_apply(void)
 static long (*real_read)(int, void *, unsigned long);
 static long (*real_write)(int, const void *, unsigned long);
 static int (*real_close)(int);
+static int (*real_fsync)(int);
+static int (*real_rename)(const char *, const char *);
+static int (*real_unlink)(const char *);
 
 static void io_init(void)
 {
@@ -4661,27 +4666,62 @@ static void io_init(void)
     real_read  = dlsym(RTLD_NEXT, "read");
     real_write = dlsym(RTLD_NEXT, "write");
     real_close = dlsym(RTLD_NEXT, "close");
+    real_fsync = dlsym(RTLD_NEXT, "fsync");
+    real_rename = dlsym(RTLD_NEXT, "rename");
+    real_unlink = dlsym(RTLD_NEXT, "unlink");
+}
+
+static int nv_read_file(const char *path)
+{
+    int fd = real_open(path, 0 /* O_RDONLY */, 0);
+    unsigned long got = 0;
+    long r;
+    unsigned char extra;
+    int valid = 0;
+    if (fd < 0) return 0;
+    while (got < SLOTSIZE && (r = real_read(fd, store[0] + got, SLOTSIZE - got)) > 0)
+        got += (unsigned long)r;
+    if (got == SLOTSIZE && real_read(fd, &extra, 1) == 0)
+        valid = 1;
+    if (real_close(fd) < 0) valid = 0;
+    return valid ? 1 : -1;
 }
 
 static void nv_load(void)
 {
-    int fd;
-    unsigned long got = 0;
-    long r;
-    char m[220];
+    char m[220], backup[192];
     const char *path = nv_path();
+    int loaded;
     int seeded = 0;
     if (nv_loaded) return;
     nv_loaded = 1;
     init(); io_init();
-    fd = real_open(path, 0 /* O_RDONLY */, 0);
-    if (fd < 0 && !getenv("PAD_NV_BLANK")) {
+    snprintf(backup, sizeof backup, "%s.prev", path);
+    loaded = nv_read_file(path);
+    if (loaded != 1) {
+        if (loaded < 0) {
+            snprintf(m, sizeof m, "[i2c] saved NVRAM at %.120s is incomplete; trying previous generation\n", path);
+            logmsg(m);
+        }
+        loaded = nv_read_file(backup);
+        if (loaded == 1) {
+            nv_recovered = 1;
+            snprintf(m, sizeof m, "[i2c] recovered NVRAM from previous generation %.120s\n", backup);
+            logmsg(m);
+        } else if (loaded < 0) {
+            snprintf(m, sizeof m, "[i2c] previous NVRAM generation at %.120s is incomplete\n", backup);
+            logmsg(m);
+        }
+    }
+    if (loaded != 1 && !getenv("PAD_NV_BLANK")) {
         /* First run of this title since the EEPROM went per-title: inherit the
          * shared file so nothing that was already saved is lost. */
-        fd = real_open(NV_PATH, 0, 0);
-        seeded = fd >= 0;
+        loaded = nv_read_file(NV_PATH);
+        seeded = loaded == 1;
     }
-    if (fd < 0) {
+    if (loaded != 1) {
+        unsigned long i;
+        for (i = 0; i < SLOTSIZE; i++) store[0][i] = 0;
         snprintf(m, sizeof m, "[i2c] no saved NVRAM at %s, starting blank\n", path);
         logmsg(m);
         nv_ident_seed();
@@ -4691,13 +4731,10 @@ static void nv_load(void)
         nv_poke_apply();     /* a poke must land on a blank chip too */
         return;
     }
-    while (got < SLOTSIZE && (r = real_read(fd, store[0] + got, SLOTSIZE - got)) > 0)
-        got += (unsigned long)r;
-    real_close(fd);
     snprintf(m, sizeof m, "[i2c] loaded saved NVRAM from %.130s%s\n",
-             seeded ? NV_PATH : path,
+             nv_recovered ? backup : (seeded ? NV_PATH : path),
              seeded ? " (seeding this title's own EEPROM; it is per-title now)"
-                    : "");
+                    : (nv_recovered ? " (recovered previous generation)" : ""));
     logmsg(m);
     nv_ident_seed();
     nv_factory_hz_apply();
@@ -4708,17 +4745,78 @@ static void nv_load(void)
 
 static void nv_save(void)
 {
-    int fd;
+    int fd, old_fd, rotated = 0;
+    unsigned long written = 0;
+    long n;
+    char path[192], tmp[200], backup[200], m[240];
+    int ok = 1;
+    const char *trace;
     /* A PROBE MUST NOT DAMAGE WHAT IT MEASURES. nv_save() runs on every EEPROM
      * write the game makes, so without this one line a PAD_NV_POKE run would
      * write its own poked bytes back over the machine's real settings and high
      * scores - losing the data and the experiment in the same stroke. */
     if (nv_poke_on()) return;
     io_init();
-    fd = real_open(nv_path(), 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
-    if (fd < 0) return;
-    real_write(fd, store[0], SLOTSIZE);
-    real_close(fd);
+    snprintf(path, sizeof path, "%s", nv_path());
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    snprintf(backup, sizeof backup, "%s.prev", path);
+    fd = real_open(tmp, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+    if (fd < 0) {
+        snprintf(m, sizeof m, "[i2c] could not open temporary NVRAM save %.150s\n", tmp);
+        logmsg(m);
+        return;
+    }
+    while (written < SLOTSIZE) {
+        n = real_write(fd, store[0] + written, SLOTSIZE - written);
+        if (n <= 0) {
+            snprintf(m, sizeof m, "[i2c] NVRAM save write failed after %lu of %u bytes\n",
+                     written, SLOTSIZE);
+            logmsg(m);
+            ok = 0;
+            break;
+        }
+        written += (unsigned long)n;
+    }
+    if (ok && (!real_fsync || real_fsync(fd) < 0)) {
+        logmsg("[i2c] NVRAM save flush failed\n");
+        ok = 0;
+    }
+    if (real_close(fd) < 0) {
+        logmsg("[i2c] NVRAM save close failed\n");
+        ok = 0;
+    }
+    if (!ok) {
+        if (real_unlink) real_unlink(tmp);
+        return;
+    }
+    if (!nv_recovered) {
+        old_fd = real_open(path, 0 /* O_RDONLY */, 0);
+        if (old_fd >= 0) {
+            real_close(old_fd);
+            if (!real_rename || real_rename(path, backup) < 0) {
+                logmsg("[i2c] could not preserve the previous NVRAM generation\n");
+                if (real_unlink) real_unlink(tmp);
+                return;
+            }
+            rotated = 1;
+        }
+    }
+    if (!real_rename || real_rename(tmp, path) < 0) {
+        if (rotated && real_rename(backup, path) < 0)
+            logmsg("[i2c] NVRAM save failed and the previous generation could not be restored\n");
+        else
+            logmsg("[i2c] NVRAM save promotion failed\n");
+        if (real_unlink) real_unlink(tmp);
+        return;
+    }
+    nv_recovered = 0;
+    nv_save_count++;
+    trace = getenv("PAD_NV_TRACE");
+    if (nv_save_count == 1 || nv_save_count % 100 == 0 || (trace && *trace && *trace != '0')) {
+        snprintf(m, sizeof m, "[i2c] committed NVRAM generation %lu (%u bytes)\n",
+                 nv_save_count, SLOTSIZE);
+        logmsg(m);
+    }
 }
 
 /* ITEM 17, THE ROOT CAUSE FIX. Two i2c MCUs, slaves 0x0a and 0x2a, present

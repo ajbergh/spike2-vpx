@@ -56,8 +56,12 @@ Source: "{#ProjectDir}\tools\spike2_emu\swstruct.py"; DestDir: "{app}\tools\spik
 Source: "{#ProjectDir}\tools\spike2_emu\swtable.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
 Source: "{#ProjectDir}\tools\spike2_emu\valsite.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
 
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
+
 [Icons]
 Name: "{group}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"
+Name: "{autodesktop}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"" --setup"; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: CacheSetupReady

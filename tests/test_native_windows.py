@@ -74,6 +74,23 @@ def test_native_mechguard_restore_waits_for_guest_readiness(tmp_path, monkeypatc
     assert ready.is_file()
 
 
+def test_native_stop_records_shutdown_phases(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.logfile = tmp_path / "engine.log"
+    launch.logfile.write_text("engine output\n", encoding="utf-8")
+    phases = []
+    monkeypatch.setattr(launch._cleanup, "close", lambda: phases.append(launch.logfile.read_text(encoding="utf-8")))
+
+    launch.stop()
+    launch.stop()
+
+    assert len(phases) == 1
+    assert "shutdown requested; the engine has no guest save-flush acknowledgement" in phases[0]
+    log = launch.logfile.read_text(encoding="utf-8")
+    assert log.count("[native] shutdown requested") == 1
+    assert log.count("[native] engine process stopped") == 1
+
+
 @pytest.mark.parametrize("external_lcd", [False, True])
 def test_native_attempt_carries_original_dof_settings_and_skips_unused_lcd_capture(tmp_path, monkeypatch, external_lcd):
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)

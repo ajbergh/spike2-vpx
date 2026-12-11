@@ -735,10 +735,22 @@ class NativeLaunch:
                 return
             self._stopped = True
             try:
-                self._cleanup.close()
+                self._log_shutdown_phase(
+                    "shutdown requested; the engine has no guest save-flush acknowledgement"
+                )
             finally:
-                self.process = None
-                self.owner = None
+                try:
+                    self._cleanup.close()
+                finally:
+                    self.process = None
+                    self.owner = None
+                    self._log_shutdown_phase("engine process stopped")
+
+    def _log_shutdown_phase(self, phase):
+        logfile = getattr(self, "logfile", None)
+        if logfile is not None:
+            with logfile.open("ab") as stream:
+                stream.write(f"[native] {phase}\n".encode("utf-8"))
 
 
 if os.name != "nt":

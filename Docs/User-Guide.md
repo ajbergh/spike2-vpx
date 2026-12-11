@@ -32,7 +32,9 @@ When Setup detects an older release, it offers to run the old uninstaller.
 A native package is unsigned during the preview. Compare the installer hash
 against the accompanying SHA-256 file. If Windows SmartScreen displays a warning
 for that verified installer, choose **More info**, then **Run anyway**. Keep Defender
-enabled during installation and play.
+enabled during installation and play. During installation, select **Create a
+desktop shortcut** (unchecked by default) if you want a desktop icon; the Start
+menu shortcut is always created.
 
 1. Open SPIKE 2 VPX. In **Setup**, choose your supported VPX x64 installation
    and complete the controller check.
@@ -206,6 +208,9 @@ a retired image needs to be exported again.
 VPX opens directly in play mode with the editor hidden. The native runtime
 derives the card profile, opens the source image read-only, and keeps per-title
 high scores and machine settings under `%LOCALAPPDATA%\Spike2Vpx\native\saves`.
+EEPROM updates are committed during play with a recoverable previous generation.
+The pinned engine does not yet provide a cooperative guest save acknowledgement
+on exit, so state a game has not written before shutdown cannot be guaranteed.
 Play updates a prepared table copy as needed so the Stern LCD flasher is ready
 without altering your original `.vpx` file. Cached prepared tables are stored
 under `%LOCALAPPDATA%\Spike2Vpx\native-tables`; superseded, outdated, and
