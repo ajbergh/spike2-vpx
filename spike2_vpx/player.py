@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 from urllib.parse import urlsplit
@@ -29,7 +30,7 @@ import play_spike2
 import native_card
 import native_session
 import vpxsetup
-from spike2_vpx import cabinet, storage, support
+from spike2_vpx import cabinet, platforms, standalone, storage, support, vpmu
 
 LAUNCH, BEGINS = "Launch", "begins"
 TABLE_TEST_LABELS = {"working": "Working", "not_working": "Not working"}
@@ -48,9 +49,25 @@ class Game:
     artwork: str = ""
     favorite: bool = False
     last_played: str = ""
+    preferred_engine: str = "unspike"
+    vpmu_table: str = ""
+    imported_set: str = ""
+    original_table: str = ""
+    vpmu_original: str = ""
+
+    @property
+    def uses_vpmu(self):
+        return bool(self.imported_set) or self.preferred_engine == "vpmu" or (
+            self.preferred_engine == "auto" and bool(self.vpmu_table) and not self.table)
+
+    @property
+    def active_table(self):
+        return self.vpmu_table if self.uses_vpmu else self.table
 
     @property
     def name(self):
+        if platforms.external(self.imported_set):
+            return platforms.machine(self.imported_set)["title"]
         parts = self.title.replace("_", " ").split()
         acronyms = {"le", "se", "tmnt", "jp", "aiq"}
         return " ".join(word.upper() if word in acronyms else word.title() for word in parts)
@@ -137,8 +154,11 @@ def game_from_row(row):
     if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k]
                                             for k in ("title", "image")):
         return None
-    optional = {k: row[k] for k in ("table", "image_version", "table_release", "artwork", "last_played")
+    optional = {k: row[k] for k in ("table", "image_version", "table_release", "artwork", "last_played",
+                                       "vpmu_table", "imported_set", "original_table", "vpmu_original")
                 if isinstance(row.get(k), str)}
+    if row.get("preferred_engine") in ("auto", "vpmu"):
+        optional["preferred_engine"] = row["preferred_engine"]
     return Game(row["title"], row["image"], **optional, favorite=row.get("favorite") is True)
 
 
@@ -324,13 +344,21 @@ class Player:
 
     def save(self, game):
         previous = self.library_tables()
-        games = [row for row in self.library()
-                 if (row.title, Path(row.image)) != (game.title, Path(game.image))]
+        games = []
+        for row in self.library():
+            if (row.title, Path(row.image)) != (game.title, Path(game.image)):
+                games.append(row)
+            elif (row.table, row.vpmu_table) != (game.table, game.vpmu_table):
+                history = self.setup.settings.setdefault("pairing_history", [])
+                history.insert(0, asdict(row))
+                del history[100:]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
         self.prune_if_tables_changed(previous)
 
     def update_game(self, game, **changes):
+        if game.imported_set:
+            changes["preferred_engine"] = "vpmu"
         updated = replace(game, **changes)
         self.save(updated)
         return updated
@@ -343,7 +371,7 @@ class Player:
                 return False
             for row in rows:
                 stored = game_from_row(row)
-                if stored and (stored.title, stored.image, stored.table) == (game.title, game.image, game.table):
+                if stored and (stored.title, stored.image, stored.active_table) == (game.title, game.image, game.active_table):
                     row["last_played"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     return True
             return False
@@ -351,6 +379,8 @@ class Player:
         self.setup.update_settings(mark_played)
 
     def table_release(self, game):
+        if game.uses_vpmu:
+            return Path(game.vpmu_table).stem if game.vpmu_table else ""
         if game.table_release:
             return game.table_release
         if not game.table:
@@ -381,6 +411,8 @@ class Player:
     def relink_image(self, previous, image):
         if image.title != previous.title:
             raise ValueError(f"Choose an SD-card image for {previous.name}.")
+        if previous.imported_set != image.imported_set:
+            raise ValueError("Choose the same source type and ROM set to restore this game.")
         game = replace(previous, image=image.image, image_version=image.image_version)
         tables = self.library_tables()
         games = [row for row in self.library() if row != previous and
@@ -392,6 +424,8 @@ class Player:
 
     def managed_card(self, game):
         """Recognize extracted card images managed under the app's Windows storage."""
+        if game.imported_set:
+            return None
         path = Path(game.image)
         try:
             images = storage.native_image_dir(self.setup.data, self.setup.settings).resolve(strict=True)
@@ -406,7 +440,8 @@ class Player:
         """Save an image, then retire a superseded app-managed import if it is no longer used."""
         library = self.library()
         managed = self.managed_card(image)
-        matches = [game for game in library if game.title == image.title]
+        matches = [game for game in library if game.title == image.title and
+                   bool(game.imported_set) == bool(image.imported_set)]
         if previous not in library:
             previous = None
         if previous is None and managed and len(matches) == 1:
@@ -451,8 +486,12 @@ class Player:
         bundled = any(mapping["game"].casefold() == title.casefold() for mapping in padvpx.maps().values())
         imported = padvpx.user_table_maps(self.setup.data / "maps")
         if not bundled and not any(game.casefold() == title.casefold() for _, _, game, _ in imported):
+            if vpmu.BUILDER.is_file() and any(item.title == title for item in vpmu.catalog().values()):
+                return Game(title, str(image), image_version=image_version(image.name), preferred_engine="vpmu")
             raise ValueError(f"No SPIKE 2 VPX table map was found for {title}.")
-        return Game(title, str(image), image_version=image_version(image.name))
+        engine = self.setup.settings.get("default_engine", "unspike")
+        return Game(title, str(image), image_version=image_version(image.name),
+                    preferred_engine=engine if engine in ("auto", "vpmu") else "unspike")
 
     def import_archive(self, path, expected=None, *, progress=None):
         source = file_of_type(path, ".zip")
@@ -559,6 +598,12 @@ class Player:
 
     def prepare_image(self, path, expected=None, *, progress=None):
         if Path(path).suffix.casefold() == ".zip":
+            source = file_of_type(path, ".zip")
+            if rom := vpmu.inspect_set(source, allow_card=True):
+                game = Game(rom.title, str(source), image_version=rom.version,
+                            preferred_engine="vpmu", imported_set=rom.name)
+                self.check_image_title(game, expected)
+                return game, "VPMU ROM set verified."
             return self.import_archive(path, expected, progress=progress), "The verified local image is ready."
         game = self.inspect_image(path, expected)
         self.check_image_title(game, expected)
@@ -569,15 +614,17 @@ class Player:
 
     def preflight(self, game):
         if not Path(game.image).is_file():
-            raise ValueError("The SD-card image was moved or is missing. Use Import image to locate it again.")
-        if not game.table or not Path(game.table).is_file():
+            raise ValueError("The game image was moved or is missing. Use Import image to locate it again.")
+        if not game.active_table or not Path(game.active_table).is_file():
             raise ValueError("The VPX table was moved or is missing. Use Choose table to locate it again.")
+        if game.uses_vpmu:
+            return []
         monitors = padisplay.monitors()
         roles = cabinet.resolve(self.layout(monitors), monitors)
         return cabinet.backglass_warnings(game.table, roles, legacy_vpx=self.setup.legacy_vpx_selected())
 
     def attach_backglass(self, game, path):
-        table = file_of_type(game.table, ".vpx")
+        table = file_of_type(game.active_table, ".vpx")
         source = file_of_type(path, ".directb2s")
         try:
             with source.open("rb") as file:
@@ -608,12 +655,15 @@ class Player:
     def export(self, game, path):
         """Write a Windows batch launcher with a snapshot of the current VPX arguments."""
         warnings = self.preflight(game)
-        table = file_of_type(game.table, ".vpx")
-        image = file_of_type(game.image, ".raw")
-        inspected = self.inspect_image(image, game)
-        if inspected.title != game.title:
-            raise ValueError("The image now contains a different title. Select the image again.")
-        self.compatible(game, table, play_spike2.embedded_script(table))
+        image = file_of_type(game.image, ".zip" if game.imported_set else ".raw")
+        table = file_of_type(game.active_table, ".vpx")
+        if game.uses_vpmu:
+            vpmu.table_set(table, game.title, game.imported_set)
+        else:
+            inspected = self.inspect_image(image, game)
+            if inspected.title != game.title:
+                raise ValueError("The image now contains a different title. Select the image again.")
+            self.compatible(game, table, play_spike2.embedded_script(table))
         target = Path(path)
         if target.suffix.casefold() not in (".cmd", ".bat"):
             raise ValueError("Save the launch script as a .cmd or .bat file.")
@@ -822,11 +872,16 @@ class Player:
     def prepare_table(self, game, path, progress, *, choose_map=None):
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
+        if game.uses_vpmu:
+            vpmu.table_set(table, game.title, game.imported_set)
+            return replace(game, vpmu_table=str(table),
+                           vpmu_original=game.vpmu_original if str(table) == game.vpmu_table else "")
         script = play_spike2.embedded_script(table)
         exe = self._table_player()
         if play_spike2.patched_script(script):
             self.compatible(game, table, script, vpx_exe=exe)
-            pairing = replace(game, table=str(table), table_release="")
+            pairing = replace(game, table=str(table), table_release="",
+                              original_table=game.original_table if str(table) == game.table else "")
             return replace(pairing, table_release=self.table_release(pairing))
         user_maps = self.setup.data / "maps"
         matches = [(title, info) for title, info in padvpx.fitting(str(table), script, user_maps=user_maps)
@@ -924,7 +979,7 @@ class Player:
                 raise
         if target.with_suffix(".directb2s").is_file():
             padvpx.cabinet_res(str(target))
-        return replace(game, table=str(target),
+        return replace(game, table=str(target), original_table=str(table),
                        table_release=info["table"].get("name") or prepared.stem)
 
     def play(self, game, progress, timeout=180, *, vpx_arguments=None, vr=None,
@@ -948,7 +1003,7 @@ class Player:
                                 "" if played else ", before play began", outcome)
 
         self.setup.log.info("%s %s: %s, table %s, SD card %s", LAUNCH, BEGINS, game.title,
-                            Path(game.table).name, game.image_version or "of unknown version")
+                            Path(game.active_table).name, game.image_version or "of unknown version")
         self.last_runtime_log = None
         self.last_perf_log = None
         self.last_session_started = False
@@ -962,8 +1017,59 @@ class Player:
         ended(f"VPX exit code {result}")
         return result
 
+    def prepare_vpmu_rom(self, game, home, progress, rom=None):
+        image = file_of_type(game.image, ".zip" if game.imported_set else ".raw")
+        if game.imported_set and rom is None:
+            rom = (vpmu.machine_rom(game.imported_set) if platforms.external(game.imported_set)
+                   else vpmu.catalog().get(game.imported_set))
+            if not rom or rom.title != game.title:
+                raise ValueError("The imported set does not match this game.")
+        cache = self.setup.settings.get("vpmu_cache")
+        cache = dict(cache) if isinstance(cache, dict) else {}
+        rom = vpmu.prepare(image, home, rom, game.imported_set, progress, cache, title=game.title)
+
+        def remember(settings):
+            latest = settings.get("vpmu_cache")
+            merged = dict(latest) if isinstance(latest, dict) else {}
+            key = str(home / "roms" / (rom.name + ".zip"))
+            merged[key] = cache[key]
+            settings["vpmu_cache"] = merged
+            return True
+
+        if self.setup.settings.get("vpmu_cache") != cache:
+            self.setup.update_settings(remember)
+        return rom
+
+    def _play_vpmu(self, game, progress, arguments, vr):
+        vr = self.setup.vr_wanted() if vr is None else vr
+        exe = self.setup.vpx_executable(vr=vr)
+        if exe:
+            arguments = standalone.arguments(self.setup.data, exe, arguments)
+        args = play_spike2.split_vpx_arguments(arguments)
+        table = file_of_type(game.vpmu_table, ".vpx")
+        rom = vpmu.table_set(table, game.title, game.imported_set)
+        ini = vpmu.runtime(exe, args, rom.name, table)
+        local = table.parent / "pinmame"
+        home = local if (local / "roms").is_dir() else self.setup.data / "vpmu" / "pinmame"
+        self.prepare_vpmu_rom(game, home, progress, rom)
+        progress("Opening VPX with VPMU", False)
+        with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:
+            command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
+            with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
+                self.last_session_started = True
+                progress("Playing in Visual Pinball X with VPMU", True)
+                result = process.wait()
+        if not result:
+            try:
+                self.record_played(game)
+            except OSError:
+                self.setup.log.exception("Could not save the last played date")
+        return result
+
     def _play(self, cleanup, game, progress, timeout, vpx_arguments, *, vr=None,
               hardware_video=None, perf_log=None):
+        if game.uses_vpmu:
+            return self._play_vpmu(game, progress, vpx_arguments, vr)
         native = native_session.configured_runtime()
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
@@ -979,6 +1085,7 @@ class Player:
                              "Turn off Enable VR to play on the desktop.")
         if not exe:
             raise ValueError(f"Choose {vpxsetup.NATIVE_PLAYER_REQUIREMENT} in Setup.")
+        vpx_arguments = standalone.arguments(self.setup.data, exe, vpx_arguments)
         version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe))
         plugin = vpxsetup.vpx_is_bgfx(exe)
         self.setup.log.info("%s with %s %s, VR %s, LCD %s, VPX arguments: %s",

@@ -1,0 +1,637 @@
+{
+  "commit": "1e24506defc12143936fe81df596ea4a91b594c1",
+  "license": "MIT License\n\nCopyright (c) 2026 David Vanderburgh\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
+  "tables": [
+    {
+      "title": "aerosmith",
+      "name": "Aerosmith (Original 2021) 1.01",
+      "map_id": "aerosmith",
+      "author": "Allknowing2012",
+      "versions": [],
+      "url": "",
+      "file": "aerosmith.shadow.json"
+    },
+    {
+      "title": "batman",
+      "name": "Batman 66 1.1.0",
+      "map_id": "batman",
+      "author": "Daphishbowl and Mr H.",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/6868-batman-66-stern-tribute/",
+      "file": "batman.shadow.json"
+    },
+    {
+      "title": "beatles",
+      "name": "The Beatles (Original 2018) v007",
+      "map_id": "beatles",
+      "author": "an author the table does not name",
+      "versions": [],
+      "url": "",
+      "file": "beatles.vpxmap.json"
+    },
+    {
+      "title": "deadpool_pro",
+      "name": "JP's Deadpool 6.10",
+      "map_id": "deadpool_pro",
+      "author": "jpsalas",
+      "versions": [],
+      "url": "https://www.vpforums.org/index.php?app=downloads&showfile=15967",
+      "file": "deadpool_pro.shadow.json"
+    },
+    {
+      "title": "deadpool_pro",
+      "name": "Deadpool v610 nfozzy Color Rush 1.0.0",
+      "map_id": "deadpool_pro_mod",
+      "author": "masonm (from jpsalas)",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/28212-deadpool-v610-nfozzy-color-rush/",
+      "file": "deadpool_pro_mod.shadow.json"
+    },
+    {
+      "title": "foo_fighters_le",
+      "name": "JP's Foo Fighters 0.5.0",
+      "map_id": "foo_fighters_le",
+      "author": "jpsalas",
+      "versions": [],
+      "url": "https://www.vpforums.org/index.php?app=downloads&showfile=19519",
+      "file": "foo_fighters_le.shadow.json"
+    },
+    {
+      "title": "foo_fighters_pro",
+      "name": "JP's Foo Fighters 0.5.0",
+      "map_id": "foo_fighters_pro",
+      "author": "jpsalas",
+      "versions": [],
+      "url": "https://www.vpforums.org/index.php?app=downloads&showfile=19519",
+      "file": "foo_fighters_pro.shadow.json"
+    },
+    {
+      "title": "godzilla_le",
+      "name": "Godzilla Limited Edition v2.6",
+      "map_id": "godzilla_le",
+      "author": "marty02",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/8449-godzilla-limited-edition/",
+      "file": "godzilla_le.vpxmap.json"
+    },
+    {
+      "title": "guardians",
+      "name": "Guardians of the Galaxy 2.1.1",
+      "map_id": "guardians",
+      "author": "Pincredibles",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/6127-guardians-of-the-galaxy/",
+      "file": "guardians.shadow.json"
+    },
+    {
+      "title": "guardians_le",
+      "name": "Guardians of the Galaxy 2.1.1",
+      "map_id": "guardians_le",
+      "author": "Pincredibles",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/6127-guardians-of-the-galaxy/",
+      "file": "guardians_le.shadow.json"
+    },
+    {
+      "title": "iron_maiden_le",
+      "name": "Iron Maiden Legacy of the Beast (Original 2022) VPW 1.0.12",
+      "map_id": "iron_maiden_le",
+      "author": "Team Hackjob + VPW (on JPSalas' Mago de Oz)",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/12603-iron-maiden-legacy-of-the-beast-original-2022-vpw/",
+      "file": "iron_maiden_le.shadow.json"
+    },
+    {
+      "title": "james_bond_le",
+      "name": "BOND for Visual Pinball X 4.3",
+      "map_id": "james_bond_le",
+      "author": "marty & jpsalas",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/11827-bond-60-th/",
+      "file": "james_bond_le.shadow.json"
+    },
+    {
+      "title": "james_bond_pro",
+      "name": "BOND for Visual Pinball X 4.3",
+      "map_id": "james_bond_pro",
+      "author": "marty & jpsalas",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/11827-bond-60-th/",
+      "file": "james_bond_pro.shadow.json"
+    },
+    {
+      "title": "jaws_le",
+      "name": "JAWS 50th Anniversary 3.2",
+      "map_id": "jaws_le",
+      "author": "JPSalas & marty",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/25943-jaws_50th_anniversary/",
+      "file": "jaws_le.shadow.json"
+    },
+    {
+      "title": "john_wick_le",
+      "name": "John Wick 3.0",
+      "map_id": "john_wick_le",
+      "author": "JPSalas & marty",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/32204-john-wick-legend/",
+      "file": "john_wick_le.shadow.json"
+    },
+    {
+      "title": "john_wick_pro",
+      "name": "John Wick 3.0",
+      "map_id": "john_wick_pro",
+      "author": "JPSalas & marty",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/32204-john-wick-legend/",
+      "file": "john_wick_pro.shadow.json"
+    },
+    {
+      "title": "jurassic_park_le",
+      "name": "Jurassic Park 30TH LE (Stern 2023) 2.0",
+      "map_id": "jurassic_park_30th_le",
+      "author": "RebelB",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/20485-jurassic-park-30th-le-stern-2023-tribute/",
+      "file": "jurassic_park_30th_le.shadow.json"
+    },
+    {
+      "title": "jurassic_park_pro",
+      "name": "Jurassic Park 30TH LE (Stern 2023) 2.0",
+      "map_id": "jurassic_park_30th_pro",
+      "author": "RebelB",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/20485-jurassic-park-30th-le-stern-2023-tribute/",
+      "file": "jurassic_park_30th_pro.shadow.json"
+    },
+    {
+      "title": "jurassic_park_le",
+      "name": "Jurassic Park Pro Le 4.02",
+      "map_id": "jurassic_park_le",
+      "author": "JPSalas & marty",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/20502-jurassic-park-pro-le/",
+      "file": "jurassic_park_le.shadow.json"
+    },
+    {
+      "title": "jurassic_park_pro",
+      "name": "Jurassic Park Pro Le 4.02",
+      "map_id": "jurassic_park_pro",
+      "author": "JPSalas & marty",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/20502-jurassic-park-pro-le/",
+      "file": "jurassic_park_pro.shadow.json"
+    },
+    {
+      "title": "metallica_spike",
+      "name": "Metallica Premium Monsters (Stern 2013) VPW 2.0.2",
+      "map_id": "metallica_spike",
+      "author": "VPW",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/6058-metallica-premium-monsters-stern-2013-vpw-mod/",
+      "file": "metallica_spike.vpxmap.json"
+    },
+    {
+      "title": "munsters_pro",
+      "name": "Munsters (Original 2020) 1.05",
+      "map_id": "munsters_pro",
+      "author": "Allknowing2012",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/10068-munsters-original-2020-105vpx/",
+      "file": "munsters_pro.shadow.json"
+    },
+    {
+      "title": "munsters_pro",
+      "name": "The Munsters (PRO)(Original 2020) (MOD) 1.0.0",
+      "map_id": "munsters_pro_mod",
+      "author": "burger (from Allknowing2012)",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/33195-the-munsters-prooriginal-2020-mod/",
+      "file": "munsters_pro_mod.shadow.json"
+    },
+    {
+      "title": "rush_le",
+      "name": "Rush LE Tribute 2.0.2",
+      "map_id": "rush_le",
+      "author": "drhotwing",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/32514-rush-le-tribute-20/",
+      "file": "rush_le.shadow.json"
+    },
+    {
+      "title": "star_wars_pro",
+      "name": "Star Wars (Stern layout) 13 Jul 25",
+      "map_id": "star_wars_pro",
+      "author": "Llyrric",
+      "versions": [],
+      "url": "",
+      "file": "star_wars_pro.shadow.json"
+    },
+    {
+      "title": "sword_of_rage_le",
+      "name": "Black Knight Sword Of Rage LE (Stern 2019)",
+      "map_id": "sword_of_rage_le",
+      "author": "Vinch52, reworked by Meakin68",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/32118-black-knight-sword-of-rage-stern-2019/",
+      "file": "sword_of_rage_le.shadow.json"
+    },
+    {
+      "title": "turtles_le",
+      "name": "Teenage Mutant Ninja Turtles (Stern-Data East mash-up) v2.86d",
+      "map_id": "turtles_le",
+      "author": "Bigus / Cheese3075",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/22296-teenage-mutant-ninja-turtles-stern-data-east-remix-v286-table/",
+      "file": "turtles_le.vpxmap.json"
+    },
+    {
+      "title": "turtles_le",
+      "name": "Teenage Mutant Ninja Turtles LE with Glider",
+      "map_id": "turtles_le_glider",
+      "author": "Msaint30, on Bigus / Cheese3075's mash-up",
+      "versions": [],
+      "url": "https://drive.google.com/drive/folders/17p9HrFV7oylfsAd0utpbHML8y8a1g2EO",
+      "file": "turtles_le_glider.vpxmap.json"
+    },
+    {
+      "title": "turtles_pro",
+      "name": "Teenage Mutant Ninja Turtles (Stern-Data East mash-up) v2.86d",
+      "map_id": "turtles_pro",
+      "author": "Bigus / Cheese3075",
+      "versions": [],
+      "url": "https://vpuniverse.com/files/file/22296-teenage-mutant-ninja-turtles-stern-data-east-remix-v286-table/",
+      "file": "turtles_pro.vpxmap.json"
+    }
+  ],
+  "references": [
+    {
+      "platform": "spike1",
+      "game": "Game of Thrones",
+      "name": "Game of Thrones LE (Stern 2015) VPW",
+      "version": "1.2.1",
+      "by": "VPinWorkshop",
+      "url": "https://vpuniverse.com/files/file/12510-game-of-thrones-le-stern-2015-vpw/"
+    },
+    {
+      "platform": "spike1",
+      "game": "KISS",
+      "name": "KISS (Stern 2015)",
+      "version": "2.0",
+      "by": "masonm (from allknowing2012, jpsalas, balutito, hauntfreaks)",
+      "url": "https://vpuniverse.com/files/file/29259-kiss-stern-2015/"
+    },
+    {
+      "platform": "spike1",
+      "game": "WWE WrestleMania",
+      "name": "WWE Wrestlemania LE (Legends of Wrestlemania)",
+      "version": "1.1",
+      "by": "ryguy417 (on roccodimarco's Tag Team)",
+      "url": "https://vpuniverse.com/files/file/15918-wwe-wrestlemania-le-legends-of-wrestlemania-ryguy417-2023/"
+    },
+    {
+      "platform": "spike1",
+      "game": "Whoa Nellie! Big Juicy Melons",
+      "name": "Whoa Nellie! Big Juicy Melons (Stern 2015)",
+      "version": "2.1.4",
+      "by": "HauntFreaks (script allknowing2012)",
+      "url": "https://vpuniverse.com/files/file/6341-whoa-nellie-big-juicy-melons-stern-2015/"
+    },
+    {
+      "platform": "spike1",
+      "game": "Ghostbusters",
+      "name": "JP's Ghostbusters Slimer",
+      "version": "VPX8 update",
+      "by": "JP Salas",
+      "url": "https://www.vpforums.org/index.php?app=downloads&showfile=12488"
+    },
+    {
+      "platform": "spike1",
+      "game": "Primus",
+      "name": "Primus (Stern 2018)",
+      "version": "1.1",
+      "by": "Drummer72, Thalamus",
+      "url": "https://www.vpforums.org/index.php?app=downloads&showfile=14890"
+    },
+    {
+      "platform": "spike1",
+      "game": "Pabst Can Crusher",
+      "name": "Pabst Can Crusher (Stern 2016)",
+      "version": "1.0",
+      "by": "Drummer72, HauntFreaks",
+      "url": "https://www.vpforums.org/index.php?app=downloads&showfile=15439"
+    },
+    {
+      "platform": "spike1",
+      "game": "Transformers The Pin",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "jjp",
+      "game": "Willy Wonka",
+      "name": "Willy Wonka Pro LE",
+      "version": "3.5",
+      "by": "marty02",
+      "url": "https://vpuniverse.com/files/file/21563-willy-wonka-pro-le/"
+    },
+    {
+      "platform": "jjp",
+      "game": "The Godfather",
+      "name": "Godfather",
+      "version": "2.2",
+      "by": "marty02",
+      "url": "https://vpuniverse.com/files/file/19352-godfather/"
+    },
+    {
+      "platform": "jjp",
+      "game": "Wizard of Oz",
+      "name": "WoZ (Original 2019) Yellow Brick Road LE MOD",
+      "version": "2024",
+      "by": "MachWon (from ckpin)",
+      "url": "https://vpuniverse.com/files/file/22851-woz-original-2019-yellow-brick-road-le-mod/"
+    },
+    {
+      "platform": "jjp",
+      "game": "Guns N' Roses, Elton John, Harry Potter, Pirates of the Caribbean, Toy Story 4, The Hobbit, Dialed In",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "ap",
+      "game": "Houdini",
+      "name": "Great Houdini",
+      "version": "2.4",
+      "by": "marty02",
+      "url": "https://vpuniverse.com/files/file/12456-great-houdini/"
+    },
+    {
+      "platform": "ap",
+      "game": "Hot Wheels",
+      "name": "hot wheels DT",
+      "version": "0.84 (unfinished)",
+      "by": "fastdraw",
+      "url": "https://vpuniverse.com/files/file/8584-hot-wheels-dt/"
+    },
+    {
+      "platform": "ap",
+      "game": "Legends of Valhalla",
+      "name": "Legends of Valhalla (RyGuy417 2023) Tribute",
+      "version": "1.0.0",
+      "by": "RyGuy417",
+      "url": "https://vpuniverse.com/files/file/13998-legends-of-valhalla-ryguy417-2023-tribute/"
+    },
+    {
+      "platform": "ap",
+      "game": "Oktoberfest, Galactic Tank Force, Barry O's Barbecue Challenge",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "cgc",
+      "game": "Pulp Fiction",
+      "name": "Pulp Fiction",
+      "version": "3.1",
+      "by": "marty02",
+      "url": "https://vpuniverse.com/files/file/14616-pulp-fiction/"
+    },
+    {
+      "platform": "dp",
+      "game": "The Big Lebowski",
+      "name": "Big lebowski",
+      "version": "3.6",
+      "by": "marty02",
+      "url": "https://vpuniverse.com/files/file/23627-big-lebowski/"
+    },
+    {
+      "platform": "dp",
+      "game": "Bride of Pinbot 2.0, Alice in Wonderland",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "spooky",
+      "game": "America's Most Haunted",
+      "name": "America's Most Haunted (nfozzy)",
+      "version": "1.0.1",
+      "by": "LoadedWeapon (from freneticamnesic, Shoopity, Dozer316)",
+      "url": "https://vpuniverse.com/files/file/27073-americas-most-haunted-nfozzy/"
+    },
+    {
+      "platform": "spooky",
+      "game": "Total Nuclear Annihilation",
+      "name": "Total Nuclear Annihilation (Spooky 2017) VPW",
+      "version": "2.3",
+      "by": "VPinWorkshop (from JPSalas)",
+      "url": "https://vpuniverse.com/files/file/14359-total-nuclear-annihilation-spooky-2017-vpw/"
+    },
+    {
+      "platform": "spooky",
+      "game": "Alice Cooper's Nightmare Castle",
+      "name": "Alice Cooper's Nightmare Castle (Spooky Pinball 2017) WIP",
+      "version": "1.0.2",
+      "by": "Helshaks (from Ling Woo)",
+      "url": "https://vpuniverse.com/files/file/30571-alice-coopers-nightmare-castle-spooky-pinball-2017-wip/"
+    },
+    {
+      "platform": "spooky",
+      "game": "Halloween",
+      "name": "Halloween MM Edition",
+      "version": "3.1",
+      "by": "marty02 (from Onevox, bord; script JPSalas)",
+      "url": "https://vpuniverse.com/files/file/16526-halloween-mm-edition/"
+    },
+    {
+      "platform": "spooky",
+      "game": "Rick and Morty, Looney Tunes, Scooby-Doo, Evil Dead, The Jetsons",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "spooky",
+      "game": "Domino's, Texas Chainsaw Massacre",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "bof",
+      "game": "Dune",
+      "name": "DUNE",
+      "version": "1.4.0",
+      "by": "ZandysArcade (script JP Salas)",
+      "url": "https://vpuniverse.com/files/file/19580-dune/"
+    },
+    {
+      "platform": "bof",
+      "game": "Labyrinth",
+      "name": "The Labyrinth",
+      "version": "3.0",
+      "by": "ZandysArcade (on JPSalas' Skateball)",
+      "url": "https://vpuniverse.com/files/file/15100-the-labyrinth/"
+    },
+    {
+      "platform": "bof",
+      "game": "Winchester Mystery House, Bon Jovi",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "pb",
+      "game": "Queen",
+      "name": "Queen show must go on",
+      "version": "3.5",
+      "by": "marty02 (on allknowing's Kiss)",
+      "url": "https://vpuniverse.com/files/file/11583-queen-show-must-go-on/"
+    },
+    {
+      "platform": "pb",
+      "game": "Alien, Predator",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "turner",
+      "game": "Merlin's Arcade, Ninja Eclipse",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    },
+    {
+      "platform": "multimorphic",
+      "game": "Lexy Lightspeed, Cosmic Cart Racing, Weird Al's, Final Resistance, Heist, Drained",
+      "name": "",
+      "version": "",
+      "by": "",
+      "url": ""
+    }
+  ],
+  "other_maps": [
+    {
+      "platform": "spooky",
+      "name": "Alice Cooper's Nightmare Castle (Spooky Pinball 2017) WIP",
+      "game": "ac",
+      "by": "Helshaks (from Ling Woo)",
+      "url": "",
+      "file": "ac.shadow.json"
+    },
+    {
+      "platform": "spike3",
+      "name": "AC/DC Premium-LE-Luci 1.4 (Stern 2012)",
+      "game": "ac_dc_remastered",
+      "by": "ninuzzu and others",
+      "url": "https://vpinball.com/?p=54131",
+      "file": "ac_dc_remastered.vpxmap.json"
+    },
+    {
+      "platform": "spike3",
+      "name": "AC-DC Remastered (Stern 2013) fAthAwg v1.3",
+      "game": "ac_dc_remastered_fathawg",
+      "by": "fAthAwg (from JPSalas)",
+      "url": "https://vpuniverse.com/files/file/32736-acdc-remastered/",
+      "file": "ac_dc_remastered_fathawg.vpxmap.json"
+    },
+    {
+      "platform": "spike1",
+      "name": "Pabst Can Crusher (Stern 2016) 1.0",
+      "game": "can_crusher",
+      "by": "Drummer72, HauntFreaks",
+      "url": "",
+      "file": "can_crusher.shadow.json"
+    },
+    {
+      "platform": "spike1",
+      "name": "JP's Ghostbusters Slimer v602",
+      "game": "ghostbusters_le",
+      "by": "JP Salas",
+      "url": "",
+      "file": "ghostbusters_le.shadow.json"
+    },
+    {
+      "platform": "spike1",
+      "name": "Ghostbusters LE 1.2 (Stern 2016)",
+      "game": "ghostbusters_le_replica",
+      "by": "ninuzzu, tom tower and djrobx",
+      "url": "",
+      "file": "ghostbusters_le_replica.vpxmap.json"
+    },
+    {
+      "platform": "spike1",
+      "name": "Game of Thrones LE (Stern 2015) VPW 1.2.1",
+      "game": "got_le",
+      "by": "VPinWorkshop",
+      "url": "",
+      "file": "got_le.shadow.json"
+    },
+    {
+      "platform": "spooky",
+      "name": "Halloween MM Edition",
+      "game": "h78",
+      "by": "marty02 (from Onevox, bord; script JPSalas)",
+      "url": "",
+      "file": "h78.shadow.json"
+    },
+    {
+      "platform": "spike1",
+      "name": "KISS (Stern 2015) 2.0",
+      "game": "kiss_le",
+      "by": "masonm (from allknowing2012, jpsalas, balutito, hauntfreaks)",
+      "url": "",
+      "file": "kiss_le.shadow.json"
+    },
+    {
+      "platform": "spike1",
+      "name": "Primus (Stern 2018) 1.1",
+      "game": "primus",
+      "by": "Drummer72, Thalamus",
+      "url": "",
+      "file": "primus.shadow.json"
+    },
+    {
+      "platform": "spooky",
+      "name": "Halloween MM Edition",
+      "game": "um",
+      "by": "marty02 (from Onevox, bord; script JPSalas)",
+      "url": "",
+      "file": "um.shadow.json"
+    },
+    {
+      "platform": "spike3",
+      "name": "The Walking Dead LE/Premium 4K (Stern 2014)",
+      "game": "walking_dead_remastered_le",
+      "by": "Clapper and others",
+      "url": "https://vpuniverse.com/files/file/25269-the-walking-dead-lepremium-4k-stern-2014/",
+      "file": "walking_dead_remastered_le.vpxmap.json"
+    }
+  ],
+  "platforms": {
+    "spike2": "Stern Spike 2",
+    "spike1": "Stern Spike 1",
+    "spike3": "Stern Spike 3",
+    "jjp": "Jersey Jack",
+    "ap": "American Pinball",
+    "cgc": "Chicago Gaming",
+    "dp": "Dutch Pinball",
+    "spooky": "Spooky",
+    "bof": "Barrels of Fun",
+    "pb": "Pinball Brothers",
+    "turner": "Turner Pinball",
+    "multimorphic": "Multimorphic"
+  }
+}

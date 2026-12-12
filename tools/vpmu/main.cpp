@@ -1,0 +1,81 @@
+// Small process boundary around VPMU's C++ builder. The caller owns the staging folder.
+#include "rombuild/builder.h"
+#include <iostream>
+
+// Inventory metadata is separate from the SPIKE 2 playback contract.
+static void platforms()
+{
+    using namespace rombuild;
+    auto emit = [](const char* platform, const char* id, const char* title,
+                   std::span<const KnownFile> files) {
+        std::cout << "platform\t" << platform << '\t' << id << '\t' << title << '\n';
+        for (const auto& file : files)
+            std::cout << "file\t" << (file.name[0] == '/' ? "root" : "") << file.name
+                      << '\t' << file.size << '\t' << file.crc << '\n';
+    };
+    for (size_t i = 0; i < spike1_set_count; ++i) {
+        const auto& s = spike1_sets[i];
+        emit("spike1", s.set, s.title, s.files);
+    }
+    for (size_t i = 0; i < spike2_set_count; ++i) {
+        const auto& s = spike2_sets[i];
+        emit("spike2", s.set, s.title, {});
+    }
+    auto cgc = [&](const CgcGame& game) { emit("cgc", game.set, game.title, game.roms); };
+    cgc(pulp_fiction);
+    cgc(cactus_canyon_115);
+    cgc(cactus_canyon_117);
+    for (const auto* game : wpc_remakes)
+        cgc(*game);
+    emit("pedretti", fh2::set, fh2::title, fh2_roms);
+    for (const auto& file : fh2::root_files)
+        std::cout << "required\troot" << file << "\t0\t0\n";
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    try {
+        if (argc == 2 && std::wstring(argv[1]) == L"--platforms") {
+            platforms();
+            return 0;
+        }
+        if (argc == 2 && std::wstring(argv[1]) == L"--catalog") {
+            for (size_t i = 0; i < rombuild::spike2_set_count; ++i) {
+                const auto& set = rombuild::spike2_sets[i];
+                std::cout << "set\t" << set.set << '\t' << set.folder << '\t' << set.title << '\n';
+                for (auto file : rombuild::spike2_roms(set))
+                    std::cout << "rom\t" << file.name << '\t' << file.size << '\t' << file.crc << '\n';
+            }
+            return 0;
+        }
+        const bool machine = argc >= 4 && std::wstring(argv[1]) == L"--machine";
+        if (!machine && (argc != 3 || !rombuild::spike2_is_download(u8(argv[1]))))
+            throw std::runtime_error("Expected a .sdcard.raw image and an empty output directory.");
+        std::vector<fs::path> inputs;
+        for (int i = machine ? 2 : 1; i < argc - 1; ++i) {
+            if (!fs::is_regular_file(argv[i]))
+                throw std::runtime_error("Select regular files only.");
+            inputs.emplace_back(argv[i]);
+        }
+        const fs::path output(argv[argc - 1]);
+        if (!fs::is_directory(output) || !fs::is_empty(output))
+            throw std::runtime_error("Output directory must be empty.");
+        rombuild::Builder builder;
+        builder.known_sets_only = true;
+        builder.keep_existing = true;
+        builder.log = [](const std::string& line) { std::cout << line << std::endl; };
+        std::string last;
+        builder.progress = [&](const std::string& stage, double fraction) {
+            auto line = stage;
+            if (fraction >= 0)
+                line += " " + std::to_string(int(fraction * 100)) + "%";
+            if (line != last)
+                std::cout << (last = line) << std::endl;
+        };
+        builder.build(inputs, output);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << std::endl;
+        return 1;
+    }
+}

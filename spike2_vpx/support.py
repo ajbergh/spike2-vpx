@@ -65,7 +65,12 @@ def read_backup(path):
     for row in games:
         if not re.fullmatch(r"[a-z0-9_-]+", row["title"]):
             raise ValueError("The backup contains an invalid game title.")
-        for key, suffixes in (("image", {".raw"}), ("table", {".vpx"}), ("artwork", {".png", ".gif"})):
+        imported = row.get("imported_set", "")
+        if not isinstance(imported, str) or (imported and not re.fullmatch(r"[a-z0-9_]+", imported)):
+            raise ValueError("The backup contains an invalid ROM set name.")
+        for key, suffixes in (("image", {".zip"} if imported else {".raw"}), ("table", {".vpx"}),
+                              ("vpmu_table", {".vpx"}), ("original_table", {".vpx"}),
+                              ("vpmu_original", {".vpx"}), ("artwork", {".png", ".gif"})):
             path = row.get(key, "")
             if not isinstance(path, str) or (path and (not Path(path).is_absolute()
                     or Path(path).suffix.casefold() not in suffixes or any(c in path for c in "\x00\r\n"))):

@@ -655,8 +655,35 @@ class UnsavedChangesTest(unittest.TestCase):
             choose.assert_called_once()
             self.assertEqual(choose.call_args.kwargs["filetypes"], [("Table map", "*.json")])
             rows = [window.catalog.item(row, "values") for row in window.catalog.get_children()]
-            self.assertIn(("Mando LE", "Custom Table 1.0", "Untested", "Untested", "Untested"), rows)
+            self.assertIn(("Mando LE", "Custom Table 1.0", "Untested", "Untested", "Untested",
+                           "Stern SPIKE 2", "Mando LE", "Imported map"), rows)
             self.assertEqual(window.summary.cget("text"), "Map imported into Supported Tables.")
+
+    def test_supported_tables_filters_platforms_and_separates_roms_from_maps(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            window.filter_supported_tables()
+            tree = window.catalog
+            self.assertEqual({tree.set(i, "platform") for i in tree.get_children()},
+                             set(window.table_platform["values"][1:]))
+            window.table_platform.set("Chicago Gaming")
+            window.table_filter.set("pulpf_102")
+            rom = next(i for i in tree.get_children() if tree.set(i, "identifier") == "pulpf_102")
+            self.assertEqual(tree.set(rom, "support"), "VPMU plugin")
+            tree.selection_set(rom)
+            window.show_supported_table()
+            self.assertIn("Pulp Fiction", window.catalog_detail.cget("text"))
+            self.assertTrue(window.table_test_buttons["working"].instate(["disabled"]))
+            window.table_platform.set("Stern SPIKE 1")
+            window.table_filter.set("gbust_117h")
+            self.assertIn("ROM builder only", [tree.set(i, "support") for i in tree.get_children()])
+            window.compat_view.set(True)
+            window.table_filter.set("")
+            self.assertEqual(set(tree.get_children()), {row.map_key for row in window.table_rows})
 
     def test_supported_tables_records_replaces_and_clears_a_local_result(self):
         root = self.desktop["tk"].Tk()

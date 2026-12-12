@@ -1,5 +1,137 @@
 # SPIKE 2 VPX command line and development
 
+## Build and track VPMU
+
+The Windows installer builds vpmu-rombuilder.exe from tools/vpmu. For a
+source checkout, run these commands at the repository root with CMake 3.25+
+and Visual Studio C++ x64 installed.
+
+```powershell
+cmake -S tools/vpmu -B installer/build/vpmu -A x64
+cmake --build installer/build/vpmu --config Release
+cmake --install installer/build/vpmu --config Release --prefix installer/build/vpmu-stage
+Copy-Item installer/build/vpmu-stage/vpmu-rombuilder.exe . -Force
+.\vpmu-rombuilder.exe --catalog | Select-String dpool_116h
+python tools/vpmu/stage_patcher.py
+python -m pytest tests/test_vpmu.py -q
+```
+
+[stenou/vpmu-patcher](https://github.com/stenou/vpmu-patcher) owns table
+conversion. The installer stages its Python package, notices and maps
+from a SHA-256 checked archive. The player invokes cli.main in an isolated
+Python worker because upstream modifies vpxshadow globals. The runtime
+uses the existing Windows requirements. Set
+`$env:SPIKE2_VPMU_PATCHER = (Resolve-Path ../vpmu-patcher).Path`
+to test a trusted checkout. For releases, review the upstream changes,
+update REVISION and DIGEST in tools/vpmu/stage_patcher.py and stage into
+a clean directory. Test automatic and explicit maps with local assets.
+
+CMake pins VPMU v1.2.7 by commit. To exercise a sibling checkout add
+`"-DFETCHCONTENT_SOURCE_DIR_VPMU=$pwd/../vpmu"` to the configure command
+and use a separate build directory. The compatibility workflow builds both
+the pin and upstream main weekly. To update the pin, review changes to the
+builder, catalog, license notices, VPX scripts and plugin, revise GIT_TAG,
+and test with a matching VPMU installation. The workflow never updates a pin.
+
+The helper links upstream rombuild as a static library. Its --catalog output
+contains tab-separated set and ROM records. The build command accepts a
+.sdcard.raw path and an empty output folder. Python stages the output,
+checks the ROM metadata and archive CRCs, and verifies the requested set
+before publishing. Cache hits use source and destination file metadata.
+The VPMU playback path requires an independently installed VPX plugin.
+
+For a manual check, use your own matching card and VPX tables in an isolated
+installation. Play through UnSpike, switch to VPMU, verify the first build,
+repeat to check reuse, then switch back and verify the previous table and
+save data. Check a mismatched set, a renamed ZIP and an exported launcher.
+
+## Review upstream changes and stage catalogs
+
+Run `python tools/vpmu/sync.py --check` to compare GitHub HEAD with the three pins.
+A scheduled or manually dispatched workflow performs this check alongside the
+compatibility tests. A new revision requires review. Nothing is pushed or installed.
+
+~~~powershell
+python tools/vpmu/sync.py --stage .venv/review-next --pad-repo ../pinball-asset-decryptor --vps
+~~~
+
+The output must be a new directory. Omit --pad-repo for a fresh shallow PAD
+checkout. A supplied checkout must contain the latest upstream commit.
+Add --workbook with a community XLSX, --rooms with a complete VRRooms listing,
+or --builder with the current pinned executable. The VPS refresh stays in
+cache and is excluded from distribution. Review review.json, changes in
+the staged tools and catalogs, and upstream licenses. For a changed VPMU
+revision, build the staged CMake sources, update the reviewed pin in the
+checkout, then regenerate the machine catalog with platform_catalog.py.
+A new patcher archive digest establishes identity only. Inspect its source
+and run the contract tests before adopting it. Keep the previous snapshots
+until their replacements have been checked.
+
+## Windows community test ZIP
+
+Build the LCD plugin and ROM builder in Release mode. Install the latter
+into a clean staging directory with its notices. From a Windows x64 Python
+3.13 environment with requirements-windows.txt installed, run
+
+~~~powershell
+python tools/vpmu/portable.py --engine path/to/native-engine --lcd path/to/spike2lcd --builder path/to/stage --output installer/Output/community.zip
+~~~
+
+An optional --patcher argument accepts the pinned, SHA-256 checked source ZIP.
+The packager checks the engine manifest, compares the linked machine catalog,
+and starts a hidden test window from a fresh extraction using the bundled
+interpreter. It emits a separate SHA-256 file. This ZIP is for local testing.
+The launcher isolates app data under Profile. VPX, COM registration, native
+controller settings and hardware are shared. Test those separately before release.
+
+## Refresh the community workbook snapshot
+
+Export the community-maintained workbook as XLSX and run
+`python tools/vpmu/community_snapshot.py "path/to/community.xlsx"`
+from the repository root. The exporter reads both named sheets, checks
+headers, resolves cell hyperlinks and converts Excel dates to ISO dates.
+It records the capture time in UTC and the workbook SHA-256. Review the
+generated catalogs/CommunityPatches-*.json and its external URLs before
+distribution. Keep the original workbook and editable share link private.
+The newest timestamp wins. Run tests/test_community_patching.py and check
+both tabs in Library.
+
+## Refresh VPMU platform metadata
+
+The helper exposes --platforms separately from --catalog. The former lists
+the linked upstream machine tables for offline discovery. The latter remains
+the SPIKE 2 playback contract. After building the pinned revision, run
+
+~~~powershell
+python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --check
+~~~
+
+When updating the CMake pin, rebuild the helper from that revision, run the
+same command without --check, review catalogs/vpmu.json, and retest platform
+filters and discovery. Review sets.h for any added platform or Chicago
+Gaming machine declarations. Use --upstream for a nonpublishing check of
+an unpinned helper. The installer includes both offline JSON files.
+
+## Update PAD listing data independently
+
+Use a Git checkout of davidvanderburgh/pinball-asset-decryptor containing
+the commit in tools/vpmu/pad_catalog.py. The exporter reads committed
+JSON and the MIT license through git archive. Untracked changes and
+executable patch logic are excluded.
+
+~~~powershell
+python tools/vpmu/pad_catalog.py ../pinball-asset-decryptor --check
+python tools/vpmu/pad_catalog.py ../pinball-asset-decryptor --revision HEAD --check
+python tools/vpmu/pad_catalog.py ../pinball-asset-decryptor --check --package installer/Output/PAD-data.zip
+~~~
+
+Review upstream licensing and metadata before changing PIN. Regenerate
+catalogs/pad.json without --check, review its diff and run the collection
+tests. The package contains the snapshot and a separate license file.
+The installer uses the checked-in JSON. No PAD checkout is needed at runtime.
+The weekly workflow exercises the pinned snapshot and the main branch
+schema alongside the VPMU and patcher checks.
+
 ## Run from a source checkout
 
 Install x64 Python with Tcl/Tk. From the repository root, install the Windows
