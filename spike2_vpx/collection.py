@@ -85,6 +85,9 @@ def identify(path, catalog, titles):
         return Asset("VPMU", str(path), title, "Unknown set")
     if key := platforms.identify_script(script):
         return external_asset(path, key, "VBS override" if override.is_file() else "VPX script")
+    from spike2_vpx import vpmu_patch
+    if shadow := vpmu_patch.shadow_title(script):
+        return Asset("UnSpike", str(path), shadow.lower(), "VBS override" if override.is_file() else "PAD / UnSpike bridge")
     if play_spike2.patched_script(script):
         try:
             return Asset("UnSpike", str(path), play_spike2.read_title(path, script).lower(), "PAD script")
@@ -126,6 +129,33 @@ def scan(roots, titles, progress, *, exclude=None):
                 scanned=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
 
+def add_table(report, path, titles):
+    """Index a single VPX, without walking its folder or changing a pairing."""
+    table = Path(path).resolve(strict=True)
+    if table.suffix.lower() != ".vpx" or not table.is_file():
+        raise ValueError("Choose a Visual Pinball X table (.vpx).")
+    catalog = vpmu.catalog() if vpmu.BUILDER.is_file() else {}
+    item = identify(table, catalog, titles)
+    rows = [row for row in report["files"] if Path(row["path"]) != table]
+    pinned = list(dict.fromkeys([*report.get("tables", []), str(table)]))
+    return dict(report, tables=pinned, files=[*rows, asdict(item)]), item
+
+
+def rescan(roots, titles, progress, inventory, exclude=None):
+    report = scan(roots, titles, progress, exclude=exclude)
+    known = {Path(row["path"]) for row in report["files"]}
+    report["tables"] = list(inventory.get("tables", []))
+    for name in report["tables"]:
+        path = Path(name)
+        if path in known or (exclude and exclude(path)):
+            continue
+        try:
+            report, _ = add_table(report, path, titles)
+        except (OSError, ValueError, KeyError, IndexError, RuntimeError) as exc:
+            report["errors"].append(f"{path} - {exc}")
+    return report
+
+
 def save_scan(data, report):
     support.atomic_write(data / "discovery.json", json.dumps(report, indent=2).encode())
 
@@ -136,6 +166,9 @@ def load_scan(data):
         try:
             report = json.loads(path.read_bytes())
             if isinstance(report, dict) and all(isinstance(report.get(key), list) for key in ("roots", "files", "errors")):
+                if not isinstance(report.get("tables", []), list) or not all(
+                        isinstance(path, str) for path in report.get("tables", [])):
+                    return dict(roots=[], files=[], errors=[], scanned="")
                 for entry in report["files"]:
                     Asset(**entry)
                 report.setdefault("scanned", "")

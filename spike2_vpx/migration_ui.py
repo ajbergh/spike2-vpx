@@ -20,7 +20,7 @@ class MigrationDialog:
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.columnconfigure(0, weight=1)
         win.rowconfigure(2, weight=1)
-        ttk.Label(win, text="Choose any SPIKE 2 VPX or UnSpike folder. The layout is detected automatically. "
+        ttk.Label(win, text="Choose a VPX table for a saved card, or a SPIKE 2 VPX or UnSpike folder. "
                   "Scanning reads files only.", wraplength=750).grid(sticky="w")
         top = ttk.Frame(win)
         top.grid(row=1, sticky="ew", pady=8)
@@ -79,7 +79,9 @@ class MigrationDialog:
         self.populate(([], [], {}))
 
     def browse(self, backup):
-        path = (filedialog.askopenfilename(parent=self.win, filetypes=[("Library or launcher", "*.json *.exe *.pyw *.cmd *.ini")])
+        path = (filedialog.askopenfilename(parent=self.win, filetypes=[
+            ("Tables, libraries and launchers", "*.vpx *.json *.exe *.pyw *.cmd *.ini"),
+            ("Visual Pinball X table", "*.vpx"), ("Library or launcher", "*.json *.exe *.pyw *.cmd *.ini")])
                 if backup else filedialog.askdirectory(parent=self.win))
         if path:
             self.root.set(path)

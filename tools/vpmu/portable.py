@@ -155,7 +155,10 @@ assert [btn['text'] for btn in welcome.buttons] == ['Use new', 'Use installed']
 with patch.object(standalone_ui.filedialog, 'askopenfilename', return_value=''):
     welcome.buttons[1].invoke()
 assert not setup.settings.get('vpx_exe')
-welcome.page.destroy()
+assert not standalone_ui.needs_choice(Setup())
+welcome.later.invoke()
+assert not welcome.page.winfo_exists()
+assert not standalone_ui.needs_choice(Setup())
 with patch.object(Window, 'check_again'):
     window=Window(root, setup)
     window.filter_supported_tables()

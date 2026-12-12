@@ -141,3 +141,20 @@ def test_other_platform_discovery_is_distinct_from_playback(key, loader, tmp_pat
     assert item.rom == key and item.platform == names[row["platform"]]
     assert not vpmu.script_set(script)
     assert not platforms.identify_script(script.replace(key, "unknown"))
+
+
+def test_add_single_table_without_card_survives_rescan(tmp_path, monkeypatch):
+    from spike2_vpx import vpmu_patch
+    monkeypatch.setattr(vpmu, "BUILDER", tmp_path / "missing")
+    table = tmp_path / "renamed.vpx"
+    table.write_bytes(b"original")
+    table.with_suffix(".vbs").write_text(vpmu_patch.SHADOW_MARKERS[1] + '\nController.GameName = "demo"')
+    report, item = lib.add_table(lib.load_scan(tmp_path), table, [])
+    assert item.kind == "UnSpike" and item.title == "demo"
+    assert report["roots"] == [] and report["tables"] == [str(table)]
+    lib.save_scan(tmp_path, report)
+    reloaded = lib.rescan([], [], print, lib.load_scan(tmp_path))
+    assert reloaded["files"] == [asdict(item)]
+    duplicate, _ = lib.add_table(reloaded, table, [])
+    assert duplicate["files"] == [asdict(item)]
+    assert table.read_bytes() == b"original"

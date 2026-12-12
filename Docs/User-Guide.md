@@ -62,15 +62,18 @@ outside app-managed storage, VPX, and B2S and DOF installations are kept.
 ## Set up
 
 Open **SPIKE 2 VPX** from the Start menu or **Start SPIKE 2 VPX.cmd** in
-a portable copy. Before setup checks run, choose your player.
+a portable copy. The player chooser appears once per new profile.
 
 - **Use new** downloads VPX and VPMU into a separate folder, configures
   windowed play and opens Games. It leaves the installed VPX and controller
   registration alone. New profiles default to VPMU.
 - **Use installed** lets you pick your player. S2V keeps the existing layout
   and can install its LCD plugin in the selected VPX 10.9 folder.
+- **Set up later** opens the app without choosing a player.
 
-S2V remembers the selection. Switch later in **Setup > VPX & plugins**.
+Closing the chooser also dismisses it for future launches. If your player
+moves or you need a different one, use **Setup > Use preferred VPX** or
+**Choose existing**. Each separate portable profile has its own first launch.
 
 **Windows 10 build 19044 or later (x64) and a supported Visual Pinball X
 player are required.** No WSL or virtualization features are
@@ -217,12 +220,25 @@ of your tables and game software separately.
    open **Setup**, select **Choose VPX…**, and choose `VPinballX_BGFX64.exe`
    in the extracted folder.
 
+## Add a single VPX table
+
+Choose **Library > Add table** and select the .vpx file. No image is needed
+to index it. The table stays in its current folder and appears under
+**All local files**. The same-name .vbs takes precedence. You can also select
+a .vpx through **Games > Import image**. Adding a table preserves existing
+pairings and folder scans retain individually added files.
+
+Select the matching saved game in Library to pair an UnSpike copy or choose
+**Prepare VPMU**. For VPMU select **Automatic** to reuse a supported PAD or
+UnSpike shadow bridge. When multiple maps match, choose the exact trusted map.
+Custom controllers without a supported bridge need an original or VPMU-ready VPX.
+
 ## Migrate to VPMU
 
 1. Choose **Games > Migrate to VPMU** or **Library > Migrate**. For an isolated
    setup, launch the portable copy and choose **Use new** first.
 2. Choose a SPIKE 2 VPX or UnSpike folder and click **Scan**. You can also
-   choose a launcher, setup.json, library backup or tables.ini via **File**.
+   choose a VPX table for a saved card, launcher, setup.json, library backup or tables.ini via **File**.
    No version selection or intermediate upgrade is required. Scanning reads
    cards and scripts without running the source application or starting a game. Select a row for the card, table and map paths. Review **Scan issues**
    for unreadable files. **Community listings** shows leads for that game.
@@ -403,11 +419,11 @@ sets, and offers pause, stop and resume. To resume, select the same
 source and output folders again. Some archives require 7-Zip. Import
 finished playable ZIPs in Games. SPIKE 1 remains build-only. Keep ROMs private.
 
-### Patch an original table for VPMU
+### Prepare a table for VPMU
 
 Select a game in **Games**, choose VPMU and click **Patch for VPMU**.
-Select an original VPX table. A matching .vbs beside it takes precedence.
-Keep already patched PAD tables paired with UnSpike. For a ready-made VPMU
+Select an original or supported PAD / UnSpike shadow table. A matching .vbs
+beside it takes precedence. The existing UnSpike pairing is preserved. For a ready-made VPMU
 table, use **Choose table**.
 
 **Automatic** uses [vpmu-patcher](https://github.com/stenou/vpmu-patcher).

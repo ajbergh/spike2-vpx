@@ -148,9 +148,16 @@ def inspect(game, data, maps, catalog, settings, choices=(), override=None, scri
         if title:
             if title in available and available[title][0] == game.title:
                 mapping = available[title][1]
-                _, kind = map_port.resolve(mapping, game.title)
-                if kind == "shadow":
-                    found.append(row("Convert shadow", f"Reuse the prepared bridge for {title}.", path, mapping))
+            else:
+                try:
+                    mapping = vpmu_patch.prepared_map(data, game.title, title)
+                except ValueError as exc:
+                    if override:
+                        blocked = str(exc)
+                    continue
+            _, kind = map_port.resolve(mapping, game.title)
+            if kind == "shadow":
+                found.append(row("Convert shadow", f"Reuse the prepared bridge for {title}.", path, mapping))
             continue
         if vpmu_patch.has_bridge(script):
             if path not in preferred and not override:
@@ -188,6 +195,25 @@ def inspect(game, data, maps, catalog, settings, choices=(), override=None, scri
 
 
 def scan(player, root, progress, inventory=()):
+    root = Path(root)
+    if root.is_file() and root.suffix.lower() == ".vpx":
+        progress("Matching the selected VPX against saved images")
+        data = player.setup.data
+        maps = mapped_sources(data, data)
+        script = vpmu_patch.source_script(root)
+        catalog = vpmu.catalog()
+        plans = []
+        for game in player.library():
+            if game.imported_set:
+                continue
+            plan = inspect(game, data, maps, catalog, player.setup.settings,
+                           override=root, script_for=lambda _: script)
+            if plan.eligible:
+                plans.append(plan)
+        if not plans:
+            return [], ["No matching saved card and map. Use Library > Add table to index the VPX, "
+                        "then select its game and Prepare VPMU to choose a trusted map."], maps
+        return plans, [], maps
     progress("Detecting library and card layouts")
     layout = sources.discover(Path(root))
     data = player.setup.data

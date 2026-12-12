@@ -110,16 +110,44 @@ def has_bridge(script):
         token in lower for token in ("==== pad:", "==== unspike:", "unspike.controller", "unspike.vbs"))
 
 
-def check_source(path):
+def prepared_map(data, game, title):
+    """Only reuse a bridge for its own map. Prefer exact IDs to source aliases."""
+    from spike2_vpx import map_port
+    matches = {True: [], False: []}
+    for _, path in map_port.candidates(data, game):
+        try:
+            rule, kind = map_port.resolve(path, game)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if kind == "shadow" and title in (rule.get("title"), rule.get("_source_title")):
+            matches[rule.get("title") == title].append(path)
+    paths = matches[True] or matches[False]
+    if len(paths) > 1:
+        raise ValueError(f"Multiple maps match {title}. Select the exact map in Patch for VPMU.")
+    if paths:
+        return paths[0]
+    # The canonical patcher also ships shadow maps absent from the S2V catalog.
+    folder = Path(os.environ.get("SPIKE2_VPMU_PATCHER", PATCHER)).resolve()
+    bundled = folder / "maps" / (title + ".shadow.json")
+    if bundled.is_file():
+        rule, kind = map_port.resolve(bundled, game)
+        if kind == "shadow" and rule.get("title") == title:
+            return bundled
+    raise ValueError(f"No matching shadow map for {title} and {game}. "
+                     "Choose its trusted map in Patch for VPMU or use the original VPX.")
 
+
+def check_source(path, script=None):
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() != ".vpx":
         raise ValueError("Select an original VPX table.")
-    script = source_script(path)
+    if script is None:
+        script = source_script(path)
     if vpmu.script_set(script):
         raise ValueError("This looks like a VPMU table. Use Choose table to pair it directly.")
-    if has_bridge(script):
-        raise ValueError("Already patched by PAD or UnSpike. Use Migrate to VPMU or select the original VPX table.")
+    if has_bridge(script) and not shadow_title(script):
+        raise ValueError("Already patched with an incomplete or custom PAD / UnSpike controller. "
+                         "Choose the original VPX or a supported shadow table.")
     return path
 
 
@@ -127,19 +155,24 @@ def convert(player, game, source, progress, mapping=None, *, prepared=False):
     if platforms.external(game.imported_set):
         raise ValueError("Choose a ready-made VPMU table for this set.")
     from spike2_vpx import map_port
+    source = Path(source).resolve(strict=True)
+    if source.suffix.lower() != ".vpx":
+        raise ValueError("Choose a VPX table.")
+    script = source_script(source)
+    check_source(source, script)
+    title = shadow_title(script)
+    if prepared and not title:
+        raise ValueError("The selected table no longer has a unique prepared shadow bridge.")
+    prepared = bool(title)
     if prepared:
-        source = Path(source).resolve(strict=True)
-        if not mapping or source.suffix.lower() != ".vpx":
-            raise ValueError("Select a matching prepared shadow table and map.")
+        mapping = mapping or prepared_map(player.setup.data, game.title, title)
         resolved, kind = map_port.resolve(mapping, game.title)
-        title = shadow_title(source_script(source))
-        if not title or kind != "shadow" or title not in (resolved.get("title"), resolved.get("_source_title")):
+        if kind != "shadow" or title not in (resolved.get("title"), resolved.get("_source_title")):
             raise ValueError("The prepared shadow title does not match the selected map.")
-    else:
-        source = check_source(source)
+        progress(f"Reusing the PAD / UnSpike bridge for {title}", False)
     if mapping:
         if not prepared:
-            resolved, kind = map_port.resolve(mapping, game.title, source_script(source))
+            resolved, kind = map_port.resolve(mapping, game.title, script)
         if kind == "wiring":
             raise ValueError("This map needs a table-specific script adapter. Use Port map to export its VPMU wiring.")
     root = player.setup.data / "vpmu"

@@ -29,6 +29,7 @@ class LibraryPage:
         self.engine = ttk.Combobox(header, width=10, values=("UnSpike", "VPMU"), state="readonly")
         self.engine.pack(side="left", padx=(5, 0))
         self.engine.bind("<<ComboboxSelected>>", self.change_engine)
+        self.action(header, "Add table...", self.add_table)
         self.action(header, "Migrate...", self.migrate)
         self.action(header, "Scan folders...", self.folders)
         self.action(header, "Pairing history", self.history)
@@ -125,7 +126,7 @@ class LibraryPage:
             self.overview.configure(text=f"UnSpike {native}    •    VPMU {vpmu}    •    "
                                     f"ROM {current[0].rom or 'not cached'}")
         else:
-            self.overview.configure(text="Scan your folders and import a card or a VPMU ROM set to get started.")
+            self.overview.configure(text="Add a VPX table or scan folders. Import a matching card or ROM set in Games to play.")
         self.items = []
         self.local_hits = {}
         self.grid.heading("title", text="Platform" if self.scope.current() == 3 else "Game")
@@ -375,6 +376,8 @@ class LibraryPage:
                         and (not item.rom or not lib.cached(game, app.setup.settings)
                              or item.rom == lib.cached(game, app.setup.settings))):
                     add("Pair VPMU", lambda: self.pair(game, path))
+                if game and item.kind == "UnSpike" and not platforms.external(game.imported_set):
+                    add("Prepare VPMU...", lambda: app.patch_vpmu(str(path)))
                 if game and item.kind == "UnSpike" and not game.imported_set and Path(game.table) != path:
                     add("Pair UnSpike copy", lambda: self.prepare(game, path))
                 add("Apply DIF...", lambda: self.dif(False, path))
@@ -444,6 +447,27 @@ class LibraryPage:
         dif.changed()
         self.app.open_tab(self.app.dif_page)
 
+    def add_table(self, path=None):
+        app = self.app
+        path = path or filedialog.askopenfilename(parent=app.root, title="Add a VPX table to Library",
+                                                  filetypes=[("Visual Pinball X table", "*.vpx")])
+        if not path:
+            return
+        titles = [r.game for r in app.table_rows] + [g.title for g in app.saved]
+
+        def work():
+            report, item = lib.add_table(self.inventory, path, titles)
+            lib.save_scan(app.setup.data, report)
+            return report, item
+
+        def done(result):
+            self.inventory, item = result
+            app.open_tab(self.page)
+            self.show_local(item)
+            app.summary.configure(text=f"Added {Path(item.path).name} to Library. Select a matching image to pair it.")
+
+        app.start(work, done, "Reading the VPX table script...")
+
     def folders(self):
         win = self.dialog("Discovery folders")
         ttk.Label(win, text="Scan selected folders recursively. Removing a folder only changes the index.").pack()
@@ -464,7 +488,7 @@ class LibraryPage:
             titles = [r.game for r in app.table_rows] + [g.title for g in app.saved]
 
             def work():
-                report = lib.scan(selected, titles, app.report_activity, exclude=self.exclude)
+                report = lib.rescan(selected, titles, app.report_activity, self.inventory, exclude=self.exclude)
                 lib.save_scan(app.setup.data, report)
                 return report
 

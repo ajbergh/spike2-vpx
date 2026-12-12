@@ -869,10 +869,15 @@ class Player:
             previous_path.unlink(missing_ok=True)
         return destination
 
-    def prepare_table(self, game, path, progress, *, choose_map=None):
+    def prepare_table(self, game, path, progress, *, choose_map=None, convert_shadow=False):
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         if game.uses_vpmu:
+            from spike2_vpx import vpmu_patch
+            if (convert_shadow and not platforms.external(game.imported_set)
+                    and vpmu_patch.shadow_title(vpmu_patch.source_script(table))):
+                output = vpmu_patch.convert(self, game, table, progress, prepared=True)
+                return replace(game, vpmu_table=str(output), vpmu_original="")
             vpmu.table_set(table, game.title, game.imported_set)
             return replace(game, vpmu_table=str(table),
                            vpmu_original=game.vpmu_original if str(table) == game.vpmu_table else "")

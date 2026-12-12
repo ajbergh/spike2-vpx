@@ -210,3 +210,28 @@ def test_broken_profile_still_scans_cards(library):
     (root / "setup.json").write_text("invalid")
     plans, errors, _ = m.scan(player, root, print)
     assert errors and plans[0].eligible
+
+
+@pytest.mark.parametrize("marker", m.vpmu_patch.SHADOW_MARKERS)
+def test_direct_table_migration_uses_saved_card_and_active_bridge(library, monkeypatch, marker):
+    root, player = library
+    plan = scan(library)
+    player.save(plan.game)
+    source = plan.source
+    source.with_suffix(".vbs").write_text(marker + '\nController.GameName = "mod"')
+    monkeypatch.setattr(m.padvpx, "maps", lambda: {"mod": dict(game="test", map=str(plan.mapping))})
+    plans, errors, _ = m.scan(player, source, lambda _: None)
+    assert not errors and len(plans) == 1
+    assert plans[0].source == source and plans[0].action == "Convert shadow"
+    assert m.vpmu_patch.prepared_map(player.setup.data, "test", "mod") == plan.mapping
+    assert m.vpmu_patch.check_source(source) == source
+    output = root / "new.vpx"
+    calls = []
+    def convert(_player, _game, path, progress, *, prepared):
+        calls.append((path, prepared))
+        return output
+    monkeypatch.setattr(m.vpmu_patch, "convert", convert)
+    result = player.prepare_table(replace(plan.game, preferred_engine="vpmu"), source,
+                                  print, convert_shadow=True)
+    assert result.vpmu_table == str(output) and calls == [(source, True)]
+    assert result.table == plan.game.table and not result.vpmu_original

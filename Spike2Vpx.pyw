@@ -2053,10 +2053,13 @@ class PlayerWindow:
                    "Checking the selected VPX installation and DOF configuration…")
 
     def choose_image(self, expected=None):
-        path = filedialog.askopenfilename(parent=self.root, title="Choose a Stern card or VPMU ROM ZIP",
-                                          filetypes=[("SD-card images and ZIP archives", "*.raw *.zip"),
+        path = filedialog.askopenfilename(parent=self.root, title="Choose a card, VPMU ROM ZIP or VPX table",
+                                          filetypes=[("Cards, ROMs and tables", "*.raw *.zip *.vpx"),
+                                                     ("Visual Pinball X table", "*.vpx"),
                                                      ("All files", "*.*")])
-        if path:
+        if path and Path(path).suffix.lower() == ".vpx":
+            self.collection.add_table(path)
+        elif path:
             self.load_image(path, expected)
 
     def get_image(self):
@@ -2236,7 +2239,7 @@ class PlayerWindow:
         pane.pack(fill="both", expand=True)
         ttk.Label(pane, text=game.name, style="Section.TLabel").pack(anchor="w")
         ttk.Label(pane, wraplength=510, justify="left", text=(
-            "Use vpmu-patcher detection or select a map for this exact table release. "
+            "Automatic detects original tables and reuses supported PAD or UnSpike bridges. "
             "Only use trusted maps. They can add executable code to the new table." if patch else
             "Translate a SPIKE 2 VPX map using this game's ROM set. The new JSON includes "
             "the original rules, VPMU device numbers and any unresolved wiring.")).pack(anchor="w", pady=10)
@@ -2293,7 +2296,7 @@ class PlayerWindow:
             self.choose_table()
             return
         game = replace(self.game, preferred_engine="vpmu")
-        path = path or filedialog.askopenfilename(parent=self.root, title=f"Original unpatched VPX for {game.name}",
+        path = path or filedialog.askopenfilename(parent=self.root, title=f"Original or PAD / UnSpike VPX for {game.name}",
                                           filetypes=[("Visual Pinball X table", "*.vpx")])
         if not path:
             return
@@ -2302,8 +2305,10 @@ class PlayerWindow:
             return
 
         def work():
-            copy = vpmu_patch.convert(self.player, game, path, self.report, mapping)
-            prepared = replace(self.player.prepare_table(game, copy, self.report), vpmu_original=str(path))
+            shadow = bool(vpmu_patch.shadow_title(vpmu_patch.source_script(Path(path))))
+            copy = vpmu_patch.convert(self.player, game, path, self.report, mapping, prepared=shadow)
+            prepared = replace(self.player.prepare_table(game, copy, self.report),
+                               vpmu_original="" if shadow else str(path))
             self.player.save(prepared)
             return prepared
 
@@ -2327,7 +2332,8 @@ class PlayerWindow:
             return
 
         def work():
-            prepared = self.player.prepare_table(game, path, self.report, choose_map=self.choose_map_variant)
+            prepared = self.player.prepare_table(game, path, self.report, choose_map=self.choose_map_variant,
+                                                 convert_shadow=True)
             self.player.save(prepared)
             return prepared
 

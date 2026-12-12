@@ -10,14 +10,17 @@ from spike2_vpx import standalone as st
 
 
 def needs_choice(setup):
-    """A Windows default folder is not an explicit player choice."""
-    if not (setup.settings.get("vpx_exe") or setup.settings.get("vpx_dir")):
+    """Only new profiles need onboarding. Setup handles a missing player."""
+    return not (setup.settings.get("player_welcome_seen") or setup.settings.get("vpx_exe")
+                or setup.settings.get("vpx_dir") or setup.settings.get("games"))
+
+
+def remember_welcome(setup):
+    def mark(settings):
+        settings["player_welcome_seen"] = True
         return True
-    saved = setup.settings.get("vpx_exe")
-    if isinstance(saved, str) and saved and not Path(saved).is_file():
-        return True
-    exe = setup.vpx_executable()
-    return not exe or not setup._supported_vpx(exe)
+
+    setup.update_settings(mark)
 
 
 class Welcome:
@@ -55,7 +58,15 @@ class Welcome:
         self.status = ttk.Label(page, text="Use new downloads VPX and plugins and fits the playfield, score and backglass to your screen.",
                                 style="Hint.TLabel", wraplength=635, justify="left")
         self.status.pack(anchor="w")
+        self.later = ttk.Button(page, text="Set up later", command=self.skip)
+        self.later.pack(anchor="e", pady=(6, 0))
         root.protocol("WM_DELETE_WINDOW", root.destroy)
+        # Closing without a selection also counts as seeing the welcome screen.
+        remember_welcome(setup)
+
+    def skip(self):
+        self.page.destroy()
+        self.finish(False)
 
     def installed(self):
         path = filedialog.askopenfilename(parent=self.root, title="Choose your installed VPX player",
@@ -79,7 +90,7 @@ class Welcome:
         self.finish(new)
 
     def new(self):
-        for button in self.buttons:
+        for button in [*self.buttons, self.later]:
             button.state(["disabled"])
         area = st.window_layout.work_area(self.root)
         self.bar.configure(mode="indeterminate")
@@ -117,7 +128,7 @@ class Welcome:
             self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
             self.bar.stop()
             self.bar.configure(mode="determinate", value=0)
-            for button in self.buttons:
+            for button in [*self.buttons, self.later]:
                 button.state(["!disabled"])
             if kind == "ready":
                 self.select(value, True)

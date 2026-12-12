@@ -21,8 +21,29 @@ def test_explicit_choice_only(tmp_path, monkeypatch):
     default.assert_not_called()
     app.settings["vpx_exe"] = str(installed)
     assert not standalone_ui.needs_choice(app)
+    installed.unlink()
     default.return_value = None
+    assert not standalone_ui.needs_choice(app)
+    default.assert_not_called()
+
+
+def test_welcome_only_once_even_if_closed_or_deferred(tmp_path):
+    app = Setup(tmp_path, log_to_file=False)
     assert standalone_ui.needs_choice(app)
+    standalone_ui.remember_welcome(app)
+    reopened = Setup(tmp_path, log_to_file=False)
+    assert not standalone_ui.needs_choice(reopened)
+    assert not reopened.settings.get("vpx_exe")
+    assert not reopened.settings.get("default_engine")
+    assert standalone_ui.needs_choice(Setup(tmp_path / "other", log_to_file=False))
+
+
+@pytest.mark.parametrize("settings", [{"vpx_dir": "missing"}, {"games": [{"title": "demo"}]}])
+def test_existing_profiles_skip_welcome(tmp_path, settings):
+    app = Setup(tmp_path, log_to_file=False)
+    app.settings.update(settings)
+    app.save()
+    assert not standalone_ui.needs_choice(Setup(tmp_path, log_to_file=False))
 
 
 @pytest.mark.parametrize("size", [(640, 480), (1280, 720), (1920, 1040), (1080, 1920), (3440, 1440)])
