@@ -34,6 +34,8 @@ static unsigned long pad_ms(void);       /* defined with the periodic dumps */
  * declared here because the usleep interposer is the periodic site that drives
  * it and that sits far above. */
 static void pad_peek_tick(void);
+/* Coalesced EEPROM commits, driven from the same usleep site. */
+static void nv_commit_pending(int force);
 
 /* PAD_LOG_TIME=1 - prefix every shim log line with "[SSS.mmm] ", milliseconds
  * since the shim started.
@@ -1711,6 +1713,7 @@ int shim_usleep(unsigned int us)
         }
     }
     pad_peek_tick();   /* PAD_PEEK - the periodic site every thread passes through */
+    nv_commit_pending(0);   /* coalesced EEPROM writes (see nv_commit_pending) */
     {
         unsigned long ra = (unsigned long)__builtin_return_address(0);
         n++;
@@ -2707,6 +2710,7 @@ void shim_exit(int status)
     snprintf(b, sizeof b, "[exit] status=%d from 0x%lx tid=%ld\n", status,
              (unsigned long)__builtin_return_address(0), (long)syscall(224));
     logmsg(b);
+    nv_commit_pending(1);   /* a clean exit must not leave a coalesced write behind */
     /* the game's text AND the libraries' (0x40xxxxxx under qemu-user): the exit
      * wrapper at 0x17b530 is called from a callback whose frame is in a library */
     for (i = 0; i < 640 && shown < 40; i++) {
@@ -4273,6 +4277,8 @@ static const char *nv_path(void)
     return p;
 }
 static int nv_loaded;
+static int nv_recovered;
+static unsigned long nv_save_count;
 
 /* ★ THE CABINET IDENTITY RECORD, EEPROM BYTES 0..51 - AND WHY A BLANK ONE
  * SWITCHED STRANGER THINGS' PROJECTOR OFF (item 80 sweep, 2026-09-05).
@@ -4654,6 +4660,9 @@ static void nv_country_apply(void)
 static long (*real_read)(int, void *, unsigned long);
 static long (*real_write)(int, const void *, unsigned long);
 static int (*real_close)(int);
+static int (*real_fsync)(int);
+static int (*real_rename)(const char *, const char *);
+static int (*real_unlink)(const char *);
 
 static void io_init(void)
 {
@@ -4661,27 +4670,86 @@ static void io_init(void)
     real_read  = dlsym(RTLD_NEXT, "read");
     real_write = dlsym(RTLD_NEXT, "write");
     real_close = dlsym(RTLD_NEXT, "close");
+    real_fsync = dlsym(RTLD_NEXT, "fsync");
+    real_rename = dlsym(RTLD_NEXT, "rename");
+    real_unlink = dlsym(RTLD_NEXT, "unlink");
+}
+
+static int nv_read_file(const char *path)
+{
+    int fd = real_open(path, 0 /* O_RDONLY */, 0);
+    unsigned long got = 0;
+    long r;
+    unsigned char extra;
+    int valid = 0;
+    unsigned long i;
+    if (fd < 0) return 0;
+    /* A short file leaves zeros past its end, as the chip read before this
+     * function existed, never the tail of whatever was read last. */
+    for (i = 0; i < SLOTSIZE; i++) store[0][i] = 0;
+    while (got < SLOTSIZE && (r = real_read(fd, store[0] + got, SLOTSIZE - got)) > 0)
+        got += (unsigned long)r;
+    if (got == SLOTSIZE && real_read(fd, &extra, 1) == 0)
+        valid = 1;
+    if (real_close(fd) < 0) valid = 0;
+    return valid ? 1 : -1;
 }
 
 static void nv_load(void)
 {
-    int fd;
-    unsigned long got = 0;
-    long r;
-    char m[220];
+    char m[220], backup[192];
     const char *path = nv_path();
-    int seeded = 0;
+    const char *src, *note = "";
+    int primary, previous = 0, loaded;
     if (nv_loaded) return;
     nv_loaded = 1;
     init(); io_init();
-    fd = real_open(path, 0 /* O_RDONLY */, 0);
-    if (fd < 0 && !getenv("PAD_NV_BLANK")) {
-        /* First run of this title since the EEPROM went per-title: inherit the
-         * shared file so nothing that was already saved is lost. */
-        fd = real_open(NV_PATH, 0, 0);
-        seeded = fd >= 0;
+    snprintf(backup, sizeof backup, "%s.prev", path);
+    primary = nv_read_file(path);
+    loaded = primary;
+    src = path;
+    if (primary != 1) {
+        if (primary < 0) {
+            snprintf(m, sizeof m, "[i2c] saved NVRAM at %.120s is incomplete; trying previous generation\n", path);
+            logmsg(m);
+        }
+        previous = nv_read_file(backup);
+        if (previous == 1) {
+            nv_recovered = 1;
+            loaded = 1;
+            src = backup;
+            note = " (recovered previous generation)";
+            snprintf(m, sizeof m, "[i2c] recovered NVRAM from previous generation %.120s\n", backup);
+            logmsg(m);
+        } else if (previous < 0) {
+            snprintf(m, sizeof m, "[i2c] previous NVRAM generation at %.120s is incomplete\n", backup);
+            logmsg(m);
+        }
     }
-    if (fd < 0) {
+    if (loaded != 1 && (primary < 0 || previous < 0)) {
+        /* AN INCOMPLETE COPY OF THIS TITLE'S OWN EEPROM IS STILL THIS TITLE'S.
+         * The O_TRUNC save before 0.8.5 could leave a short file behind, and
+         * the shared file below may be another title's chip: keep what the
+         * title's own file holds (zeros past its end) instead of importing
+         * that. The newer generation wins when both are short. */
+        if (primary < 0) nv_read_file(path);
+        else src = backup;
+        loaded = 1;
+        note = " (incomplete; the missing tail reads as zeros)";
+    }
+    if (loaded != 1 && !getenv("PAD_NV_BLANK")) {
+        /* First run of this title since the EEPROM went per-title: neither
+         * generation exists, so inherit the shared file so nothing that was
+         * already saved is lost. */
+        loaded = nv_read_file(NV_PATH);
+        if (loaded == 1) {
+            src = NV_PATH;
+            note = " (seeding this title's own EEPROM; it is per-title now)";
+        }
+    }
+    if (loaded != 1) {
+        unsigned long i;
+        for (i = 0; i < SLOTSIZE; i++) store[0][i] = 0;
         snprintf(m, sizeof m, "[i2c] no saved NVRAM at %s, starting blank\n", path);
         logmsg(m);
         nv_ident_seed();
@@ -4691,13 +4759,7 @@ static void nv_load(void)
         nv_poke_apply();     /* a poke must land on a blank chip too */
         return;
     }
-    while (got < SLOTSIZE && (r = real_read(fd, store[0] + got, SLOTSIZE - got)) > 0)
-        got += (unsigned long)r;
-    real_close(fd);
-    snprintf(m, sizeof m, "[i2c] loaded saved NVRAM from %.130s%s\n",
-             seeded ? NV_PATH : path,
-             seeded ? " (seeding this title's own EEPROM; it is per-title now)"
-                    : "");
+    snprintf(m, sizeof m, "[i2c] loaded saved NVRAM from %.130s%s\n", src, note);
     logmsg(m);
     nv_ident_seed();
     nv_factory_hz_apply();
@@ -4706,19 +4768,133 @@ static void nv_load(void)
     nv_poke_apply();
 }
 
-static void nv_save(void)
+/* Returns 1 when the chip's current bytes are the committed generation (or a
+ * probe run deliberately saves nothing), 0 when this save must be retried. */
+static int nv_save(void)
 {
-    int fd;
+    int fd, old_fd, rotated = 0;
+    unsigned long written = 0;
+    long n;
+    char path[192], tmp[200], backup[200], m[240];
+    int ok = 1;
+    const char *trace;
     /* A PROBE MUST NOT DAMAGE WHAT IT MEASURES. nv_save() runs on every EEPROM
      * write the game makes, so without this one line a PAD_NV_POKE run would
      * write its own poked bytes back over the machine's real settings and high
      * scores - losing the data and the experiment in the same stroke. */
-    if (nv_poke_on()) return;
+    if (nv_poke_on()) return 1;
     io_init();
-    fd = real_open(nv_path(), 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
-    if (fd < 0) return;
-    real_write(fd, store[0], SLOTSIZE);
-    real_close(fd);
+    snprintf(path, sizeof path, "%s", nv_path());
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    snprintf(backup, sizeof backup, "%s.prev", path);
+    fd = real_open(tmp, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+    if (fd < 0) {
+        snprintf(m, sizeof m, "[i2c] could not open temporary NVRAM save %.150s\n", tmp);
+        logmsg(m);
+        return 0;
+    }
+    while (written < SLOTSIZE) {
+        n = real_write(fd, store[0] + written, SLOTSIZE - written);
+        if (n <= 0) {
+            snprintf(m, sizeof m, "[i2c] NVRAM save write failed after %lu of %u bytes\n",
+                     written, SLOTSIZE);
+            logmsg(m);
+            ok = 0;
+            break;
+        }
+        written += (unsigned long)n;
+    }
+    if (ok && (!real_fsync || real_fsync(fd) < 0)) {
+        logmsg("[i2c] NVRAM save flush failed\n");
+        ok = 0;
+    }
+    if (real_close(fd) < 0) {
+        logmsg("[i2c] NVRAM save close failed\n");
+        ok = 0;
+    }
+    if (!ok) {
+        if (real_unlink) real_unlink(tmp);
+        return 0;
+    }
+    if (!nv_recovered) {
+        old_fd = real_open(path, 0 /* O_RDONLY */, 0);
+        if (old_fd >= 0) {
+            real_close(old_fd);
+            /* A .prev that something else holds open (antivirus, a backup
+             * tool) costs the older generation, never this one: the new
+             * bytes are already flushed, so promote them over the current
+             * file anyway. */
+            if (real_rename && real_rename(path, backup) == 0)
+                rotated = 1;
+            else
+                logmsg("[i2c] could not preserve the previous NVRAM generation; saving the new one anyway\n");
+        }
+    }
+    if (!real_rename || real_rename(tmp, path) < 0) {
+        if (rotated && real_rename(backup, path) < 0)
+            logmsg("[i2c] NVRAM save failed and the previous generation could not be restored\n");
+        else
+            logmsg("[i2c] NVRAM save promotion failed\n");
+        if (real_unlink) real_unlink(tmp);
+        return 0;
+    }
+    nv_recovered = 0;
+    nv_save_count++;
+    trace = getenv("PAD_NV_TRACE");
+    if (nv_save_count == 1 || nv_save_count % 100 == 0 || (trace && *trace && *trace != '0')) {
+        snprintf(m, sizeof m, "[i2c] committed NVRAM generation %lu (%u bytes)\n",
+                 nv_save_count, SLOTSIZE);
+        logmsg(m);
+    }
+    return 1;
+}
+
+/* COALESCED COMMITS. A durable generation costs a 64 KiB write, a flush to
+ * the disk and two renames, and the game writes the EEPROM in small pages -
+ * a factory reset or an audit update is hundreds of writes in a row. Doing
+ * all of that inside each i2c transaction stalls the game's bus thread.
+ *
+ * So a write only marks the chip dirty. The first write after a quiet spell
+ * still commits at once (a lone high-score write is saved as promptly as it
+ * always was); writes that follow within NV_COMMIT_MS are folded into one
+ * commit when the window has passed. The window is checked on every i2c
+ * transaction and in the usleep interposer, which every thread passes
+ * through, because the native runtime ends the engine with TerminateProcess:
+ * no exit hook runs, so a pending commit cannot wait for one. A failed
+ * commit is retried after NV_RETRY_MS. One thread commits at a time;
+ * nv_dirty is cleared BEFORE the bytes are copied out, so a write that lands
+ * during a commit marks the chip dirty again and is saved by the next one. */
+#define NV_COMMIT_MS 200ul
+#define NV_RETRY_MS  1000ul
+static volatile int nv_dirty;
+static volatile int nv_commit_lock;
+static unsigned long nv_next_commit_ms;
+
+static void nv_commit_pending(int force)
+{
+    unsigned long now;
+    if (!nv_dirty) return;
+    now = pad_ms();
+    if (!force && now < nv_next_commit_ms) return;
+    if (__sync_lock_test_and_set(&nv_commit_lock, 1)) return;
+    if (nv_dirty && (force || now >= nv_next_commit_ms)) {
+        nv_dirty = 0;
+        __sync_synchronize();
+        if (nv_save()) {
+            nv_next_commit_ms = now + NV_COMMIT_MS;
+        } else {
+            nv_dirty = 1;
+            nv_next_commit_ms = now + NV_RETRY_MS;
+        }
+    }
+    __sync_lock_release(&nv_commit_lock);
+}
+
+static void nv_note_write(void)
+{
+    nv_dirty = 1;
+    __sync_synchronize();
+    nv_commit_pending(0);
 }
 
 /* ITEM 17, THE ROOT CAUSE FIX. Two i2c MCUs, slaves 0x0a and 0x2a, present
@@ -4793,6 +4969,7 @@ static void do_msg(int slot, struct i2c_msg *m)
     unsigned int p = cur_ptr[slot];
     i2c_log_init();
     i2c_seed_ready();
+    nv_commit_pending(0);   /* the tail of an earlier burst, once its window is over */
     if (m->flags & I2C_M_RD) {
         unsigned int i;
         for (i = 0; i < m->len; i++) m->buf[i] = store[slot][(p + i) % SLOTSIZE];
@@ -4809,7 +4986,7 @@ static void do_msg(int slot, struct i2c_msg *m)
         else if (m->len == 1) { p = m->buf[0]; off = 1; }
         for (i = off; i < m->len; i++) store[slot][(p + i - off) % SLOTSIZE] = m->buf[i];
         cur_ptr[slot] = (p + (m->len - off)) % SLOTSIZE;
-        if (slot == 0 && m->len > off) nv_save();
+        if (slot == 0 && m->len > off) nv_note_write();
         if (i2c_log_budget-- > 0) {
             hex(h, m->buf, m->len);
             snprintf(line, sizeof line, "[i2c] t=%lu addr=0x%02x WRITE @0x%04x len=%u %s\n",

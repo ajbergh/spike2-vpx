@@ -232,14 +232,16 @@ def folder_images(folder):
 
 
 class Player:
-    def __init__(self, setup):
+    def __init__(self, setup, *, prune=True):
+        """Pass prune=False to defer the prepared-table cache cleanup, for example off a UI thread."""
         self.setup = setup
         self.log_path = setup.log_path.with_name("player.log")
         self.audio_path = setup.data / "audio.json"
         self.last_runtime_log = None
         self.last_perf_log = None
         self.last_session_started = False
-        self.prune_table_cache()
+        if prune:
+            self.prune_table_cache()
 
     def table_cache_usage(self):
         return play_spike2.table_cache_usage(play_spike2.native_table_cache(self.setup.data))
@@ -258,8 +260,26 @@ class Player:
         except OSError:
             self.setup.log.warning("Could not prune stale prepared tables in %s", cache_dir, exc_info=True)
 
+    def library_tables(self):
+        return {row.table for row in self.library() if row.table}
+
+    def prune_if_tables_changed(self, previous):
+        """Prune only when a library change adds or drops a table.
+
+        Favorites, artwork and image relinks keep the same tables, so they skip the
+        cache walk. Launches and app startup still prune stale prepared tables.
+        """
+        if self.library_tables() != previous:
+            self.prune_table_cache()
+
+    def _table_player(self):
+        """Check and record compatibility against the player used for Play."""
+        if self.setup.vr_wanted():
+            return self.setup.vpx_executable(vr=True)
+        return self.setup.vpx_executable()
+
     def table_test_build(self):
-        exe = self.setup.vpx_executable()
+        exe = self._table_player()
         version = vpxsetup.vpx_file_version(exe) if exe else None
         player = vpxsetup.table_player(exe, version=version) if version else None
         if player:
@@ -303,11 +323,12 @@ class Player:
         return [game for row in rows if (game := game_from_row(row))]
 
     def save(self, game):
+        previous = self.library_tables()
         games = [row for row in self.library()
                  if (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
-        self.prune_table_cache()
+        self.prune_if_tables_changed(previous)
 
     def update_game(self, game, **changes):
         updated = replace(game, **changes)
@@ -336,24 +357,37 @@ class Player:
             return ""
         table = Path(game.table)
         matches = [m["table"].get("name") for m in padvpx.maps().values()
-                   if m["game"].casefold() == game.title and m["output"]
-                   and m["output"].casefold() == table.name.casefold() and m["table"].get("name")]
+                   if m["game"].casefold() == game.title and m["table"].get("name")
+                   and table.name.casefold() in (name.casefold() for name in padvpx.output_names(m))]
         return matches[0] if len(set(matches)) == 1 else table.stem
 
     def remove(self, game):
+        """Remove *game* from the library and delete its unused app-managed card image.
+
+        The removal is committed before the image is deleted, so a locked image
+        does not undo it or report it as failed: the path of an image that could
+        not be deleted is returned, else None.
+        """
+        previous = self.library_tables()
         self.setup.settings["games"] = [asdict(row) for row in self.library() if row != game]
         self.setup.save()
-        self.prune_table_cache()
+        self.prune_if_tables_changed(previous)
+        try:
+            self.retire_card(game, strict=True)
+        except OSError:
+            return game.image
+        return None
 
     def relink_image(self, previous, image):
         if image.title != previous.title:
             raise ValueError(f"Choose an SD-card image for {previous.name}.")
         game = replace(previous, image=image.image, image_version=image.image_version)
+        tables = self.library_tables()
         games = [row for row in self.library() if row != previous and
                  (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = [asdict(game), *(asdict(row) for row in games)]
         self.setup.save()
-        self.prune_table_cache()
+        self.prune_if_tables_changed(tables)
         return game
 
     def managed_card(self, game):
@@ -391,7 +425,7 @@ class Player:
             removed_version = previous.image_version
         return saved, removed_version
 
-    def retire_card(self, game):
+    def retire_card(self, game, *, strict=False):
         try:
             old = self.managed_card(game)
             if old is None:
@@ -401,9 +435,11 @@ class Player:
                 return False
             old.unlink()
         except OSError:
-            self.setup.log.warning("Could not remove superseded card image %s", game.image, exc_info=True)
+            self.setup.log.warning("Could not remove app-managed card image %s", game.image, exc_info=True)
+            if strict:
+                raise
             return False
-        self.setup.log.info("Removed superseded %s %s import at %s", game.title, game.image_version, old)
+        self.setup.log.info("Removed app-managed %s %s card image at %s", game.title, game.image_version, old)
         return True
 
     def inspect_image(self, path, expected=None):
@@ -442,10 +478,11 @@ class Player:
                         self.check_image_title(game, expected)
                         return game
                 with archive.open(member) as data:
-                    game = self.extract_card(data, member.file_size, expected, progress=progress)
+                    version = image_version(Path(member.filename).name) or image_version(source.name)
+                    game = self.extract_card(data, member.file_size, expected, version=version, progress=progress)
         except (BadZipFile, RuntimeError, NotImplementedError) as exc:
             raise ValueError(f"Unable to extract this ZIP. Download it again or extract the .raw manually. {exc}") from exc
-        game = replace(game, image_version=image_version(Path(member.filename).name) or image_version(source.name))
+        game = replace(game, image_version=version)
         imports[key] = {"signature": signature, "game": asdict(game)}
         self.setup.settings["zip_imports"] = imports
         self.setup.save()
@@ -483,7 +520,7 @@ class Player:
         out.truncate(size)
         return holes
 
-    def extract_card(self, data, size, expected, *, progress=None):
+    def extract_card(self, data, size, expected, *, version="", progress=None):
         directory = storage.native_image_dir(self.setup.data, self.setup.settings)
         directory.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=directory) as stage:
@@ -510,7 +547,8 @@ class Player:
                 progress("Verifying the SD-card image…")
             game = self.inspect_image(extracted, expected)
             self.check_image_title(game, expected)
-            destination = directory / (uuid4().hex + ".raw")
+            title = re.sub(r"[^a-z0-9_-]+", "_", game.title.casefold()).strip("_") or "game"
+            destination = directory / f"{title}-{version or 'unknown'}-{uuid4().hex}.raw"
             extracted.replace(destination)
         return replace(game, image=str(destination))
 
@@ -785,7 +823,7 @@ class Player:
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         script = play_spike2.embedded_script(table)
-        exe = self.setup.vpx_executable()
+        exe = self._table_player()
         if play_spike2.patched_script(script):
             self.compatible(game, table, script, vpx_exe=exe)
             pairing = replace(game, table=str(table), table_release="")
@@ -808,7 +846,7 @@ class Player:
             ready_builds_on = [
                 match for match in matches
                 if padvpx.maps_json(match[1]).get("builds_on") and match[1]["output"]
-                and table.with_name(match[1]["output"]).is_file()
+                and padvpx.existing_output(match[1], str(table.parent))
             ]
             if len(ready_builds_on) == 1:
                 title, info = ready_builds_on[0]
@@ -819,7 +857,10 @@ class Player:
             raise ValueError("This table map does not name a prepared output file.")
         progress(f"Creating a playable copy for {game.name}…", False)
         builds_on = padvpx.maps_json(info).get("builds_on")
-        if builds_on and not table.with_name(info["output"]).is_file():
+        # a table patched under a name an earlier release of the map used
+        # keeps it: the library pairs the game with that path
+        base_name = padvpx.existing_output(info, str(table.parent)) if builds_on else ""
+        if builds_on and not base_name:
             what = builds_on.get("what", "the author's own table")
             url = builds_on.get("url", "its author")
             raise ValueError(
@@ -829,7 +870,7 @@ class Player:
         with TemporaryDirectory(prefix=".spike2-vpx-", dir=table.parent, ignore_cleanup_errors=True) as stage:
             stage = Path(stage)
             if builds_on:
-                base_table = table.with_name(info["output"])
+                base_table = table.with_name(base_name)
                 shutil.copy2(base_table, stage / base_table.name)
                 for extra_suffix in (".script.vbs", ".patch.json"):
                     side = base_table.with_name(base_table.stem + extra_suffix)
@@ -839,7 +880,7 @@ class Player:
                 if padvpx.patch(str(table), outdir=str(stage), title=title, log=log,
                                 configure_cabinet=False, user_maps=user_maps):
                     raise RuntimeError("Table conversion failed. See the player log for details.")
-            prepared = stage / info["output"]
+            prepared = stage / (base_name or info["output"])
             helper = stage / "PADSPIKE2.vbs"
             if not helper.exists():
                 shutil.copyfile(RIG / "vpx" / helper.name, helper)

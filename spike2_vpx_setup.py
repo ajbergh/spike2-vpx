@@ -224,7 +224,7 @@ class Setup:
         if not exe or not exe.is_file():
             return None
         if vr and not self.native_lcd_selected():
-            return None
+            return vpxsetup.legacy_vr_exe(exe)
         return exe
 
     def check_native_runtime(self):
@@ -269,7 +269,9 @@ class Setup:
             self.vr = self.vr_status()
             version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe))
             advice = vpxsetup.renderer_advice(exe)
-            return Check("Ready", f"VPX {version} · {exe.parent} · Separate Stern LCD window · VR unavailable"
+            runtime, why = self.vr
+            return Check("Ready", f"VPX {version} · {exe.parent} · Separate Stern LCD window · "
+                         + (f"VR ready ({runtime})" if runtime else f"VR unavailable. {why}")
                          + (f". {advice}" if advice else ""))
         if not vpxsetup.native_player_supported(exe):
             self.vr = "", "Choose VPX 10.9 BGFX x64 (build 7092+) for VR."
@@ -298,10 +300,13 @@ class Setup:
                      + (f" · {native_status}" if native_status else ""))
 
     def vr_status(self):
-        """("<what drives the headset>", "") when OpenXR VR can be played, else ("", why not)."""
+        """("<what drives the headset>", "") when VR can be played, else ("", why not)."""
         exe = self.vpx_executable()
         if not vpxsetup.vpx_is_bgfx(exe):
-            return "", "Choose VPX 10.9 BGFX x64 in Setup."
+            gl = vpxsetup.legacy_vr_exe(exe)
+            if not gl:
+                return "", "Install VPX 10.8 OpenGL x64 (VPinballX_GL64.exe) or choose VPX 10.9 BGFX."
+            return vpxsetup.legacy_vr_runtime(gl.parent)
         if not vpxsetup.native_lcd_build_supported(exe):
             minimum = vpxsetup.dotted(vpxsetup.NATIVE_LCD_MIN_BUILD)
             return "", f"The native LCD plugin requires VPX {minimum} or newer."
@@ -311,7 +316,7 @@ class Setup:
         return (runtime, "") if runtime else ("", "Select an active OpenXR runtime for your headset.")
 
     def vr_wanted(self):
-        return self.settings.get("vr") is True and not self.legacy_vpx_selected()
+        return self.settings.get("vr") is True
 
     def legacy_vpx_selected(self):
         return vpxsetup.legacy_native_player_supported(self.vpx_executable())
@@ -448,12 +453,19 @@ class Setup:
                              check.action, check.controller_install)
         return check
 
-    def checks(self):
+    def checks(self, *, verified_runtime=None):
+        """Check every row.
+
+        verified_runtime takes a Ready runtime check from earlier in this session.
+        A DOF change cannot alter the runtime files, so the caller can skip hashing
+        them again. Any other result runs the full runtime verification.
+        """
         if sys.platform != "win32" or sys.getwindowsversion().build < 19044:
             return {key: Check("Unavailable", "Requires Windows 11 or Windows 10 build 19044 or newer.")
                     for key in ROWS}
+        reuse = verified_runtime is not None and verified_runtime.state == "Ready"
         return {
-            "runtime": self.probe("runtime", self.check_native_runtime),
+            "runtime": verified_runtime if reuse else self.probe("runtime", self.check_native_runtime),
             "vpx": self.probe("vpx", self.check_vpx),
             "controller": self.probe("controller", self.check_controller),
             "dof": self.probe("dof", self.check_dof),

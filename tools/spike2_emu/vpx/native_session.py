@@ -287,6 +287,20 @@ def dof_context(session):
     return "", "", "", ""
 
 
+def b2s_plugins_off(session):
+    """Whether the launch of *session* turned B2S.Server's plugins off, so a
+    classic B2S backglass cannot load DirectOutput beside the session's DOF."""
+    if session:
+        folder = Path(session)
+        try:
+            record = json.loads((folder / SESSION_RECORD).read_text(encoding="utf-8"))
+            if Path(record["session"]) == folder:
+                return record.get("b2s_plugins_off") is True
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return False
+
+
 class NativeLaunch:
     def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None,
                  hardware_video=True, perf_log=False):
@@ -301,11 +315,15 @@ class NativeLaunch:
         self.perf_log = bool(perf_log)
         self.perf_file = None
         self.display_rect = None
+        self._display_hwnd = None
         self.original_table = ""
         self.dof_strips = None
         self.dof_base = ""
         self.dof_backend = ""
         self.dof_player_dir = ""
+        # play_spike2 turned B2S.Server's plugins off in the staged table
+        # settings (and read them back off)
+        self.b2s_plugins_off = False
         self.cancelled = threading.Event()
         self._cleanup_lock = threading.Lock()
         self._stopped = False
@@ -434,7 +452,8 @@ class NativeLaunch:
                        "session": str(self.session), "log": str(self.logfile),
                        "original_table": self.original_table, "dof_strips": self.dof_strips,
                        "dof_base": self.dof_base, "dof_backend": self.dof_backend,
-                       "dof_player_dir": self.dof_player_dir}
+                       "dof_player_dir": self.dof_player_dir,
+                       "b2s_plugins_off": bool(self.b2s_plugins_off)}
         self._write_record(self.session / SESSION_RECORD)
         if self.direct:
             self._publish(self._attempt)
@@ -671,10 +690,13 @@ class NativeLaunch:
         def place(window, _):
             try:
                 if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
-                        and win32gui.GetClassName(window) == "unspike-display"):
+                        and win32gui.GetClassName(window) == "unspike-display"
+                        and win32gui.IsWindowVisible(window)):
+                    # Wait for the engine's ShowWindow before caching placement.
                     win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
                     win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
                                           win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+                    self._display_hwnd = window
             except win_error:
                 pass
 
@@ -682,37 +704,27 @@ class NativeLaunch:
 
     def keep_display_on_top(self):
         """Raise the Stern LCD again when another window (such as a B2S
-        backglass) has been stacked above it. Never activates or moves it."""
+        backglass) has been stacked above it. Place late or recreated windows
+        once, without moving an already placed display."""
         if not self.display_rect:
             return
         import win32con
         import win32gui
-        import win32process
         try:
             import pywintypes
             win_error = pywintypes.error
         except ImportError:
             win_error = OSError
 
-        window = getattr(self, "_display_hwnd", None)
+        window = self._display_hwnd
         if not window or not win32gui.IsWindow(window):
-            window = None
-
-            def find(candidate, _):
-                nonlocal window
-                try:
-                    if (win32process.GetWindowThreadProcessId(candidate)[1] == self.pid
-                            and win32gui.GetClassName(candidate) == "unspike-display"):
-                        window = candidate
-                except win_error:
-                    pass
-
+            # Guest switch readiness can precede creation of the LCD. Raising
+            # it alone would leave VPX capturing the empty VR target.
+            self._display_hwnd = None
             try:
-                win32gui.EnumWindows(find, None)
+                self.place_display()
             except win_error:
-                return
-            self._display_hwnd = window
-        if not window:
+                pass
             return
         x, y, right, bottom = self.display_rect
         try:
@@ -735,10 +747,27 @@ class NativeLaunch:
                 return
             self._stopped = True
             try:
-                self._cleanup.close()
+                self._log_shutdown_phase(
+                    "shutdown requested; the engine has no guest save-flush acknowledgement"
+                )
             finally:
-                self.process = None
-                self.owner = None
+                try:
+                    self._cleanup.close()
+                finally:
+                    self.process = None
+                    self.owner = None
+                    self._log_shutdown_phase("engine process stopped")
+
+    def _log_shutdown_phase(self, phase):
+        """Note a shutdown step in the engine log. Never in the way of stopping:
+        a log that cannot be written (folder gone, disk full) is skipped."""
+        logfile = getattr(self, "logfile", None)
+        if logfile is not None:
+            try:
+                with logfile.open("ab") as stream:
+                    stream.write(f"[native] {phase}\n".encode("utf-8"))
+            except OSError:
+                pass
 
 
 if os.name != "nt":

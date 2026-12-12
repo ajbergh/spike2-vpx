@@ -55,6 +55,10 @@ They can share wiring with `base_map` and declare compatibility independently.
 }
 ```
 
+With VR enabled, the app checks tables and records local results against
+the player used for VR. On 10.8 that is OpenGL even when DirectX 9 is
+selected for desktop play.
+
 The player keys are `10.8-dx9`, `10.8-opengl`, and `10.9-bgfx`. Each
 accepts `verified`, `incompatible`, or `untested`, with an optional `note`.
 Omitting a key or the entire object means untested. Keep the exact build and
@@ -65,7 +69,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.8.4`. You can enter another version for a
+`VERSION` file, currently `0.8.5`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -136,7 +140,7 @@ To build and check one on Linux (needs git, cmake, g++ and curl):
 
 ```sh
 scripts/build-linux-release.sh            # VERSION, into dist/
-scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.4-Linux-x64.tar.gz
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.5-Linux-x64.tar.gz
 ```
 
 The archive is built from the commit, so uncommitted changes aren't in it.
@@ -156,6 +160,40 @@ out:
 - **Changed headers:** move `PINNED_COMMIT` and the hashes to the new build,
   start a new `KNOWN_COMMITS` list with it, and test the plugin in that
   build of VPX. Older VPX builds then get the plugin built by `install.sh`.
+
+## Native save durability
+
+The guest shim stores each game's 64 KiB EEPROM in its persistent upper layer.
+A commit writes a temporary generation, checks the complete write, flushes it,
+rotates the current image to `.prev`, and promotes the temporary file. If the
+rotation fails (for example, antivirus holds `.prev` open), the new generation
+is still promoted and only the older one is lost. Startup prefers a complete
+current image, then a complete `.prev`. If neither is complete, it keeps the
+title's own incomplete image (the missing tail reads as zeros) and never
+replaces it with the shared `nvram.bin`, which can belong to another title. It
+seeds from `nvram.bin` only when the title has no image at all. The pinned
+Windows engine maps guest `fsync`/`fdatasync` to `FlushFileBuffers` and makes
+renames write-through.
+
+Commits are coalesced so the game's i2c thread does not wait on a disk flush
+for every page it writes. The first EEPROM write after a quiet period commits
+at once. Writes that follow within 200 ms are folded into one commit once the
+window has passed. The shim checks for a pending commit on every i2c
+transaction and in its `usleep` interposer, and a clean guest `exit` forces one.
+A failed commit is retried after a second. The engine is ended by killing its
+process, so writes from the last ~200 ms before a kill can be lost.
+Failures are logged; set `PAD_NV_TRACE=1` in the launch environment to log every
+successful EEPROM generation (the default logs the first and each hundredth).
+`runrec` recordings capture and restore `nvram-<game>.bin.prev` with the current
+image, so a replay cannot boot from a stale previous generation.
+
+The pinned engine does not expose a cooperative guest save request or
+acknowledgement. Shutdown logging records when teardown begins and ends, but
+cannot flush state a game has kept only in memory or provide a saving indicator
+based on a guest acknowledgement. Validate high scores, audits, and other
+game-specific stores with a reproducible title/card before claiming their
+end-to-end persistence is fixed; file-based stores under `/data/nv/<game>` are
+separate from the EEPROM.
 
 ## Run tests
 

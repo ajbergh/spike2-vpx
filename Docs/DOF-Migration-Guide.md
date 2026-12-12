@@ -181,16 +181,18 @@ the VPX 10.9 `libdof` runtime), the **DOF** tab exposes **Native DOF cabinet
 options**:
 
 - **Enable Stern ROM cabinet, button, and matrix mappings** adds recognized
-  Stern ROM output mappings for supported cabinet toys. It is off by default.
+  Stern ROM output mappings for supported cabinet toys. It is on by default.
 - **Enable Stern ROM matrix award captions (experimental)** adds timed matrix
   captions for supported games. It is a separate, off-by-default option.
 - **Preserve existing speaker & matrix rules when syncing Expression Lighting**
   keeps existing rules in the speaker column instead of replacing that column
   during Expression Lighting synchronization. It is off by default.
 - **Disable B2S backglass during Native DOF play** prevents B2S from starting
-  during the SPIKE 2 session. Use it if classic B2S Server also loads a
-  DirectOutput plugin and could compete for cabinet hardware. It is off by
-  default.
+  during the SPIKE 2 session. This is off by default. VPX 10.8 launches instead
+  stage a `B2STableSettings.xml` that disables B2S plugins for only that
+  session, keeping the backglass visible while SPIKE 2 remains the sole DOF
+  owner. Use the full B2S-disable option only when an unusual B2S installation
+  ignores the staged plugin setting.
 
 The per-session Native DOF overlay applies enabled Stern mappings without
 changing the source configuration. To make those mappings and Expression

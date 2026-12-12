@@ -54,6 +54,23 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(set(checks), {"runtime", "vpx", "controller", "dof"})
         self.assertEqual(checks["runtime"].state, "Missing")
 
+    @unittest.skipUnless(sys.platform == "win32" and sys.getwindowsversion().build >= 19044,
+                         "Setup checks run on supported Windows builds")
+    def test_dof_recheck_reuses_only_a_verified_runtime(self):
+        verified = setup.Check("Ready", "Verified")
+        with patch.object(self.app, "check_native_runtime", return_value=setup.Check("Ready", "Hashed")) as runtime, \
+                patch.object(self.app, "check_vpx", return_value=setup.Check("Ready", "VPX")), \
+                patch.object(self.app, "check_controller", return_value=setup.Check("Ready", "OK")), \
+                patch.object(self.app, "check_dof", return_value=setup.Check("Ready", "DOF")) as dof:
+            checks = self.app.checks(verified_runtime=verified)
+            self.assertIs(checks["runtime"], verified)
+            runtime.assert_not_called()
+            dof.assert_called_once_with()
+            for previous in (None, setup.Check("Repair needed", "Bad hash")):
+                self.assertEqual(self.app.checks(verified_runtime=previous)["runtime"].detail, "Hashed")
+            self.assertEqual(self.app.checks()["runtime"].detail, "Hashed")
+        self.assertEqual(runtime.call_count, 3)
+
     def test_native_runtime_verifies_manifest_and_hashes(self):
         runtime = Path(self.app.data) / "native-engine"
         required = (
@@ -174,8 +191,8 @@ class StandaloneSetupTest(unittest.TestCase):
                 self.assertEqual(self.app.check_dof().state, "Not configured")
                 self.assertEqual(self.app.dof_assessment.vpx_context.vpx_exe, bgfx)
                 self.assertFalse(self.app.native_lcd_available())
-                self.assertFalse(self.app.vr_wanted())
-                self.assertIsNone(self.app.vpx_executable(vr=True))
+                self.assertTrue(self.app.vr_wanted())
+                self.assertEqual(self.app.vpx_executable(vr=True), gl)
             install.assert_not_called()
             self.app.choose_vpx(bgfx)
             self.assertTrue(self.app.vr_wanted())
@@ -473,6 +490,7 @@ class StandaloneSetupTest(unittest.TestCase):
         checks = {"controller": setup.Check("Needs attention", "", "switch_controller", old)}
         self.assertIsNone(player.next_step(checks))
         window = Mock(checks=checks, setup=self.app)
+        window.with_library_snapshot.side_effect = lambda work: work
         with patch.object(desktop["messagebox"], "askyesno", side_effect=[False, True]) as confirm, \
                 patch.object(self.app, "repair") as repair:
             player.fix_setup_item(window, "controller")
@@ -678,6 +696,47 @@ class UnsavedChangesTest(unittest.TestCase):
                 self.assertEqual(window.catalog.set(row.map_key, "10.8-dx9"), "Untested")
                 self.assertNotIn("table_test_results", app.settings)
 
+    def test_library_reload_reuses_cards_and_the_worker_file_snapshot(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            app = setup.Setup(folder, log_to_file=False)
+            image = Path(folder) / "godzilla_le-1_00_0.raw"
+            image.write_bytes(b"card")
+            app.settings["games"] = [{"title": "godzilla_le", "image": str(image)},
+                                     {"title": "foo_fighters_le", "image": str(Path(folder) / "missing.raw")}]
+            with patch.object(self.desktop["Player"], "prune_table_cache") as prune:
+                window = self.player(root, app)
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            prune.assert_not_called()  # the first setup check prunes, off the UI thread
+            cards = [card for _, card in window.card_buttons]
+            self.assertEqual(len(cards), 2)
+            self.assertIn("Needs table", cards[1].cget("text"))
+
+            # A worker's snapshot answers the reload without reading the files again.
+            window.file_snapshot = {str(image): False, str(Path(folder) / "missing.raw"): False}
+            exists = Mock(side_effect=AssertionError("checked a file on the UI thread"))
+            with patch.dict(window.reload_library.__func__.__globals__, file_exists=exists):
+                window.reload_library()
+            self.assertIsNone(window.file_snapshot)
+            self.assertEqual([card for _, card in window.card_buttons], cards)
+            self.assertTrue(all("Needs attention" in card.cget("text") for card in cards))
+
+            window.library_filter.set("Favorites")
+            window.reload_library()
+            self.assertEqual(window.card_buttons, [])
+            self.assertFalse(any(card.winfo_exists() for card in cards))
+
+    def test_first_check_prunes_the_table_cache_once_in_its_worker(self):
+        window = Mock(prune_pending=True)
+        window.player.library.return_value = []
+        work = self.player.with_library_snapshot(window, lambda: "checked")
+        self.assertEqual(work(), "checked")
+        self.assertEqual(work(), "checked")
+        window.player.prune_table_cache.assert_called_once_with()
+        self.assertFalse(window.prune_pending)
+
     def test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode(self):
         tk = self.desktop["tk"]
         try:
@@ -727,11 +786,13 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertFalse(app.hardware_video_enabled())
             self.assertTrue(app.perf_log_enabled())
 
-            # Glider row shows builds_on guidance in Supported Tables.
+            # Glider row shows builds_on guidance in Supported Tables. The catalog fills
+            # from the event loop after a background load; no mainloop runs here.
+            window.filter_supported_tables()
             glider = next(row for row in window.table_rows if row.map_id == "turtles_le_glider")
             window.catalog.selection_set(glider.map_key)
             window.show_supported_table()
-            self.assertIn("Teenage Mutant Ninja Turtles with Glider (PAD).vpx",
+            self.assertIn("Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx",
                           window.catalog_detail.cget("text"))
 
             # Cache summary and Clear table cache action.

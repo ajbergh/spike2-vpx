@@ -1639,6 +1639,18 @@ index eeea098..4673bb6 100644
      case 60: ret = 022; break;                      // umask
      case 114: ret = -L_ECHILD; break;               // wait4
      case 11: ret = -L_ENOSYS; break;                // execve (fork is not supported either)
+@@ -792,5 +803,10 @@
+         ret = f->truncate(nr == 93 ? s64(a1) : s64(u64(a2) | (u64(a3) << 32)));
+         break;
+     }
+-    case 36: case 118: case 148: case 373: ret = 0; break;  // sync / fsync / fdatasync / syncfs
++    case 36: case 373: ret = 0; break;                   // sync / syncfs
++    case 118: case 148: {                                // fsync / fdatasync
++        FilePtr f = get_fd(int(a0));
++        ret = f ? f->sync() : -L_EBADF;
++        break;
++    }
+     case 15: case 94: case 182: case 198: case 212: case 306: case 325: case 333: case 348: ret = 0; break;  // chmod/chown/utimensat
 diff --git a/src/timer.cpp b/src/timer.cpp
 index 3777391..b464048 100644
 --- a/src/timer.cpp
@@ -1663,6 +1675,13 @@ diff --git a/src/unspike.h b/src/unspike.h
 index ed1ca6c..3209981 100644
 --- a/src/unspike.h
 +++ b/src/unspike.h
+@@ -146,5 +146,6 @@ public:
+     virtual int ioctl(Process&, u32 /*req*/, u32 /*arg*/) { return -L_ENOTTY; }
+     virtual int truncate(s64) { return -L_EINVAL; }
++    virtual int sync() { return -L_EINVAL; }
+     // poll(2) readiness, as POLLIN 1 | POLLOUT 4 | POLLERR 8 | POLLHUP 16: a plain
+     // file is always ready; pipes and eventfds say when they are
+     virtual int poll_events() { return 1 | 4; }
 @@ -193,6 +193,8 @@ public:
      std::map<std::string, std::function<FilePtr()>> dev_hooks;
      // contents of a synthesised /proc or /sys file ("" + false = absent)
@@ -1755,6 +1774,12 @@ index d9165e5..cc11271 100644
  };
  
  class HostFile : public File {
+@@ -321,4 +326,5 @@ class HostFile : public File {
+ public:
+     HostFile(HANDLE h, u32 mode, u64 ino, bool append) : h_(h), mode_(mode), ino_(ino), append_(append) {}
+     ~HostFile() override { CloseHandle(h_); }
++    int sync() override { return FlushFileBuffers(h_) ? 0 : -L_EIO; }
+     void* host_handle() override { return h_; }
 @@ -541,7 +546,7 @@ int Vfs::open(const std::string& abs, int flags, u32 mode, FilePtr& out) {
          } else {
              std::string s;
@@ -1764,6 +1789,11 @@ index d9165e5..cc11271 100644
          }
          out->path = canon;
          return 0;
+@@ -679,3 +685,3 @@ int Vfs::rename(const std::string& from, const std::string& to) {
+     if (!ensure_upper_parent(b)) return -L_EROFS;
+-    if (!MoveFileExW(upper_path(a).c_str(), upper_path(b).c_str(), MOVEFILE_REPLACE_EXISTING)) return -L_EIO;
++    if (!MoveFileExW(upper_path(a).c_str(), upper_path(b).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return -L_EIO;
+     std::lock_guard lk(wh_mu_);
 diff --git a/src/video.cpp b/src/video.cpp
 index 6954e6b..7b1d69a 100644
 --- a/src/video.cpp

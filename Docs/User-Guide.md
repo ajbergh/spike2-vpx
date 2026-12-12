@@ -19,8 +19,8 @@ desktop, cabinet, or VR play. This guide covers the current source. See the
 
 On Windows x64, the 0.8.x source supports **VPX 10.8 DirectX 9 or OpenGL x64**
 for desktop and cabinet play, and **VPX 10.9 BGFX x64** from build **7092**
-onward in the 10.9 family. For VR, select VPX 10.9 BGFX, select your headset's
-OpenXR runtime, and play with a table that includes the Stern LCD flasher.
+onward in the 10.9 family. For [VR](#play-in-vr), use 10.8 OpenGL with
+OpenVR or 10.9 BGFX with OpenXR.
 
 Before installing a native package over a WSL-based release, keep your own card
 files outside the app's storage and uninstall the old release with WSL enabled.
@@ -32,7 +32,9 @@ When Setup detects an older release, it offers to run the old uninstaller.
 A native package is unsigned during the preview. Compare the installer hash
 against the accompanying SHA-256 file. If Windows SmartScreen displays a warning
 for that verified installer, choose **More info**, then **Run anyway**. Keep Defender
-enabled during installation and play.
+enabled during installation and play. During installation, select **Create a
+desktop shortcut** (unchecked by default) if you want a desktop icon; the Start
+menu shortcut is always created.
 
 1. Open SPIKE 2 VPX. In **Setup**, choose your supported VPX x64 installation
    and complete the controller check.
@@ -61,7 +63,11 @@ player are required.** No WSL or virtualization features are
 needed. When the installer opens the app, setup checks the Windows-native
 **SPIKE 2 runtime**, **Visual Pinball X**, and the per-user **Table controller**
 registration. Select **Set up** to register the controller if needed, or
-**Check again** to refresh the checklist after making a change.
+**Check again** to refresh the checklist after making a change. While the first
+check runs, the game library shows **Checking…** on each game. A change on the
+**DOF** tab refreshes the checklist but keeps the runtime result from the last
+verification. **Check again** and **Set up** always verify every runtime file
+again.
 
 If **Table controller** points to a previous copy whose controller files are
 missing, select **Repair table controller** to register this copy. If the
@@ -92,20 +98,20 @@ your executable. If the folder contains several supported players, use the
 stored under `%LOCALAPPDATA%\Spike2Vpx`.
 
 - For VPX 10.8, choose `VPinballX64.exe` (DirectX 9) or `VPinballX_GL64.exe`
-  (OpenGL). Prefer DirectX 9: VPX 10.8 has no native VR here, so Setup
-  suggests it when both players are installed. The Stern LCD opens on the assigned cabinet LCD display or region.
+  (OpenGL). Prefer DirectX 9 for flat play. VR uses OpenGL.
+  Outside VR, the Stern LCD opens on the assigned cabinet LCD display or region.
   With neither assigned, it opens in the upper-right of the playfield monitor
   or primary display. App launches use borderless or windowed VPX so the LCD
   stays visible. A VPX table must be compatible with 10.8. Backglasses use
   registered 64-bit B2S Server. Cabinet outputs use the same DOF backend
-  preference as VPX 10.9. VR and the DOF migration tools require VPX 10.9 BGFX.
+  preference as VPX 10.9. The DOF migration tools require VPX 10.9 BGFX.
   [VPX 10.8.0 download](https://github.com/vpinball/vpinball/releases/tag/v10.8.0-2051-28dd6c3)
 - For VPX 10.9, choose `VPinballX_BGFX64.exe` (build **7092** or later in the
   10.9 family). Setup installs and verifies the bundled `spike2lcd` plugin and
   checks for an active OpenXR runtime for [VR](#play-in-vr).
 
 VPX 10.8 normally uses `%APPDATA%\VPinballX\VPinballX.ini`. The app uses a
-session copy when it needs to disable B2S or set OpenGL to desktop mode.
+session copy when it needs to disable B2S or set OpenGL to desktop or VR mode.
 
 VPX 10.9 has its own preferences under `%APPDATA%\VPinballX\10.9`.
 Configure your input bindings in VPX 10.9 after upgrading. For a latency
@@ -184,7 +190,11 @@ the native runtime reads it in place. When you import a `.zip` containing one
 as a compact **sparse** file: unused and all-zero blocks take no disk space on
 NTFS, so a cached card is roughly half the size of the source image. Importing
 the same unchanged ZIP from the same location reuses its verified local image
-while that copy is available. After import, SPIKE 2 VPX reads the card checksum
+while that copy is available. Newly extracted files use a readable name with
+the game edition and detected card version, such as
+`godzilla_le-1.12.0-<unique-id>.raw`; the version is `unknown` if it cannot be
+detected. The unique suffix lets separate imports coexist. After import,
+SPIKE 2 VPX reads the card checksum
 in the background to label the pairing as a **Tested card build** or **Untested
 card build**.
 
@@ -198,11 +208,15 @@ a retired image needs to be exported again.
 VPX opens directly in play mode with the editor hidden. The native runtime
 derives the card profile, opens the source image read-only, and keeps per-title
 high scores and machine settings under `%LOCALAPPDATA%\Spike2Vpx\native\saves`.
+EEPROM updates are committed during play with a recoverable previous generation.
+The pinned engine does not yet provide a cooperative guest save acknowledgement
+on exit, so state a game has not written before shutdown cannot be guaranteed.
 Play updates a prepared table copy as needed so the Stern LCD flasher is ready
 without altering your original `.vpx` file. Cached prepared tables are stored
 under `%LOCALAPPDATA%\Spike2Vpx\native-tables`; superseded, outdated, and
 removed table caches are pruned automatically, and you can clear them on
-demand from **Settings → Clear table cache**. See
+demand from **Settings → Clear table cache**. Their filenames include the game
+edition, source table name, and play mode. See
 [PowerShell launches](Development.md#launch-from-powershell) for command-line
 use.
 
@@ -279,8 +293,11 @@ directory, configures `[Plugin.DOF]` in VPX 10.9's INI for conventional VPX
 10.9 tables, and keeps your VPX 10.8 installation and legacy DirectOutput files
 unchanged. During SPIKE 2 play, SPIKE 2 VPX uses a session-only VPX INI copy
 with `[Plugin.DOF] Enable = 0` for VPX 10.9. SPIKE 2 normally drives cabinet
-output through its standalone DOF host. Scripted tables keep the existing
-B2S output route when a classic B2S installation supplies DirectOutput.
+output through its standalone DOF host. B2S continues to display the
+backglass, while a temporary per-session
+`B2STableSettings.xml` disables B2S Server plugins so classic
+`DirectOutput.dll` cannot compete for the same hardware. The permanent B2S
+settings are unchanged.
 
 Use the **DOF** tab to switch backends (**Automatic**, **Native libdof**,
 **Legacy DirectOutput**, or **Disabled**), **Repair / Refresh…** after updating
@@ -315,14 +332,15 @@ speaker output follows the game at the configured speaker brightness (25% by
 default). If the speaker and topper share an output, both use that brightness.
 See the [Native DOF configuration requirements](DOF-Migration-Guide.md#expression-lighting-isolation).
 
-When Native DOF is active, **Native DOF cabinet options** can also enable
-Stern ROM cabinet, button, and matrix mappings. These mappings are off by
-default. **Stern ROM matrix award captions** are a separate experimental,
-off-by-default option. **Preserve existing speaker & matrix rules** controls
-speaker-rule preservation while syncing Expression Lighting. Use **Disable
-B2S backglass during Native DOF play** when a classic B2S Server also loads a
-DirectOutput plugin and could compete for cabinet hardware. Side-strip and
-speaker brightness can be set independently in **LED brightness (%)**.
+When Native DOF is active, supported Stern ROM cabinet, button, and matrix
+mappings are enabled by default. **Stern ROM matrix award captions** remain a
+separate experimental, off-by-default option. **Preserve existing speaker &
+matrix rules** controls speaker-rule preservation while syncing Expression
+Lighting. **Disable B2S backglass during Native DOF play** is a fallback for an
+unusual B2S installation that ignores the automatic per-session plugin setting;
+normal VPX 10.8 setups should leave it off so the backglass remains visible.
+Side-strip and speaker brightness can be set independently in **LED brightness
+(%)**.
 
 If an earlier beta replaced matrix, undercab, or topper rules with Expression
 colors, SPIKE 2 VPX uses a matching backup to restore them. Without one,
@@ -359,24 +377,24 @@ This uses upstream's strip mapping and whole-strip area fix.
 ## Play in VR
 
 SPIKE 2 tables can be played in a VR headset with the live Stern LCD in the
-table's VR backbox via OpenXR and VPX 10.9 BGFX x64. Desktop play stays
-unchanged when VR is off.
+table's VR backbox. Use a table with a VR room compatible with your player.
 
 ### 1. Requirements
 
-- **VPX 10.9 BGFX x64 (`VPinballX_BGFX64.exe`), build 7092 or newer.** Select
-  it in **Setup**; Setup installs and verifies the bundled `spike2lcd` plugin
-  automatically.
-- **An active OpenXR runtime** (Quest Link, Virtual Desktop / VDXR, SteamVR
-  OpenXR, etc.) configured in Windows.
+- **VPX 10.8 OpenGL x64** (`VPinballX_GL64.exe`) uses SteamVR or
+  OpenComposite with an active OpenXR runtime. You can keep DirectX 9
+  selected if the 10.8 OpenGL player is in the same folder. The app switches
+  to OpenGL for VR sessions only.
+- **VPX 10.9 BGFX x64** (`VPinballX_BGFX64.exe`, build 7092 or newer) uses
+  an active OpenXR runtime such as Quest Link, VDXR or SteamVR OpenXR.
+  Setup installs and verifies the bundled `spike2lcd` plugin automatically.
 
 ### 2. Verify VR in Setup
 
 Open the **Setup** tab and check the **Visual Pinball X** row:
 
-- When configured, it reports `VR ready (<runtime>) · Native LCD ready`.
-- If it reports `VR unavailable`, it explains whether no active OpenXR runtime
-  was detected or whether your VPX build is older than `10.9.0.7092`.
+- Look for `VR ready` and your runtime name. VPX 10.9 also shows `Native LCD ready`.
+- If it reports `VR unavailable`, check the player and runtime listed above.
 
 ### 3. Launch in VR
 
@@ -391,7 +409,16 @@ Start your VR runtime / headset connection, then:
   .\Play-Spike2Vpx.ps1 -Card "C:\Images\godzilla_le.sdcard.raw" -Table "C:\Tables\Godzilla limited edition (PAD).vpx" -Vr
   ```
 
-### How Native Stern LCD in VR works
+### VPX 10.8 LCD capture
+
+The launcher fits the VR backbox on a temporary table copy and turns on
+external DMD and PUP capture for the session. The Stern LCD stays visible
+over a window titled `Virtual DMD` on the assigned LCD monitor or the
+primary monitor. VPX copies that area of the desktop into the headset.
+Keep it uncovered and close any competing Virtual DMD window before play.
+This path does not require the 10.9 plugin.
+
+### VPX 10.9 native LCD
 
 The launcher configures the LCD flasher (`ctrl://spike2lcd/display`) on a
 disposable table copy in a temporary session folder and stages the table's
@@ -414,8 +441,11 @@ and an SD image version when its filename has one. **Show details** reveals
 paths and logs. Add favorites and optional local PNG or GIF artwork, and use
 **Recently played** to find games you launched.
 
-Use **Remove pairing…** to remove an entry from the library and keep its
-image and table files on disk.
+Use **Remove pairing…** to remove an entry from the library. An unused SD-card
+image and its prepared VPX cache are deleted; source images and original table
+files outside the cache, and cached files still used by another pairing, are
+kept. If another program has the cached image open, the pairing is still
+removed and the status line shows the image's path so you can delete it later.
 
 The app can use the main image from the matching `.directb2s` file as its
 preview. You can override it using **Choose artwork…** or reset it with
@@ -512,10 +542,10 @@ The session copy contains the generated [Expression Lighting](#expression-lighti
 rules when **DOF light strips** is set to **Automatic** and a recognized source
 and cabinet output mapping are available.
 
-For supported cards, the session copy can add cabinet output rules for the
-Stern shaker, playfield mechanisms, buttons, and letter inserts. **Enable Stern
-ROM cabinet, button, and matrix mappings** in the DOF tab to opt into these
-mappings; they are off by default. The rules use output labels from DOF Config
+For supported cards, the session copy adds cabinet output rules for the Stern
+shaker, playfield mechanisms, buttons, and letter inserts by default. Clear
+**Enable Stern ROM cabinet, button, and matrix mappings** in the DOF tab to
+disable these supported mappings. The rules use output labels from DOF Config
 Tool or unambiguous cabinet wiring. **Enable Stern ROM matrix award captions**
 is a separate experimental option, also off by default. Metallica's nine
 letters and Iron Maiden's MUMMY inserts use the configured matrix size and
@@ -526,7 +556,10 @@ the `libdof` library bundled with VPX 10.9 and require hardware it supports.
 The options affect the temporary per-session copy. To persist enabled mappings
 and Expression Lighting changes in your active Native DOF configuration, use
 **Apply to Native DOF INIs…** on the DOF tab; the app creates and reports a
-backup before writing. **Disable B2S backglass during Native DOF play** is
-available for setups where B2S also loads a DirectOutput plugin. Otherwise,
-switch off B2S in the SPIKE 2 launcher if you want the backglass server
-disabled; the controller still starts Native DOF for the prepared game.
+backup before writing. During VPX 10.8 play, SPIKE 2 also creates a staged
+`B2STableSettings.xml` with B2S plugins off. This keeps the B2S backglass while
+making SPIKE 2 the only DOF hardware owner. If that file cannot be changed (for
+example, the tables folder's `B2STableSettings.xml` is malformed), the player log
+says so and SPIKE 2 leaves DOF to the classic B2S `DirectOutput.dll` instead of
+starting a second host. **Disable B2S backglass during Native DOF play** is only
+a fallback for B2S installations that ignore that per-session setting.

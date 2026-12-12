@@ -74,6 +74,35 @@ def test_native_mechguard_restore_waits_for_guest_readiness(tmp_path, monkeypatc
     assert ready.is_file()
 
 
+def test_native_stop_records_shutdown_phases(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.logfile = tmp_path / "engine.log"
+    launch.logfile.write_text("engine output\n", encoding="utf-8")
+    phases = []
+    monkeypatch.setattr(launch._cleanup, "close", lambda: phases.append(launch.logfile.read_text(encoding="utf-8")))
+
+    launch.stop()
+    launch.stop()
+
+    assert len(phases) == 1
+    assert "shutdown requested; the engine has no guest save-flush acknowledgement" in phases[0]
+    log = launch.logfile.read_text(encoding="utf-8")
+    assert log.count("[native] shutdown requested") == 1
+    assert log.count("[native] engine process stopped") == 1
+
+
+def test_native_stop_is_not_failed_by_an_unwritable_engine_log(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.logfile = tmp_path / "logs-removed" / "engine.log"     # its folder is gone
+    closed = []
+    monkeypatch.setattr(launch._cleanup, "close", lambda: closed.append(True))
+
+    launch.stop()
+
+    assert closed == [True]
+    assert launch.process is None
+
+
 @pytest.mark.parametrize("external_lcd", [False, True])
 def test_native_attempt_carries_original_dof_settings_and_skips_unused_lcd_capture(tmp_path, monkeypatch, external_lcd):
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
@@ -519,12 +548,14 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
         ("playervr", "roomoffsetz"): "-50",
     }
 
-@pytest.mark.parametrize(("name", "disable_b2s", "override"), [
-    ("VPinballX64.exe", False, False),
-    ("VPinballX64.exe", True, True),
-    ("VPinballX_GL64.exe", False, False),
+@pytest.mark.parametrize(("name", "disable_b2s", "override", "vr"), [
+    ("VPinballX64.exe", False, False, False),
+    ("VPinballX64.exe", True, True, False),
+    ("VPinballX_GL64.exe", False, False, False),
+    ("VPinballX_GL64.exe", True, True, True),
+    ("VPinballX_GL64.exe", False, False, True),
 ])
-def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypatch, name, disable_b2s, override):
+def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypatch, name, disable_b2s, override, vr):
     from contextlib import contextmanager
     from unittest.mock import Mock
 
@@ -559,12 +590,25 @@ def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypat
     monkeypatch.setattr(play.padlaunch, "kit_load", dict)
     monkeypatch.setattr(padvpx, "vpx_ini_path", lambda: str(prefs))
     monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 0, 2051))
+    monkeypatch.setattr(vpxsetup, "legacy_vr_runtime", lambda _: ("SteamVR", ""))
+    capturing = []
+
+    @contextmanager
+    def capture(rect):
+        capturing.append(rect)
+        try:
+            yield
+        finally:
+            capturing.pop()
+
+    monkeypatch.setattr(play.vpx_lcd, "capture_target", capture)
     monkeypatch.setattr(native_session, "process_alive", lambda _: False)
     monkeypatch.setattr(win32process, "GetExitCodeProcess", lambda _: 0)
 
     @contextmanager
     def player(args, env):
         assert "-ExtMinimized" in args and "-DisableTrueFullscreen" in args
+        assert capturing == ([(280, 156, 1640, 924)] if vr else [])
         assert env["PAD_NATIVE_SESSION"] == str(tmp_path)
         assert args[-2:] == ["-play", str(tmp_path / "Table.vpx")]
         if disable_b2s or name == "VPinballX_GL64.exe":
@@ -575,26 +619,42 @@ def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypat
             if disable_b2s:
                 assert padvpx.vpx_ini_get(("ForceDisableB2S",), "Controller", ini)["ForceDisableB2S"] == "1"
             if name == "VPinballX_GL64.exe":
-                assert padvpx.vpx_ini_get(("AskToTurnOn",), "PlayerVR", ini)["AskToTurnOn"] == "2"
+                assert padvpx.vpx_ini_get(("AskToTurnOn",), "PlayerVR", ini)["AskToTurnOn"] == ("0" if vr else "2")
+                if vr:
+                    keys = ("CaptureExternalDMD", "CapturePUP")
+                    assert padvpx.vpx_ini_get(keys, "Player", ini) == dict.fromkeys(keys, "1")
             padvpx.vpx_ini_set({"Volume": 65}, "Player", ini)
         else:
             assert "-Ini" not in args
         yield object()
 
     launch.player.side_effect = player
-    assert play.play_native(launch, exe, tmp_path / "Table.vpx", 10, disable_b2s=disable_b2s,
+    assert play.play_native(launch, exe, tmp_path / "Table.vpx", 10, vr=vr, disable_b2s=disable_b2s,
                             vpx_arguments="-Ini custom.ini" if override else "") == 0
-    assert launch.display_rect == (1424, 16, 1904, 286)
+    assert launch.display_rect == ((280, 156, 1640, 924) if vr else (1424, 16, 1904, 286))
+    assert not capturing
+    assert "Capture" not in custom.read_text()
+    assert "Capture" not in prefs.read_text()
     launch.place_display.assert_called_once()
     plugin.assert_not_called()
     assert "Volume=90" in bgfx.read_text(encoding="utf-8")
     assert padvpx.vpx_ini_get(("Volume",), "Player", custom)["Volume"] == ("65" if override else "70")
     assert padvpx.vpx_ini_get(("Volume",), "Player", prefs)["Volume"] == (
-        "65" if name == "VPinballX_GL64.exe" else "80"
+        "65" if name == "VPinballX_GL64.exe" and not override else "80"
     )
     assert "AskToTurnOn=0" in prefs.read_text(encoding="utf-8")
-    with pytest.raises(ValueError, match="VR requires VPX 10.9"):
-        play.native_lcd_for_player(exe, vr=True)
+    if name == "VPinballX64.exe":
+        with pytest.raises(ValueError, match="OpenGL"):
+            play.native_lcd_for_player(exe, vr=True)
+        gl = tmp_path / "VPinballX_GL64.exe"
+        with pytest.raises(ValueError, match="OpenGL"):
+            play.resolve_vpx(exe, vr=True)
+        gl.write_bytes(headers)
+        assert play.resolve_vpx(exe, vr=True) == gl.resolve()
+        monkeypatch.setattr(vpxsetup, "vpx_file_version",
+                            lambda path: (10, 9, 0, 7122) if path == gl else (10, 8, 0, 2051))
+        with pytest.raises(ValueError, match="OpenGL"):
+            play.resolve_vpx(exe, vr=True)
 
 
 def test_native_poll_continues_during_switch_confirmation(monkeypatch):
@@ -1133,10 +1193,40 @@ def test_analysis_omits_unverified_boot_switches_and_uses_aerosmith_map(tmp_path
     assert resolved["interlock"] == "33"
     assert set(map(int, resolved["trough"].split("+"))) == set(range(71, 77))
 
+def test_late_and_recreated_lcd_windows_are_placed_over_capture_target(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.pid = 7
+    launch.display_rect = (-800, 20, -160, 380)
+    windows, moves = [], []
+    gui = SimpleNamespace(
+        EnumWindows=lambda callback, extra: [callback(hwnd, extra) for hwnd in windows],
+        IsWindow=windows.__contains__, IsWindowVisible=lambda _: visible,
+        GetClassName=lambda _: "unspike-display",
+        SetWindowLong=lambda *_: None, SetWindowPos=lambda *args: moves.append(args),
+        GetWindow=lambda *_: 0)
+    con = SimpleNamespace(GWL_STYLE=-16, WS_POPUP=1, WS_VISIBLE=2, HWND_TOPMOST=-1,
+                          SWP_NOACTIVATE=16, SWP_FRAMECHANGED=32, GW_HWNDPREV=3)
+    monkeypatch.setitem(sys.modules, "win32gui", gui)
+    monkeypatch.setitem(sys.modules, "win32con", con)
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda _: (0, 7)))
+    launch.place_display()
+    assert moves == []
+    for handle in (1, 2):
+        windows[:] = [handle]
+        visible = False
+        launch.keep_display_on_top()
+        assert launch._display_hwnd is None
+        visible = True
+        launch.keep_display_on_top()
+        launch.keep_display_on_top()
+    assert moves == [(hwnd, -1, -800, 20, 640, 360, 48) for hwnd in (1, 2)]
+
+
 def test_display_is_raised_again_when_a_window_overlaps_it(tmp_path, monkeypatch):
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
     launch.display_rect = (0, 0, 640, 360)
     launch.pid = 7
+    launch._display_hwnd = 1
     raised = []
     stack = {1: 2, 2: 3, 3: 0}  # LCD (1) is below the B2S (2) and a far-away window (3).
     rects = {2: (100, 100, 800, 500), 3: (2000, 0, 3000, 500)}
@@ -1168,6 +1258,7 @@ def test_keep_display_on_top_ignores_vanished_window_errors(tmp_path, monkeypatc
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
     launch.display_rect = (0, 0, 640, 360)
     launch.pid = 7
+    launch._display_hwnd = 1
     fake_pywintypes = SimpleNamespace(error=FakeWinError)
     fake_gui = SimpleNamespace(
         IsWindow=lambda hwnd: hwnd == 1,
@@ -1187,7 +1278,8 @@ def test_keep_display_on_top_ignores_vanished_window_errors(tmp_path, monkeypatc
     launch.keep_display_on_top()
     assert launch._display_hwnd == 1
 
-    fake_gui.IsWindow = lambda _: False
+    valid = iter((True, False))
+    fake_gui.IsWindow = lambda _: next(valid)
     fake_gui.GetWindow = raise_win_error
     launch.keep_display_on_top()
     assert launch._display_hwnd is None

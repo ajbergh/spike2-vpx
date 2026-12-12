@@ -658,6 +658,48 @@ def set_hide_b2s_dmd(tables_dir, game_name, hide):
     return True
 
 
+def set_b2s_plugins(tables_dir, enabled):
+    """Set B2S.Server's per-session plugin switch without changing another file."""
+    path = os.path.join(tables_dir, "B2STableSettings.xml")
+    want = "1" if enabled else "0"
+    try:
+        tree = ET.parse(path)
+        root = tree.getroot()
+    except FileNotFoundError:
+        root = ET.Element("B2STableSettings")
+        tree = ET.ElementTree(root)
+    except (ET.ParseError, OSError):
+        return False
+    node = root.find("ArePluginsOn")
+    if node is not None and (node.text or "").strip() == want:
+        return False
+    if node is None:
+        node = ET.SubElement(root, "ArePluginsOn")
+    node.text = want
+    tmp = path + ".tmp"
+    try:
+        tree.write(tmp, encoding="utf-8", xml_declaration=True)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+def b2s_plugins_on(tables_dir):
+    """B2S.Server's per-session plugin switch in *tables_dir*: True or False,
+    None when B2STableSettings.xml cannot be read or does not say."""
+    try:
+        node = ET.parse(os.path.join(tables_dir, "B2STableSettings.xml")).getroot().find("ArePluginsOn")
+    except (ET.ParseError, OSError):
+        return None
+    text = (node.text or "").strip() if node is not None else ""
+    return {"1": True, "0": False}.get(text)
+
+
 def bulb_names(directb2s):
     """The named bulbs of a .directb2s, in its order, each once: what
     B2SSetIllumination can light. [] when the file cannot be read."""
