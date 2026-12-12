@@ -111,9 +111,53 @@ def test_managed_10_8_session_owns_dof_even_with_classic_b2s_plugin(tmp_path, mo
     import native_session
     monkeypatch.setattr(native_session, "dof_context",
                         lambda _session: ("cabinet_rom", "base", "native", "vpx109"))
+    monkeypatch.setattr(native_session, "b2s_plugins_off", lambda _session: True)
 
     assert bridge.shadow_dof_init("managed-session", legacy_player=True)
     init.assert_called_once_with("cabinet_rom", "", native_run="managed-session")
+
+
+def test_managed_10_8_session_leaves_dof_to_b2s_when_its_plugins_stayed_on(tmp_path, monkeypatch):
+    # B2STableSettings.xml could not be changed (malformed, not staged): the
+    # classic B2S still loads DirectOutput, so a second host must not start.
+    bridge = pc.Bridge()
+    bridge.title = "cabinet_rom"
+    bridge.b2s = Mock(up=True)
+    init = Mock(return_value=True)
+    monkeypatch.setattr(bridge, "dof_init", init)
+    monkeypatch.setattr(pc, "_dof_backend_preference", lambda: "native")
+    monkeypatch.setattr(pc, "_dof_dirs", lambda **_: [tmp_path])
+    (tmp_path / "DirectOutput.dll").touch()
+    import native_session
+    monkeypatch.setattr(native_session, "dof_context",
+                        lambda _session: ("cabinet_rom", "base", "native", "vpx109"))
+    monkeypatch.setattr(native_session, "b2s_plugins_off", lambda _session: False)
+
+    assert not bridge.shadow_dof_init("managed-session", legacy_player=True)
+    init.assert_not_called()
+
+
+def test_session_record_says_whether_b2s_plugins_were_turned_off(tmp_path):
+    import native_session
+    import padcabinet
+
+    session = tmp_path / "session"
+    session.mkdir()
+    record = session / native_session.SESSION_RECORD
+    record.write_text(json.dumps({"session": str(session), "b2s_plugins_off": True}), encoding="utf-8")
+    assert native_session.b2s_plugins_off(str(session))
+    record.write_text(json.dumps({"session": str(session)}), encoding="utf-8")
+    assert not native_session.b2s_plugins_off(str(session))
+    assert not native_session.b2s_plugins_off("")
+
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    assert padcabinet.b2s_plugins_on(str(tables)) is None
+    assert padcabinet.set_b2s_plugins(str(tables), False)
+    assert padcabinet.b2s_plugins_on(str(tables)) is False
+    (tables / "B2STableSettings.xml").write_text("<not xml", encoding="utf-8")
+    assert not padcabinet.set_b2s_plugins(str(tables), False)
+    assert padcabinet.b2s_plugins_on(str(tables)) is None
 
 
 @pytest.mark.parametrize("native", [False, True])

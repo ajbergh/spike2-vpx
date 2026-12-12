@@ -351,16 +351,26 @@ class Player:
             return ""
         table = Path(game.table)
         matches = [m["table"].get("name") for m in padvpx.maps().values()
-                   if m["game"].casefold() == game.title and m["output"]
-                   and m["output"].casefold() == table.name.casefold() and m["table"].get("name")]
+                   if m["game"].casefold() == game.title and m["table"].get("name")
+                   and table.name.casefold() in (name.casefold() for name in padvpx.output_names(m))]
         return matches[0] if len(set(matches)) == 1 else table.stem
 
     def remove(self, game):
+        """Remove *game* from the library and delete its unused app-managed card image.
+
+        The removal is committed before the image is deleted, so a locked image
+        does not undo it or report it as failed: the path of an image that could
+        not be deleted is returned, else None.
+        """
         previous = self.library_tables()
         self.setup.settings["games"] = [asdict(row) for row in self.library() if row != game]
         self.setup.save()
         self.prune_if_tables_changed(previous)
-        self.retire_card(game, strict=True)
+        try:
+            self.retire_card(game, strict=True)
+        except OSError:
+            return game.image
+        return None
 
     def relink_image(self, previous, image):
         if image.title != previous.title:
@@ -830,7 +840,7 @@ class Player:
             ready_builds_on = [
                 match for match in matches
                 if padvpx.maps_json(match[1]).get("builds_on") and match[1]["output"]
-                and table.with_name(match[1]["output"]).is_file()
+                and padvpx.existing_output(match[1], str(table.parent))
             ]
             if len(ready_builds_on) == 1:
                 title, info = ready_builds_on[0]
@@ -841,7 +851,10 @@ class Player:
             raise ValueError("This table map does not name a prepared output file.")
         progress(f"Creating a playable copy for {game.name}…", False)
         builds_on = padvpx.maps_json(info).get("builds_on")
-        if builds_on and not table.with_name(info["output"]).is_file():
+        # a table patched under a name an earlier release of the map used
+        # keeps it: the library pairs the game with that path
+        base_name = padvpx.existing_output(info, str(table.parent)) if builds_on else ""
+        if builds_on and not base_name:
             what = builds_on.get("what", "the author's own table")
             url = builds_on.get("url", "its author")
             raise ValueError(
@@ -851,7 +864,7 @@ class Player:
         with TemporaryDirectory(prefix=".spike2-vpx-", dir=table.parent, ignore_cleanup_errors=True) as stage:
             stage = Path(stage)
             if builds_on:
-                base_table = table.with_name(info["output"])
+                base_table = table.with_name(base_name)
                 shutil.copy2(base_table, stage / base_table.name)
                 for extra_suffix in (".script.vbs", ".patch.json"):
                     side = base_table.with_name(base_table.stem + extra_suffix)
@@ -861,7 +874,7 @@ class Player:
                 if padvpx.patch(str(table), outdir=str(stage), title=title, log=log,
                                 configure_cabinet=False, user_maps=user_maps):
                     raise RuntimeError("Table conversion failed. See the player log for details.")
-            prepared = stage / info["output"]
+            prepared = stage / (base_name or info["output"])
             helper = stage / "PADSPIKE2.vbs"
             if not helper.exists():
                 shutil.copyfile(RIG / "vpx" / helper.name, helper)

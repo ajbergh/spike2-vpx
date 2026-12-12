@@ -210,15 +210,30 @@ class LinuxShutdownAndShimContractTest(unittest.TestCase):
         loader = hwshim[read_start:load_start]
         self.assertIn("got == SLOTSIZE", loader)
         self.assertIn("real_read(fd, &extra, 1) == 0", loader)
-        save_start = hwshim.index("static void nv_save(void)\n{", load_start)
+        save_start = hwshim.index("static int nv_save(void)\n{", load_start)
         load = hwshim[load_start:save_start]
         self.assertIn('snprintf(backup, sizeof backup, "%s.prev", path);', load)
         self.assertIn("nv_recovered = 1", load)
+        # a short read leaves zeros, never the previous file's tail
+        self.assertLess(loader.index("store[0][i] = 0"), loader.index("real_read(fd, store[0] + got"))
+
+    def test_nvram_seeds_from_the_shared_file_only_when_no_generation_exists(self):
+        # A short nvram-<title>.bin left by the pre-0.8.5 O_TRUNC save is still
+        # this title's chip: it must not be replaced by the shared file, which
+        # can be another title's EEPROM.
+        hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
+        load_start = hwshim.index("static void nv_load(void)\n{")
+        load = hwshim[load_start:hwshim.index("static int nv_save(void)\n{", load_start)]
+        partial = load.index("if (loaded != 1 && (primary < 0 || previous < 0))")
+        seed = load.index("loaded = nv_read_file(NV_PATH);")
+        self.assertLess(partial, seed)
+        self.assertIn("loaded = 1;", load[partial:seed])
+        self.assertIn("if (loaded != 1 && !getenv(\"PAD_NV_BLANK\"))", load[partial:seed])
 
     def test_nvram_save_flushes_a_staged_generation_before_promotion(self):
         hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
-        save_start = hwshim.index("static void nv_save(void)\n{")
-        save = hwshim[save_start:hwshim.index("/* ITEM 17", save_start)]
+        save_start = hwshim.index("static int nv_save(void)\n{")
+        save = hwshim[save_start:hwshim.index("static void nv_commit_pending(int force)\n{", save_start)]
         self.assertIn('snprintf(tmp, sizeof tmp, "%s.tmp", path);', save)
         self.assertIn("while (written < SLOTSIZE)", save)
         self.assertIn("real_fsync(fd)", save)
@@ -227,6 +242,44 @@ class LinuxShutdownAndShimContractTest(unittest.TestCase):
         self.assertIn("virtual int sync()", patch)
         self.assertIn("FlushFileBuffers(h_)", patch)
         self.assertIn("MOVEFILE_WRITE_THROUGH", patch)
+
+    def test_nvram_save_keeps_the_new_generation_when_rotation_fails(self):
+        # A .prev held open by antivirus costs the older generation, never the
+        # flushed new one.
+        hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
+        save_start = hwshim.index("static int nv_save(void)\n{")
+        save = hwshim[save_start:hwshim.index("static void nv_commit_pending(int force)\n{", save_start)]
+        rotate = save[save.index("real_rename(path, backup)"):save.index("real_rename(tmp, path)")]
+        self.assertNotIn("return", rotate)
+        self.assertIn("saving the new one anyway", rotate)
+
+    def test_nvram_writes_are_coalesced_off_the_i2c_path(self):
+        hwshim = (ROOT / "tools" / "spike2_emu" / "hwshim.c").read_text(encoding="utf-8")
+        do_msg = hwshim[hwshim.index("static void do_msg(int slot, struct i2c_msg *m)\n{"):]
+        do_msg = do_msg[:do_msg.index("\n}\n")]
+        self.assertIn("nv_note_write();", do_msg)
+        self.assertNotIn("nv_save()", do_msg)
+        self.assertIn("nv_commit_pending(0);", do_msg)
+        usleep = hwshim[hwshim.index("int shim_usleep(unsigned int us)\n{"):]
+        self.assertIn("nv_commit_pending(0);", usleep[:usleep.index("\n}\n")])
+        commit = hwshim[hwshim.index("static void nv_commit_pending(int force)\n{"):]
+        commit = commit[:commit.index("\n}\n")]
+        # cleared before the bytes are copied out, so a concurrent write is not lost
+        self.assertLess(commit.index("nv_dirty = 0;"), commit.index("nv_save()"))
+        self.assertIn("nv_dirty = 1;", commit)          # a failed commit is retried
+        self.assertIn("__sync_lock_test_and_set(&nv_commit_lock, 1)", commit)
+
+    def test_run_recordings_carry_the_previous_nvram_generation(self):
+        import runrec
+
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / "data"
+            data.mkdir()
+            (data / "nvram-turtles_le.bin").write_bytes(b"now")
+            (data / "nvram-turtles_le.bin.prev").write_bytes(b"before")
+            rels = [rel for rel, _path in runrec.nvram_items(root, "turtles_le")]
+        self.assertIn("nvram-turtles_le.bin", rels)
+        self.assertIn("nvram-turtles_le.bin.prev", rels)
 
 
 if __name__ == "__main__":

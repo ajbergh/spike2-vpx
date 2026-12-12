@@ -160,13 +160,28 @@ out:
 ## Native save durability
 
 The guest shim stores each game's 64 KiB EEPROM in its persistent upper layer.
-On an EEPROM write it writes a temporary generation, checks the complete write,
-flushes it, rotates the current image to `.prev`, and promotes the temporary
-file. Startup accepts only complete images and falls back to `.prev` if the
-current generation is missing or incomplete. The pinned Windows engine maps
-guest `fsync`/`fdatasync` to `FlushFileBuffers` and makes renames write-through.
+A commit writes a temporary generation, checks the complete write, flushes it,
+rotates the current image to `.prev`, and promotes the temporary file. If the
+rotation fails (for example, antivirus holds `.prev` open), the new generation
+is still promoted and only the older one is lost. Startup prefers a complete
+current image, then a complete `.prev`. If neither is complete, it keeps the
+title's own incomplete image (the missing tail reads as zeros) and never
+replaces it with the shared `nvram.bin`, which can belong to another title. It
+seeds from `nvram.bin` only when the title has no image at all. The pinned
+Windows engine maps guest `fsync`/`fdatasync` to `FlushFileBuffers` and makes
+renames write-through.
+
+Commits are coalesced so the game's i2c thread does not wait on a disk flush
+for every page it writes. The first EEPROM write after a quiet period commits
+at once. Writes that follow within 200 ms are folded into one commit once the
+window has passed. The shim checks for a pending commit on every i2c
+transaction and in its `usleep` interposer, and a clean guest `exit` forces one.
+A failed commit is retried after a second. The engine is ended by killing its
+process, so writes from the last ~200 ms before a kill can be lost.
 Failures are logged; set `PAD_NV_TRACE=1` in the launch environment to log every
 successful EEPROM generation (the default logs the first and each hundredth).
+`runrec` recordings capture and restore `nvram-<game>.bin.prev` with the current
+image, so a replay cannot boot from a stale previous generation.
 
 The pinned engine does not expose a cooperative guest save request or
 acknowledgement. Shutdown logging records when teardown begins and ends, but

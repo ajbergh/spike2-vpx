@@ -435,7 +435,8 @@ paths and logs. Add favorites and optional local PNG or GIF artwork, and use
 Use **Remove pairing…** to remove an entry from the library. An unused SD-card
 image and its prepared VPX cache are deleted; source images and original table
 files outside the cache, and cached files still used by another pairing, are
-kept.
+kept. If another program has the cached image open, the pairing is still
+removed and the status line shows the image's path so you can delete it later.
 
 The app can use the main image from the matching `.directb2s` file as its
 preview. You can override it using **Choose artwork…** or reset it with
@@ -548,6 +549,8 @@ and Expression Lighting changes in your active Native DOF configuration, use
 **Apply to Native DOF INIs…** on the DOF tab; the app creates and reports a
 backup before writing. During VPX 10.8 play, SPIKE 2 also creates a staged
 `B2STableSettings.xml` with B2S plugins off. This keeps the B2S backglass while
-making SPIKE 2 the only DOF hardware owner. **Disable B2S backglass during
-Native DOF play** is only a fallback for B2S installations that ignore that
-per-session setting.
+making SPIKE 2 the only DOF hardware owner. If that file cannot be changed (for
+example, the tables folder's `B2STableSettings.xml` is malformed), the player log
+says so and SPIKE 2 leaves DOF to the classic B2S `DirectOutput.dll` instead of
+starting a second host. **Disable B2S backglass during Native DOF play** is only
+a fallback for B2S installations that ignore that per-session setting.

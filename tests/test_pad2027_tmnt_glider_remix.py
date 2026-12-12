@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,7 @@ import vpxsetup  # noqa: E402
 GLIDER = VPX / "turtles_le_glider.vpxmap.json"
 LE = VPX / "turtles_le.vpxmap.json"
 OWN = {
-    "_", "title", "output", "table", "retrofit_timers", "repatch", "builds_on",
+    "_", "title", "output", "output_was", "table", "retrofit_timers", "repatch", "builds_on",
     "raw_coil_rewrite", "glider", "listed", "game",
     "dof_only_solenoids", "dof_only_switches", "switch_rewrite",
 }
@@ -80,6 +81,12 @@ def test_the_glider_code_follows_the_servo_and_reports_the_opto():
     assert "If padGliderOn = 1 Then PadGliderSteer 0" in vbs
     assert "GL_Diverter.StartAngle = 4 : GL_Diverter.EndAngle = 4 : GL_Diverter.RotateToEnd" in vbs
     assert "GL_primGlider.RotY = 4 : GL_primGlider2.RotY = 4" in vbs
+    # centring overwrites the table's angles: they go back before a turn
+    save = "padGliderA0 = GL_Diverter.StartAngle : padGliderA1 = GL_Diverter.EndAngle"
+    assert vbs.index(save) < vbs.index("\tGL_SetDiverter 1")
+    restore = ("If Not IsEmpty(padGliderA0) Then GL_Diverter.StartAngle = padGliderA0 : "
+               "GL_Diverter.EndAngle = padGliderA1")
+    assert vbs.index(restore) < vbs.index("\t\tGL_SetDiverter dir")
     assert "padGliderHeld.Exists(k)" in vbs and "GameTime - padGliderT0 < 3000" in vbs
     assert "If padGliderOn = 0 Then PadGliderTimer.Enabled = False" in vbs
 
@@ -130,6 +137,55 @@ def test_the_glider_title_waits_for_the_authors_table(monkeypatch, tmp_path, cap
     assert padvpx.patch(str(src), title="turtles_le_glider") == 2
     out = capsys.readouterr().out
     assert "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx" in out and "drive.google.com" in out
+
+
+def test_the_glider_map_keeps_its_earlier_output_name():
+    info = padvpx.maps()["turtles_le_glider"]
+    assert padvpx.output_names(info) == [
+        "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx",
+        "Teenage Mutant Ninja Turtles with Glider (PAD).vpx",
+    ]
+
+
+def test_patch_again_patches_a_table_under_its_earlier_name_in_place(monkeypatch, tmp_path):
+    # A player's table patched before the map renamed its output keeps its
+    # name (the library pairs the game with that path) and is patched again.
+    info = padvpx.maps()["turtles_le_glider"]
+    old_name, new_name = info["output_was"][0], info["output"]
+    src = tmp_path / "TMNT.vpx"
+    src.write_bytes(b"download")
+    old = tmp_path / old_name
+    old.write_bytes(b"his glider table")
+    monkeypatch.setattr(padvpx, "fitting", lambda p, user_maps=None: [("turtles_le_glider", info)])
+    monkeypatch.setattr(padvpx, "same_download", lambda out, table: False)
+    monkeypatch.setattr(padvpx, "patch_of_this", lambda out, fits: out == str(old))
+    monkeypatch.setattr(padvpx, "copy_backglass", lambda *a: None)
+
+    def run(cmd, **_):
+        work = Path(cmd[3])                 # padvpx.patch_cmd: py, patcher, table, outdir
+        (work / new_name).write_bytes(b"fresh patch")
+        (work / (new_name[:-4] + ".script.vbs")).write_text("' fresh\n", encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(padvpx, "subprocess", SimpleNamespace(run=run))
+    kept = []
+    monkeypatch.setattr(padvpx, "keep_edits",
+                        lambda table, out, fresh, work, fits, log=None: kept.append((out, fresh)))
+
+    assert padvpx.patch(str(src), title="turtles_le_glider") == 0
+    (out, fresh), = kept
+    assert out == str(old)
+    assert Path(fresh).name == old_name
+    assert not (tmp_path / new_name).exists()
+
+
+def test_the_patched_glider_table_is_found_under_its_earlier_name(tmp_path):
+    info = padvpx.maps()["turtles_le_glider"]
+    assert padvpx.existing_output(info, str(tmp_path)) == ""
+    (tmp_path / info["output_was"][0]).write_bytes(b"")
+    assert padvpx.existing_output(info, str(tmp_path)) == info["output_was"][0]
+    (tmp_path / info["output"]).write_bytes(b"")
+    assert padvpx.existing_output(info, str(tmp_path)) == info["output"]
 
 
 def test_a_shared_pad_table_is_read_for_its_patch_again_marks(tmp_path):

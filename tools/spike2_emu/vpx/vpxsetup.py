@@ -403,11 +403,13 @@ def known_tables(tables_dir=None):
         out_name = info["output"] or ""
         row = rows.get(out_name or title)
         if row is None:
+            # a table patched under a name an earlier release of the map used
+            # is still this row's patched table (padvpx.existing_output)
+            present = padvpx.existing_output(info, tables_dir) if out_name and tables_dir else ""
             row = rows[out_name or title] = {
                 "name": t.get("name") or title, "by": t.get("by") or "",
                 "where": t.get("where") or "", "url": t.get("url") or "", "output": out_name,
-                "patched": bool(out_name and tables_dir
-                                and os.path.isfile(os.path.join(tables_dir, out_name))),
+                "patched": bool(present), "present": present,
                 "titles": [], "models": {}, "fits": []}
         row["titles"].append(title)
         row["url"] = row["url"] or t.get("url") or cat_urls.get(title, "")
@@ -422,11 +424,12 @@ def known_tables(tables_dir=None):
     for row in rows.values():
         title, _ = padvpx.choose(row.pop("fits"))
         marks = row.pop("marks")
+        present = row.pop("present")
         row.update(title=title, platform=padvpx.platform_of(title),
                    card=padlaunch.card_for(title, padvpx.platform_of(title)) or "",
-                   patched_title=patched_title(tables_dir, row["output"]) if row["patched"] else "",
-                   repatch=missed_fixes(tables_dir, row["output"], marks) if row["patched"] else [],
-                   source=patched_from(tables_dir, row["output"]) if row["patched"] else "")
+                   patched_title=patched_title(tables_dir, present) if row["patched"] else "",
+                   repatch=missed_fixes(tables_dir, present, marks) if row["patched"] else [],
+                   source=patched_from(tables_dir, present) if row["patched"] else "")
         out.append(row)
     return out
 

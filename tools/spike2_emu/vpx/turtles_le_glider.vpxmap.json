@@ -21,6 +21,9 @@
   "patcher": "patch_turtles_le.py",
   "model": "LE",
   "output": "Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx",
+  "output_was": [
+    "Teenage Mutant Ninja Turtles with Glider (PAD).vpx"
+  ],
   "table": {
     "name": "Teenage Mutant Ninja Turtles LE with Glider",
     "by": "Msaint30, on Bigus / Cheese3075's mash-up",

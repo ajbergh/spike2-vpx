@@ -115,9 +115,17 @@ def _is_plain_directory(path):
     return True
 
 
+#: The readable parts of a prepared table's cache name, and its key, are
+#: kept short: the cache sits under %LOCALAPPDATA%\Spike2Vpx\native-tables\<scope>,
+#: and a long user name there must not push the file past MAX_PATH, where
+#: reading and writing it fail and every launch prepares the table afresh.
+_CACHE_PART_CHARS = 24
+_CACHE_KEY_CHARS = 32
+
+
 def _cache_name_part(value, fallback):
     part = re.sub(r"[^a-z0-9_-]+", "-", str(value).casefold()).strip("-_")
-    return part[:48] or fallback
+    return part[:_CACHE_PART_CHARS].rstrip("-_") or fallback
 
 
 def _prepared_table_path(cache_dir, source, script, mapping, title, vr, native_lcd):
@@ -131,7 +139,7 @@ def _prepared_table_path(cache_dir, source, script, mapping, title, vr, native_l
     game = _cache_name_part(title, "game")
     table = _cache_name_part(source.stem, "table")
     mode = "vr" if vr else "desktop"
-    return cache_dir / scope / f"{game}-{table}-{mode}-{key.hexdigest()}.vpx"
+    return cache_dir / scope / f"{game}-{table}-{mode}-{key.hexdigest()[:_CACHE_KEY_CHARS]}.vpx"
 
 
 def _write_scope_meta(scope_dir, source, info, title, target_name):
@@ -902,6 +910,12 @@ def play_native(launch, exe, table, timeout, progress=None, *, disable_b2s=False
 
             if padcabinet.set_b2s_plugins(Path(table).parent, False):
                 padlaunch.log("B2S: plugins off for this SPIKE 2 session; backglass remains on")
+            # what the staged settings say now, not what was asked: a file
+            # that cannot be parsed is left as it was, plugins and all
+            launch.b2s_plugins_off = padcabinet.b2s_plugins_on(Path(table).parent) is False
+            if not launch.b2s_plugins_off:
+                padlaunch.log("B2S: could not turn plugins off for this session; "
+                              "a classic B2S DirectOutput keeps DOF")
     with ExitStack() as cleanup:
         ini = None
         if plugin:

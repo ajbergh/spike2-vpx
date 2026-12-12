@@ -1424,13 +1424,17 @@ class PlayerWindow:
                                    parent=self.root):
             return
         try:
-            self.player.remove(self.game)
+            kept_image = self.player.remove(self.game)
         except OSError as exc:
             self.reload_library()
             messagebox.showerror("Remove pairing", str(exc), parent=self.root)
             return
         self.reload_library()
-        self.summary.configure(text="Pairing removed.")
+        if kept_image:
+            self.summary.configure(text="Pairing removed. The cached image is in use and was kept; "
+                                        f"delete it later if you no longer need it: {kept_image}")
+        else:
+            self.summary.configure(text="Pairing removed.")
 
     @staticmethod
     def same_game(left, right):

@@ -91,6 +91,18 @@ def test_native_stop_records_shutdown_phases(tmp_path, monkeypatch):
     assert log.count("[native] engine process stopped") == 1
 
 
+def test_native_stop_is_not_failed_by_an_unwritable_engine_log(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.logfile = tmp_path / "logs-removed" / "engine.log"     # its folder is gone
+    closed = []
+    monkeypatch.setattr(launch._cleanup, "close", lambda: closed.append(True))
+
+    launch.stop()
+
+    assert closed == [True]
+    assert launch.process is None
+
+
 @pytest.mark.parametrize("external_lcd", [False, True])
 def test_native_attempt_carries_original_dof_settings_and_skips_unused_lcd_capture(tmp_path, monkeypatch, external_lcd):
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)

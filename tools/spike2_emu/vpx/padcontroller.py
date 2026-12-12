@@ -2702,7 +2702,7 @@ class Bridge:
 
     def shadow_dof_init(self, native_run="", *, legacy_player=False, rom=""):
         """Start a host for scripted tables when B2S does not supply DOF."""
-        from native_session import configured_runtime, dof_context
+        from native_session import b2s_plugins_off, configured_runtime, dof_context
 
         self._shadow_owns_dof = False
         if not native_run and configured_runtime() is None:
@@ -2710,8 +2710,12 @@ class Bridge:
         self._dof_disabled = _dof_backend_preference() == "disabled"
         if self._dof_disabled:
             return False
-        session_backend = dof_context(native_run)[2] if native_run else ""
-        if self.b2s and self.b2s.up and not session_backend:
+        # The session owns DOF only where its launch actually turned B2S's
+        # plugins off: a B2STableSettings.xml it could not change leaves a
+        # classic B2S loading DirectOutput, and two hosts would fight over it.
+        session_owns = bool(native_run and dof_context(native_run)[2]
+                            and b2s_plugins_off(native_run))
+        if self.b2s and self.b2s.up and not session_owns:
             modern_b2s = not legacy_player and _vpx_10_9_info()[-1] == "1"
             if not modern_b2s and any(
                 os.path.isfile(os.path.join(folder, arch, "DirectOutput.dll"))

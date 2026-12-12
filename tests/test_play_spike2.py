@@ -378,6 +378,18 @@ class PrepareInPlaceTest(unittest.TestCase):
                 self.assertFalse((scope_dir / "leftover.tmp").exists())
                 self.assertTrue((scope_dir / play._SCOPE_META).is_file())
 
+    def test_prepared_table_cache_name_stays_short_for_long_names(self):
+        # The cache lives under the user's profile; a long title and table
+        # name must not push the file name toward MAX_PATH.
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / ("Teenage Mutant Ninja Turtles LE with Glider and a very long name" + " x" * 40 + ".vpx")
+            table.write_bytes(b"v1")
+            path = play._prepared_table_path(root / "cache", table, "script", {}, "turtles_le_glider_" * 5,
+                                             False, True)
+            self.assertLessEqual(len(path.name), 24 + 1 + 24 + 1 + len("desktop") + 1 + 32 + len(".vpx"))
+            self.assertTrue(path.name.startswith("turtles_le_glider_turtle-teenage-mutant-ninja-tur-desktop-"))
+
     def test_prune_table_cache_removes_legacy_stale_and_superseded_cli_scopes(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

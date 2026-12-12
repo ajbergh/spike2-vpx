@@ -1119,6 +1119,26 @@ def test_remove_pairing_deletes_unshared_managed_card(player, tmp_path):
     assert not player.library()
 
 
+def test_remove_pairing_is_committed_when_the_managed_card_is_locked(player, tmp_path, monkeypatch):
+    image = tmp_path / "images" / "godzilla_le-1.12.0-card.raw"
+    image.parent.mkdir()
+    image.write_bytes(b"card")
+    game = Game("godzilla_le", str(image), str(tmp_path / "Godzilla.vpx"))
+    player.save(game)
+    real_unlink = Path.unlink
+
+    def locked(path, *args, **kwargs):
+        if path == image:
+            raise PermissionError("in use by another process")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+
+    assert player.remove(game) == str(image)
+    assert not player.library()
+    assert image.is_file()
+
+
 def test_remove_pairing_keeps_external_and_still_referenced_images(player, tmp_path):
     cached = tmp_path / "images" / "shared.raw"
     cached.parent.mkdir()

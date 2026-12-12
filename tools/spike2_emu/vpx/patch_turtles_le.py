@@ -147,7 +147,8 @@ def glider_subs(g):
     levels point left, high ones right, the middle is centred. His own
     GL_Timer, which caught and steered the ball by itself, is switched off.
     Its newer GL_SetDiverter only turns left or right, so a centred servo
-    centres the diverter and models directly. A table without his glider
+    centres the diverter and models directly, and the table's own diverter
+    angles are put back before the next left or right turn. A table without his glider
     leaves the timer off and nothing else."""
     x0, x1 = g["deck"]["x"]
     y0, y1 = g["deck"]["y"]
@@ -163,12 +164,16 @@ def glider_subs(g):
         "' deck, %d ms at most, then rolls off to the left as the table's own glider let it."
         % g["hold_ms"],
         "Dim padGliderOn, padGlider91, padGliderLvl, padGliderDir, padGliderT0, padGliderHeld",
+        "Dim padGliderA0, padGliderA1",
         "padGliderOn = -1 : padGlider91 = False : padGliderLvl = -1 : padGliderDir = 0 : padGliderT0 = 0",
         "Set padGliderHeld = CreateObject(\"Scripting.Dictionary\")",
         "Sub PadGliderStart",
         "\tpadGliderOn = 0",
         "\tOn Error Resume Next",
         "\tGL_Timer.Enabled = False",
+        # the table's own diverter angles, put back before each left or right
+        # turn: centring overwrites them, and GL_SetDiverter may only rotate
+        "\tpadGliderA0 = GL_Diverter.StartAngle : padGliderA1 = GL_Diverter.EndAngle",
         "\tErr.Clear",
         "\tGL_SetDiverter 1",
         "\tIf Err.Number = 0 Then padGliderOn = 1",
@@ -184,6 +189,7 @@ def glider_subs(g):
         % (c["angle"], c["angle"]),
         "\t\tGL_primGlider.RotY = %s : GL_primGlider2.RotY = %s" % (c["model"], c["model"]),
         "\tElse",
+        "\t\tIf Not IsEmpty(padGliderA0) Then GL_Diverter.StartAngle = padGliderA0 : GL_Diverter.EndAngle = padGliderA1",
         "\t\tGL_SetDiverter dir",
         "\tEnd If",
         "\tOn Error GoTo 0",

@@ -94,6 +94,9 @@ def _read_maps(directory, include_revision):
                           "table": m.get("table") or {},
                           "detect_not": m.get("detect_not", []),
                           "output": m.get("output", ""), "model": m.get("model", ""),
+                          # names earlier releases of the map gave the patched table
+                          "output_was": [n for n in m.get("output_was") or []
+                                         if isinstance(n, str) and n],
                           "builds_on": m.get("builds_on"),
                           "preferred": bool(m.get("preferred")),
                           # a ROM table's map names its own patcher
@@ -313,14 +316,22 @@ def patch(table_path, outdir=None, card=None, title=None, log=None, *,
               % (title, " (%s)" % info["model"] if info["model"] else "",
                  " or ".join(others), others[0]))
     outdir = outdir or os.path.dirname(os.path.abspath(table_path))
-    out = os.path.join(outdir, info["output"] or
-                       os.path.splitext(os.path.basename(table_path))[0] + " (PAD).vpx")
+    made_as = info["output"] or os.path.splitext(os.path.basename(table_path))[0] + " (PAD).vpx"
+    out = os.path.join(outdir, made_as)
     # PAD-1872: patching again over a (PAD) table made from this download
     # patches into a scratch folder first, then keeps the player's own
     # changes to the old one (keep_edits)
     # PAD-2027: or a player's own (PAD) copy of this same table, shared as a
     # file (Msaint30's TMNT with Glider), whose record names another download
     again = os.path.isfile(out) and (same_download(out, table_path) or patch_of_this(out, fits))
+    if not os.path.isfile(out):
+        # a table patched under a name an earlier release of the map used is
+        # patched again where it is, under that name
+        earlier = existing_output(info, outdir)
+        if earlier and earlier != made_as:
+            old = os.path.join(outdir, earlier)
+            if same_download(old, table_path) or patch_of_this(old, fits):
+                out, again = old, True
     builds_on = maps_json(info).get("builds_on")
     if builds_on and not again:
         # PAD-2027: this title is made on top of someone's own table: without
@@ -340,6 +351,8 @@ def patch(table_path, outdir=None, card=None, title=None, log=None, *,
         else:
             r = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW)
+        if r.returncode == 0 and again and os.path.basename(out) != made_as:
+            _rename_patch_files(work, made_as, os.path.basename(out))
         if r.returncode == 0:
             try:
                 import vpxmerge
@@ -374,6 +387,35 @@ def patch(table_path, outdir=None, card=None, title=None, log=None, *,
                 print(line)
         print("open \"%s\" in Visual Pinball; the game starts with it when its card is known" % out)
     return r.returncode
+
+
+def output_names(info):
+    """The patched table's file name, then the names earlier releases of its
+    map gave it (`output_was`). A table patched under an earlier name keeps
+    that name: the player's library pairs the game with its path."""
+    names = [info["output"]] if info.get("output") else []
+    for name in info.get("output_was") or []:
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def existing_output(info, directory):
+    """The name this map's patched table already has in *directory*: its
+    current output name first, then an earlier one. "" when none is there."""
+    for name in output_names(info):
+        if os.path.isfile(os.path.join(directory, name)):
+            return name
+    return ""
+
+
+def _rename_patch_files(work, made_as, keep_as):
+    """Move the patch the patcher wrote as `made_as` in the scratch folder
+    `work`, and every file beside it with the same stem, to `keep_as`."""
+    made_stem, keep_stem = made_as[:-4], keep_as[:-4]
+    for f in os.listdir(work):
+        if f == made_as or f.startswith(made_stem + "."):
+            os.replace(os.path.join(work, f), os.path.join(work, keep_stem + f[len(made_stem):]))
 
 
 def maps_json(info):

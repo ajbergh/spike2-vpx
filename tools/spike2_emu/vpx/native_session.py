@@ -287,6 +287,20 @@ def dof_context(session):
     return "", "", "", ""
 
 
+def b2s_plugins_off(session):
+    """Whether the launch of *session* turned B2S.Server's plugins off, so a
+    classic B2S backglass cannot load DirectOutput beside the session's DOF."""
+    if session:
+        folder = Path(session)
+        try:
+            record = json.loads((folder / SESSION_RECORD).read_text(encoding="utf-8"))
+            if Path(record["session"]) == folder:
+                return record.get("b2s_plugins_off") is True
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return False
+
+
 class NativeLaunch:
     def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None,
                  hardware_video=True, perf_log=False):
@@ -306,6 +320,9 @@ class NativeLaunch:
         self.dof_base = ""
         self.dof_backend = ""
         self.dof_player_dir = ""
+        # play_spike2 turned B2S.Server's plugins off in the staged table
+        # settings (and read them back off)
+        self.b2s_plugins_off = False
         self.cancelled = threading.Event()
         self._cleanup_lock = threading.Lock()
         self._stopped = False
@@ -434,7 +451,8 @@ class NativeLaunch:
                        "session": str(self.session), "log": str(self.logfile),
                        "original_table": self.original_table, "dof_strips": self.dof_strips,
                        "dof_base": self.dof_base, "dof_backend": self.dof_backend,
-                       "dof_player_dir": self.dof_player_dir}
+                       "dof_player_dir": self.dof_player_dir,
+                       "b2s_plugins_off": bool(self.b2s_plugins_off)}
         self._write_record(self.session / SESSION_RECORD)
         if self.direct:
             self._publish(self._attempt)
@@ -747,10 +765,15 @@ class NativeLaunch:
                     self._log_shutdown_phase("engine process stopped")
 
     def _log_shutdown_phase(self, phase):
+        """Note a shutdown step in the engine log. Never in the way of stopping:
+        a log that cannot be written (folder gone, disk full) is skipped."""
         logfile = getattr(self, "logfile", None)
         if logfile is not None:
-            with logfile.open("ab") as stream:
-                stream.write(f"[native] {phase}\n".encode("utf-8"))
+            try:
+                with logfile.open("ab") as stream:
+                    stream.write(f"[native] {phase}\n".encode("utf-8"))
+            except OSError:
+                pass
 
 
 if os.name != "nt":

@@ -56,7 +56,7 @@ build** until a native run has been recorded. [Native test catalog](../tools/spi
 | Rush | LE | [Rush LE Tribute 2.0.2](https://vpuniverse.com/files/file/32514-rush-le-tribute-20/) | Blades, speakers | Pending |
 | Star Wars (2017) | Pro | Llyrric’s Stern-layout build dated July 13, 2025. [Author’s beta thread](https://vpuniverse.com/forums/topic/6988-star-wars-2017-stern-inspired/page/2/) | Topper | Pending |
 | Teenage Mutant Ninja Turtles | Pro | [Teenage Mutant Ninja Turtles (Stern–Data East mash-up) v2.86d](https://vpuniverse.com/files/file/22296-teenage-mutant-ninja-turtles-stern-data-east-remix-v286-table/) | Unverified | Pending |
-| Teenage Mutant Ninja Turtles | LE (`turtles_le_glider`) | [Teenage Mutant Ninja Turtles LE with Glider](https://drive.google.com/drive/folders/17p9HrFV7oylfsAd0utpbHML8y8a1g2EO) (put the author's `Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx` and Bigus / Cheese3075's v2.86d download in the same folder, then select the v2.86d table) | Unverified | Pending |
+| Teenage Mutant Ninja Turtles | LE (`turtles_le_glider`) | [Teenage Mutant Ninja Turtles LE with Glider](https://drive.google.com/drive/folders/17p9HrFV7oylfsAd0utpbHML8y8a1g2EO) (put the author's `Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx` and Bigus / Cheese3075's v2.86d download in the same folder, then select the v2.86d table; a table already patched as `Teenage Mutant Ninja Turtles with Glider (PAD).vpx` keeps that name and is patched again in place) | Unverified | Pending |
 
 Use a Deadpool Pro SD-card image for the Color Rush mod.
 JP Salas's 7.0.1 download may appear as 7.0.0 after import because its script
