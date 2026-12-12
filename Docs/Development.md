@@ -352,6 +352,10 @@ separate from the EEPROM.
 
 ## Run tests
 
+The Windows test job installs only `requirements-dev.txt`. It includes
+`olefile` for the onboarding tests that read VPX playfield dimensions.
+Keep its version aligned with `requirements-windows.txt`.
+
 ```powershell
 python -m pip install -r requirements-dev.txt
 python -m pytest -q
