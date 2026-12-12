@@ -224,7 +224,7 @@ class Setup:
         if not exe or not exe.is_file():
             return None
         if vr and not self.native_lcd_selected():
-            return None
+            return vpxsetup.legacy_vr_exe(exe)
         return exe
 
     def check_native_runtime(self):
@@ -269,7 +269,9 @@ class Setup:
             self.vr = self.vr_status()
             version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe))
             advice = vpxsetup.renderer_advice(exe)
-            return Check("Ready", f"VPX {version} · {exe.parent} · Separate Stern LCD window · VR unavailable"
+            runtime, why = self.vr
+            return Check("Ready", f"VPX {version} · {exe.parent} · Separate Stern LCD window · "
+                         + (f"VR ready ({runtime})" if runtime else f"VR unavailable. {why}")
                          + (f". {advice}" if advice else ""))
         if not vpxsetup.native_player_supported(exe):
             self.vr = "", "Choose VPX 10.9 BGFX x64 (build 7092+) for VR."
@@ -298,10 +300,13 @@ class Setup:
                      + (f" · {native_status}" if native_status else ""))
 
     def vr_status(self):
-        """("<what drives the headset>", "") when OpenXR VR can be played, else ("", why not)."""
+        """("<what drives the headset>", "") when VR can be played, else ("", why not)."""
         exe = self.vpx_executable()
         if not vpxsetup.vpx_is_bgfx(exe):
-            return "", "Choose VPX 10.9 BGFX x64 in Setup."
+            gl = vpxsetup.legacy_vr_exe(exe)
+            if not gl:
+                return "", "Install VPX 10.8 OpenGL x64 (VPinballX_GL64.exe) or choose VPX 10.9 BGFX."
+            return vpxsetup.legacy_vr_runtime(gl.parent)
         if not vpxsetup.native_lcd_build_supported(exe):
             minimum = vpxsetup.dotted(vpxsetup.NATIVE_LCD_MIN_BUILD)
             return "", f"The native LCD plugin requires VPX {minimum} or newer."
@@ -311,7 +316,7 @@ class Setup:
         return (runtime, "") if runtime else ("", "Select an active OpenXR runtime for your headset.")
 
     def vr_wanted(self):
-        return self.settings.get("vr") is True and not self.legacy_vpx_selected()
+        return self.settings.get("vr") is True
 
     def legacy_vpx_selected(self):
         return vpxsetup.legacy_native_player_supported(self.vpx_executable())

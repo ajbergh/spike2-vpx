@@ -15,6 +15,19 @@ import padvpx  # noqa: E402
 import play_spike2 as play  # noqa: E402
 
 
+def test_vr_capture_fits_on_assigned_monitor_left_of_primary(tmp_path, monkeypatch):
+    display = play.vpx_lcd.padisplay
+    monkeypatch.setattr(display, "load", lambda _: {"mode": "region", "monitor": 2})
+    monkeypatch.setattr(display, "monitors", lambda: [
+        dict(n=1, x=0, y=0, w=1920, h=1080, primary=True),
+        dict(n=2, x=-800, y=-100, w=800, h=480),
+    ])
+    x, y, right, bottom = play.vpx_lcd.vr_target(tmp_path)
+    assert -800 < x < right < 0
+    assert -100 < y < bottom < 380
+    assert x + right == -800 and y + bottom == 280
+
+
 def test_staged_beatles_script_passes_the_player_handle_with_legacy_dof(tmp_path, monkeypatch):
     original = tmp_path / "The Beatles.vbs"
     script = ("Sub Table1_Init\r\n"
@@ -171,6 +184,12 @@ class PrepareInPlaceTest(unittest.TestCase):
                         self.assertNotEqual(staged, table)
                         self.assertEqual(staged.read_bytes(), expected)
                 configure.assert_called_once()
+                with ExitStack() as cleanup:
+                    staged, _ = play.prepare_launch_table(
+                        cleanup, table, "script", "godzilla_le", True, False, cache_dir=cache, stage_table=True)
+                    self.assertEqual(configure.call_count, 2)
+                    self.assertEqual(configure.call_args.args[0], str(staged))
+                    self.assertEqual(configure.call_args.kwargs, {"native": False, "vr": True})
             self.assertEqual(table.read_bytes(), b"original")
 
     def test_native_lcd_reuses_prepared_table_and_original_media(self):
@@ -598,6 +617,23 @@ class BgfxLaunchTest(unittest.TestCase):
                     padvpx.vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=str(launch_ini))["AskToTurnOn"],
                     "0",
                 )
+
+    def test_legacy_vr_runtime_selects_loader_beside_player(self):
+        import json
+        import os
+        import vpxsetup
+
+        with TemporaryDirectory() as folder, patch.dict(os.environ, LOCALAPPDATA=folder):
+            paths = Path(folder) / "openvr" / "openvrpaths.vrpath"
+            paths.parent.mkdir()
+            self.assertFalse(vpxsetup.legacy_vr_runtime(folder)[0])
+            paths.write_text(json.dumps({"runtime": [folder]}))
+            self.assertEqual(vpxsetup.legacy_vr_runtime(folder), ("SteamVR", ""))
+            (Path(folder) / "openvr_api64.dll").write_bytes(b"OpenComposite")
+            with patch.object(vpxsetup, "openxr_runtime", return_value=""):
+                self.assertIn("OpenXR", vpxsetup.legacy_vr_runtime(folder)[1])
+            with patch.object(vpxsetup, "openxr_runtime", return_value="VDXR"):
+                self.assertEqual(vpxsetup.legacy_vr_runtime(folder), ("VDXR through OpenComposite", ""))
 
     def test_openxr_runtime_honors_xr_runtime_json_env(self):
         import vpxsetup

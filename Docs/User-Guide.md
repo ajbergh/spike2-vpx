@@ -19,8 +19,8 @@ desktop, cabinet, or VR play. This guide covers the current source. See the
 
 On Windows x64, the 0.8.x source supports **VPX 10.8 DirectX 9 or OpenGL x64**
 for desktop and cabinet play, and **VPX 10.9 BGFX x64** from build **7092**
-onward in the 10.9 family. For VR, select VPX 10.9 BGFX, select your headset's
-OpenXR runtime, and play with a table that includes the Stern LCD flasher.
+onward in the 10.9 family. For [VR](#play-in-vr), use 10.8 OpenGL with
+OpenVR or 10.9 BGFX with OpenXR.
 
 Before installing a native package over a WSL-based release, keep your own card
 files outside the app's storage and uninstall the old release with WSL enabled.
@@ -98,20 +98,20 @@ your executable. If the folder contains several supported players, use the
 stored under `%LOCALAPPDATA%\Spike2Vpx`.
 
 - For VPX 10.8, choose `VPinballX64.exe` (DirectX 9) or `VPinballX_GL64.exe`
-  (OpenGL). Prefer DirectX 9: VPX 10.8 has no native VR here, so Setup
-  suggests it when both players are installed. The Stern LCD opens on the assigned cabinet LCD display or region.
+  (OpenGL). Prefer DirectX 9 for flat play. VR uses OpenGL.
+  Outside VR, the Stern LCD opens on the assigned cabinet LCD display or region.
   With neither assigned, it opens in the upper-right of the playfield monitor
   or primary display. App launches use borderless or windowed VPX so the LCD
   stays visible. A VPX table must be compatible with 10.8. Backglasses use
   registered 64-bit B2S Server. Cabinet outputs use the same DOF backend
-  preference as VPX 10.9. VR and the DOF migration tools require VPX 10.9 BGFX.
+  preference as VPX 10.9. The DOF migration tools require VPX 10.9 BGFX.
   [VPX 10.8.0 download](https://github.com/vpinball/vpinball/releases/tag/v10.8.0-2051-28dd6c3)
 - For VPX 10.9, choose `VPinballX_BGFX64.exe` (build **7092** or later in the
   10.9 family). Setup installs and verifies the bundled `spike2lcd` plugin and
   checks for an active OpenXR runtime for [VR](#play-in-vr).
 
 VPX 10.8 normally uses `%APPDATA%\VPinballX\VPinballX.ini`. The app uses a
-session copy when it needs to disable B2S or set OpenGL to desktop mode.
+session copy when it needs to disable B2S or set OpenGL to desktop or VR mode.
 
 VPX 10.9 has its own preferences under `%APPDATA%\VPinballX\10.9`.
 Configure your input bindings in VPX 10.9 after upgrading. For a latency
@@ -377,24 +377,24 @@ This uses upstream's strip mapping and whole-strip area fix.
 ## Play in VR
 
 SPIKE 2 tables can be played in a VR headset with the live Stern LCD in the
-table's VR backbox via OpenXR and VPX 10.9 BGFX x64. Desktop play stays
-unchanged when VR is off.
+table's VR backbox. Use a table with a VR room compatible with your player.
 
 ### 1. Requirements
 
-- **VPX 10.9 BGFX x64 (`VPinballX_BGFX64.exe`), build 7092 or newer.** Select
-  it in **Setup**; Setup installs and verifies the bundled `spike2lcd` plugin
-  automatically.
-- **An active OpenXR runtime** (Quest Link, Virtual Desktop / VDXR, SteamVR
-  OpenXR, etc.) configured in Windows.
+- **VPX 10.8 OpenGL x64** (`VPinballX_GL64.exe`) uses SteamVR or
+  OpenComposite with an active OpenXR runtime. You can keep DirectX 9
+  selected if the 10.8 OpenGL player is in the same folder. The app switches
+  to OpenGL for VR sessions only.
+- **VPX 10.9 BGFX x64** (`VPinballX_BGFX64.exe`, build 7092 or newer) uses
+  an active OpenXR runtime such as Quest Link, VDXR or SteamVR OpenXR.
+  Setup installs and verifies the bundled `spike2lcd` plugin automatically.
 
 ### 2. Verify VR in Setup
 
 Open the **Setup** tab and check the **Visual Pinball X** row:
 
-- When configured, it reports `VR ready (<runtime>) · Native LCD ready`.
-- If it reports `VR unavailable`, it explains whether no active OpenXR runtime
-  was detected or whether your VPX build is older than `10.9.0.7092`.
+- Look for `VR ready` and your runtime name. VPX 10.9 also shows `Native LCD ready`.
+- If it reports `VR unavailable`, check the player and runtime listed above.
 
 ### 3. Launch in VR
 
@@ -409,7 +409,16 @@ Start your VR runtime / headset connection, then:
   .\Play-Spike2Vpx.ps1 -Card "C:\Images\godzilla_le.sdcard.raw" -Table "C:\Tables\Godzilla limited edition (PAD).vpx" -Vr
   ```
 
-### How Native Stern LCD in VR works
+### VPX 10.8 LCD capture
+
+The launcher fits the VR backbox on a temporary table copy and turns on
+external DMD and PUP capture for the session. The Stern LCD stays visible
+over a window titled `Virtual DMD` on the assigned LCD monitor or the
+primary monitor. VPX copies that area of the desktop into the headset.
+Keep it uncovered and close any competing Virtual DMD window before play.
+This path does not require the 10.9 plugin.
+
+### VPX 10.9 native LCD
 
 The launcher configures the LCD flasher (`ctrl://spike2lcd/display`) on a
 disposable table copy in a temporary session folder and stages the table's

@@ -184,6 +184,37 @@ def legacy_native_player_supported(exe):
     return bool(version and version[:2] == VPX_MIN[:2] and _is_amd64_pe(exe))
 
 
+def legacy_vr_exe(exe):
+    """Resolve a 10.8 selection to the x64 OpenGL player in the same folder."""
+    if not legacy_native_player_supported(exe):
+        return None
+    if vpx_player(exe)["vr"]:
+        return Path(exe)
+    gl = Path(exe).with_name(next(p["name"] for p in VPX_EXES if p["vr"]))
+    return gl if gl.is_file() and legacy_native_player_supported(gl) else None
+
+
+def legacy_vr_runtime(folder):
+    """OpenComposite translates OpenVR to OpenXR. Valve's loader uses SteamVR."""
+    try:
+        composite = b"OpenComposite" in (Path(folder) / "openvr_api64.dll").read_bytes()
+    except OSError:
+        composite = False
+    if composite:
+        runtime = openxr_runtime()
+        if runtime:
+            return f"{runtime} through OpenComposite", ""
+        return "", "Select an active OpenXR runtime for OpenComposite."
+    paths = Path(os.environ.get("LOCALAPPDATA", "")) / "openvr" / "openvrpaths.vrpath"
+    try:
+        runtimes = json.loads(paths.read_text(encoding="utf-8")).get("runtime")
+        if isinstance(runtimes, list) and any(isinstance(r, str) and r and Path(r).is_dir() for r in runtimes):
+            return "SteamVR", ""
+    except (OSError, ValueError, AttributeError):
+        pass
+    return "", "Install SteamVR or configure OpenComposite with an active OpenXR runtime."
+
+
 def renderer_advice(exe):
     """A non-blocking hint when the OpenGL player is chosen for flat play and
     a DirectX 9 player sits beside it, else ""."""
@@ -193,8 +224,8 @@ def renderer_advice(exe):
     sibling = next(p for p in VPX_EXES if p["id"] == "10.8-dx9")
     candidate = Path(exe).with_name(sibling["name"])
     if candidate.is_file() and legacy_native_player_supported(candidate):
-        return ("VPX 10.8 OpenGL is selected. Native VR is not available on VPX 10.8, so "
-                "choose the DirectX 9 player (VPinballX64.exe) in the VPX version list for flat play.")
+        return ("VPX 10.8 OpenGL supports VR. For flat play, "
+                "choose the DirectX 9 player (VPinballX64.exe) in the VPX version list.")
     return ""
 
 

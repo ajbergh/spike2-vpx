@@ -548,12 +548,14 @@ def test_native_launch_preserves_player_vpx_changes(tmp_path, monkeypatch):
         ("playervr", "roomoffsetz"): "-50",
     }
 
-@pytest.mark.parametrize(("name", "disable_b2s", "override"), [
-    ("VPinballX64.exe", False, False),
-    ("VPinballX64.exe", True, True),
-    ("VPinballX_GL64.exe", False, False),
+@pytest.mark.parametrize(("name", "disable_b2s", "override", "vr"), [
+    ("VPinballX64.exe", False, False, False),
+    ("VPinballX64.exe", True, True, False),
+    ("VPinballX_GL64.exe", False, False, False),
+    ("VPinballX_GL64.exe", True, True, True),
+    ("VPinballX_GL64.exe", False, False, True),
 ])
-def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypatch, name, disable_b2s, override):
+def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypatch, name, disable_b2s, override, vr):
     from contextlib import contextmanager
     from unittest.mock import Mock
 
@@ -588,12 +590,25 @@ def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypat
     monkeypatch.setattr(play.padlaunch, "kit_load", dict)
     monkeypatch.setattr(padvpx, "vpx_ini_path", lambda: str(prefs))
     monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 0, 2051))
+    monkeypatch.setattr(vpxsetup, "legacy_vr_runtime", lambda _: ("SteamVR", ""))
+    capturing = []
+
+    @contextmanager
+    def capture(rect):
+        capturing.append(rect)
+        try:
+            yield
+        finally:
+            capturing.pop()
+
+    monkeypatch.setattr(play.vpx_lcd, "capture_target", capture)
     monkeypatch.setattr(native_session, "process_alive", lambda _: False)
     monkeypatch.setattr(win32process, "GetExitCodeProcess", lambda _: 0)
 
     @contextmanager
     def player(args, env):
         assert "-ExtMinimized" in args and "-DisableTrueFullscreen" in args
+        assert capturing == ([(280, 156, 1640, 924)] if vr else [])
         assert env["PAD_NATIVE_SESSION"] == str(tmp_path)
         assert args[-2:] == ["-play", str(tmp_path / "Table.vpx")]
         if disable_b2s or name == "VPinballX_GL64.exe":
@@ -604,26 +619,42 @@ def test_native_10_8_launch_uses_external_lcd_and_legacy_ini(tmp_path, monkeypat
             if disable_b2s:
                 assert padvpx.vpx_ini_get(("ForceDisableB2S",), "Controller", ini)["ForceDisableB2S"] == "1"
             if name == "VPinballX_GL64.exe":
-                assert padvpx.vpx_ini_get(("AskToTurnOn",), "PlayerVR", ini)["AskToTurnOn"] == "2"
+                assert padvpx.vpx_ini_get(("AskToTurnOn",), "PlayerVR", ini)["AskToTurnOn"] == ("0" if vr else "2")
+                if vr:
+                    keys = ("CaptureExternalDMD", "CapturePUP")
+                    assert padvpx.vpx_ini_get(keys, "Player", ini) == dict.fromkeys(keys, "1")
             padvpx.vpx_ini_set({"Volume": 65}, "Player", ini)
         else:
             assert "-Ini" not in args
         yield object()
 
     launch.player.side_effect = player
-    assert play.play_native(launch, exe, tmp_path / "Table.vpx", 10, disable_b2s=disable_b2s,
+    assert play.play_native(launch, exe, tmp_path / "Table.vpx", 10, vr=vr, disable_b2s=disable_b2s,
                             vpx_arguments="-Ini custom.ini" if override else "") == 0
-    assert launch.display_rect == (1424, 16, 1904, 286)
+    assert launch.display_rect == ((280, 156, 1640, 924) if vr else (1424, 16, 1904, 286))
+    assert not capturing
+    assert "Capture" not in custom.read_text()
+    assert "Capture" not in prefs.read_text()
     launch.place_display.assert_called_once()
     plugin.assert_not_called()
     assert "Volume=90" in bgfx.read_text(encoding="utf-8")
     assert padvpx.vpx_ini_get(("Volume",), "Player", custom)["Volume"] == ("65" if override else "70")
     assert padvpx.vpx_ini_get(("Volume",), "Player", prefs)["Volume"] == (
-        "65" if name == "VPinballX_GL64.exe" else "80"
+        "65" if name == "VPinballX_GL64.exe" and not override else "80"
     )
     assert "AskToTurnOn=0" in prefs.read_text(encoding="utf-8")
-    with pytest.raises(ValueError, match="VR requires VPX 10.9"):
-        play.native_lcd_for_player(exe, vr=True)
+    if name == "VPinballX64.exe":
+        with pytest.raises(ValueError, match="OpenGL"):
+            play.native_lcd_for_player(exe, vr=True)
+        gl = tmp_path / "VPinballX_GL64.exe"
+        with pytest.raises(ValueError, match="OpenGL"):
+            play.resolve_vpx(exe, vr=True)
+        gl.write_bytes(headers)
+        assert play.resolve_vpx(exe, vr=True) == gl.resolve()
+        monkeypatch.setattr(vpxsetup, "vpx_file_version",
+                            lambda path: (10, 9, 0, 7122) if path == gl else (10, 8, 0, 2051))
+        with pytest.raises(ValueError, match="OpenGL"):
+            play.resolve_vpx(exe, vr=True)
 
 
 def test_native_poll_continues_during_switch_confirmation(monkeypatch):

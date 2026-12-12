@@ -24,8 +24,9 @@ No Stern or game code is shipped in this repo.
 ## Windows-native development preview
 
 The 0.8.x source runs the Stern runtime directly on Windows x64 without WSL.
-Choose VPX 10.8 x64 for desktop or cabinet play, or VPX 10.9 BGFX x64 for
-those modes and OpenXR VR. Import your own card image and prepare a matching
+VPX 10.8 and 10.9 x64 support desktop and cabinet play. For [VR](Docs/User-Guide.md#play-in-vr),
+use 10.8 OpenGL with OpenVR or 10.9 BGFX with OpenXR.
+Import your own card image and prepare a matching
 table. The 0.8.4 release notes cover the unsigned Windows installer, the
 Linux release archive, and the upgrade from older WSL editions.
 [Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview) ·
