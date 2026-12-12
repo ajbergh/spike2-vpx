@@ -91,8 +91,15 @@ def stage(args, folder):
     copy(builder, folder / builder.name)
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         copy(args.builder / "licenses/vpmu" / name, folder / "licenses/vpmu" / name)
-    stage_patcher.stage(folder, args.patcher)
-    stage_patcher.stage_rom_builder(folder, args.rom_builder)
+    if args.version:
+        (folder / "VERSION").write_text(args.version + "\n", encoding="ascii")
+    if args.staged_tools:
+        # The installer has already checked both upstream archive digests.
+        for name in ("vpmu-patcher", "vpmu-rom-builder"):
+            shutil.copytree(args.builder / name, folder / name)
+    else:
+        stage_patcher.stage(folder, args.patcher)
+        stage_patcher.stage_rom_builder(folder, args.rom_builder)
     python_bundle(folder / "python")
     (folder / "portable-profile.txt").write_text("Use Profile for exported launchers.\n", encoding="ascii")
     (folder / "Start SPIKE 2 VPX.cmd").write_text(
@@ -184,6 +191,16 @@ root.destroy()
 """], cwd=folder, env=env, check=True, timeout=90)
 
 
+def verify_extracted(folder, version):
+    if (folder / "VERSION").read_text(encoding="ascii").strip() != version:
+        raise ValueError("Portable version does not match the requested build")
+    expected = json.loads((folder / "checksums.json").read_bytes())
+    actual = {p.relative_to(folder).as_posix(): digest(p) for p in folder.rglob("*")
+              if p.is_file() and p != folder / "checksums.json"}
+    if actual != expected:
+        raise ValueError("Portable archive failed manifest verification")
+
+
 def build(args):
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -200,7 +217,9 @@ def build(args):
                     package.write(path, path.relative_to(work))
         with ZipFile(archive) as package:
             package.extractall(work / "test")
-        smoke(work / "test" / folder.name, work / "test-profile")
+        extracted = work / "test" / folder.name
+        verify_extracted(extracted, args.version or (ROOT / "VERSION").read_text().strip())
+        smoke(extracted, work / "test-profile")
         archive.rename(output)
     checksum = digest(output)
     output.with_suffix(".zip.sha256").write_text(f"{checksum}  {output.name}\n", encoding="ascii")
@@ -212,4 +231,9 @@ if __name__ == "__main__":
     for name in ("engine", "lcd", "builder", "output", "patcher"):
         parser.add_argument("--" + name, type=Path, required=name != "patcher")
     parser.add_argument("--rom-builder", type=Path)
-    build(parser.parse_args())
+    parser.add_argument("--version", help="Override the bundled VERSION for a release build")
+    parser.add_argument("--staged-tools", action="store_true", help="Reuse installer tools under --builder")
+    args = parser.parse_args()
+    if args.staged_tools and (args.patcher or args.rom_builder):
+        parser.error("--staged-tools cannot be combined with upstream archives")
+    build(args)

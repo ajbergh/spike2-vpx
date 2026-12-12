@@ -4,6 +4,7 @@ param(
     [string]$InnoSetupPath = "",
     [string]$AppVersion = "",
     [string]$VpxPluginSdk = "",
+    [string]$PortableOutput = "",
     [string]$NativeEngineDir = ""
 )
 
@@ -130,3 +131,9 @@ if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }
 $exe = Join-Path $output 'SPIKE2-VPX-Setup.exe'
 $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 "$digest  SPIKE2-VPX-Setup.exe" | Set-Content -LiteralPath "$exe.sha256" -Encoding ASCII
+
+if ($PortableOutput) {
+    $portable = Join-Path $project "tools/vpmu/portable.py"
+    & $Python $portable --engine $NativeEngineDir --lcd (Join-Path $pluginStage "spike2lcd") --builder $builderStage --staged-tools --version $AppVersion --output $PortableOutput
+    if ($LASTEXITCODE -ne 0) { throw "Portable packaging or smoke test failed." }
+}

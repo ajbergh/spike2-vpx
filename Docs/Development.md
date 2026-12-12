@@ -214,8 +214,13 @@ Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
 `VERSION` file, currently `0.8.5`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
-runs the tests, and smoke-tests the per-user installer. Download the x64
-installer and SHA-256 file from the run's **Artifacts** section.
+runs the tests, and smoke-tests both the per-user installer and the extracted
+portable application. Pull requests and manual runs produce separate Windows
+artifacts for the installer and portable build. Download the artifact ending
+in **Windows-x64-Portable** and extract the Actions wrapper to get
+`SPIKE2-VPX-Portable-<version>-x64.zip` and its SHA-256 file. Extract the inner
+ZIP to a writable directory and run **Start SPIKE 2 VPX.cmd**. Distribute the
+clean inner ZIP, keeping your local Profile folder private.
 To include an in-place upgrade, enter an earlier native release tag in
 **previous_native_tag**. The runner downloads the installer and checksum
 from that release in this repository and checks the file before running it.
@@ -225,7 +230,7 @@ The same workflow builds the Linux release archive on Ubuntu 24.04 (see
 **Artifacts** section has it too.
 
 Pushing a version tag uses the tag's version and attaches the installer,
-the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.5-beta`
+portable ZIP, Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.5-beta`
 create an unsigned prerelease draft with the matching release notes;
 stable tags such as `v0.8.5` create a normal draft release.
 [0.8.5 release notes](Release-Notes-0.8.5.md)
@@ -246,6 +251,13 @@ The build reads `VERSION` by default. `-AppVersion` sets the version for
 the installer and its bundled app. It writes the unsigned installer and
 its SHA-256 sidecar under `installer\Output`. The installer bundles the
 engine, the Python tools and runtime, and the LCD plugin.
+
+To build both packages locally, install the Windows Python requirements and
+pass `-PortableOutput installer/Output/portable.zip` to the same command.
+Choose a fresh output path. The portable build reuses the compiled engine,
+LCD plugin, VPMU builder and verified upstream tools. It verifies the extracted
+manifest and app version and runs the GUI smoke test before writing the ZIP
+and checksum.
 
 The Windows installer build compiles the plugin with SDK headers pinned to
 the supported VPX build. [VPX plugin headers](https://github.com/vpinball/vpinball/tree/0001745d2/plugins/plugins)

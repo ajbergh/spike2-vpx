@@ -18,6 +18,7 @@ param(
     [string]$InnoSetupPath = "",
     [string]$AppVersion = "",
     [string]$NativeEngineDir = "",
+    [string]$PortableOutput = "",
     [string]$VpxPluginSdk = ""
 )
 
@@ -38,7 +39,7 @@ if (-not $NativeEngineDir -and [version]($AppVersion.Split('-')[0]) -ge [version
     $NativeEngineDir = Join-Path $engineWork "runtime"
 }
 
-$options = @{ Python = $Python; AppVersion = $AppVersion }
+$options = @{ Python = $Python; AppVersion = $AppVersion; PortableOutput = $PortableOutput }
 if ($InnoSetupPath) {
     $options.InnoSetupPath = $InnoSetupPath
 }

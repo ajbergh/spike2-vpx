@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Installer version (defaults to the repository VERSION file)
+        description: Build version (defaults to the repository VERSION file)
         required: false
         type: string
       previous_native_tag:
@@ -26,9 +26,11 @@ concurrency:
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 55
     outputs:
       installer: ${{ steps.version.outputs.installer }}
+      portable: ${{ steps.version.outputs.portable }}
+      portable_artifact: ${{ steps.version.outputs.portable_artifact }}
       artifact: ${{ steps.version.outputs.artifact }}
     steps:
       - uses: actions/checkout@v6
@@ -53,6 +55,8 @@ jobs:
               }
           }
           Add-Content $env:GITHUB_OUTPUT "version=$version"
+          Add-Content $env:GITHUB_OUTPUT "portable=SPIKE2-VPX-Portable-$version-x64.zip"
+          Add-Content $env:GITHUB_OUTPUT "portable_artifact=SPIKE2-VPX-$version-Windows-x64-Portable"
           Add-Content $env:GITHUB_OUTPUT "installer=SPIKE2-VPX-Setup-$version-x64.exe"
           Add-Content $env:GITHUB_OUTPUT "artifact=SPIKE2-VPX-$version-Windows-x64"
 
@@ -80,11 +84,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not install test dependencies.' }
           python -m pytest -q
 
-      - name: Compile installer
+      - name: Compile installer and smoke-test the portable ZIP
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
+          PORTABLE_NAME: ${{ steps.version.outputs.portable }}
         run: |
-          .\scripts\build-windows-installer.ps1 -AppVersion $env:APP_VERSION -NativeEngineDir (Join-Path $env:RUNNER_TEMP 'spike2-engine/runtime') -VpxPluginSdk $env:VPX_PLUGIN_SDK
+          $options = @{
+              AppVersion = $env:APP_VERSION
+              NativeEngineDir = Join-Path $env:RUNNER_TEMP 'spike2-engine/runtime'
+              VpxPluginSdk = $env:VPX_PLUGIN_SDK
+              PortableOutput = Join-Path 'portable-dist' $env:PORTABLE_NAME
+          }
+          .\scripts\build-windows-installer.ps1 @options
+          $zip = $options.PortableOutput
+          $sha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -cne "$sha256  $env:PORTABLE_NAME") {
+              throw 'Portable ZIP checksum mismatch.'
+          }
+
+      - name: Upload portable ZIP and checksum
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.version.outputs.portable_artifact }}
+          path: portable-dist
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
 
       - name: Download and verify the previous native installer
         if: github.event_name == 'workflow_dispatch' && inputs.previous_native_tag != ''
@@ -221,6 +246,11 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
+          name: ${{ needs.build.outputs.portable_artifact }}
+          path: dist
+
+      - uses: actions/download-artifact@v7
+        with:
           name: ${{ needs.linux-build.outputs.artifact }}
           path: dist
 
@@ -230,10 +260,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INSTALLER_NAME: ${{ needs.build.outputs.installer }}
+          PORTABLE_NAME: ${{ needs.build.outputs.portable }}
           LINUX_ARCHIVE: ${{ needs.linux-build.outputs.archive }}
         run: |
-          files=("$INSTALLER_NAME" "$INSTALLER_NAME.sha256" "$LINUX_ARCHIVE" "$LINUX_ARCHIVE.sha256")
-          sha256sum --check --strict "$INSTALLER_NAME.sha256" "$LINUX_ARCHIVE.sha256"
+          files=("$INSTALLER_NAME" "$INSTALLER_NAME.sha256" "$PORTABLE_NAME" "$PORTABLE_NAME.sha256" "$LINUX_ARCHIVE" "$LINUX_ARCHIVE.sha256")
+          sha256sum --check --strict "$INSTALLER_NAME.sha256" "$PORTABLE_NAME.sha256" "$LINUX_ARCHIVE.sha256"
           args=(--repo "$GITHUB_REPOSITORY")
           if release=$(gh release view "$GITHUB_REF_NAME" "${args[@]}" --json isDraft,assets); then
             if [[ $(jq -r '.isDraft' <<< "$release") != true ]]; then
