@@ -535,8 +535,10 @@ int glGenTextures(int n, unsigned int *ids)
     }
     return 0;
 }
+static void viv_release(unsigned name);    /* defined with viv_tab */
 int glDeleteTextures(int n, const unsigned int *ids)
 { int i; for (i = 0; i < n; i++) { const unsigned int op_ = PADGL_DELTEX;
+    viv_release(ids[i]);
     name_drop(&pool_tex, ids[i]); U(ids[i]); } return 0; }
 
 /* ★ ITEM 43: WHICH TEXTURE THE VIVANTE DIRECT-TEXTURE CALLS MEAN.
@@ -1069,10 +1071,17 @@ const char *glGetString(unsigned int n)
  * be a single global struct, which is wrong for an extension that names its
  * texture by what is bound - see the comment above glBindTexture for how that
  * one global painted video into the service menu's DMD quad for a week. Eight
- * slots is generous: this binary has four direct-texture users in total (the
- * video, the DMD scene, the presenter, and Texture::Texture's allocate path).
+ * slots was generous for a game with four direct-texture users (the video,
+ * the DMD scene, the presenter, and Texture::Texture's allocate path) - and
+ * not for one that runs many video pipelines. EVERY SpiVideoStreamDecoder
+ * owns its own texture: Elvira's House of Horrors opens seven of them on top
+ * of the presenter, and a later scene that creates one more found all eight
+ * slots taken. Its Map was dropped, every Invalidate "sent nothing", and that
+ * decoder's quad stayed black for the rest of the session while gstvid.c went
+ * on handing it frames at 30 fps. 32 covers that with room to spare, a deleted
+ * texture now gives its slot back (viv_release), and a full table says so.
  */
-#define VIVMAX 8
+#define VIVMAX 32
 struct viv_reg {
     unsigned used, name, w, h, fmt;
     unsigned alias_of;            /* item 51: this name Maps another texture's
@@ -1119,10 +1128,37 @@ static struct viv_reg *viv_slot(void)
             free_i = i;
         }
     }
-    if (free_i < 0) return 0;
+    if (free_i < 0) {
+        static int moaned;
+        if (!moaned) {
+            moaned = 1;
+            say("[bridge] direct-texture table full - this texture's frames "
+                "will not be sent (raise VIVMAX)\n");
+        }
+        return 0;
+    }
     viv_tab[free_i].used = 1;
     viv_tab[free_i].name = name;
+    /* A slot handed back by viv_release keeps its allocation (own/ownsz) for
+     * the next owner; everything else about the old texture is gone. */
+    viv_tab[free_i].w = viv_tab[free_i].h = viv_tab[free_i].fmt = 0;
+    viv_tab[free_i].alias_of = 0;
+    viv_tab[free_i].px = 0;
     return &viv_tab[free_i];
+}
+
+/* glDeleteTextures: the name is going back to the pool and may be reused for
+ * an unrelated texture, so its registration must not outlive it - and a table
+ * of long-dead names is how a live video ends up with nowhere to register. */
+static void viv_release(unsigned name)
+{
+    int i;
+    if (!name) return;
+    for (i = 0; i < VIVMAX; i++) {
+        if (!viv_tab[i].used) continue;
+        if (viv_tab[i].alias_of == name) viv_tab[i].alias_of = 0;
+        if (viv_tab[i].name == name) viv_tab[i].used = 0;
+    }
 }
 
 /* Lookup only - Invalidate must never invent a registration. */
