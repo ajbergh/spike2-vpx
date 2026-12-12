@@ -26,6 +26,15 @@ to test a trusted checkout. For releases, review the upstream changes,
 update REVISION and DIGEST in tools/vpmu/stage_patcher.py and stage into
 a clean directory. Test automatic and explicit maps with local assets.
 
+The staging script also verifies and extracts VPMU ROM Builder with its
+license and Make-Spike1RomDef.ps1. For an existing patcher checkout run
+`python tools/vpmu/stage_patcher.py . --rom-builder-only`. The upstream
+sync tool tracks both repositories. Its review directory includes
+catalogs/vpmu-drivers.json extracted by tools/vpmu/drivers.py from the
+same VPMU revision as the set catalog. Check both snapshots when updating.
+Map ports call the isolated patcher's ROM parser for device numbers.
+Only allowlisted adapters can write tables. Imported patcher strings are data.
+
 CMake pins VPMU v1.2.7 by commit. To exercise a sibling checkout add
 `"-DFETCHCONTENT_SOURCE_DIR_VPMU=$pwd/../vpmu"` to the configure command
 and use a separate build directory. The compatibility workflow builds both
@@ -38,7 +47,7 @@ contains tab-separated set and ROM records. The build command accepts a
 .sdcard.raw path and an empty output folder. Python stages the output,
 checks the ROM metadata and archive CRCs, and verifies the requested set
 before publishing. Cache hits use source and destination file metadata.
-The VPMU playback path requires an independently installed VPX plugin.
+Use new installs the matching VPMU plugin in a managed VPX copy.
 
 For a manual check, use your own matching card and VPX tables in an isolated
 installation. Play through UnSpike, switch to VPMU, verify the first build,
@@ -382,3 +391,16 @@ To bundle a preview for a title, add a PNG named for its detected ID, such as
 `godzilla_le.png`. Use artwork you can redistribute. If a player has selected
 custom artwork, it takes priority. If a matching backglass has no usable image,
 the app uses the bundled title preview or `default.png`.
+
+
+### Library migration
+
+Migration uses source features instead of application version checks.
+`migration_sources.py` discovers installed, portable and backup layouts,
+projects game rows and parses optional UnSpike table indexes. Extend those
+readers when an upstream format changes. Keep the restore validator separate.
+`migration.py` checks the effective VPX script, map and set before committing
+each pairing. The shadow adapter runs only inside the isolated patcher worker.
+Keep a fixture without version fields for every reader, plus tests for moved
+paths, partial source folders and repeat imports. Run
+`python -m pytest tests/test_migration.py` for the focused suite.

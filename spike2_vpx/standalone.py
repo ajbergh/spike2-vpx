@@ -12,13 +12,13 @@ import tomllib
 from urllib.request import Request
 from zipfile import ZipFile
 
-from spike2_vpx import net, payloads, support
+from spike2_vpx import net, payloads, support, window_layout
 
 APP = Path(__file__).resolve().parents[1]
 REPOS = {"VPX": "vpinball/vpinball", "VPMU": "VPMUnleashed/vpmu"}
-VPX = payloads.Payload("VPX", "VPinballX_BGFX-10.9.0-7267-6a54969e2-windows-standalone-x64-Release.zip",
-                       "v10.9.0-7267-6a54969e2", "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f",
-                       122604183, "10.9.0.7267", "VPX Standalone")
+VPX = payloads.Payload("VPX", "VPinballX-10.9.0-7328-01908a0fb-windows-x64-Release.zip",
+                       "v10.9.0-7328-01908a0fb", "bd078e4e521caf45343747c940f2b003a9378ebe70f330904987cadacdfc1430",
+                       123671367, "10.9.0.7328", "VPX Standalone")
 VPMU = payloads.Payload("VPMU", "VPMU-v1.2.7-windows-x64.zip", "v1.2.7",
                         "3d4e24dc8e10c252b9febc966d40de44d0b4c971255f99c2d0b1c30892044ea5",
                         7158658, "1.2.7", "VPMU")
@@ -129,6 +129,11 @@ def releases(key, docs):
         for item in doc.get("assets", []):
             name = item["name"]
             match = re.fullmatch(pattern, name)
+            if key == "VPX" and not match:
+                # Beta 2 dropped both BGFX and standalone from the preferred build name.
+                match = re.fullmatch(r"VPinballX-(10\.9\.\d+)-(\d+)-[a-f0-9]+-windows-x64-Release\.zip", name)
+                if match and int(match[2]) < 7328:
+                    continue
             digest = item.get("digest") or ""
             if (not match or not re.fullmatch("sha256:[0-9a-f]{64}", digest)
                     or not 0 < item["size"] < 512 * 1024**2):
@@ -140,23 +145,65 @@ def releases(key, docs):
     return sorted(options, key=lambda p: tuple(map(int, p.version.split("."))), reverse=True)
 
 
+def release_feed(key):
+    # /latest excludes betas. The releases feed includes the same Markdown as GitHub's page.
+    req = Request(f"https://api.github.com/repos/{REPOS[key]}/releases?per_page=20",
+                  headers={"User-Agent": "SPIKE2-VPX"})
+    with net.urlopen(req, timeout=20) as response:
+        return json.loads(response.read(8 * 1024**2))
+
+
+def preferred(docs):
+    """Trust only the Windows recommendation in the newest VPX release, never an older fallback."""
+    doc = next((item for item in docs if not item.get("draft")
+                and re.match(r"v?10\.\d+\.", item.get("tag_name", ""))), None)
+    if not doc:
+        raise ValueError("No published VPX release found. Check VPX & plugins for manual options.")
+    recommendation = re.compile(r"Use the BGFX 64bit standalone build on Windows,\s*"
+                                r"it['\u2019]?s the preferred setup there now:", re.I)
+    lines = [line for line in (doc.get("body") or "").replace("*", "").splitlines()
+             if recommendation.search(line)]
+    urls = re.findall(r"https?://[^\s<>)\]]+", " ".join(lines))
+    if len(lines) == len(urls) == 1:
+        for asset in releases("VPX", [doc]):
+            url = payloads.asset_url(asset, REPOS["VPX"])
+            if urls[0] == url and any(item.get("browser_download_url") == url and item["name"] == asset.filename
+                                      for item in doc["assets"]):
+                return asset
+    raise ValueError(f"Could not verify the preferred Windows ZIP in {doc['tag_name']}. "
+                     "Use VPX & plugins for a manual selection.")
+
+
 def latest():
     result = []
-    for key, repo in REPOS.items():
-        req = Request(f"https://api.github.com/repos/{repo}/releases?per_page=20",
-                      headers={"User-Agent": "SPIKE2-VPX"})
-        with net.urlopen(req, timeout=20) as response:
-            choices = releases(key, json.loads(response.read(8 * 1024**2)))
+    for key in REPOS:
+        choices = releases(key, release_feed(key))
         if not choices:
             raise ValueError(f"No compatible ZIP with a SHA-256 digest listed for {key}.")
         result.append(choices[0])
     return tuple(result)
 
 
+def prepare_preferred(data, progress, screen):
+    progress("Reading the VPX team's Windows recommendation on GitHub")
+    asset = preferred(release_feed("VPX"))
+    progress(f"Preparing preferred VPX {asset.version} with VPMU {VPMU.version}")
+    return prepare(data, asset, VPMU, progress, screen=screen)
+
+
 def fetch(data, asset, progress):
     path = data / "standalone/downloads" / asset.filename
     progress("Checking " + asset.filename)
     if not payloads.verify(path, asset)[0]:
+        local = Path.home() / "Downloads" / asset.filename
+        if local.is_file() and local.stat().st_size == asset.size:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=path.parent) as temp:
+                candidate = Path(temp) / asset.filename
+                shutil.copyfile(local, candidate)
+                if payloads.verify(candidate, asset)[0]:
+                    candidate.replace(path)
+                    return path
         payloads.download(asset, str(path), repo=REPOS[asset.key],
                           progress=lambda n, total: progress("Downloading " + asset.key, n, total))
     return path
@@ -207,7 +254,41 @@ def builds(data):
                    if (path.parent / EXE).is_file()), key=lambda exe: exe.parent.stat().st_mtime_ns, reverse=True)
 
 
-def prepare(data, player, plugin, progress, *, base_ini=None, lcd=None):
+def session_windows(exe, source, target, table, rom):
+    """Adapt only untouched desktop presets. Older builds and custom layouts stay as configured."""
+    import padvpx
+    try:
+        stamp = json.loads((exe.parent / MARKER).read_text())
+        baseline = stamp.get("desktop_windows") if isinstance(stamp, dict) else None
+    except (OSError, ValueError):
+        return
+    if not isinstance(baseline, dict) or not baseline:
+        return
+    current = padvpx.vpx_ini_values(source)
+    for section, fields in baseline.items():
+        if not isinstance(fields, dict) or any(
+                current.get((section.lower(), key.lower()), ("", "", ""))[2] != str(value)
+                for key, value in fields.items()):
+            return
+    windows = window_layout.windows(*window_layout.work_area(),
+                                    playfield=window_layout.playfield_aspect(table),
+                                    score=window_layout.score_aspect(rom.name, rom.title))
+    for section, values in windows.items():
+        padvpx.vpx_ini_set(values, section=section, path=target)
+
+
+def desktop_settings(width, height, left=0, top=0):
+    settings = window_layout.windows(width, height, left, top)
+    settings["Player"].update(StartupWizardVersion=1, SyncMode=3, BGSet=2)
+    settings.update(Frontend={"SetupDone": 1}, PlayerVR={"AskToTurnOn": 2},
+                    Topper={"TopperOutput": 0})
+    settings["Plugin.DOF"] = {"Enable": 0}
+    for plugin in ("PinMAME", "B2S", "PUP", "Nixie", "VPMU"):
+        settings["Plugin." + plugin] = {"Enable": 1}
+    return settings
+
+
+def prepare(data, player, plugin, progress, *, base_ini=None, lcd=None, screen=(1920, 1080)):
     """Publish a new side-by-side player only after checking every required component."""
     import padvpx
     import vpxsetup
@@ -241,17 +322,20 @@ def prepare(data, player, plugin, progress, *, base_ini=None, lcd=None):
         for filename in vpxsetup.NATIVE_LCD_FILES:
             shutil.copyfile(lcd / filename, folder / filename)
         ini = stage / "VPinballX.ini"
-        if base_ini and base_ini.is_file():
+        fresh = not (base_ini and base_ini.is_file())
+        if not fresh:
             shutil.copyfile(base_ini, ini)
         else:
-            padvpx.vpx_ini_set({"Enable": 0}, section="Plugin.DOF", path=ini)
-            padvpx.vpx_ini_set({"ScoreViewOutput": 1, "ScoreViewWidth": 512, "ScoreViewHeight": 288},
-                               section="ScoreView", path=ini)
+            for section, values in desktop_settings(*screen).items():
+                padvpx.vpx_ini_set(values, section=section, path=ini)
         if not padvpx.vpx_ini_get(("Enable",), section="Plugin.Nixie", path=ini)["Enable"]:
             padvpx.vpx_ini_set({"Enable": 1}, section="Plugin.Nixie", path=ini)
         padvpx.vpx_ini_set({"Enable": 1}, section="Plugin.VPMU", path=ini)
         found = plugins(exe)
-        for key in ("vpmu", "nixie", "spike2lcd", "pinmame"):
+        required = ["vpmu", "nixie", "spike2lcd", "pinmame"]
+        if not isinstance(player, Path):
+            required.extend(["b2s", "pup"])
+        for key in required:
             item = found.get(key)
             if not item or not item.available or item.path.parent != stage / "plugins":
                 raise ValueError(f"Missing {key} plugin in standalone build.")
@@ -263,6 +347,8 @@ def prepare(data, player, plugin, progress, *, base_ini=None, lcd=None):
         vpmu.runtime(exe, ["-Ini", str(ini)])
         stamp = dict(vpx=version, vpmu=plugin.version, vpmu_sha256=plugin.sha256,
                      vpx_sha256=player.sha256 if not isinstance(player, Path) else payloads.file_sha256(player))
+        if fresh:
+            stamp["desktop_windows"] = window_layout.windows(*screen)
         (stage / MARKER).write_text(json.dumps(stamp, indent=2))
         destination = root / f"VPX-{version}_VPMU-{plugin.version}_{Path(temp).name}"
         stage.rename(destination)

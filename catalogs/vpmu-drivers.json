@@ -1,0 +1,1171 @@
+{
+  "commit": "1304c574d14edf2b2f2f425d73b035447eba3e4b",
+  "games": {
+    "aerosmith_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 14,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "aerosmith": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "deadpool_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 86,
+        "coin2": 87,
+        "coin3": 88,
+        "coin4": 89,
+        "tilt": 91,
+        "slam": 94
+      }
+    },
+    "deadpool_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 86,
+        "coin2": 87,
+        "coin3": 88,
+        "coin4": 89,
+        "tilt": 91,
+        "slam": 94
+      }
+    },
+    "dungeons_and_dragons_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "dungeons_and_dragons_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "james_bond_60th_le": {
+      "lcd": [
+        800,
+        480
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 101,
+        "coin2": 102,
+        "coin3": 103,
+        "coin4": 104,
+        "tilt": 106,
+        "slam": 109
+      }
+    },
+    "james_bond_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 114
+      }
+    },
+    "james_bond_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 114
+      }
+    },
+    "king_kong_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 23,
+        "ureos": 24,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "king_kong_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 23,
+        "ureos": 24,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "jurassic_park_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "jurassic_park_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "jurassic_park_the_pin": {
+      "lcd": [
+        800,
+        480
+      ],
+      "switches": {
+        "lbutton": 8,
+        "rbutton": 10,
+        "leos": 9,
+        "reos": 11,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 0,
+        "coin2": 0,
+        "coin3": 0,
+        "coin4": 0,
+        "tilt": 68,
+        "slam": 0
+      }
+    },
+    "star_wars_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "star_wars_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "star_wars_elg": {
+      "lcd": [
+        800,
+        480
+      ],
+      "switches": {
+        "lbutton": 8,
+        "rbutton": 10,
+        "leos": 9,
+        "reos": 11,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 0,
+        "coin2": 0,
+        "coin3": 0,
+        "coin4": 0,
+        "tilt": 58,
+        "slam": 0
+      }
+    },
+    "beatles": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 23,
+        "ureos": 24,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "rush_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "rush_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "munsters_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "munsters_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "iron_maiden_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 23,
+        "ureos": 24,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "iron_maiden_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 23,
+        "ureos": 24,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "guardians_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 90,
+        "coin2": 91,
+        "coin3": 92,
+        "coin4": 93,
+        "tilt": 95,
+        "slam": 98
+      }
+    },
+    "guardians": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 90,
+        "coin2": 91,
+        "coin3": 92,
+        "coin4": 93,
+        "tilt": 95,
+        "slam": 98
+      }
+    },
+    "stranger_things_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "stranger_things": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "foo_fighters_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 23,
+        "ureos": 24,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 114
+      }
+    },
+    "foo_fighters_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 114
+      }
+    },
+    "turtles_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 86,
+        "coin2": 87,
+        "coin3": 88,
+        "coin4": 89,
+        "tilt": 91,
+        "slam": 94
+      }
+    },
+    "turtles_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 86,
+        "coin2": 87,
+        "coin3": 88,
+        "coin4": 89,
+        "tilt": 91,
+        "slam": 94
+      }
+    },
+    "godzilla_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "godzilla_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "metallica_spike": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "batman": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 85,
+        "coin2": 86,
+        "coin3": 87,
+        "coin4": 88,
+        "tilt": 90,
+        "slam": 93
+      }
+    },
+    "avengers_infinity_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "avengers_infinity_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 76,
+        "coin2": 77,
+        "coin3": 78,
+        "coin4": 79,
+        "tilt": 81,
+        "slam": 84
+      }
+    },
+    "john_wick_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "john_wick_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "sword_of_rage_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 113
+      }
+    },
+    "sword_of_rage_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 113
+      }
+    },
+    "elvira3": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 114
+      }
+    },
+    "jaws_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "jaws_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 23,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "led_zeppelin_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 91,
+        "coin2": 92,
+        "coin3": 93,
+        "coin4": 94,
+        "tilt": 96,
+        "slam": 99
+      }
+    },
+    "led_zeppelin_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 24,
+        "coin1": 91,
+        "coin2": 92,
+        "coin3": 93,
+        "coin4": 94,
+        "tilt": 96,
+        "slam": 99
+      }
+    },
+    "mando_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 86,
+        "coin2": 87,
+        "coin3": 88,
+        "coin4": 89,
+        "tilt": 91,
+        "slam": 94
+      }
+    },
+    "mando_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 14,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 86,
+        "coin2": 87,
+        "coin3": 88,
+        "coin4": 89,
+        "tilt": 91,
+        "slam": 94
+      }
+    },
+    "uncanny_xmen_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "uncanny_xmen_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 13,
+        "urbutton": 0,
+        "uleos": 23,
+        "ureos": 0,
+        "coin1": 96,
+        "coin2": 97,
+        "coin3": 98,
+        "coin4": 99,
+        "tilt": 101,
+        "slam": 104
+      }
+    },
+    "venom_le": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 114
+      }
+    },
+    "venom_pro": {
+      "lcd": [
+        1360,
+        768
+      ],
+      "switches": {
+        "lbutton": 9,
+        "rbutton": 10,
+        "leos": 11,
+        "reos": 12,
+        "ulbutton": 0,
+        "urbutton": 0,
+        "uleos": 0,
+        "ureos": 0,
+        "coin1": 106,
+        "coin2": 107,
+        "coin3": 108,
+        "coin4": 109,
+        "tilt": 111,
+        "slam": 114
+      }
+    }
+  }
+}

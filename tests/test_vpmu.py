@@ -103,7 +103,11 @@ def test_raw_build_cache_and_failed_rebuild(tmp_path, rom, monkeypatch):
     assert not list(home.glob(".vpmu-*"))
 
 
-def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeypatch):
+@pytest.mark.parametrize("managed", [False, True])
+def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeypatch, managed):
+    from spike2_vpx import standalone
+    if managed:
+        (tmp_path / standalone.MARKER).touch()
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     exe = tmp_path / "VPX.exe"
     exe.touch()
@@ -132,7 +136,10 @@ def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeyp
 
     def launch(args, cwd):
         assert args[0] == str(exe) and args[-2:] == ["-play", str(table)]
-        assert "PinMAMEPath" in Path(args[2]).read_text()
+        session = Path(args[args.index("-Ini") + 1])
+        assert "PinMAMEPath" in session.read_text()
+        with session.open("a") as f:
+            f.write("\n[Input]\nMapping.LaunchBall = 42\nMapping.Empty = \n")
         assert (player.setup.data / "vpmu/pinmame/roms/dpool_116h.zip").is_file()
         from contextlib import nullcontext
         return nullcontext(Mock(wait=lambda: 0))
@@ -140,6 +147,8 @@ def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeyp
     monkeypatch.setattr(subprocess, "Popen", launch)
     assert player.play(game, Mock(), vr=False, vpx_arguments="") == 0
     assert "PinMAMEPath" not in ini.read_text()
+    assert ("Mapping.LaunchBall = 42" in ini.read_text()) == managed
+    assert "Mapping.Empty" not in ini.read_text() and "Spike2LCD" not in ini.read_text()
     assert not (tmp_path / "pinmame").exists()
     assert player.library()[0].last_played
 
@@ -195,13 +204,15 @@ def test_canonical_patcher_uses_cache_and_keeps_companions(player, tmp_path, rom
     def invoke(path, option, output, flag, archive, *extra):
         assert (path, option, flag) == (source, "-o", "--rom")
         assert archive.is_file() and archive.name == rom.name + ".zip"
-        assert not extra or extra == ("--map", mapping, "--set", rom.name)
+        if extra:
+            assert extra[0] == "--map" and extra[1].name == "resolved.shadow.json"
+            assert extra[2:] == ("--set", rom.name)
         output.write_bytes(b"patched")
         output.with_suffix(".nix").write_text("display")
         return "upstream report"
 
     mapping = tmp_path / "trusted.shadow.json"
-    mapping.write_text("{}")
+    mapping.write_text('{"title":"deadpool_le", "switches":{}, "trough":{"switches":[1]}}')
     monkeypatch.setattr(vpmu_patch, "invoke", invoke)
     first = vpmu_patch.convert(player, game, source, Mock())
     second = vpmu_patch.convert(player, game, source, Mock(), mapping)

@@ -757,12 +757,16 @@ def keep_vpx_changes(copy, users):
 
     def write_back():
         closed = vpx_ini_values(copy)
-        for key in (set(launched) | set(closed)) - ours:
+        # 10.9 writes hundreds of blank placeholders. Only persist real edits, grouped by section.
+        changes = {}
+        for key in sorted((set(launched) | set(closed)) - ours):
             now = closed.get(key)
-            if now == launched.get(key):
+            if now == launched.get(key) or (now and not now[2] and key not in launched):
                 continue
             section, name, value = now or launched[key][:2] + (None,)
-            vpx_ini_set({name: value}, section=section, path=str(users))
+            changes.setdefault(section, {})[name] = value
+        for section, values in changes.items():
+            vpx_ini_set(values, section=section, path=str(users))
     return write_back
 
 

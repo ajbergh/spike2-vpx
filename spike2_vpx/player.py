@@ -1055,10 +1055,20 @@ class Player:
         progress("Opening VPX with VPMU", False)
         with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
+            if not vr:
+                standalone.session_windows(exe, ini, Path(temporary) / "VPinballX.ini", table, rom)
+            # Keep F12 edits only in S2V-owned settings. Session ROM and LCD overrides stay temporary.
+            managed = (exe.parent / standalone.MARKER).is_file() or ini == standalone.profile(self.setup.data, exe)
+            save = play_spike2.keep_vpx_changes(Path(temporary) / "VPinballX.ini", ini) if managed else None
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
                 self.last_session_started = True
                 progress("Playing in Visual Pinball X with VPMU", True)
                 result = process.wait()
+            if save and not result:
+                try:
+                    save()
+                except OSError:
+                    self.setup.log.exception("Could not save VPX live settings")
         if not result:
             try:
                 self.record_played(game)

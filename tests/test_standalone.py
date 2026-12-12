@@ -10,9 +10,9 @@ import play_spike2
 
 
 def test_only_standalone_windows_x64_release_assets_with_hashes():
-    names = [st.VPX.filename, st.VPX.filename.replace("standalone-", ""),
+    names = [st.VPX.filename, st.VPX.filename.replace("VPinballX-", "VPinballX-Legacy_BGFX-"),
              st.VPX.filename.replace("x64", "x86"), st.VPX.filename.replace("Release", "Debug"),
-             st.VPX.filename.replace("7267", "6000"), "Setup.exe"]
+             st.VPX.filename.replace("7328", "6000"), "Setup.exe"]
     assets = [dict(name=name, size=st.VPX.size, digest="sha256:" + st.VPX.sha256) for name in names]
     assets.append(dict(name=names[0], size=99, digest=None))
     data = [dict(tag_name=st.VPX.release_tag, assets=assets)]

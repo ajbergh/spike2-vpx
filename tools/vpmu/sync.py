@@ -14,16 +14,17 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 import community_snapshot
+import drivers
 import pad_catalog
 import platform_catalog
 import stage_patcher
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools/vpmu"
-SOURCES = {"vpmu": "VPMUnleashed/vpmu", "patcher": "stenou/vpmu-patcher",
+SOURCES = {"rom_builder": "VPMUnleashed/vpmu-rom-builder", "vpmu": "VPMUnleashed/vpmu", "patcher": "stenou/vpmu-patcher",
            "pad": "davidvanderburgh/pinball-asset-decryptor"}
 CMAKE = (TOOLS / "CMakeLists.txt").read_text()
-PINS = {"vpmu": re.search(r"GIT_TAG\s+([a-f0-9]{40})", CMAKE)[1],
+PINS = {"rom_builder": stage_patcher.ROM_PIN, "vpmu": re.search(r"GIT_TAG\s+([a-f0-9]{40})", CMAKE)[1],
         "patcher": stage_patcher.REVISION, "pad": pad_catalog.PIN}
 
 
@@ -49,6 +50,7 @@ def candidates(out, heads, args):
     # Never run downloaded patcher code or alter the active checkout.
     dest = out / "tools/vpmu"
     write(dest / "CMakeLists.txt", CMAKE.replace(PINS["vpmu"], heads["vpmu"]))
+    write(out / "catalogs/vpmu-drivers.json", drivers.extract(heads["vpmu"]))
     write(dest / "main.cpp", (TOOLS / "main.cpp").read_text(encoding="utf-8"))
     if args.builder:
         if heads["vpmu"] != PINS["vpmu"]:
@@ -81,6 +83,14 @@ def candidates(out, heads, args):
                 archive.getinfo(f"vpmu-patcher-{pin}/{name}")
         digest = sha256(content).hexdigest()
     patcher = (TOOLS / "stage_patcher.py").read_text().replace(stage_patcher.REVISION, pin)
+    rom_pin = heads["rom_builder"]
+    if rom_pin != stage_patcher.ROM_PIN:
+        with urlopen(stage_patcher.ROM_URL.replace(stage_patcher.ROM_PIN, rom_pin), timeout=90) as response:
+            content = response.read(2 * 1024**2)
+        with ZipFile(BytesIO(content)) as archive:
+            archive.getinfo(f"vpmu-rom-builder-{rom_pin}/Build-RomSet.ps1")
+        patcher = patcher.replace(stage_patcher.ROM_PIN, rom_pin).replace(stage_patcher.ROM_DIGEST,
+                                                                        sha256(content).hexdigest())
     write(dest / "stage_patcher.py", patcher.replace(stage_patcher.DIGEST, digest))
 
 

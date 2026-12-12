@@ -274,7 +274,7 @@ def listings(data, maps, games, folder=CATALOGS):
     return rows, "   /   ".join(dates)
 
 
-def browse(app):
+def browse(app, game=None):
     import tkinter as tk
     from tkinter import ttk, messagebox
 
@@ -286,7 +286,7 @@ def browse(app):
     pane.pack(fill="both", expand=True)
     top = ttk.Frame(pane)
     top.pack(fill="x")
-    query = tk.StringVar(win, value=query_for(app.game))
+    query = tk.StringVar(win, value=query_for(game or app.game))
     source = tk.StringVar(win, value="All")
     search = ttk.Entry(top, textvariable=query)
     search.pack(side="left", fill="x", expand=True)
@@ -296,7 +296,7 @@ def browse(app):
     platform = tk.StringVar(win, value=platforms.ALL)
     picker = ttk.Combobox(top, textvariable=platform, values=platforms.options(), width=18, state="readonly")
     picker.pack(side="left", padx=(6, 0))
-    picker.bind("<<ComboboxSelected>>", lambda _: query.set("") if query.get() == query_for(app.game) else None)
+    picker.bind("<<ComboboxSelected>>", lambda _: query.set("") if query.get() == query_for(game or app.game) else None)
     status = tk.StringVar(win)
     ttk.Label(pane, textvariable=status, style="Hint.TLabel").pack(anchor="w", pady=8)
     footer = ttk.Frame(pane)
@@ -371,3 +371,4 @@ def browse(app):
     platform.trace_add("write", render)
     load()
     search.focus_set()
+    return win

@@ -29,6 +29,7 @@ class LibraryPage:
         self.engine = ttk.Combobox(header, width=10, values=("UnSpike", "VPMU"), state="readonly")
         self.engine.pack(side="left", padx=(5, 0))
         self.engine.bind("<<ComboboxSelected>>", self.change_engine)
+        self.action(header, "Migrate...", self.migrate)
         self.action(header, "Scan folders...", self.folders)
         self.action(header, "Pairing history", self.history)
         self.overview = ttk.Label(page, style="Unsaved.TLabel", wraplength=710)
@@ -484,6 +485,11 @@ class LibraryPage:
         if self.inventory["errors"]:
             ttk.Button(bar, text="Scan errors", command=lambda: messagebox.showinfo(
                 "Unreadable files", "\n".join(self.inventory["errors"][:10]), parent=win)).pack(side="right")
+
+    def migrate(self):
+        from spike2_vpx.migration_ui import MigrationDialog
+        if not self.app.busy:
+            return MigrationDialog(self.app)
 
     def dialog(self, title):
         win = tk.Toplevel(self.app.root)

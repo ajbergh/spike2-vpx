@@ -62,3 +62,11 @@ def identify_script(script):
     _, _, vpmu = data()
     row = vpmu.get("sets", {}).get(key)
     return key if row and row["platform"] != "spike2" else ""
+
+
+@lru_cache(maxsize=1)
+def drivers():
+    snapshot = json.loads((CATALOGS / "vpmu-drivers.json").read_bytes())
+    if snapshot["commit"] != data()[2]["commit"]:
+        raise ValueError("VPMU driver and set catalog revisions differ.")
+    return snapshot["games"]

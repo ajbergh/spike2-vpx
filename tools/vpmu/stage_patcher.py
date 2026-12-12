@@ -39,5 +39,28 @@ def stage(parent, archive_path=None):
             raise ValueError(f"Missing patcher file {required}")
 
 
+ROM_PIN = "a053722da34404102f7bb5ef0b5d3d92863d2d16"
+ROM_DIGEST = "7f443f7ac253a6fe79f91f763d7432d5de9ac63441bcae8a8e7dacdfcf952ee8"
+ROM_URL = f"https://codeload.github.com/VPMUnleashed/vpmu-rom-builder/zip/{ROM_PIN}"
+
+
+def stage_rom_builder(parent, archive_path=None):
+    if archive_path:
+        data = archive_path.read_bytes()
+    else:
+        with urlopen(ROM_URL, timeout=90) as response:
+            data = response.read(2 * 1024**2)
+    if hashlib.sha256(data).hexdigest() != ROM_DIGEST:
+        raise ValueError("Unexpected VPMU ROM Builder SHA-256")
+    target = parent / "vpmu-rom-builder"
+    target.mkdir(parents=True)
+    with ZipFile(BytesIO(data)) as archive:
+        for name in ("LICENSE", "README.md", "Build ROM set.cmd", "Build-RomSet.ps1", "Make-Spike1RomDef.ps1"):
+            (target / name).write_bytes(archive.read(f"vpmu-rom-builder-{ROM_PIN}/{name}"))
+
+
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2])
+    parent = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
+    if "--rom-builder-only" not in sys.argv:
+        stage(parent)
+    stage_rom_builder(parent)

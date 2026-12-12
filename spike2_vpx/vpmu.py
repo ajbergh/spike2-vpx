@@ -169,6 +169,18 @@ def launch_args(exe, args, ini, temporary, home, vr):
     return [str(exe), *play_spike2._strip_ini_args(args), "-Ini", str(target)]
 
 
+def open_rom_builder(data):
+    """Launch the pinned upstream folder builder, keeping its saved runs under the app profile."""
+    script = BUILDER.parent / "vpmu-rom-builder/Build-RomSet.ps1"
+    if not script.is_file():
+        raise ValueError("Missing ROM builder. Run python tools/vpmu/stage_patcher.py . --rom-builder-only.")
+    destination = data / "vpmu/pinmame/roms"
+    destination.mkdir(parents=True, exist_ok=True)
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return subprocess.Popen([powershell, "-NoProfile", "-STA", "-File", script, "-Gui", "-OutDir", destination],
+                            cwd=script.parent, creationflags=HIDDEN)
+
+
 def build(image, work, progress):
     output = work / "output"
     output.mkdir()

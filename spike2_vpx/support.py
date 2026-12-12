@@ -303,7 +303,7 @@ def settings_lines(setup):
             lines.append(f"{game.title}: SD card {game.image_version or 'of unknown version'}, "
                          f"table {Path(game.table).name or 'none'}{release}")
     if exe:
-        lines.extend(("", *vpx_display_lines(exe)))
+        lines.extend(("", *vpx_display_lines(exe, setup)))
     return lines
 
 
@@ -313,12 +313,20 @@ VPX_SCREENS = {"backglass", "scoreview", "topper"}
 VPX_PLAYFIELD = {"display", "playfielddisplay", "bgset"}
 
 
-def vpx_display_lines(exe):
-    from padvpx import vpx_ini_values
-    from play_spike2 import bgfx_ini, legacy_vpx_ini
+def player_ini(setup, exe):
+    from spike2_vpx import standalone
+    from play_spike2 import legacy_vpx_ini
     from vpxsetup import vpx_is_bgfx
 
-    ini = (bgfx_ini if vpx_is_bgfx(exe) else legacy_vpx_ini)(Path(exe))
+    if vpx_is_bgfx(exe):
+        return standalone.source_ini(setup.data, Path(exe), setup.settings.get("vpx_arguments") or "")
+    return legacy_vpx_ini(Path(exe))
+
+
+def vpx_display_lines(exe, setup):
+    from padvpx import vpx_ini_values
+
+    ini = player_ini(setup, exe)
     values = vpx_ini_values(ini)
     lines = [f"VPX display settings, from {ini.name}" if values else f"VPX display settings: {ini.name} not found"]
     for (section, key), (name, written, value) in values.items():
@@ -451,10 +459,106 @@ def report(setup, checks):
     return private("\n".join(lines) + "\n")
 
 
+def settings_bundle(setup, game=None):
+    """Return only shareable fields. Never serialize the settings dict, INI or a game row."""
+    import padvpx
+    import play_spike2
+    import vpxsetup
+    from spike2_vpx import standalone
+
+    settings = setup.settings
+    engine = settings.get("default_engine")
+    volume = settings.get("volume", 100)
+    profile = settings.get("display_profile")
+    app = dict(version=app_version(), windows=platform.version(),
+               default_engine=engine if engine in ("auto", "vpmu") else "unspike",
+               volume=volume if type(volume) is int and 0 <= volume <= 100 else None,
+               display_profile=profile if profile in PROFILES else "Desktop",
+               vr=setup.vr_wanted(), hardware_video=settings.get("hardware_video") is not False,
+               performance_logging=settings.get("perf_log") is True, dof_backend=setup.dof_backend(),
+               custom_arguments=bool(settings.get("vpx_arguments")))
+    if game:
+        app["selected_game"] = dict(engine="vpmu" if game.uses_vpmu else "unspike",
+                                    imported_zip=bool(game.imported_set), paired=bool(game.active_table),
+                                    table_ini=bool(game.active_table and Path(game.active_table).with_suffix(".ini").is_file()))
+    exe = setup.vpx_executable(vr=app["vr"])
+    player = {"selected": bool(exe)}
+    if exe:
+        exe = Path(exe)
+        managed = (exe.parent / standalone.MARKER).is_file()
+        player.update(version=vpxsetup.dotted(vpxsetup.vpx_file_version(exe)), managed=managed,
+                      bgfx=vpxsetup.vpx_is_bgfx(exe), private_profile=standalone.profile(setup.data, exe).is_file())
+        args = settings.get("vpx_arguments") or ""
+        try:
+            ini = player_ini(setup, exe)
+            values = padvpx.vpx_ini_values(ini)
+            player["ini_readable"] = bool(values)
+            if managed and not play_spike2._cli_pref_path(exe, args):
+                args = ["-PrefPath", str(setup.data / "standalone/preferences")]
+            inventory = standalone.plugins(exe, args)
+        except (OSError, ValueError):
+            player["ini_readable"] = False
+            inventory, values = {}, {}
+        player["plugins"] = {}
+        for key, plugin in sorted(inventory.items()):
+            version = plugin.version
+            enabled = values.get(("plugin." + key, "enable"), ("", "", ""))[2]
+            player["plugins"][plugin.id] = dict(
+                version=version if re.fullmatch(r"v?\d+(?:\.\d+){0,4}", version) else "unknown",
+                available=plugin.available, enabled={"0": False, "1": True}.get(enabled, "default"),
+                source="player" if plugin.path.parent.parent == exe.parent else "preferences")
+        allowed = {"player": {"bgset", "startupwizardversion", "syncmode", "maxframerate",
+                              "musicvolume", "soundvolume", "playsound", "playmusic"},
+                   "frontend": {"setupdone"}, "playervr": {"asktoturnon"}}
+        for output in ("playfield", "scoreview", "backglass", "topper"):
+            section = "player" if output == "playfield" else output
+            allowed.setdefault(section, set()).update(output + suffix for suffix in (
+                "output", "fullscreen", "width", "height", "wndx", "wndy", "rotation", "display"))
+        player["settings"] = {}
+        for (section, key), (name, written, value) in values.items():
+            if key in allowed.get(section, ()) and re.fullmatch(r"-?\d{1,9}(?:\.\d{1,6})?", value):
+                player["settings"].setdefault(name, {})[written] = value
+    return {name: json.dumps(doc, indent=2, sort_keys=True) + "\n"
+            for name, doc in (("settings.json", app), ("vpx.json", player))}
+
+
+def discord_summary(files, game):
+    """Only include allowlisted fields. Never copy diagnostics, paths or script text."""
+    from hashlib import sha256
+    from spike2_vpx import vpmu, vpmu_patch
+
+    app, player = (json.loads(files[name]) for name in ("settings.json", "vpx.json"))
+    lines = [f"SPIKE 2 VPX {app['version']} | VPX {player.get('version', 'unselected')}"]
+    for key, info in player.get("plugins", {}).items():
+        if key.lower() in ("vpmu", "nixie", "pinmame"):
+            lines.append(f"{key} {info['version']} | enabled={info['enabled']}")
+    if game:
+        lines.append("Engine " + app["selected_game"]["engine"])
+        if game.active_table:
+            try:
+                script = vpmu_patch.source_script(Path(game.active_table))
+                key = vpmu.script_set(script)
+                if key and key in vpmu.catalog():
+                    lines.append("Set " + key)
+                if script:
+                    digest = sha256(script.replace("\r\n", "\n").encode()).hexdigest()
+                    lines.append("VPX script SHA-256 " + digest)
+            except (OSError, ValueError, RuntimeError):
+                lines.append("Table script unavailable")
+    return "\n".join(lines)
+
+
 def write_report(path, text):
+    write_bundle(path, {"support-report.txt": text})
+
+
+def write_bundle(path, files):
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
-        archive.writestr("support-report.txt", text)
+        for name, text in files.items():
+            if name not in ("settings.json", "vpx.json", "support-report.txt"):
+                raise ValueError("Unexpected support bundle file")
+            archive.writestr(name, text)
     atomic_write(path, buffer.getvalue())
 
 

@@ -20,7 +20,7 @@ from spike2_vpx.player import (STERN_IMAGES, TABLE_TEST_LABELS, Player, artwork_
                                supported_tables)
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
 from native_card import card_label, hash_image
-from spike2_vpx import backglass, cabinet, community, dif_page, dof, library_page, log_health, platforms, standalone_ui, support, vpmu, vpmu_patch
+from spike2_vpx import backglass, cabinet, community, dif_page, dof, library_page, log_health, map_port, platforms, standalone, standalone_ui, support, vpmu, vpmu_patch
 import padisplay
 import padvpx
 import play_spike2
@@ -154,7 +154,7 @@ class UnsavedNote:
 
 
 class PlayerWindow:
-    def __init__(self, root, setup, *, auto_setup=False):
+    def __init__(self, root, setup, *, auto_setup=False, new_player=False):
         self.root = root
         self.setup = setup
         # The prepared-table cache is pruned by the first setup check, off the UI thread.
@@ -174,6 +174,7 @@ class PlayerWindow:
         self.checks = {}
         self.game = None
         self.first_check = True
+        self.new_player = new_player
         self.vpx_prompted = False
         self.cabinet_mode = False
         self.launch_error_game = None
@@ -243,7 +244,10 @@ class PlayerWindow:
         self.tabs.select(self.setup_page)
         # Start the check first: while it runs, cards say "Checking…" instead of
         # reading every image and table on the UI thread before the window appears.
-        if auto_setup:
+        if new_player:
+            self.tabs.select(self.games_page)
+            self.check_again()
+        elif auto_setup:
             self.repair()
         else:
             self.check_again()
@@ -292,6 +296,10 @@ class PlayerWindow:
         ttk.Button(catalog_tools, text="Table listings", command=lambda: community.browse(self)).pack(side="left")
         self.patch_button = ttk.Button(catalog_tools, text="Patch for VPMU...", command=self.patch_vpmu)
         self.patch_button.pack(side="left", padx=(6, 0))
+        self.migrate_button = ttk.Button(library, text="Migrate to VPMU...", command=lambda: self.collection.migrate())
+        self.migrate_button.pack(anchor="w", pady=(6, 0))
+        self.port_button = ttk.Button(library, text="Port map to VPMU...", command=self.port_map)
+        self.port_button.pack(anchor="w", pady=(6, 0))
         self.remove_button = ttk.Button(library, text="Remove pairing…", command=self.remove_game)
         self.remove_button.pack(anchor="w", pady=(10, 0))
 
@@ -364,7 +372,10 @@ class PlayerWindow:
 
     def build_supported_tables(self):
         page = self.tables_page
-        ttk.Label(page, text="Supported Tables", style="Section.TLabel").pack(anchor="w")
+        heading = ttk.Frame(page)
+        heading.pack(fill="x")
+        ttk.Label(heading, text="Supported Tables", style="Section.TLabel").pack(side="left")
+        ttk.Button(heading, text="VPMU ROM Builder...", command=self.open_rom_builder).pack(side="right")
         ttk.Label(page, text="Browse VPX releases, maps and ROM sets. Play SPIKE 2, Chicago Gaming and FunHouse 2.0 with VPX.",
                   style="Hint.TLabel").pack(anchor="w", pady=(4, 10))
         search = ttk.Frame(page)
@@ -555,6 +566,14 @@ class PlayerWindow:
             self.catalog_detail.configure(text=f"{count} entries" if count else "No entries match this search.")
         self.table_page_button.state(["!disabled"] if row and row.url else ["disabled"])
 
+    def open_rom_builder(self):
+        try:
+            vpmu.open_rom_builder(self.setup.data)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("VPMU ROM Builder", str(exc), parent=self.root)
+        else:
+            self.summary.configure(text="Choose files or a folder in VPMU ROM Builder. Import completed ZIPs in Games.")
+
     def build_selected_rom(self):
         row = self.selected_catalog_table()
         if self.busy or not isinstance(row, community.Listing) or row.source != "VPMU":
@@ -689,8 +708,13 @@ class PlayerWindow:
     def build_setup(self):
         requirements = ttk.Frame(self.setup_page)
         requirements.pack(fill="x", pady=(0, 8))
-        ttk.Label(requirements, text=f"Windows x64 with {vpxsetup.NATIVE_PLAYER_REQUIREMENT}.",
-                  style="Hint.TLabel", wraplength=660, justify="left").pack(side="left")
+        self.preferred_button = ttk.Button(requirements, text="Use preferred VPX", style="Primary.TButton",
+                                           command=self.use_preferred_vpx)
+        self.preferred_button.pack(side="left", padx=(0, 12))
+        ttk.Label(requirements, text="Select a new desktop copy with the recommended build and plugins.\n"
+                  "5 credit   1 start   Shift flippers   Enter launch   F12 live settings",
+                  style="Hint.TLabel", justify="left").pack(side="left")
+        ttk.Button(requirements, text="Support bundle...", command=self.preview_support).pack(side="right")
         checklist = ttk.LabelFrame(self.setup_page, text="Setup checklist", padding=(12, 4, 12, 10))
         checklist.pack(fill="both", expand=True)
         checklist.columnconfigure(0, weight=1)
@@ -1077,7 +1101,7 @@ class PlayerWindow:
         self.backup_button.pack(side="left")
         self.restore_button = ttk.Button(actions, text="Restore backup…", command=self.restore_library)
         self.restore_button.pack(side="left", padx=8)
-        ttk.Button(actions, text="Preview support report…", command=self.preview_support).pack(side="left")
+        ttk.Button(actions, text="Support bundle...", command=self.preview_support).pack(side="left")
         cache_row = ttk.Frame(page)
         cache_row.grid(row=11, column=0, columnspan=2, sticky="w", pady=(4, 0))
         self.clear_cache_button = ttk.Button(cache_row, text="Clear table cache", command=self.clear_table_cache)
@@ -1297,34 +1321,70 @@ class PlayerWindow:
         close.focus_set()
 
     def preview_support(self):
-        report = support.report(self.setup, self.checks)
+        files = support.settings_bundle(self.setup, self.game)
         dialog = tk.Toplevel(self.root)
-        dialog.title("Preview support report")
-        dialog.geometry("690x500")
+        dialog.title("Support bundle")
+        dialog.geometry("740x540")
         dialog.transient(self.root)
         body = ttk.Frame(dialog, padding=14)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Review what will be included before you save the ZIP.").pack(anchor="w")
-        text = tk.Text(body, wrap="word", background=SURFACE, foreground=TEXT, takefocus=True)
-        text.insert("1.0", report)
-        text.configure(state="disabled")
-        text.pack(fill="both", expand=True, pady=10)
+        ttk.Label(body, text="Review each file before sharing. Save ZIP creates a local file. Nothing is sent.").pack(anchor="w")
+        diagnostics = tk.BooleanVar(value=False)
+        tabs = ttk.Notebook(body)
+
+        def preview(name):
+            frame = ttk.Frame(tabs)
+            text = tk.Text(frame, wrap="word", background=SURFACE, foreground=TEXT, takefocus=True)
+            bar = ttk.Scrollbar(frame, command=text.yview)
+            text.configure(yscrollcommand=bar.set)
+            bar.pack(side="right", fill="y")
+            text.insert("1.0", files[name])
+            text.configure(state="disabled")
+            text.pack(fill="both", expand=True)
+            tabs.add(frame, text=name)
+            tabs.select(frame)
+
+        def toggle():
+            name = "support-report.txt"
+            if diagnostics.get():
+                files[name] = support.report(self.setup, self.checks)
+                preview(name)
+            else:
+                del files[name]
+                tabs.nametowidget(tabs.tabs()[-1]).destroy()
+
+        for name in files:
+            preview(name)
+        tabs.select(0)
+        ttk.Checkbutton(body, text="Include diagnostics and log excerpts (may contain names, paths or custom arguments)",
+                        variable=diagnostics, command=toggle).pack(anchor="w", pady=(8, 0))
+        actions = ttk.Frame(body)
+        actions.pack(side="bottom", fill="x")
+        tabs.pack(fill="both", expand=True, pady=10)
 
         def export():
-            path = filedialog.asksaveasfilename(parent=dialog, title="Save support report",
+            path = filedialog.asksaveasfilename(parent=dialog, title="Save support bundle",
                                                 defaultextension=".zip", initialfile="SPIKE2-VPX-Support.zip",
-                                                filetypes=[("Support report", "*.zip")])
+                                                filetypes=[("Support bundle", "*.zip")])
             if path:
                 try:
-                    support.write_report(path, report)
+                    support.write_bundle(path, files)
                 except OSError as exc:
-                    messagebox.showerror("Save support report", str(exc), parent=dialog)
+                    messagebox.showerror("Save support bundle", str(exc), parent=dialog)
                 else:
                     dialog.destroy()
-                    self.summary.configure(text="Support report saved.")
+                    self.summary.configure(text="Support bundle saved.")
 
-        ttk.Button(body, text="Save ZIP…", command=export).pack(side="right")
-        ttk.Button(body, text="Close", command=dialog.destroy).pack(side="right", padx=8)
+        def copy_summary():
+            summary = support.discord_summary(files, self.game)
+            if messagebox.askokcancel("Copy for Discord", summary + "\n\nCopy these details to the clipboard?",
+                                      parent=dialog):
+                dialog.clipboard_clear()
+                dialog.clipboard_append(summary)
+
+        ttk.Button(actions, text="Copy for Discord", command=copy_summary).pack(side="left")
+        ttk.Button(actions, text="Save ZIP...", command=export, style="Primary.TButton").pack(side="right")
+        ttk.Button(actions, text="Close", command=dialog.destroy).pack(side="right", padx=8)
 
     def wrap_details(self, event):
         status_width = max(max(status.winfo_reqwidth(), fix.winfo_reqwidth() + 12)
@@ -1358,7 +1418,9 @@ class PlayerWindow:
         image = self.ready("runtime")
         has_table = self.game and self.game.active_table and Path(self.game.active_table).is_file()
         states = (
-            (self.patch_button, bool(self.game and self.game.uses_vpmu and not platforms.external(self.game.imported_set))),
+            (self.patch_button, bool(self.game and not platforms.external(self.game.imported_set))),
+            (self.migrate_button, True),
+            (self.port_button, bool(self.game and not platforms.external(self.game.imported_set))),
             (self.image_button, True), (self.folder_button, image),
             (self.table_button, self.game is not None),
             (self.map_button, True),
@@ -1367,7 +1429,7 @@ class PlayerWindow:
             (self.backglass_button, has_table and not Path(self.game.active_table).with_suffix(".directb2s").is_file()),
             (self.export_button, has_table and self.engine_ready(self.game) and Path(self.game.image).is_file()),
             (self.primary, self.next_step(self.checks)), (self.refresh, True),
-            (self.browse, True), (self.standalone_button, True), (self.save_options, True), (self.save_cabinet, True),
+            (self.browse, True), (self.standalone_button, True), (self.preferred_button, True), (self.save_options, True), (self.save_cabinet, True),
             (self.load_profile_button, True), (self.tone_button, True), (self.cabinet_play, True),
             (self.backup_button, True), (self.restore_button, True),
             (self.clear_cache_button, True),
@@ -1453,6 +1515,8 @@ class PlayerWindow:
             hint = ("The saved VPX table is missing. Choose it again." if self.game.active_table else
                     "Use Supported Tables to find a compatible release for this edition.")
             return ("Locate table…" if self.game.active_table else "Choose table…"), self.choose_table, hint
+        if self.checks.get("vpx") and self.checks["vpx"].state == "Missing":
+            return "Use preferred VPX", self.use_preferred_vpx, "Get the recommended desktop player and plugins from GitHub."
         if not self.engine_ready(self.game):
             return "Open Setup", lambda: self.open_tab(self.setup_page), "Complete the remaining setup checks."
         if self.game.uses_vpmu:
@@ -1871,7 +1935,7 @@ class PlayerWindow:
                               else "Repair table controller")
                 fix.grid()
             elif check.state in ("Missing", "Repair needed") and (check.action or key == "vpx"):
-                fix.configure(text="Click to fix")
+                fix.configure(text="Choose existing..." if key == "vpx" else "Click to fix")
                 fix.grid()
             else:
                 fix.grid_remove()
@@ -1884,6 +1948,8 @@ class PlayerWindow:
             summary = "Review the setup logs, then retry or check again."
         else:
             summary = "Follow the instructions beside each item that needs attention."
+        if self.first_check and self.new_player and self.ready("vpx"):
+            summary = "VPX and VPMU are ready. Import a game and choose a table. Press F12 in play for settings."
         self.first_check = False
         self.reload_library(self.game)
         self.summary.configure(text=summary)
@@ -1895,7 +1961,14 @@ class PlayerWindow:
     def prompt_for_vpx(self):
         if self.vpx_prompted or self.busy or self.checks["vpx"].state != "Missing":
             return
-        self.choose_vpx()
+        self.preferred_button.focus_set()
+        self.summary.configure(text="Use preferred VPX for automatic desktop setup, or choose your existing player.")
+
+    def use_preferred_vpx(self):
+        screen = standalone.window_layout.work_area(self.root)
+        self.start(lambda: standalone.prepare_preferred(self.setup.data, self.report_activity, screen),
+                   lambda exe: self.save_vpx_selection(exe, preferred=True),
+                   "Checking the preferred Windows standalone release...")
 
     @staticmethod
     def next_step(checks):
@@ -1960,7 +2033,7 @@ class PlayerWindow:
         if exe and exe != self.setup.vpx_executable() and not self.busy:
             self.save_vpx_selection(exe)
 
-    def save_vpx_selection(self, path):
+    def save_vpx_selection(self, path, *, preferred=False):
         def work():
             self.setup.choose_vpx(path)
             return {
@@ -1969,7 +2042,14 @@ class PlayerWindow:
                 "dof": self.setup.probe("dof", self.setup.check_dof),
             }
 
-        self.start(self.with_library_snapshot(work), lambda checks: self.show_checks(checks, stay_on_setup=True),
+        def selected(checks):
+            self.show_checks(checks, stay_on_setup=True)
+            if preferred and self.ready("vpx"):
+                version = vpxsetup.dotted(vpxsetup.vpx_file_version(path))
+                self.summary.configure(text=f"VPX {version} ready. Open Games to pair a VPMU table and ROM set. "
+                                       "For UnSpike, complete the runtime and controller checks.")
+
+        self.start(self.with_library_snapshot(work), selected,
                    "Checking the selected VPX installation and DOF configuration…")
 
     def choose_image(self, expected=None):
@@ -2148,6 +2228,66 @@ class PlayerWindow:
         ready.wait()
         return result[0]
 
+    def vpmu_map_choice(self, game, *, patch=False):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Patch for VPMU" if patch else "Port map to VPMU")
+        dialog.transient(self.root)
+        pane = ttk.Frame(dialog, padding=18)
+        pane.pack(fill="both", expand=True)
+        ttk.Label(pane, text=game.name, style="Section.TLabel").pack(anchor="w")
+        ttk.Label(pane, wraplength=510, justify="left", text=(
+            "Use vpmu-patcher detection or select a map for this exact table release. "
+            "Only use trusted maps. They can add executable code to the new table." if patch else
+            "Translate a SPIKE 2 VPX map using this game's ROM set. The new JSON includes "
+            "the original rules, VPMU device numbers and any unresolved wiring.")).pack(anchor="w", pady=10)
+        choices = dict(map_port.candidates(self.setup.data, game.title))
+        if patch:
+            choices = {"Automatic   vpmu-patcher": None, **choices}
+        selected = ttk.Combobox(pane, state="readonly", values=list(choices), width=55)
+        selected.pack(fill="x")
+        if choices:
+            selected.current(0)
+        answer = []
+        def pick(path):
+            answer.append(path)
+            dialog.destroy()
+        def browse():
+            path = filedialog.askopenfilename(parent=dialog, title="Trusted SPIKE 2 VPX map",
+                                              filetypes=[("JSON map", "*.json")])
+            if path:
+                pick(Path(path))
+        actions = ttk.Frame(pane)
+        actions.pack(fill="x", pady=(16, 0))
+        ttk.Button(actions, text="Browse JSON...", command=browse).pack(side="left")
+        ttk.Button(actions, text="Patch copy" if patch else "Save as...", style="Primary.TButton",
+                   state="normal" if choices else "disabled",
+                   command=lambda: pick(choices[selected.get()])).pack(side="right")
+        ttk.Button(actions, text="Cancel", command=dialog.destroy).pack(side="right", padx=8)
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        dialog.grab_set()
+        self.root.wait_window(dialog)
+        return answer[0] if answer else False
+
+    def port_map(self):
+        game = self.game
+        mapping = self.vpmu_map_choice(game)
+        if not mapping:
+            return
+        path = filedialog.asksaveasfilename(parent=self.root, title="Save a new VPMU map",
+                                           initialfile=mapping.name.split(".")[0] + ".vpmu.json",
+                                           filetypes=[("JSON map", "*.json")], defaultextension=".json")
+        if not path:
+            return
+
+        def done(warnings):
+            self.summary.configure(text=f"VPMU map saved to {path}")
+            if warnings:
+                messagebox.showwarning("Review VPMU map", "\n".join(warnings[:6]) +
+                                       f"\n\nAll {len(warnings)} notes are in the map.", parent=self.root)
+
+        self.start(lambda: map_port.export(self.player, game, mapping, path, self.report), done,
+                   "Translating this game's wiring for VPMU...")
+
     def patch_vpmu(self, path=None):
         if platforms.external(self.game.imported_set):
             self.choose_table()
@@ -2157,19 +2297,9 @@ class PlayerWindow:
                                           filetypes=[("Visual Pinball X table", "*.vpx")])
         if not path:
             return
-        automatic = messagebox.askyesnocancel(
-            "vpmu-patcher", "Use automatic map detection?\n\n"
-            "Yes uses the maps included with vpmu-patcher. No lets you select a trusted PAD shadow map. "
-            "Maps can add executable code to the table.\n\n"
-            "A verified copy will become the VPMU pairing. Existing files are kept.", parent=self.root)
-        if automatic is None:
+        mapping = self.vpmu_map_choice(game, patch=True)
+        if mapping is False:
             return
-        mapping = None
-        if not automatic:
-            mapping = filedialog.askopenfilename(parent=self.root, title="Choose a trusted PAD map",
-                                                  filetypes=[("PAD shadow map", "*.shadow.json")])
-            if not mapping:
-                return
 
         def work():
             copy = vpmu_patch.convert(self.player, game, path, self.report, mapping)
@@ -2372,7 +2502,12 @@ def main():
                 messagebox.showinfo("SPIKE 2 VPX", "SPIKE 2 VPX is already open.", parent=root)
                 return
             setup.settings = setup._read_settings()
-            PlayerWindow(root, setup, auto_setup="--setup" in sys.argv[1:])
+            if standalone_ui.needs_choice(setup):
+                root.title(window_title())
+                configure_style(root)
+                standalone_ui.Welcome(root, setup, lambda new: PlayerWindow(root, setup, new_player=new))
+            else:
+                PlayerWindow(root, setup, auto_setup="--setup" in sys.argv[1:])
             root.deiconify()
             root.mainloop()
     except OSError as exc:

@@ -24,6 +24,7 @@ ConfirmUninstall=Remove %1 and its local settings and game library? Scores and s
 
 [Files]
 Source: "{#ProjectDir}\catalogs\vpmu.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\vpmu-drivers.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
 Source: "{#ProjectDir}\catalogs\pad.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
 Source: "{#ProjectDir}\catalogs\CommunityPatches-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
 Source: "{#ProjectDir}\catalogs\VRRooms-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion

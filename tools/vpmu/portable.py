@@ -53,7 +53,7 @@ def python_bundle(target):
 def stage(args, folder):
     for name in ("Spike2Vpx.pyw", "Play-Spike2Vpx.ps1", "spike2_vpx_setup.py", "spike2_vpx_uninstall.py",
                  "assets/spike2_vpx.ico", "VERSION", "LICENSE", "LEGAL.md", "Docs/User-Guide.md",
-                 "Docs/Supported-Tables.md", "catalogs/pad.json", "catalogs/vpmu.json"):
+                 "Docs/Supported-Tables.md", "catalogs/pad.json", "catalogs/vpmu.json", "catalogs/vpmu-drivers.json"):
         copy(ROOT / name, folder / name)
     for prefix in ("CommunityPatches", "VRRooms"):
         path = max((ROOT / "catalogs").glob(prefix + "-*.json"))
@@ -70,6 +70,13 @@ def stage(args, folder):
         copy(ROOT / path, folder / path)
     engine = args.engine.resolve()
     manifest = json.loads((engine / "manifest.json").read_text(encoding="utf-8-sig"))
+    for name in ("hwshim.c", "alsastub.c", "gststub.c", "gstvid.c", "padvid.h"):
+        if digest(ROOT / "tools/spike2_emu" / name) != manifest["guest_sources"][name]:
+            raise ValueError(f"Native guest source mismatch: {name}")
+    # The official Windows CI checkout uses CRLF for the patch.
+    patch = (ROOT / "tools/native-engine/unspike.patch").read_bytes().replace(b"\r\n", b"\n")
+    if manifest["patch"] not in {sha256(patch).hexdigest(), sha256(patch.replace(b"\n", b"\r\n")).hexdigest()}:
+        raise ValueError("The native engine patch does not match this checkout.")
     for filename, expected in manifest["files"].items():
         source = (engine / filename).resolve()
         if not source.is_relative_to(engine) or digest(source) != expected:
@@ -85,19 +92,26 @@ def stage(args, folder):
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         copy(args.builder / "licenses/vpmu" / name, folder / "licenses/vpmu" / name)
     stage_patcher.stage(folder, args.patcher)
+    stage_patcher.stage_rom_builder(folder, args.rom_builder)
     python_bundle(folder / "python")
     (folder / "portable-profile.txt").write_text("Use Profile for exported launchers.\n", encoding="ascii")
     (folder / "Start SPIKE 2 VPX.cmd").write_text(
         '@echo off\nsetlocal DisableDelayedExpansion\ncd /d "%~dp0"\n'
+        'set "S2V_INSTALLED_DATA=%LOCALAPPDATA%\\Spike2Vpx"\n'
         'set "LOCALAPPDATA=%~dp0Profile"\nset "SPIKE2_VPMU_PATCHER="\n'
         'start "" "%~dp0python\\pythonw.exe" -B "%~dp0Spike2Vpx.pyw"\n', encoding="ascii")
     (folder / "READ ME.txt").write_text(
         "SPIKE 2 VPX | Windows x64 community test build\n\n"
         "Extract the whole folder to a writable local directory. Run Start SPIKE 2 VPX.cmd.\n"
+        "Games > Migrate to VPMU reads an existing SPIKE 2 VPX or UnSpike folder. Keep the source cards.\n"
         "This launcher stores app settings and caches in Profile beside the launcher.\n"
-        "Your VPX installation, controller registration and cabinet settings are still shared.\n"
+        "First run: Use new prepares a windowed VPX and VPMU copy. Use installed lets you choose your player.\n"
+        "Use new keeps the current VPX and controller registration intact. Controller changes in Setup are shared.\n"
+        "Games > Port map to VPMU exports wiring. Supported Tables > VPMU ROM Builder handles folders.\n"
         "Review Setup before making changes. Use copies of your tables and trusted patches.\n"
-        "In Setup > VPX & plugins, choose an existing player or get the standalone ZIPs.\n"
+        "Setup > Use preferred VPX reads the current GitHub recommendation and selects a new desktop copy.\n"
+        "5 credit, 1 start, Shift flippers, Enter launch, F12 live settings. For custom setups use VPX & plugins.\n"
+        "For help use Setup > Support bundle. Review the preview before sharing the ZIP.\n"
         "No tables, ROMs or card images are supplied.\n"
         "Use VPX BGFX x64 with VPMU enabled for VPMU games. See Docs/User-Guide.md.\n"
         "Chicago Gaming and FunHouse 2.0 playback need testing on real tables.\n"
@@ -124,6 +138,17 @@ assert vpmu.catalog() and 'vpmu-patcher' in vpmu_patch.invoke('--help')
 root=tk.Tk()
 root.withdraw()
 Window=app['PlayerWindow']
+from spike2_vpx import standalone_ui, platforms
+assert platforms.drivers()['king_kong_pro']['lcd'] == [1360, 768]
+assert Path("vpmu-rom-builder/Build-RomSet.ps1").is_file()
+app['configure_style'](root)
+assert standalone_ui.needs_choice(setup)
+welcome = standalone_ui.Welcome(root, setup, lambda new: None)
+assert [btn['text'] for btn in welcome.buttons] == ['Use new', 'Use installed']
+with patch.object(standalone_ui.filedialog, 'askopenfilename', return_value=''):
+    welcome.buttons[1].invoke()
+assert not setup.settings.get('vpx_exe')
+welcome.page.destroy()
 with patch.object(Window, 'check_again'):
     window=Window(root, setup)
     window.filter_supported_tables()
@@ -133,6 +158,26 @@ with patch.object(Window, 'check_again'):
     from spike2_vpx.standalone_ui import Manager
     dialog = Manager(window)
     dialog.win.destroy()
+    migration = window.collection.migrate()
+    migration.reset()
+    assert migration.all.instate(["disabled"])
+    migration.close()
+    window.preview_support()
+    bundle = next(t for t in root.winfo_children() if isinstance(t, tk.Toplevel) and t.title() == "Support bundle")
+    from tkinter import ttk
+    def descendants(parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from descendants(child)
+    tabs = next(t for t in descendants(bundle) if isinstance(t, ttk.Notebook))
+    toggle = next(t for t in descendants(bundle) if isinstance(t, ttk.Checkbutton))
+    assert len(tabs.tabs()) == 2
+    with patch.object(app['support'], 'report', return_value='Test diagnostic'):
+        toggle.invoke()
+        assert len(tabs.tabs()) == 3
+        toggle.invoke()
+        assert len(tabs.tabs()) == 2
+    bundle.destroy()
     print('Standalone smoke passed',len(window.catalog_rows),len(vpmu.catalog()))
     window.preview_executor.shutdown(wait=False)
 root.destroy()
@@ -166,4 +211,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for name in ("engine", "lcd", "builder", "output", "patcher"):
         parser.add_argument("--" + name, type=Path, required=name != "patcher")
+    parser.add_argument("--rom-builder", type=Path)
     build(parser.parse_args())

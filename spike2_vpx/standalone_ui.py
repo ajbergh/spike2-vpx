@@ -1,10 +1,129 @@
 """Manage standalone copies and launch profiles without changing the source VPX folder."""
 
 from pathlib import Path
+import queue
+import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from spike2_vpx import standalone as st
+
+
+def needs_choice(setup):
+    """A Windows default folder is not an explicit player choice."""
+    if not (setup.settings.get("vpx_exe") or setup.settings.get("vpx_dir")):
+        return True
+    saved = setup.settings.get("vpx_exe")
+    if isinstance(saved, str) and saved and not Path(saved).is_file():
+        return True
+    exe = setup.vpx_executable()
+    return not exe or not setup._supported_vpx(exe)
+
+
+class Welcome:
+    def __init__(self, root, setup, finish):
+        self.root, self.setup, self.finish = root, setup, finish
+        self.events = queue.Queue()
+        root.minsize(720, 450)
+        root.geometry("800x500")
+        page = self.page = ttk.Frame(root, padding=(36, 28))
+        page.pack(fill="both", expand=True)
+        ttk.Label(page, text="SPIKE 2 VPX", style="Unsaved.TLabel").pack(anchor="w")
+        ttk.Label(page, text="Choose your VPX player", style="Heading.TLabel").pack(anchor="w", pady=(2, 18))
+        cards = ttk.Frame(page)
+        cards.pack(fill="x")
+        cards.columnconfigure((0, 1), weight=1, uniform="choice")
+        self.buttons = []
+        for i, (title, label, body, action) in enumerate((
+                ("Use new", "Recommended for desktop",
+                 "Start with VPMU in a separate, windowed VPX copy. Your installed player, settings and controller "
+                 "registration stay untouched.", self.new),
+                ("Use installed", "Choose an existing player",
+                 "Select a VPX executable and keep its display setup. S2V can add the SPIKE 2 LCD plugin "
+                 "to the selected 10.9 folder.", self.installed))):
+            card = ttk.Frame(cards, padding=18, style="Activity.TFrame")
+            card.grid(row=0, column=i, sticky="nsew", padx=(0, 8) if not i else (8, 0))
+            ttk.Label(card, text=label, style="Activity.TLabel", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+            text = ttk.Label(card, text=body, style="ActivityDetail.TLabel", wraplength=265, justify="left")
+            text.pack(anchor="w", pady=(8, 16))
+            button = ttk.Button(card, text=title, command=action, style="TButton" if i else "Primary.TButton")
+            button.pack(side="bottom", fill="x", ipady=5 if i else 0)
+            self.buttons.append(button)
+        self.buttons[0].focus_set()
+        self.bar = ttk.Progressbar(page, style="Activity.Horizontal.TProgressbar")
+        self.bar.pack(fill="x", pady=(20, 8))
+        self.status = ttk.Label(page, text="Use new downloads VPX and plugins and fits the playfield, score and backglass to your screen.",
+                                style="Hint.TLabel", wraplength=635, justify="left")
+        self.status.pack(anchor="w")
+        root.protocol("WM_DELETE_WINDOW", root.destroy)
+
+    def installed(self):
+        path = filedialog.askopenfilename(parent=self.root, title="Choose your installed VPX player",
+                                          filetypes=[("Visual Pinball X", "VPinballX*.exe")])
+        if path:
+            self.select(Path(path), False)
+
+    def select(self, path, new):
+        previous = self.setup.settings.copy()
+        try:
+            if not path.is_file() or not self.setup._supported_vpx(path):
+                raise ValueError("Choose a supported VPX 10.9 BGFX or 10.8 x64 executable.")
+            if new:
+                self.setup.settings.setdefault("default_engine", "vpmu")
+            self.setup.choose_vpx(path)
+        except (ValueError, OSError) as exc:
+            self.setup.settings = previous
+            self.status.configure(text=str(exc))
+            return
+        self.page.destroy()
+        self.finish(new)
+
+    def new(self):
+        for button in self.buttons:
+            button.state(["disabled"])
+        area = st.window_layout.work_area(self.root)
+        self.bar.configure(mode="indeterminate")
+        self.bar.start()
+        self.root.protocol("WM_DELETE_WINDOW", lambda: self.status.configure(text="Please wait for VPX setup to finish."))
+
+        def progress(message, done=None, total=None):
+            self.events.put(("progress", message, done, total))
+
+        def work():
+            try:
+                exe = st.prepare_preferred(self.setup.data, progress, area)
+                self.events.put(("ready", exe, None, None))
+            except Exception as exc:
+                self.setup.log.exception("Could not prepare the new player")
+                self.events.put(("error", str(exc), None, None))
+
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(60, self.poll)
+
+    def poll(self):
+        while True:
+            try:
+                kind, value, done, total = self.events.get_nowait()
+            except queue.Empty:
+                self.root.after(60, self.poll)
+                return
+            if kind == "progress":
+                if total:
+                    self.bar.stop()
+                    self.bar.configure(mode="determinate", value=100 * done / total)
+                    value += f"   {done / 2**20:.1f} / {total / 2**20:.1f} MB"
+                self.status.configure(text=value)
+                continue
+            self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
+            self.bar.stop()
+            self.bar.configure(mode="determinate", value=0)
+            for button in self.buttons:
+                button.state(["!disabled"])
+            if kind == "ready":
+                self.select(value, True)
+            else:
+                self.status.configure(text=f"{value}  Retry Use new or choose your installed player.")
+            return
 
 
 class Manager:
@@ -41,6 +160,7 @@ class Manager:
         self.versions.grid(row=2, sticky="w")
         downloads = ttk.Frame(pane)
         downloads.grid(row=3, sticky="ew", pady=8)
+        ttk.Button(downloads, text="Use preferred VPX", command=self.preferred).pack(side="left", padx=(0, 6))
         ttk.Button(downloads, text="Check releases", command=self.check).pack(side="left")
         ttk.Button(downloads, text="Get VPX + plugins", command=lambda: self.download(False)).pack(side="left", padx=6)
         self.update = ttk.Button(downloads, text="Update VPMU in a copy", command=lambda: self.download(True))
@@ -243,6 +363,10 @@ class Manager:
         self.app.summary.configure(text="Standalone operation failed.")
         messagebox.showerror("VPX Standalone", str(error), parent=self.win)
 
+    def preferred(self):
+        self.win.destroy()
+        self.app.use_preferred_vpx()
+
     def check(self):
         def done(assets):
             self.assets = assets
@@ -263,5 +387,6 @@ class Manager:
                 "Save profile edits before creating a copy. The active player stays selected.", parent=self.win):
             return
         ini = self.source if self.exe and self.source.is_file() else None
-        self.run(lambda: st.prepare(self.data, source, plugin, self.app.report_activity, base_ini=ini),
+        screen = st.window_layout.work_area(self.win)
+        self.run(lambda: st.prepare(self.data, source, plugin, self.app.report_activity, base_ini=ini, screen=screen),
                  self.select, "Preparing a separate VPX Standalone folder...")
