@@ -114,6 +114,29 @@ def test_incompatible_table_is_rejected_before_preparation(player, tmp_path, mon
     patcher.assert_not_called()
 
 
+def test_vr_preparation_and_catalog_use_opengl_with_dx9_selected(player, tmp_path, monkeypatch):
+    import padlaunch
+    import padvpx
+    import play_spike2
+    import vpxsetup
+
+    table = tmp_path / "Table.vpx"
+    table.touch()
+    mapping = {"title": "godzilla_le", "table": {"vpx_compatibility": {
+        "10.8-opengl": {"status": "incompatible"}, "10.8-dx9": {"status": "verified"}}}}
+    monkeypatch.setattr(player.setup, "vpx_executable",
+                        lambda vr=False: tmp_path / ("VPinballX_GL64.exe" if vr else "VPinballX64.exe"))
+    monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 0, 2051))
+    monkeypatch.setattr(padlaunch, "table_map", lambda _: mapping)
+    monkeypatch.setattr(play_spike2, "embedded_script", lambda _: (
+        'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'))
+    assert player.table_test_build().player_id == "10.8-dx9"
+    player.setup.settings["vr"] = True
+    assert player.table_test_build().player_id == "10.8-opengl"
+    with pytest.raises(padvpx.IncompatibleTablePlayer, match="10.8 OpenGL"):
+        player.prepare_table(Game("godzilla_le", ""), table, Mock())
+
+
 @pytest.mark.parametrize("exported", [False, True])
 def test_app_launch_rechecks_the_current_player_before_starting(player, tmp_path, monkeypatch, exported):
     import native_session

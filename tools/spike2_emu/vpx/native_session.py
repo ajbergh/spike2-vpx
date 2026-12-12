@@ -315,6 +315,7 @@ class NativeLaunch:
         self.perf_log = bool(perf_log)
         self.perf_file = None
         self.display_rect = None
+        self._display_hwnd = None
         self.original_table = ""
         self.dof_strips = None
         self.dof_base = ""
@@ -689,10 +690,13 @@ class NativeLaunch:
         def place(window, _):
             try:
                 if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
-                        and win32gui.GetClassName(window) == "unspike-display"):
+                        and win32gui.GetClassName(window) == "unspike-display"
+                        and win32gui.IsWindowVisible(window)):
+                    # Wait for the engine's ShowWindow before caching placement.
                     win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
                     win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
                                           win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+                    self._display_hwnd = window
             except win_error:
                 pass
 
@@ -700,37 +704,27 @@ class NativeLaunch:
 
     def keep_display_on_top(self):
         """Raise the Stern LCD again when another window (such as a B2S
-        backglass) has been stacked above it. Never activates or moves it."""
+        backglass) has been stacked above it. Place late or recreated windows
+        once, without moving an already placed display."""
         if not self.display_rect:
             return
         import win32con
         import win32gui
-        import win32process
         try:
             import pywintypes
             win_error = pywintypes.error
         except ImportError:
             win_error = OSError
 
-        window = getattr(self, "_display_hwnd", None)
+        window = self._display_hwnd
         if not window or not win32gui.IsWindow(window):
-            window = None
-
-            def find(candidate, _):
-                nonlocal window
-                try:
-                    if (win32process.GetWindowThreadProcessId(candidate)[1] == self.pid
-                            and win32gui.GetClassName(candidate) == "unspike-display"):
-                        window = candidate
-                except win_error:
-                    pass
-
+            # Guest switch readiness can precede creation of the LCD. Raising
+            # it alone would leave VPX capturing the empty VR target.
+            self._display_hwnd = None
             try:
-                win32gui.EnumWindows(find, None)
+                self.place_display()
             except win_error:
-                return
-            self._display_hwnd = window
-        if not window:
+                pass
             return
         x, y, right, bottom = self.display_rect
         try:

@@ -1193,10 +1193,40 @@ def test_analysis_omits_unverified_boot_switches_and_uses_aerosmith_map(tmp_path
     assert resolved["interlock"] == "33"
     assert set(map(int, resolved["trough"].split("+"))) == set(range(71, 77))
 
+def test_late_and_recreated_lcd_windows_are_placed_over_capture_target(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.pid = 7
+    launch.display_rect = (-800, 20, -160, 380)
+    windows, moves = [], []
+    gui = SimpleNamespace(
+        EnumWindows=lambda callback, extra: [callback(hwnd, extra) for hwnd in windows],
+        IsWindow=windows.__contains__, IsWindowVisible=lambda _: visible,
+        GetClassName=lambda _: "unspike-display",
+        SetWindowLong=lambda *_: None, SetWindowPos=lambda *args: moves.append(args),
+        GetWindow=lambda *_: 0)
+    con = SimpleNamespace(GWL_STYLE=-16, WS_POPUP=1, WS_VISIBLE=2, HWND_TOPMOST=-1,
+                          SWP_NOACTIVATE=16, SWP_FRAMECHANGED=32, GW_HWNDPREV=3)
+    monkeypatch.setitem(sys.modules, "win32gui", gui)
+    monkeypatch.setitem(sys.modules, "win32con", con)
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda _: (0, 7)))
+    launch.place_display()
+    assert moves == []
+    for handle in (1, 2):
+        windows[:] = [handle]
+        visible = False
+        launch.keep_display_on_top()
+        assert launch._display_hwnd is None
+        visible = True
+        launch.keep_display_on_top()
+        launch.keep_display_on_top()
+    assert moves == [(hwnd, -1, -800, 20, 640, 360, 48) for hwnd in (1, 2)]
+
+
 def test_display_is_raised_again_when_a_window_overlaps_it(tmp_path, monkeypatch):
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
     launch.display_rect = (0, 0, 640, 360)
     launch.pid = 7
+    launch._display_hwnd = 1
     raised = []
     stack = {1: 2, 2: 3, 3: 0}  # LCD (1) is below the B2S (2) and a far-away window (3).
     rects = {2: (100, 100, 800, 500), 3: (2000, 0, 3000, 500)}
@@ -1228,6 +1258,7 @@ def test_keep_display_on_top_ignores_vanished_window_errors(tmp_path, monkeypatc
     launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
     launch.display_rect = (0, 0, 640, 360)
     launch.pid = 7
+    launch._display_hwnd = 1
     fake_pywintypes = SimpleNamespace(error=FakeWinError)
     fake_gui = SimpleNamespace(
         IsWindow=lambda hwnd: hwnd == 1,
@@ -1247,7 +1278,8 @@ def test_keep_display_on_top_ignores_vanished_window_errors(tmp_path, monkeypatc
     launch.keep_display_on_top()
     assert launch._display_hwnd == 1
 
-    fake_gui.IsWindow = lambda _: False
+    valid = iter((True, False))
+    fake_gui.IsWindow = lambda _: next(valid)
     fake_gui.GetWindow = raise_win_error
     launch.keep_display_on_top()
     assert launch._display_hwnd is None

@@ -55,6 +55,10 @@ They can share wiring with `base_map` and declare compatibility independently.
 }
 ```
 
+With VR enabled, the app checks tables and records local results against
+the player used for VR. On 10.8 that is OpenGL even when DirectX 9 is
+selected for desktop play.
+
 The player keys are `10.8-dx9`, `10.8-opengl`, and `10.9-bgfx`. Each
 accepts `verified`, `incompatible`, or `untested`, with an optional `note`.
 Omitting a key or the entire object means untested. Keep the exact build and

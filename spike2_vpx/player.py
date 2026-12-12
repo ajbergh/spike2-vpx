@@ -272,8 +272,14 @@ class Player:
         if self.library_tables() != previous:
             self.prune_table_cache()
 
+    def _table_player(self):
+        """Check and record compatibility against the player used for Play."""
+        if self.setup.vr_wanted():
+            return self.setup.vpx_executable(vr=True)
+        return self.setup.vpx_executable()
+
     def table_test_build(self):
-        exe = self.setup.vpx_executable()
+        exe = self._table_player()
         version = vpxsetup.vpx_file_version(exe) if exe else None
         player = vpxsetup.table_player(exe, version=version) if version else None
         if player:
@@ -817,7 +823,7 @@ class Player:
         """Validate a prepared table or publish a patched copy for the selected card."""
         table = file_of_type(path, ".vpx")
         script = play_spike2.embedded_script(table)
-        exe = self.setup.vpx_executable()
+        exe = self._table_player()
         if play_spike2.patched_script(script):
             self.compatible(game, table, script, vpx_exe=exe)
             pairing = replace(game, table=str(table), table_release="")
