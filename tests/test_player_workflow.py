@@ -346,6 +346,8 @@ def test_imported_map_allows_sd_card_import_for_its_game(player, tmp_path, monke
     import native_card
     import native_session
 
+    # Exercise the UnSpike-only workflow even when a local VPMU helper is built.
+    monkeypatch.setattr("spike2_vpx.vpmu.BUILDER", tmp_path / "absent.exe")
     game = "avengers_infinity_le"
     source = tmp_path / "map.json"
     source.write_text(json.dumps({"title": map_title, "game": game,

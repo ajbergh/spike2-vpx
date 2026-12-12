@@ -757,12 +757,16 @@ def keep_vpx_changes(copy, users):
 
     def write_back():
         closed = vpx_ini_values(copy)
-        for key in (set(launched) | set(closed)) - ours:
+        # 10.9 writes hundreds of blank placeholders. Only persist real edits, grouped by section.
+        changes = {}
+        for key in sorted((set(launched) | set(closed)) - ours):
             now = closed.get(key)
-            if now == launched.get(key):
+            if now == launched.get(key) or (now and not now[2] and key not in launched):
                 continue
             section, name, value = now or launched[key][:2] + (None,)
-            vpx_ini_set({name: value}, section=section, path=str(users))
+            changes.setdefault(section, {})[name] = value
+        for section, values in changes.items():
+            vpx_ini_set(values, section=section, path=str(users))
     return write_back
 
 
@@ -1011,7 +1015,14 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None,
     setup = Setup()
     try:
         player = Player(setup)
-        game = Game(title, str(card), str(table))
+        # Exported pairings follow the saved engine, including later switches.
+        game = next((row for row in player.library()
+                     if row.title == title and Path(row.image) == Path(card)
+                     and Path(table) in (Path(row.table), Path(row.vpmu_table))), None)
+        if game is None:
+            if Path(card).suffix.lower() == ".zip":
+                raise ValueError("Restore the VPMU game in the library and export it again.")
+            game = Game(title, str(card), str(table))
         for warning in player.preflight(game):
             print(warning, file=sys.stderr, flush=True)
         return player.play(game, lambda message, _: print(message, flush=True), timeout,

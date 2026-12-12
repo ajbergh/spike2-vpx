@@ -10,6 +10,22 @@ Pinball Asset Decryptor can be installed side by side.
 
 [What’s new in 0.8.5](Docs/Release-Notes-0.8.5.md) · [Windows SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-Setup-0.8.5-x64.exe.sha256) · [Linux SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-0.8.5-Linux-x64.tar.gz.sha256)
 
+## Dual-engine development preview
+
+This Windows source branch adds [VPMU playback](Docs/User-Guide.md#play-a-spike-2-game-with-vpmu-on-windows)
+alongside UnSpike. Import a card once, choose a compatible VPX table for each
+engine, and switch engines from Games. A prebuilt VPMU ROM ZIP also works.
+[Chicago Gaming and FunHouse 2.0](Docs/User-Guide.md#chicago-gaming-and-funhouse-20)
+can use VPMU-ready VPX tables. SPIKE 1 supports ROM building only.
+See the [Windows test ZIP instructions](Docs/Development.md#windows-community-test-zip).
+[Patch an original VPX table](Docs/User-Guide.md#patch-an-original-table-for-vpmu)
+using the bundled [vpmu-patcher](https://github.com/stenou/vpmu-patcher).
+Use [Library](Docs/User-Guide.md#library-and-local-discovery) to scan your
+collection and compare engine pairings. The DIF tab
+creates and applies VP Universe patches.
+The linked 0.8.5 release predates this feature. For source builds, follow the
+[builder instructions](Docs/Development.md#build-and-track-vpmu).
+
 ## Credits
 
 **SPIKE 2 VPX** is a heavily modified fork of

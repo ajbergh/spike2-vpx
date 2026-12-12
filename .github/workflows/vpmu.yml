@@ -1,0 +1,95 @@
+name: PAD and VPMU compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 8 * * 1'
+  pull_request:
+    paths:
+      - 'tools/vpmu/**'
+      - 'catalogs/pad.json'
+      - 'catalogs/vpmu.json'
+      - 'spike2_vpx/platforms.py'
+      - 'spike2_vpx/collection.py'
+      - 'spike2_vpx/community.py'
+      - 'tests/test_collection.py'
+      - 'tests/test_multiplatform.py'
+      - 'tests/test_standalone.py'
+      - 'spike2_vpx/standalone.py'
+      - 'spike2_vpx/standalone_ui.py'
+      - 'spike2_vpx/matching.py'
+      - 'spike2_vpx/library_page.py'
+      - 'catalogs/CommunityPatches-*.json'
+      - 'catalogs/VRRooms-*.json'
+      - 'spike2_vpx/vpmu.py'
+      - 'spike2_vpx/vpmu_patch.py'
+      - 'spike2_vpx/player.py'
+      - 'tests/test_vpmu.py'
+      - '.github/workflows/vpmu.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  pad-data:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: davidvanderburgh/pinball-asset-decryptor
+          path: pad-source
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tools/vpmu/pad_catalog.py pad-source --check
+      - run: python3 tools/vpmu/pad_catalog.py pad-source --revision HEAD --check
+      - if: github.event_name != 'pull_request'
+        run: python3 tools/vpmu/sync.py --check
+
+  builder:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [pinned, upstream]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements-dev.txt -r requirements-windows.txt
+      - if: matrix.source == 'upstream'
+        uses: actions/checkout@v4
+        with:
+          repository: VPMUnleashed/vpmu
+          ref: main
+          path: upstream
+          persist-credentials: false
+      - if: matrix.source == 'pinned'
+        run: python tools/vpmu/stage_patcher.py
+      - if: matrix.source == 'upstream'
+        uses: actions/checkout@v4
+        with:
+          repository: stenou/vpmu-patcher
+          ref: main
+          path: vpmu-patcher
+          persist-credentials: false
+      - name: Configure builder
+        run: |
+          $options = @()
+          if ('${{ matrix.source }}' -eq 'upstream') {
+            git -C upstream rev-parse HEAD
+            $options += "-DFETCHCONTENT_SOURCE_DIR_VPMU=$pwd/upstream"
+          }
+          cmake -S tools/vpmu -B build -A x64 @options
+      - run: cmake --build build --config Release
+      - run: cmake --install build --prefix . --config Release
+      - if: matrix.source == 'pinned'
+        run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --check
+      - if: matrix.source == 'upstream'
+        run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --upstream
+      - run: python -m pytest tests/test_vpmu.py tests/test_collection.py tests/test_community_patching.py tests/test_multiplatform.py tests/test_standalone.py -q

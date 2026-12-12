@@ -23,6 +23,12 @@ UninstallDisplayIcon={app}\assets\spike2_vpx.ico
 ConfirmUninstall=Remove %1 and its local settings and game library? Scores and settings in native saves will be deleted.
 
 [Files]
+Source: "{#ProjectDir}\catalogs\vpmu.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\vpmu-drivers.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\pad.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\CommunityPatches-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\VRRooms-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#VpmuBuilderDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "{#AppVersionFile}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Spike2Vpx.pyw"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\spike2_vpx_setup.py"; DestDir: "{app}"; Flags: ignoreversion
