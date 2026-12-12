@@ -33,7 +33,9 @@ Use `-VpxArguments` to pass a single line of custom VPX arguments. Use
 Windows command-line quoting inside the PowerShell string for arguments
 that contain spaces. Batch scripts exported from the desktop player
 capture the saved **VPX launch arguments** value at export time.
-See [VR launch options](User-Guide.md#play-in-vr) for OpenVR and OpenXR.
+Pass `-Vr` for [VR play](User-Guide.md#play-in-vr). VPX 10.8 uses OpenGL
+and OpenVR. If `-VpxExe` names DirectX 9, the launcher looks for the 10.8
+OpenGL x64 executable beside it. VPX 10.9 uses BGFX and OpenXR.
 
 ## Track table and VPX player compatibility
 
@@ -82,10 +84,10 @@ The same workflow builds the Linux release archive on Ubuntu 24.04 (see
 **Artifacts** section has it too.
 
 Pushing a version tag uses the tag's version and attaches the installer,
-the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.3-beta`
+the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.5-beta`
 create an unsigned prerelease draft with the matching release notes;
-stable tags such as `v0.8.3` create a normal draft release.
-[0.8.3 release notes](Release-Notes-0.8.3.md)
+stable tags such as `v0.8.5` create a normal draft release.
+[0.8.5 release notes](Release-Notes-0.8.5.md)
 
 ### Build locally
 
@@ -114,8 +116,8 @@ process-start events, run the installer smoke test with two verified native
 packages. Keep each build under a different filename.
 
 ```powershell
-.\installer\Test-NativeInstaller.ps1 -Installer C:\work\SPIKE2-VPX-0.8.1.exe `
-    -Version 0.8.1 -PreviousInstaller C:\work\SPIKE2-VPX-0.8.0-beta.exe
+.\installer\Test-NativeInstaller.ps1 -Installer C:\work\SPIKE2-VPX-Setup-0.8.5-x64.exe `
+    -Version 0.8.5 -PreviousInstaller C:\work\SPIKE2-VPX-Setup-0.8.4-x64.exe
 ```
 
 The test installs and repairs the previous version, updates it in place,

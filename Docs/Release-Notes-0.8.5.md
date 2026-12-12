@@ -1,11 +1,28 @@
 # SPIKE 2 VPX 0.8.5 release notes
 
+0.8.5 brings VR back to VPX 10.8 on Windows, keeps cabinet backglasses
+visible during DOF play and improves recovery after interrupted saves.
+
 ## Downloads
 
 - **Windows x64 installer:** [Download SPIKE2-VPX-Setup-0.8.5-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-Setup-0.8.5-x64.exe) · [SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-Setup-0.8.5-x64.exe.sha256)
 - **Linux x64 release archive (VPX 10.9):** [Download SPIKE2-VPX-0.8.5-Linux-x64.tar.gz](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-0.8.5-Linux-x64.tar.gz) · [SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-0.8.5-Linux-x64.tar.gz.sha256)
 
-Verify the checksum after downloading. See the [Windows-native setup and upgrade guide](User-Guide.md#windows-native-development-preview) or [Linux setup guide](Linux.md) for installation instructions.
+Verify the checksum after downloading. See the [Windows-native setup and upgrade guide](https://github.com/ajbergh/spike2-vpx/blob/v0.8.5/Docs/User-Guide.md#windows-native-development-preview) or [Linux setup guide](https://github.com/ajbergh/spike2-vpx/blob/v0.8.5/Docs/Linux.md) for installation instructions.
+
+## VR on Windows
+
+- **VPX 10.8 OpenGL x64** can display the live Stern LCD in the VR backbox
+  again. Start SteamVR or use OpenComposite with an active OpenXR runtime.
+  In **Games**, select **Enable VR**, then **Play in VR**.
+- If you prefer DirectX 9 for desktop play, keep it selected. Install
+  `VPinballX_GL64.exe` in the same folder. VR sessions use OpenGL for
+  table compatibility checks, local test results and play.
+- VPX 10.8 captures the visible LCD from the desktop. Keep the LCD uncovered
+  and close any other **Virtual DMD** window. The launcher positions the LCD
+  even if it opens late or the engine recreates it.
+- **VPX 10.9 BGFX** continues to use OpenXR and the bundled `spike2lcd`
+  plugin. See [VR setup and troubleshooting](https://github.com/ajbergh/spike2-vpx/blob/v0.8.5/Docs/User-Guide.md#play-in-vr).
 
 ## Cabinet DOF and B2S backglasses
 
@@ -103,17 +120,17 @@ Verify the checksum after downloading. See the [Windows-native setup and upgrade
   that a game has finished saving. EEPROM writes from the last ~200 ms before
   a stop can be lost. Data a game keeps only in memory is lost on stop.
 - The Glider changes have not been checked in a headless VPX run yet. See
-  [Upstream integration](Upstream-Integration.md).
+  [Upstream integration](https://github.com/ajbergh/spike2-vpx/blob/v0.8.5/Docs/Upstream-Integration.md).
 
 ## Install or upgrade
 
 - **Windows x64:** Run `SPIKE2-VPX-Setup-0.8.5-x64.exe` after verifying its
   `.sha256` checksum. Requires Windows 10 build 19044 or later (x64) and
   VPX 10.8 x64 or VPX 10.9 BGFX x64 (build 7092 or later). Follow the
-  [Windows-native setup and upgrade](User-Guide.md#windows-native-development-preview)
+  [Windows-native setup and upgrade](https://github.com/ajbergh/spike2-vpx/blob/v0.8.5/Docs/User-Guide.md#windows-native-development-preview)
   instructions if upgrading from an older WSL release.
 - **Linux x64 (VPX 10.9):** Download `SPIKE2-VPX-0.8.5-Linux-x64.tar.gz`,
-  verify its `.sha256` checksum, and follow [Linux.md](Linux.md).
+  verify its `.sha256` checksum, and follow [Linux.md](https://github.com/ajbergh/spike2-vpx/blob/v0.8.5/Docs/Linux.md).
 - **After upgrading:**
   - Glider tables prepared by 0.8.4 are marked for **Patch again**.
   - Cabinet owners who never changed the Stern ROM mappings setting will find

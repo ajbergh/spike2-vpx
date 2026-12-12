@@ -2,7 +2,7 @@
 
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet, or VR play. This guide covers the current source. See the
-[0.8.3 release notes](Release-Notes-0.8.3.md) for installation and upgrade details.
+[0.8.5 release notes](Release-Notes-0.8.5.md) for installation and upgrade details.
 
 - [Set up](#set-up)
 - [Prepare and play](#prepare-and-play)
@@ -22,8 +22,13 @@ for desktop and cabinet play, and **VPX 10.9 BGFX x64** from build **7092**
 onward in the 10.9 family. For [VR](#play-in-vr), use 10.8 OpenGL with
 OpenVR or 10.9 BGFX with OpenXR.
 
-Before installing a native package over a WSL-based release, keep your own card
-files outside the app's storage and uninstall the old release with WSL enabled.
+**Upgrading from 0.8.4?** Run the 0.8.5 installer over your existing
+installation. Use **Patch again** for TMNT LE Glider tables. Review the
+Stern ROM mappings on the **DOF** tab if you previously used the defaults.
+For VR, check the OpenGL player and runtime in [Play in VR](#play-in-vr).
+
+**Upgrading from a WSL release?** Back up your saves and card files outside
+the app's storage. Uninstall the old release with WSL enabled.
 The old uninstaller removes its private `SPIKE2-VPX` distro, the saves and cards
 stored inside it, and the app's library and settings. Import the local cards,
 select VPX, and prepare the tables again after installing the native preview.

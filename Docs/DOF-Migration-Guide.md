@@ -59,7 +59,8 @@ the same time:
 
 | Session type | DOF hardware owner | How contention is prevented |
 | --- | --- | --- |
-| **SPIKE 2 VPX** (GUI, PowerShell CLI, exported PinUP Popper / front-end `.cmd`/`.bat`, Desktop, Cabinet, VR) | `Spike2Vpx.Controller` (`_LibDofProcess` or Legacy DirectOutput) | SPIKE 2 VPX launches VPX 10.9 with a temporary session `-Ini` copy that sets `[Plugin.DOF] Enable = 0` for that session only. Your permanent `VPinballX.ini` stays untouched. |
+| **SPIKE 2 VPX on 10.8** | `Spike2Vpx.Controller` or classic B2S DirectOutput | The launcher disables B2S plugins in the session copy while keeping the backglass visible. If it cannot confirm the change, classic B2S retains control of DOF. |
+| **SPIKE 2 VPX on 10.9** (GUI, PowerShell CLI, exported PinUP Popper / front-end `.cmd`/`.bat`, Desktop, Cabinet, VR) | `Spike2Vpx.Controller` (`_LibDofProcess` or Legacy DirectOutput) | SPIKE 2 VPX launches VPX 10.9 with a temporary session `-Ini` copy that sets `[Plugin.DOF] Enable = 0` for that session only. Your permanent `VPinballX.ini` stays untouched. |
 | **Conventional non-SPIKE 2 VPX 10.9 tables** | VPX 10.9 `plugin-dof64.dll` | Permanent `[Plugin.DOF] Enable = 1` in `%APPDATA%\VPinballX\10.9\VPinballX.ini` remains active. |
 | **Conventional VPX 10.8 tables** | Existing legacy DirectOutput / B2S Server | VPX 10.8 keeps its own INI, registry, COM objects, and `C:\DirectOutput` configuration. |
 | **Opening a prepared SPIKE 2 table directly in VPX 10.9** (bypassing SPIKE 2 VPX) | `Spike2Vpx.Controller` | **Unsupported when both `[Plugin.DOF] Enable = 1` and `[Plugin.B2S] Enable = 1` are active globally.** Native `Plugin.B2S` can notify `Plugin.DOF` on `CreateObject("B2S.Server")`. Launch via SPIKE 2 VPX or an exported launch script instead. |
@@ -157,7 +158,7 @@ implemented drivers (`src/cab/out/OutputControllerList.cpp`):
 ## Expression Lighting isolation
 
 Native DOF uses the `libdof` library bundled with VPX 10.9. After setting it up,
-you can use the same backend for SPIKE 2 desktop or cabinet play in VPX 10.8
+you can use the same backend for SPIKE 2 desktop, cabinet or [VR play](User-Guide.md#play-in-vr) in VPX 10.8
 or 10.9. In the **DOF** tab, set **DOF light strips** to **Automatic**.
 
 Automatic mapping uses a recognized RGB source from the game, the strip toys

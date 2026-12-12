@@ -404,7 +404,9 @@ Entries marked **Ported (code/maps)** have been merged into `release/0.8.3` with
 
 ## 11. Release qualification
 
-The matrix below is proposed, not completed. Use only table/player combinations supported by existing metadata; record unsupported and untested combinations rather than claiming universal support.
+The maintainer confirmed physical cabinet and VR testing for 0.8.5.
+The matrix below describes the validation scope. Individual results for every
+table and player combination were not recorded. Use only table/player combinations supported by existing metadata; record unsupported and untested combinations rather than claiming universal support.
 
 | Validation | VPX 10.8 DX9 | VPX 10.8 OpenGL | VPX 10.9 BGFX |
 | --- | --- | --- | --- |
@@ -414,7 +416,7 @@ The matrix below is proposed, not completed. Use only table/player combinations 
 | LCD focus, placement, fullscreen | Required | Required | Required |
 | Native DOF and Expression Lighting | Required | Required | Required |
 | Cabinet/multimonitor | Required | Required | Required |
-| OpenXR VR | N/A | N/A | Required |
+| VR and live Stern LCD | N/A | OpenVR capture | OpenXR with spike2lcd |
 | Repatch older prepared tables | If supported | If supported | If supported |
 | Native installer upgrade from 0.8.2 | Required (installer-level) | Required (installer-level) | Required (installer-level) |
 

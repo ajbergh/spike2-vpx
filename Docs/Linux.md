@@ -1,5 +1,8 @@
 # SPIKE 2 VPX on Linux (native VPX 10.9)
 
+[Download the 0.8.5 Linux x64 archive and checksum](Release-Notes-0.8.5.md#downloads).
+The VPX 10.8 OpenGL VR instructions apply only to Windows.
+
 This guide runs SPIKE 2 games in the Linux build of Visual Pinball X 10.9,
 without Windows or WSL. It is a command-line setup: the Windows app, its
 installer and its Setup window are not used.

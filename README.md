@@ -5,8 +5,10 @@ playfield and the SPIKE 2 runtime runs the game, LCD, and audio. The bundled
 `Spike2Vpx.Controller` connects them. It has its own name, so SPIKE 2 VPX and
 Pinball Asset Decryptor can be installed side by side.
 
-## [Download SPIKE 2 VPX 0.8.4 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.4/SPIKE2-VPX-Setup-0.8.4-x64.exe)
-- [Download SPIKE 2 VPX 0.8.4 for Linux x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.4/SPIKE2-VPX-0.8.4-Linux-x64.tar.gz) ([Linux setup guide](Docs/Linux.md))
+## [Download SPIKE 2 VPX 0.8.5 for Windows x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-Setup-0.8.5-x64.exe)
+- [Download SPIKE 2 VPX 0.8.5 for Linux x64](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-0.8.5-Linux-x64.tar.gz) ([Linux setup guide](Docs/Linux.md))
+
+[What’s new in 0.8.5](Docs/Release-Notes-0.8.5.md) · [Windows SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-Setup-0.8.5-x64.exe.sha256) · [Linux SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.5/SPIKE2-VPX-0.8.5-Linux-x64.tar.gz.sha256)
 
 ## Credits
 
@@ -26,11 +28,10 @@ No Stern or game code is shipped in this repo.
 The 0.8.x source runs the Stern runtime directly on Windows x64 without WSL.
 VPX 10.8 and 10.9 x64 support desktop and cabinet play. For [VR](Docs/User-Guide.md#play-in-vr),
 use 10.8 OpenGL with OpenVR or 10.9 BGFX with OpenXR.
-Import your own card image and prepare a matching
-table. The 0.8.4 release notes cover the unsigned Windows installer, the
-Linux release archive, and the upgrade from older WSL editions.
-[Native setup and upgrade](Docs/User-Guide.md#windows-native-development-preview) ·
-[0.8.4 release notes](Docs/Release-Notes-0.8.4.md)
+Version 0.8.5 restores the live Stern LCD in VPX 10.8 VR, improves EEPROM
+save recovery and lets B2S backglasses stay visible while SPIKE 2 drives DOF.
+See [setup and upgrade](Docs/User-Guide.md#windows-native-development-preview)
+before installing the unsigned Windows package.
 
 ## Requirements
 
@@ -40,7 +41,7 @@ Bring your own Stern SPIKE 2 SD-card image and compatible VPX table.
 
 The previous WSL-based release ([0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2),
 [release notes](Docs/Release-Notes-0.7.2.md)) remains available on the releases
-page; uninstall it before installing 0.8.4.
+page. Back up your cards and saves before uninstalling a WSL release.
 Re-export WSL-era launch commands from the app after importing a local card.
 The PowerShell launcher accepts `-Card` or uses the card registered for the table.
 

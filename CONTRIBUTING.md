@@ -3,7 +3,7 @@
 **From your first GitHub account to your first pull request.**  
 Windows x64 • Beginner friendly • AI-assisted or traditional development
 
-Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide targets the 0.8.x series (current VERSION 0.8.4); use the current branch's development docs and VERSION if they change.
+Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide targets the 0.8.x series (current VERSION 0.8.5); use the current branch's development docs and VERSION if they change.
 
 ![The contribution lifecycle: account, tools, fork, clone, branch, code, test, commit, push and PR](assets/contributing/workflow.svg)
 
@@ -258,7 +258,7 @@ Output: **installer\Output\SPIKE2-VPX-Setup.exe**. Copy it to a test system. It 
 For a locally distinguishable build without editing VERSION:
 
 ```powershell
-.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 0.8.4-beta
+.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 0.8.5-beta
 ```
 
 Valid versions: MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta. Do not change VERSION or create release tags without maintainer agreement. Local output is unsigned; only run trusted builds. Do not disable security features. Back up configuration, saves and game data (and any legacy WSL setup if migrating from 0.7.x). Separate install directories alone do not isolate shared state.
