@@ -38,7 +38,25 @@ contains tab-separated set and ROM records. The build command accepts a
 .sdcard.raw path and an empty output folder. Python stages the output,
 checks the ROM metadata and archive CRCs, and verifies the requested set
 before publishing. Cache hits use source and destination file metadata.
-The VPMU playback path requires an independently installed VPX plugin.
+The VPMU playback path requires the plugin in the selected VPX player or profile.
+The official plugin download pin in `spike2_vpx/standalone.py` is independent
+of the CMake source pin. `spike2_vpx/vpmu_install.py` rechecks the preview
+after staging, locks the selected executable and checks for running VPX players.
+It journals hashes under `standalone/backups` before publishing files. Restore
+uses the same player and profile allowlist and refuses conflicting edits.
+Run `python -m pytest tests/test_vpmu_install.py tests/test_standalone.py -q`
+for synthetic update, interruption, restore and release metadata coverage.
+Automatic installation is opt-in for one active player. Startup requires
+fresh release metadata and compares every destination to the approved
+hashes before applying changes. The stored hashes authorize local file
+states only. Release integrity still comes from the verified ZIP.
+
+Run `python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --check`
+and `python -m pytest tests/test_vpmu_conversion.py tests/test_vpmu_batch.py -q`
+with the patcher staged. The WPC tests generate small VPX compound documents
+and run the real patcher without game software. The Windows drop test sends
+a synthetic Explorer message to the queue dialog. Linux runtime checks are
+listed in `.github/workflows/test.yml`.
 
 For a manual check, use your own matching card and VPX tables in an isolated
 installation. Play through UnSpike, switch to VPMU, verify the first build,
@@ -95,6 +113,23 @@ generated catalogs/CommunityPatches-*.json and its external URLs before
 distribution. Keep the original workbook and editable share link private.
 The newest timestamp wins. Run tests/test_community_patching.py and check
 both tabs in Library.
+
+## Shared ROM validation
+
+Run `python -m pytest -q tests/test_shared_rom.py tests/test_vpmu_batch.py`
+with the Windows dependencies installed. The fixtures use synthetic data.
+The app stores private companions by SHA-256 in native/rom-packs. A pack
+binds a native profile schema, executable identity, local libraries and
+the exact ROM digest. Keep these files out of source, logs and releases.
+Rebuild a stale companion from its source card. The ZIP remains usable
+by VPMU without the companion. UnSpike builds a temporary USTAR guest
+filesystem in its existing session directory and removes it on shutdown.
+
+For live validation use an isolated registered controller, original card,
+matching table and separate application data. Compare both engines, then
+restore the card. Test external cards, managed imports, long Windows paths,
+changed ZIPs and cancellation. Verify that saves persist separately and
+that unsupported sets keep their original pairing.
 
 ## Refresh VPMU platform metadata
 
@@ -203,7 +238,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.8.5`. You can enter another version for a
+`VERSION` file, currently `0.9.0-beta`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -216,10 +251,10 @@ The same workflow builds the Linux release archive on Ubuntu 24.04 (see
 **Artifacts** section has it too.
 
 Pushing a version tag uses the tag's version and attaches the installer,
-the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.8.5-beta`
+the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.9.0-beta`
 create an unsigned prerelease draft with the matching release notes;
-stable tags such as `v0.8.5` create a normal draft release.
-[0.8.5 release notes](Release-Notes-0.8.5.md)
+stable tags such as `v0.9.0` create a normal draft release.
+[0.9.0-beta release notes](Release-Notes-0.9.0-beta.md)
 
 ### Build locally
 
@@ -248,8 +283,8 @@ process-start events, run the installer smoke test with two verified native
 packages. Keep each build under a different filename.
 
 ```powershell
-.\installer\Test-NativeInstaller.ps1 -Installer C:\work\SPIKE2-VPX-Setup-0.8.5-x64.exe `
-    -Version 0.8.5 -PreviousInstaller C:\work\SPIKE2-VPX-Setup-0.8.4-x64.exe
+.\installer\Test-NativeInstaller.ps1 -Installer C:\work\SPIKE2-VPX-Setup-0.9.0-beta-x64.exe `
+    -Version 0.9.0-beta -PreviousInstaller C:\work\SPIKE2-VPX-Setup-0.8.5-x64.exe
 ```
 
 The test installs and repairs the previous version, updates it in place,
@@ -274,7 +309,7 @@ To build and check one on Linux (needs git, cmake, g++ and curl):
 
 ```sh
 scripts/build-linux-release.sh            # VERSION, into dist/
-scripts/test-linux-release.sh dist/SPIKE2-VPX-0.8.5-Linux-x64.tar.gz
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.9.0-beta-Linux-x64.tar.gz
 ```
 
 The archive is built from the commit, so uncommitted changes aren't in it.

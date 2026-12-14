@@ -94,10 +94,10 @@ class LibraryPage:
             button.state(["disabled" if self.app.busy else "!disabled"])
         self.games.configure(state="disabled" if self.app.busy else "readonly")
         game = self.app.game
-        self.engine.configure(state="disabled" if self.app.busy or not game or game.imported_set else "readonly")
+        self.engine.configure(state="disabled" if self.app.busy or not game or game.vpmu_only else "readonly")
 
     def change_engine(self, event):
-        if self.app.game and not self.app.game.imported_set:
+        if self.app.game and not self.app.game.vpmu_only:
             self.app.edit_game(preferred_engine=self.engine.get().lower())
 
     def switch(self, event):
@@ -119,7 +119,7 @@ class LibraryPage:
             self.scope.current(1)
         current = list(lib.assets(game, app.setup.settings)) if game else []
         if game:
-            native = "unavailable" if game.imported_set else ("paired" if game.table else "unpaired")
+            native = "unavailable" if game.vpmu_only else ("paired" if game.table else "unpaired")
             vpmu = "paired" if game.vpmu_table else "unpaired"
             self.overview.configure(text=f"UnSpike {native}    •    VPMU {vpmu}    •    "
                                     f"ROM {current[0].rom or 'not cached'}")
@@ -366,7 +366,7 @@ class LibraryPage:
                 add("Apply DIF...", lambda: self.dif(False, path))
             else:
                 if game and item.kind in ("VPX", "Original"):
-                    if not game.imported_set:
+                    if not game.vpmu_only:
                         add("Prepare UnSpike", lambda: self.prepare(game, path))
                     if not platforms.external(game.imported_set):
                         add("Prepare VPMU...", lambda: app.patch_vpmu(str(path)))
@@ -374,7 +374,7 @@ class LibraryPage:
                         and (not item.rom or not lib.cached(game, app.setup.settings)
                              or item.rom == lib.cached(game, app.setup.settings))):
                     add("Pair VPMU", lambda: self.pair(game, path))
-                if game and item.kind == "UnSpike" and not game.imported_set and Path(game.table) != path:
+                if game and item.kind == "UnSpike" and not game.vpmu_only and Path(game.table) != path:
                     add("Pair UnSpike copy", lambda: self.prepare(game, path))
                 add("Apply DIF...", lambda: self.dif(False, path))
                 add("Create DIF...", lambda: self.dif(True, path, item.kind))

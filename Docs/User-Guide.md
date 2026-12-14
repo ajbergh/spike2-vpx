@@ -2,7 +2,7 @@
 
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet, or VR play. This guide covers the current source. See the
-[0.8.5 release notes](Release-Notes-0.8.5.md) for installation and upgrade details.
+[0.9.0-beta release notes](Release-Notes-0.9.0-beta.md) for installation and upgrade details.
 
 - [Set up](#set-up)
 - [Prepare and play](#prepare-and-play)
@@ -17,15 +17,17 @@ desktop, cabinet, or VR play. This guide covers the current source. See the
 
 ## Windows-native development preview
 
-On Windows x64, the 0.8.x source supports **VPX 10.8 DirectX 9 or OpenGL x64**
+On Windows x64, SPIKE 2 VPX 0.9.0-beta supports **VPX 10.8 DirectX 9 or OpenGL x64**
 for desktop and cabinet play, and **VPX 10.9 BGFX x64** from build **7092**
 onward in the 10.9 family. For [VR](#play-in-vr), use 10.8 OpenGL with
 OpenVR or 10.9 BGFX with OpenXR.
 
-**Upgrading from 0.8.4?** Run the 0.8.5 installer over your existing
-installation. Use **Patch again** for TMNT LE Glider tables. Review the
-Stern ROM mappings on the **DOF** tab if you previously used the defaults.
-For VR, check the OpenGL player and runtime in [Play in VR](#play-in-vr).
+**Upgrading from 0.8.x?** Back up your library, saves and original cards.
+Close VPX and run the 0.9.0-beta installer over your native installation.
+Existing games keep their selected engine. On VPX 10.9, open **Setup → VPX
+& plugins** to check VPMU before trying a conversion. On VPX 10.8, keep
+using UnSpike. [Shared ROM storage](#share-a-rom-between-vpx-108-and-109)
+is experimental and opt-in.
 
 **Upgrading from a WSL release?** Back up your saves and card files outside
 the app's storage. Uninstall the old release with WSL enabled.
@@ -135,11 +137,57 @@ the table's INI when VPX closes; the session's overrides are not.
 
 Open **Setup > VPX & plugins**. Choose a local Windows BGFX x64 executable
 with **Browse VPX**, or use **Get VPX + plugins** for a separate copy.
-No VPX installer or administrator access is needed.
+Creating a separate copy requires no VPX installer or administrator access.
+Changing an existing installation requires write access to the listed folders.
 
-- **Check releases** reads the official VPX and VPMU GitHub release lists.
-  The dialog shows the versions it can download. The player selector shows
-  the version on disk. Local builds can be newer than published ZIPs.
+- **Check VPMU on startup** is on by default for supported VPX 10.9 players.
+  It requests public release metadata from GitHub in the background. It sends
+  no game files, library entries or settings. Setup shows the installed version
+  and last successful check in local time. Games and cabinet mode show available
+  updates beside Play. A successful check is reused for 24 hours. If GitHub is
+  unavailable, the last known version remains visible and you can still play
+  with a working local installation. Turn this option off in **VPX & plugins**
+  to skip the background request and suspend automatic installation.
+- **Auto-install…** is off by default. Enable it for one active player in
+  **VPX & plugins**. First review any existing differences using **Install
+  or repair VPMU**. Starting next launch, this player checks GitHub even
+  within the 24-hour window and can install a verified stable release with
+  VPX closed. It backs up changes and leaves plugin enablement and saves
+  alone. Offline checks, shared or duplicate plugins and local edits require
+  manual review. Use **Disable auto-install** to revoke consent. After restoring
+  a backup, review the files before opting in again.
+- **Check releases** refreshes both VPX and VPMU directly from GitHub, even
+  within the 24-hour window. The dialog labels each download as pinned or
+  from GitHub. Only the version and time are cached between sessions. If the
+  cached release is newer than the pinned ZIP, refresh before downloading
+  or verifying it to retrieve its SHA-256. Local builds can be newer than
+  published ZIPs. The version comparison alone cannot verify file contents.
+- **Verify VPMU** downloads or reuses that verified release ZIP and compares
+  SHA-256 hashes for the selected player's plugin configuration, DLLs and
+  SPIKE 2 and CGC scripts and the ANGLE notice when supplied. It reports
+  duplicate player and profile installations
+  and previews the files a repair would add, replace or keep. This leaves
+  the selected installation unchanged. Use **Check releases**
+  first to compare against upstream. When you press Play, the app warns if
+  a system script beside the table differs from the installed script or
+  there is no installed copy to compare. Review custom scripts before running
+  them. Launch also checks the plugin configuration and enable setting.
+- **Install or repair VPMU** updates the selected player in place. Close all
+  VPX windows and use **Check releases** for the latest stable download.
+  Review the version and paths before confirming. A profile folder may be
+  shared by several players. The app backs up changed files, installs the
+  verified files and checks their hashes again. It leaves your INI, saves,
+  ROMs and other plugins alone. Select VPMU, choose **On** and **Save launch
+  profile** if needed. If you cannot write to the player folder, use **Update
+  VPMU in a copy**.
+- **Restore VPMU** undoes the most recent change for the selected player
+  without a download. Use the same preferences folder and close VPX first.
+  Review which files will be restored or removed. Restore removes files added
+  by that update only if they still match the installed hashes. It stops if
+  a backup fails verification or a file has since been edited.
+  A failed update attempts to restore the previous files automatically.
+  After an interruption use **Restore VPMU** before playing again. Backups
+  live in the app data folder under `standalone/backups`.
 - **Get VPX + plugins** downloads the standalone ZIP, its bundled plugins
   including Nixie, and the VPMU ZIP. Files are checked by size and SHA-256.
   The app adds SPIKE 2 LCD from its own build. **Update VPMU in a copy**
@@ -180,6 +228,93 @@ of your tables and game software separately.
    open **Setup**, select **Choose VPX…**, and choose `VPinballX_BGFX64.exe`
    in the extracted folder.
 
+## Add a table
+
+Choose **Add table** in **Games** or **Supported Tables**. Starting from a
+VPMU or patcher listing with a set ID checks that exact set. An UnSpike map
+row checks the game edition. Other catalog suggestions are for discovery
+only. SPIKE 1 rows offer **Build ROM set** without playback.
+
+1. Choose your VPX table and your game software in either order. Use a
+   `.raw` card, a ZIP containing one raw card or a prepared VPMU ROM ZIP.
+   For Chicago Gaming and FunHouse 2.0, build or import the set first.
+2. Choose **Pair a ready-made table** for a table already configured for
+   VPMU. Choose **Convert an original table** for an unmodified SPIKE 2
+   release supported by the bundled patcher or a listed WPC revision.
+   **Custom map** accepts a trusted PAD shadow map. **UnSpike** accepts a card
+   and a compatible original or prepared UnSpike table.
+3. Use **VPX & plugins** to install or enable VPMU if needed. Choose
+   **Check files**. VPMU checks the player, prepares the ROM and checks
+   the table script or previews conversion. For UnSpike the table map is
+   checked when saving. A matching external `.vbs` can override the table
+   script. Only use files you trust.
+4. Review the game, set and warnings. **Back** keeps the selected files.
+   **Cancel** leaves the library pairing unchanged. Extracted cards and
+   verified ROMs may remain cached. **Save** adds or updates the pairing
+   and **Save and play** continues to the normal launch checks. An existing
+   pairing for the other engine stays available.
+
+When UnSpike is unavailable, the app shows VPMU builder progress while
+identifying the card. It retains the detected code version and reuses the
+verified ROM after moving an extracted card into the image cache. Changing
+the card, ROM or builder invalidates that cached verification.
+
+### Share a ROM between VPX 10.8 and 10.9
+
+In **Games → VPMU batch**, choose **Load library cards**. Select the games
+you want to migrate and click **Share ROMs**. This experimental operation
+prepares each supported card automatically. **Automatically share new card
+imports** also runs after saving a new raw card from Games or Add table.
+Leave it unchecked to choose which games to migrate.
+
+Each successful entry points to one verified, standard VPMU ZIP. UnSpike
+also needs a small local companion under the app's native/rom-packs folder.
+It contains the original launch profile and system libraries omitted from
+the ZIP. Keep this private companion with your local data. A standalone
+VPMU ZIP still requires VPMU. The app cannot derive the companion from it.
+
+On 10.8, keep **UnSpike** and its existing table. On 10.9, choose the
+engine and compatible table in Games. Sharing the ROM preserves the active
+engine, both table paths and separate saves. It does not convert the table.
+UnSpike checks the ZIP and builds a temporary filesystem on each launch.
+Allow roughly the ZIP's size again in free space on the application data
+drive, plus room for the companion. Initial migration keeps the raw card too.
+
+Check the result for each game. Unsupported cards keep their original pairing.
+Test startup, sound, controls and saves before retiring any card. To revert,
+select the shared game in **Load library cards → Restore cards**. If a ZIP
+or companion changes, restore the original card and share it again.
+
+**Clean up** permanently removes only eligible app-managed raw copies after
+confirmation. First play the shared UnSpike table and exit successfully.
+Keep the original ZIP download in place. The app compares its raw member
+byte for byte with the extracted card and rechecks the shared files before
+removal. Restoring after cleanup extracts the download again. External
+cards and the original download are never cleanup targets.
+
+### Prepare multiple games
+
+In **Games → VPMU batch**, add a folder, choose files or drop them onto
+the dialog from Explorer. Folder discovery includes subfolders and skips
+directory links. Select the desired raw cards and ZIPs, then choose
+**Prepare**. Each successful item gets a verified ROM and a Games entry.
+Existing pairings and older cards stay in place. A Stern download ending
+in `.sdcard.raw.zip` builds directly to a VPMU-only ROM entry without a
+second card copy. Import the card separately in Games for UnSpike.
+Use **Supported Tables → Build ROM set** for multi-file machine software.
+
+**Review UnSpike library** lists saved UnSpike entries without a VPMU copy.
+Select entries with Ctrl or Shift and choose **Preview**. Read each result
+and its warnings before choosing **Convert**. This creates separate copies
+and selects VPMU for successful entries. A missing original, mismatch or
+failed conversion leaves that pairing alone. Use individual conversion in
+Games to locate a different original, try a custom map or test before switching.
+
+**Pause** waits for the current entry to finish. **Resume** continues the
+remaining list while this dialog is open. **Cancel queue** drops pending
+work. After closing the dialog, add the files again to retry unfinished work.
+Verified ROMs remain cached.
+
 ## Library and local discovery
 
 **Library** shares the selected image and engine with Games. Add your existing
@@ -214,8 +349,16 @@ a game, release, map ID or ROM set. Select a row for the source and details.
 **Possible sets** are name matches. **VPMU plugin** indicates a supported
 VPX launch path. **ROM builder only** allows creating a set for use elsewhere.
 **PAD catalog** identifies a listing.
+Use **Show** to narrow the list to UnSpike maps, VPMU playback, conversion
+maps or build-only sets. **Paired VPMU sets** requires a saved VPMU table
+and an existing image with an imported or cached set ID. **Missing requirements**
+lists playable sets without a complete local pairing or with a player, plugin
+or script problem. A paired set can appear in both views. Select it to see
+the next step. Run **Check again** in Setup after changing files outside the app.
+Play checks the actual ROM and table script before launch.
+
 Use **VPX compatibility** to compare mapped SPIKE 2 releases across VPX
-players. Turn it off to return to the previous platform filter.
+players. Turn it off to restore the previous platform and Show filters.
 
 The catalog covers Stern SPIKE 1, 2 and 3, Chicago Gaming, Pedretti Gaming,
 American Pinball, Barrels of Fun, Dutch Pinball, Jersey Jack, Multimorphic,
@@ -237,7 +380,18 @@ and generic DIF patching.
    that set. Its effective script must declare the matching cGameName and
    create VPMU.Controller. Pulp Fiction requires cgc.vbs. Cactus Canyon,
    Attack From Mars, Medieval Madness, Monster Bash and FunHouse 2.0 use
-   WPC.vbs. The SPIKE 2 patcher does not convert these tables.
+   WPC.vbs. Experimental conversion accepts the following original WPC
+   script IDs only. They have been tested with synthetic scripts, and actual
+   tables still need gameplay validation.
+
+   | Original cGameName | VPMU set |
+   | --- | --- |
+   | afm_113b | afmr_100 |
+   | cc_13 | ccr_115 |
+   | mm_109 | mmr_300 |
+   | mb_106 | mbr_103 |
+   | fh_905 | fh2_11 |
+
 4. Press **Play**. VPX uses a temporary INI and the verified ROM directory.
    Keep a backup of your saves. Verification checks ROM metadata, ZIP integrity
    and script declarations. It cannot confirm gameplay or optional sound assets.
@@ -315,16 +469,47 @@ Review distribution permissions before sharing.
 
 ### Patch an original table for VPMU
 
-Select a game in **Games**, choose VPMU and click **Patch for VPMU**.
+In **Games**, choose **Review UnSpike conversions** to find UnSpike pairings
+without an existing VPMU table. Cards group entries by the next step.
+**Verify ROM in preview** means the exact set is still unknown. A bundled
+map for a set is only a lead until the patcher checks the original release.
+Select one entry and click **Convert to VPMU**.
+Use its saved original if available or browse for another original.
+If VPMU is already selected, click **Patch for VPMU**.
 Select an original VPX table. A matching .vbs beside it takes precedence.
 Keep already patched PAD tables paired with UnSpike. For a ready-made VPMU
 table, use **Choose table**.
 
-Choose **Yes** for [vpmu-patcher](https://github.com/stenou/vpmu-patcher)'s
-built-in maps or **No** to select a trusted PAD .shadow.json for the exact
-table revision and edition. Maps can insert executable code. The patcher
+For a community patch, select **Find VPMU patches on Discord** in the
+wizard or the **DIF** tab to open the [Discord invite](https://discord.gg/7p3n6wugn).
+Check the required table release, edition and ROM set before downloading.
+Use **DIF → Apply patch** with the exact original VPX and a trusted .dif file.
+Choose **Apply and verify**, then pair the new VPX as a ready-made VPMU table.
+Keep any required companion files with it. **Custom map** accepts PAD maps only.
+
+When automatic detection finds no system script, the wizard can offer a
+single bundled PAD map matching the game and script. Compare the script
+version with the map's target before accepting this experimental preview.
+If the releases differ or lights are missing, look for a patch made for your
+release. Cancelling keeps the current pairing. Batch conversion leaves
+these entries for individual review.
+
+The wizard defaults to [vpmu-patcher](https://github.com/stenou/vpmu-patcher)'s
+built-in detection. **Custom map** lets you select a trusted PAD .shadow.json
+for the exact SPIKE 2 table revision and edition. **Auto** clears that selection.
+Maps can insert executable code. **Review script** includes the generated
+script in the preview. **Lamp fades** sets UseVPMModSol to 2 and **Link DMD**
+connects unlinked DMD flashers. These two options apply only to direct script
+patches. Leave them off for map conversions. The patcher
 uses the selected game's cached ROM set and builds it on demand from a card.
-An unsupported release or mismatched ROM can prevent conversion.
+Review the ROM name and patcher preview before creating a copy. Cancelling
+here keeps the prepared ROM and leaves the pairing unchanged. An unsupported
+release or mismatched ROM can prevent conversion.
+
+Choose **Test before switching** to play the copy with the current pairing
+still intact. After a successful exit, choose whether to save and switch.
+Declining leaves the test copy on disk. Later, **Back to UnSpike** selects
+the previous table and keeps the VPMU copy. Saves remain separate.
 
 SPIKE checks the new table's integrity and ROM name before pairing it.
 The copy, companion files and patcher.log stay together in a new directory
@@ -332,13 +517,21 @@ under %LOCALAPPDATA%/Spike2Vpx/vpmu/tables. Review mapping warnings and
 test switches, lamps, display and gameplay locally. The original files and
 UnSpike pairing stay in place. Use the DIF tab to create a patch from the original and its VPMU copy.
 
+If an earlier converted copy reports **Can't open "vpmkeys.vbs"**, check
+that VPX has scripts/VPMKeys.vbs. If present, try converting again from the
+original with the updated patcher integration. The SPIKE 2 loader already
+loads the key definitions, and older conversions could load them twice.
+
 ## Play a SPIKE 2 game with VPMU on Windows
 
 1. Install [VPMU](https://github.com/VPMUnleashed/vpmu/releases) for the same VPX
-   BGFX x64 player you select in Setup. Enable VPMU in VPX's plugin settings
+   10.9 BGFX x64 player (build 7092 or later) you select in Setup.
+   Enable VPMU in VPX's plugin settings
    and close VPX. Keep the plugin, emulator and system scripts from the same release.
 2. In Games, import a raw SD card or ZIP containing a raw card as usual.
-   Select **VPMU** beside **Choose table**. You can also import a stored VPMU
+   Without the UnSpike runtime the bundled builder prepares and verifies
+   the ROM during card import. Allow space for the ROM and temporary files.
+   Select **VPMU** beside **Choose table** if needed. You can also import a stored VPMU
    ROM set ZIP directly. The app checks its contents and locks that entry to VPMU.
 3. Choose a VPMU-compatible VPX table for the same edition and code version.
    The app checks the effective script, including a matching external .vbs file.
@@ -349,11 +542,13 @@ UnSpike pairing stay in place. Use the DIF tab to create a patch from the origin
    Allow space for the ZIP and, when a hard link is unavailable for a renamed
    card, a temporary copy of the card. A different version requires a matching
    table. The app leaves existing sets in place and reports verification failures.
-5. Switch back to **UnSpike** to use your original pairing. **Automatic**
-   uses an existing UnSpike table first, then a paired VPMU table. With neither
-   paired it starts with UnSpike. **Settings / New cards** sets the starting
-   preference for future imports. A known VPMU title without an UnSpike map
-   starts with VPMU. Existing library entries keep their preference.
+5. Switch back to **UnSpike** to use your original pairing. **Settings / New cards**
+   defaults to **Automatic**. With both engines installed it selects VPMU for
+   catalog-matched titles on a supported 10.9 player and UnSpike on 10.8.
+   Exact revision compatibility is checked during ROM preparation. VPMU-only
+   titles require a compatible 10.9 player to play. Existing library entries
+   keep their preference. **Automatic** on an existing pairing still prefers
+   its UnSpike table when both tables are present.
 
 VPMU runs only through VPX in this app. The plugin controls displays, sound,
 DOF and NVRAM. UnSpike save data and cabinet adjustments are separate.

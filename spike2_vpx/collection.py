@@ -146,16 +146,19 @@ def load_scan(data):
 
 
 def cache_path(game, settings):
-    for filename, record in settings.get("vpmu_cache", {}).items():
+    cache = settings.get("vpmu_cache")
+    if not isinstance(cache, dict):
+        return None
+    for filename, record in cache.items():
         if not isinstance(record, list) or len(record) != 3 or not record[0]:
             continue
-        path = Path(filename)
         try:
+            path = Path(filename)
             if Path(record[0][0]) != Path(game.image):
                 continue
             if record == [vpmu.signature(Path(game.image)), vpmu.signature(path), vpmu.signature(vpmu.BUILDER)]:
                 return path
-        except (OSError, TypeError, IndexError, KeyError):
+        except (OSError, TypeError, IndexError, KeyError, ValueError):
             continue
     return None
 

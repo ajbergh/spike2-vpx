@@ -59,11 +59,14 @@ def test_external_launch(machine, tmp_path, monkeypatch, key):
     exe.touch()
     monkeypatch.setattr(setup, "vpx_executable", lambda vr: exe)
     monkeypatch.setattr("vpxsetup.vpx_is_bgfx", lambda exe: True)
-    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda exe: (10, 9, 0, 1))
+    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda exe: (10, 9, 0, 7092))
+    monkeypatch.setattr("vpxsetup._is_amd64_pe", lambda exe: True)
     plugin = tmp_path / "plugins" / "vpmu"
     plugin.mkdir(parents=True)
     for name in ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll"):
         (plugin / name).touch()
+    (plugin / "plugin.cfg").write_text('[configuration]\nid="VPMU"\nversion="1.2.8"\n'
+                                       '[libraries]\nwindows.x64="plugin-vpmu64.dll"')
     ini = tmp_path / "VPX.ini"
     ini.write_text("[Plugin.VPMU]\nEnable = 1\n")
     monkeypatch.setattr("play_spike2._effective_bgfx_ini", lambda *_: ini)

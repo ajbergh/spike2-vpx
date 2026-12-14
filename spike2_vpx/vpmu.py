@@ -130,29 +130,34 @@ def table_set(table, title, imported=""):
     return rom
 
 
-def runtime(exe, arguments, key="", table=None):
+def installation(exe, arguments):
+    """Check the common profile before resolving any machine-specific script."""
     import padvpx
     import play_spike2
     import vpxsetup
 
-    if not exe or not vpxsetup.vpx_is_bgfx(exe) or tuple(vpxsetup.vpx_file_version(exe) or ()) < (10, 8, 1):
-        raise ValueError("Select Windows x64 VPX 10.8.1 or 10.9 BGFX in Setup for VPMU.")
-    prefs = standalone.preferences(exe, arguments)
-    plugin = exe.parent / "plugins" / "vpmu"
-    if not (plugin / "plugin.cfg").is_file() and (prefs / "plugins/vpmu/plugin.cfg").is_file():
-        plugin = prefs / "plugins/vpmu"
+    if not exe or not vpxsetup.native_player_supported(exe):
+        raise ValueError("VPMU requires Windows x64 VPX 10.9 BGFX build 7092 or later. Select it in Setup.")
+    plugin, prefs, _ = standalone.vpmu_paths(exe, arguments)
     required = [plugin / name for name in ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll",
                                             "libEGL.dll", "libGLESv2.dll")]
-    loader = platforms.loader(key)
-    if not table or not (table.parent / loader).is_file():
-        local = exe.parent / "scripts" / loader
-        required.append(local if local.is_file() else prefs / "scripts" / loader)
     for path in required:
         if not path.is_file():
             raise ValueError(f"Install VPMU for this VPX player. Missing {path}.")
+    entry = standalone.read_plugin(plugin / "plugin.cfg")
+    if not entry or entry.id.casefold() != "vpmu" or not entry.available:
+        raise ValueError(f"Invalid Windows x64 VPMU plugin configuration in {plugin}. Check Setup > VPX & plugins.")
     ini = play_spike2._effective_bgfx_ini(exe, arguments)
     if padvpx.vpx_ini_get(("Enable",), section="Plugin.VPMU", path=ini)["Enable"] != "1":
         raise ValueError(f"Enable VPMU in Setup > VPX & plugins before playing ({ini}).")
+    return ini, prefs
+
+
+def runtime(exe, arguments, key="", table=None):
+    ini, prefs = installation(exe, arguments)
+    script = standalone.system_script(exe, prefs, platforms.loader(key), table)
+    if not script.is_file():
+        raise ValueError(f"Install VPMU for this VPX player. Missing {script}.")
     return ini
 
 
@@ -172,16 +177,22 @@ def launch_args(exe, args, ini, temporary, home, vr):
 def build(image, work, progress):
     output = work / "output"
     output.mkdir()
-    if not image.name.lower().endswith(".sdcard.raw"):
+    if not image.name.lower().endswith((".sdcard.raw", ".sdcard.raw.zip")):
         # Upstream selects the machine family by suffix. Alias instead of renaming the card.
         alias = work / "card.sdcard.raw"
         try:
             alias.hardlink_to(image)
         except OSError:
             progress("Copying card for VPMU", False)
+            require_space(work, image.stat().st_size)
             shutil.copyfile(image, alias)
         image = alias
     return run_builder([image], output, progress)
+
+
+def require_space(folder, size):
+    if shutil.disk_usage(folder).free < size:
+        raise ValueError(f"Free up space on {folder.anchor} before copying {size:,} bytes.")
 
 
 def run_builder(inputs, output, progress):
@@ -205,9 +216,12 @@ def build_machine(inputs, destination, expected, progress):
         raise ValueError("Select a supported machine and its original files.")
     if destination.exists() or destination.suffix.lower() != ".zip":
         raise ValueError("Choose a new .zip filename. Existing sets are preserved.")
+    before = [signature(Path(path)) for path in inputs]
     with TemporaryDirectory(dir=destination.parent, prefix=".vpmu-") as folder:
         staged = run_builder(["--machine", *inputs], Path(folder), lambda line, _: progress(line))
         inspect_set(staged, expected, builder_only=True)
+        if before != [signature(Path(path)) for path in inputs]:
+            raise ValueError("A source changed while building. Check the files again.")
         publish(staged, destination)
     return destination
 
@@ -221,7 +235,8 @@ def prepare(image, home, rom, imported, progress, cache, *, title=None):
     """Publish only after the builder output matches this table's exact set."""
     source = signature(image)
     builder = signature(BUILDER) if BUILDER.is_file() else None
-    candidates = [rom] if rom else [s for s in catalog().values() if s.title == title]
+    # Without a native card probe the builder identifies both title and revision.
+    candidates = [rom] if rom else [s for s in catalog().values() if title is None or s.title == title]
     if not candidates:
         raise ValueError(f"No VPMU set for {title}.")
     for item in candidates:
@@ -250,6 +265,7 @@ def prepare(image, home, rom, imported, progress, cache, *, title=None):
                 inspect_set(image, rom.name)
         elif imported:
             staged = work / target.name
+            require_space(work, image.stat().st_size)
             shutil.copyfile(image, staged)
             inspect_set(staged, rom.name)
         if source != signature(image):
@@ -259,7 +275,12 @@ def prepare(image, home, rom, imported, progress, cache, *, title=None):
         actual = signature(target)
         if existing and actual != previous:
             raise ValueError("The existing ROM set changed during preparation. Try again.")
-        cache[str(target)] = [source, actual, builder]
+        previous_record = cache.get(str(target))
+        # A direct download creates a pairing pointing at the published ZIP.
+        # Playing that ZIP must not displace the original download's cache key.
+        if not (imported and source == actual and isinstance(previous_record, list)
+                and len(previous_record) == 3 and previous_record[1:] == [actual, builder]):
+            cache[str(target)] = [source, actual, builder]
         return rom
 
 

@@ -4,6 +4,7 @@ AppName=SPIKE 2 VPX
 AppVersion={#AppVersion}
 AppVerName=SPIKE 2 VPX {#AppVersion}
 VersionInfoVersion={#Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1)}
+VersionInfoTextVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\SPIKE 2 VPX
 DisableDirPage=no

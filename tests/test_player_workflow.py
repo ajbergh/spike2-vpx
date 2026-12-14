@@ -763,7 +763,7 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
         archive.writestr("readme.txt", b"instructions")
     original = source.read_bytes()
 
-    def inspect(path, expected=None):
+    def inspect(path, expected=None, *, progress=None):
         assert path.read_bytes() == b"card"
         return Game("godzilla_le", str(path))
 
@@ -829,7 +829,7 @@ def test_zip_import_with_progress_stays_sparse_before_verification(player, tmp_p
     get_allocated_size.restype = wintypes.DWORD
     monkeypatch.setattr("spike2_vpx.player.shutil.disk_usage", lambda _: SimpleNamespace(free=4 * mib))
 
-    def inspect(path, expected=None):
+    def inspect(path, expected=None, *, progress=None):
         assert path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_SPARSE_FILE
         assert 0 < get_allocated_size(str(path), None) < 4 * mib
         return Game("godzilla_le", str(path))
@@ -873,7 +873,7 @@ def test_reimport_reuses_verified_image_and_reimports_if_missing_or_changed(play
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("godzilla_1_12_0.raw", b"first version")
-    identify = Mock(side_effect=lambda path, expected=None: Game("godzilla_le", str(path)))
+    identify = Mock(side_effect=lambda path, expected=None, **kwargs: Game("godzilla_le", str(path)))
     monkeypatch.setattr(player, "inspect_image", identify)
     first, _ = player.prepare_image(source)
     player.save(first)

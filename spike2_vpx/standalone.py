@@ -1,6 +1,8 @@
 """VPX Standalone ZIP distributions, plugin discovery and app-owned player profiles."""
 
 from dataclasses import dataclass
+from datetime import datetime
+from http.client import HTTPException
 import hashlib
 import json
 from pathlib import Path
@@ -8,6 +10,7 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from time import time
 import tomllib
 from urllib.request import Request
 from zipfile import ZipFile
@@ -19,11 +22,14 @@ REPOS = {"VPX": "vpinball/vpinball", "VPMU": "VPMUnleashed/vpmu"}
 VPX = payloads.Payload("VPX", "VPinballX_BGFX-10.9.0-7267-6a54969e2-windows-standalone-x64-Release.zip",
                        "v10.9.0-7267-6a54969e2", "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f",
                        122604183, "10.9.0.7267", "VPX Standalone")
-VPMU = payloads.Payload("VPMU", "VPMU-v1.2.7-windows-x64.zip", "v1.2.7",
-                        "3d4e24dc8e10c252b9febc966d40de44d0b4c971255f99c2d0b1c30892044ea5",
-                        7158658, "1.2.7", "VPMU")
+VPMU = payloads.Payload("VPMU", "VPMU-v1.2.8-windows-x64.zip", "v1.2.8",
+                        "71995c3f824df1527133261e7ab8897587b15eaed195b447adec6a4e9c46cd1c",
+                        7161175, "1.2.8", "VPMU")
 EXE = "VPinballX_BGFX64.exe"
 MARKER = "spike2-standalone.json"
+PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll")
+SYSTEM_SCRIPTS = ("spike2.vbs", "cgc.vbs")
+ANGLE_NOTICE = "ANGLE-NOTICES.txt"
 MODES = ("Disabled", "Floating", "Embedded in playfield")
 
 
@@ -41,24 +47,33 @@ def preferences(exe, args=()):
     return play_spike2._cli_pref_path(exe, args) or Path(padvpx.vpx_ini_path()).parent / "10.9"
 
 
+def read_plugin(cfg):
+    try:
+        doc = tomllib.loads(cfg.read_text(encoding="utf-8-sig"))
+        info = doc["configuration"]
+        name = info["id"]
+        if not re.fullmatch(r"[\w.-]+", name):
+            return None
+        libs = doc.get("libraries", {})
+        dll = libs.get("windows.x64") or libs.get("windows", {}).get("x64")
+        if name.casefold() == "vpmu" and str(dll).casefold() != "plugin-vpmu64.dll":
+            return None
+        return Plugin(name, str(info.get("version", "?")), cfg.parent,
+                      bool(dll and (cfg.parent / dll).is_file()))
+    except (ValueError, TypeError, KeyError, OSError, AttributeError):
+        return None
+
+
 def plugins(exe, args=()):
     """An executable-local plugin takes precedence over the roaming copy."""
     result = {}
     for folder in (exe.parent, preferences(exe, args)):
         for cfg in sorted((folder / "plugins").glob("*/plugin.cfg")):
-            try:
-                doc = tomllib.loads(cfg.read_text(encoding="utf-8-sig"))
-                info = doc["configuration"]
-                name = info["id"]
-                if not re.fullmatch(r"[\w.-]+", name):
-                    continue
-                libs = doc.get("libraries", {})
-                dll = libs.get("windows.x64") or libs.get("windows", {}).get("x64")
-                entry = Plugin(name, str(info.get("version", "?")), cfg.parent,
-                               bool(dll and (cfg.parent / dll).is_file()))
-                result.setdefault(name.casefold(), entry)
-            except (ValueError, TypeError, KeyError, OSError, AttributeError):
-                continue
+            if entry := read_plugin(cfg):
+                result.setdefault(entry.id.casefold(), entry)
+    if "vpmu" in result and result["vpmu"].path != vpmu_paths(exe, args)[0]:
+        # An invalid player-local configuration shadows a valid roaming copy.
+        del result["vpmu"]
     return result
 
 
@@ -123,34 +138,108 @@ def releases(key, docs):
                if key == "VPX" else r"VPMU-v(\d+\.\d+\.\d+)-windows-x64\.zip")
     options = []
     for doc in docs:
-        tag = doc.get("tag_name", "")
-        if doc.get("draft") or not re.fullmatch(r"v[\w.-]+", tag):
+        if not isinstance(doc, dict) or not isinstance(doc.get("assets"), list):
             continue
-        for item in doc.get("assets", []):
+        tag = doc.get("tag_name", "")
+        if doc.get("draft") or not isinstance(tag, str) or not re.fullmatch(r"v[\w.-]+", tag):
+            continue
+        for item in doc["assets"]:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                continue
             name = item["name"]
             match = re.fullmatch(pattern, name)
             digest = item.get("digest") or ""
-            if (not match or not re.fullmatch("sha256:[0-9a-f]{64}", digest)
+            if (not match or not isinstance(digest, str) or not re.fullmatch("sha256:[0-9a-f]{64}", digest)
+                    or type(item.get("size")) is not int
                     or not 0 < item["size"] < 512 * 1024**2):
                 continue
             version = ".".join(match.groups())
+            if key == "VPMU" and (doc.get("prerelease") or tag != "v" + version):
+                continue
             if key == "VPX" and int(match[2]) < 7092:
                 continue
             options.append(payloads.Payload(key, name, tag, digest[7:], item["size"], version, key))
     return sorted(options, key=lambda p: tuple(map(int, p.version.split("."))), reverse=True)
 
 
-def latest():
-    result = []
-    for key, repo in REPOS.items():
-        req = Request(f"https://api.github.com/repos/{repo}/releases?per_page=20",
-                      headers={"User-Agent": "SPIKE2-VPX"})
-        with net.urlopen(req, timeout=20) as response:
-            choices = releases(key, json.loads(response.read(8 * 1024**2)))
-        if not choices:
-            raise ValueError(f"No compatible ZIP with a SHA-256 digest listed for {key}.")
-        result.append(choices[0])
-    return tuple(result)
+def version_number(version):
+    if re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){2}", version):
+        return tuple(map(int, version.split(".")))
+    return ()
+
+
+def plugin_status(installed, target, checked):
+    if not installed:
+        return "VPMU missing or unreadable"
+    if not installed.available:
+        return "VPMU plugin DLL missing"
+    current = version_number(installed.version)
+    if not current:
+        return "VPMU version unknown"
+    offered = version_number(target.version)
+    if current < offered:
+        status = "Update available"
+    elif current > offered:
+        status = "Newer than download"
+    else:
+        status = "Up to date" if checked else "Matches pinned version"
+    return f"Installed VPMU {installed.version} · {status}"
+
+
+def latest_asset(key):
+    endpoint = "releases/latest" if key == "VPMU" else "releases?per_page=20"
+    req = Request(f"https://api.github.com/repos/{REPOS[key]}/{endpoint}",
+                  headers={"User-Agent": "SPIKE2-VPX"})
+    with net.urlopen(req, timeout=20) as response:
+        docs = json.loads(response.read(8 * 1024**2))
+    if key == "VPMU":
+        docs = [docs]
+    choices = releases(key, docs) if isinstance(docs, list) else []
+    if not choices:
+        raise ValueError(f"No compatible ZIP with a SHA-256 digest listed for {key}.")
+    return choices[0]
+
+
+@dataclass(frozen=True)
+class ReleaseCheck:
+    # Cached metadata is for display only. Downloads require a live or pinned digest.
+    version: str = ""
+    checked_at: int = 0
+    error: str = ""
+    asset: payloads.Payload | None = None
+
+    @classmethod
+    def cached(cls, settings):
+        record = settings.get("vpmu_release_check")
+        if isinstance(record, dict):
+            version, stamp = record.get("version"), record.get("checked_at")
+            if (isinstance(version, str) and version_number(version)
+                    and type(stamp) is int and 0 < stamp <= time()):
+                return cls(version, stamp)
+        return cls()
+
+    def fresh(self):
+        return bool(self.version) and 0 <= time() - self.checked_at < 86400
+
+    def refresh(self):
+        try:
+            asset = latest_asset("VPMU")
+        except (OSError, HTTPException):
+            return ReleaseCheck(self.version, self.checked_at, "Offline or GitHub unavailable")
+        except (ValueError, RecursionError):
+            return ReleaseCheck(self.version, self.checked_at, "No verified release available")
+        return ReleaseCheck(asset.version, int(time()), asset=asset)
+
+    def summary(self):
+        text = self.error
+        if self.version:
+            stamp = datetime.fromtimestamp(self.checked_at).strftime("%Y-%m-%d %H:%M")
+            source = "Last known" if self.error or not self.fresh() else "Latest"
+            text = " · ".join(filter(None, (text, f"{source} VPMU {self.version} · Checked {stamp}")))
+        return text
+
+    def update_available(self, installed):
+        return bool(installed and () < version_number(installed.version) < version_number(self.version))
 
 
 def fetch(data, asset, progress):
@@ -160,6 +249,104 @@ def fetch(data, asset, progress):
         payloads.download(asset, str(path), repo=REPOS[asset.key],
                           progress=lambda n, total: progress("Downloading " + asset.key, n, total))
     return path
+
+
+def vpmu_paths(exe, args):
+    """Use the same player-first search order for verification and launch."""
+    prefs = preferences(exe, args)
+    local = exe.parent / "plugins/vpmu"
+    profile = prefs / "plugins/vpmu"
+    installed = [p for p in (local, profile) if (p / "plugin.cfg").is_file()]
+    return (installed or [local])[0], prefs, len(set(installed)) > 1
+
+
+def system_script(exe, prefs, name, table=None):
+    if table and (table.parent / name).is_file():
+        return table.parent / name
+    local = exe.parent / "scripts" / name
+    return local if local.is_file() else prefs / "scripts" / name
+
+
+def script_warnings(exe, args, table, loader):
+    override = table.parent / loader
+    if not override.is_file():
+        return []
+    installed = system_script(exe, preferences(exe, args), loader)
+    if not installed.is_file():
+        reason = "There is no player script to compare it with."
+    elif payloads.file_sha256(override) != payloads.file_sha256(installed):
+        reason = f"It differs from {installed}."
+    else:
+        return []
+    return [f"VPX will use {override} beside the table. {reason} Only run this script if you trust it."]
+
+
+@dataclass(frozen=True)
+class FileComparison:
+    path: Path
+    installed_sha256: str | None
+    release_sha256: str
+
+    @property
+    def action(self):
+        if self.installed_sha256 is None:
+            return "Add"
+        return "Keep" if self.installed_sha256 == self.release_sha256 else "Replace"
+
+
+@dataclass(frozen=True)
+class RepairPreview:
+    files: tuple[FileComparison, ...]
+    duplicate: bool
+
+    def differences(self):
+        issues = []
+        if self.duplicate:
+            issues.append("Two VPMU installations found. The player copy takes precedence.")
+        for item in self.files:
+            if item.action == "Add":
+                issues.append(f"Missing file · Add {item.path}")
+            elif item.action == "Replace":
+                issues.append(f"Different content · Replace {item.path}")
+        return issues
+
+    def summary(self):
+        actions = [item.action for item in self.files]
+        return " · ".join(f"{name} {actions.count(name)}" for name in ("Add", "Replace", "Keep"))
+
+
+def verify_vpmu(data, exe, args, asset, progress):
+    """Compare the selected player with a verified ZIP without writing to VPX."""
+    archive = fetch(data, asset, progress)
+    with TemporaryDirectory(dir=archive.parent) as folder:
+        reference = Path(folder)
+        unpack(archive, reference, plugin=True)
+        return compare_vpmu(exe, args, reference)
+
+
+def release_path(name):
+    return Path("scripts" if name in SYSTEM_SCRIPTS else "plugins/vpmu") / name
+
+
+def compare_vpmu(exe, args, reference):
+    plugin, prefs, duplicate = vpmu_paths(exe, args)
+    files = []
+    for name in (*PLUGIN_FILES, *SYSTEM_SCRIPTS, ANGLE_NOTICE):
+        expected = reference / release_path(name)
+        if not expected.is_file():
+            if name == ANGLE_NOTICE:
+                continue
+            raise ValueError(f"The release ZIP does not contain {name}.")
+        actual = plugin / name
+        if name in SYSTEM_SCRIPTS:
+            actual = system_script(exe, prefs, name)
+            if not actual.exists():
+                actual = plugin.parent.parent / "scripts" / name
+        if actual.exists() and not actual.is_file():
+            raise ValueError(f"Expected a file at {actual}. Resolve the path conflict before repair.")
+        current = payloads.file_sha256(actual) if actual.is_file() else None
+        files.append(FileComparison(actual, current, payloads.file_sha256(expected)))
+    return RepairPreview(tuple(files), duplicate)
 
 
 def unpack(path, output, plugin=False):

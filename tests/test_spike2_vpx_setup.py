@@ -659,6 +659,115 @@ class UnsavedChangesTest(unittest.TestCase):
                            "Stern SPIKE 2", "Mando LE", "Imported map"), rows)
             self.assertEqual(window.summary.cget("text"), "Map imported into Supported Tables.")
 
+    def test_desktop_cabinet_and_credits_show_release_version(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        expected = "SPIKE 2 VPX " + (setup.APP / "VERSION").read_text(encoding="ascii").strip()
+
+        def headings(parent):
+            for child in parent.winfo_children():
+                if child.winfo_class() == "TLabel" and child.cget("style") == "Heading.TLabel":
+                    yield child.cget("text")
+                yield from headings(child)
+
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            self.assertEqual(root.title(), expected)
+            self.assertIn(expected, headings(window.cockpit))
+            self.assertGreaterEqual(list(headings(root)).count(expected), 2)
+            window.show_credits()
+            credits = next(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")
+            self.assertIn(expected, headings(credits))
+
+    def test_guided_add_table_review_back_cancel_and_save(self):
+        from spike2_vpx import add_table, add_table_ui
+        from spike2_vpx.player import Game
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            table = Path(folder) / "sample.vpx"
+            game = Game("deadpool_le", str(Path(folder) / "card.raw"), preferred_engine="vpmu",
+                        vpmu_table=str(table))
+            plan = add_table.Review(game, table, add_table.READY, "dpool_116h", "Checked", (), None)
+            window.open_tab(window.games_page)
+            with patch.object(add_table_ui, "Wizard") as launch:
+                window.add_button.invoke()
+                launch.assert_called_once_with(window)
+            with patch.object(window, "start", side_effect=lambda work, done, *_: done(work())), \
+                    patch.object(add_table, "review", return_value=plan), \
+                    patch.object(add_table, "finish", return_value=game) as finish, \
+                    patch.object(window, "reload_library") as reload, patch.object(window, "next_game_step") as play:
+                wizard = add_table_ui.Wizard(window)
+                wizard.check()
+                self.assertIn("Choose both", wizard.error.cget("text"))
+                wizard.image.set(game.image)
+                wizard.table.set(str(table))
+                with patch("spike2_vpx.dif_page.webbrowser.open") as browser:
+                    wizard.discord.invoke()
+                    window.dif.discord.invoke()
+                    self.assertEqual(browser.call_count, 2)
+                    browser.assert_called_with("https://discord.gg/7p3n6wugn")
+                suggestion = (Path(folder) / "test.shadow.json", "Demo")
+                def offer(work, done, heading, failed):
+                    failed(add_table.MapAvailable(suggestion))
+                with patch.object(window, "start", side_effect=offer), \
+                        patch.object(add_table_ui.messagebox, "askokcancel", side_effect=[False, True]), \
+                        patch.object(wizard, "check") as retry:
+                    wizard.run(None, None, "")
+                    retry.assert_not_called()
+                    wizard.run(None, None, "")
+                    retry.assert_called_once_with(bundled=suggestion)
+                wizard.check()
+                self.assertIn("dpool_116h", wizard.review.get("1.0", "end"))
+                wizard.edit()
+                self.assertEqual(wizard.table.get(), str(table))
+                wizard.win.destroy()
+                finish.assert_not_called()
+                wizard = add_table_ui.Wizard(window)
+                wizard.show_review(plan)
+                wizard.save(plan, True)
+                finish.assert_called_once()
+                reload.assert_called_once_with(game)
+                play.assert_called_once()
+
+    def test_test_play_confirms_switch_only_on_success_and_can_switch_back(self):
+        from dataclasses import replace
+        from spike2_vpx.player import Game
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            image, old, new = [Path(folder) / name for name in ("game.raw", "old.vpx", "new.vpx")]
+            for path in (image, old, new):
+                path.touch()
+            game = Game("deadpool_le", str(image), table=str(old))
+            trial = replace(game, preferred_engine="vpmu", vpmu_table=str(new))
+            window.player.save(game)
+            window.reload_library(game)
+            with patch.object(window, "start", side_effect=lambda work, done, *_: done(work())), \
+                    patch.object(window.player, "preflight", return_value=[]), \
+                    patch.object(window.player, "play", side_effect=[1, 0, 0]), \
+                    patch.object(window, "_recent_log_attention", return_value=""), \
+                    patch.object(self.desktop["messagebox"], "askyesno", side_effect=[False, True]) as confirm:
+                window.play(trial=trial)
+                confirm.assert_not_called()
+                window.play(trial=trial)
+                self.assertEqual(window.player.library(), [game])
+                window.play(trial=trial)
+                self.assertEqual(window.player.library(), [trial])
+                window.switch_back.invoke()
+                self.assertEqual(window.game.active_table, str(old))
+                self.assertEqual(window.game.vpmu_table, str(new))
+
     def test_supported_tables_filters_platforms_and_separates_roms_from_maps(self):
         root = self.desktop["tk"].Tk()
         root.withdraw()
@@ -677,13 +786,35 @@ class UnsavedChangesTest(unittest.TestCase):
             tree.selection_set(rom)
             window.show_supported_table()
             self.assertIn("Pulp Fiction", window.catalog_detail.cget("text"))
+            window.table_support.set("Paired VPMU sets")
+            window.filter_supported_tables()
+            self.assertFalse(tree.get_children())
+            window.table_support.set("Missing requirements")
+            window.filter_supported_tables()
+            self.assertEqual(tree.get_children(), (rom,))
+            tree.selection_set(rom)
+            window.show_supported_table()
+            with patch.object(self.desktop["add_table_ui"], "Wizard") as launch:
+                window.catalog_add.invoke()
+                launch.assert_called_once_with(window, expected="pulpf_102", convert=False)
             self.assertTrue(window.table_test_buttons["working"].instate(["disabled"]))
             window.table_platform.set("Stern SPIKE 1")
             window.table_filter.set("gbust_117h")
+            self.assertFalse(tree.get_children())
+            window.table_support.set("ROM builder only")
+            window.filter_supported_tables()
             self.assertIn("ROM builder only", [tree.set(i, "support") for i in tree.get_children()])
+            tree.selection_set(next(i for i in tree.get_children() if tree.set(i, "identifier") == "gbust_117h"))
+            window.show_supported_table()
+            self.assertTrue(window.catalog_add.instate(["disabled"]))
             window.compat_view.set(True)
             window.table_filter.set("")
             self.assertEqual(set(tree.get_children()), {row.map_key for row in window.table_rows})
+            self.assertTrue(window.table_support.instate(["disabled"]))
+            window.compat_view.set(False)
+            window.filter_supported_tables()
+            self.assertEqual(window.table_support.get(), "ROM builder only")
+            self.assertTrue(window.table_support.instate(["readonly"]))
 
     def test_supported_tables_records_replaces_and_clears_a_local_result(self):
         root = self.desktop["tk"].Tk()
@@ -754,6 +885,14 @@ class UnsavedChangesTest(unittest.TestCase):
             window.reload_library()
             self.assertEqual(window.card_buttons, [])
             self.assertFalse(any(card.winfo_exists() for card in cards))
+
+            app.settings["games"][0]["table"] = str(Path(folder) / "pad.vpx")
+            window.library_filter.set("Review UnSpike conversions")
+            window.reload_library()
+            self.assertEqual(len(window.card_buttons), 1)
+            self.assertEqual(window.game.title, "godzilla_le")
+            self.assertIn("Locate the original VPX", window.card_buttons[0][1].cget("text"))
+            self.assertIn("Convert to VPMU", window.patch_button.cget("text"))
 
     def test_first_check_prunes_the_table_cache_once_in_its_worker(self):
         window = Mock(prune_pending=True)

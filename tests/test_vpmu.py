@@ -8,7 +8,7 @@ import zlib
 
 import pytest
 
-from spike2_vpx import vpmu
+from spike2_vpx import add_table, vpmu
 from spike2_vpx.player import Game, Player, game_from_row
 from spike2_vpx_setup import Setup
 
@@ -70,6 +70,78 @@ def test_import_renamed_set_does_not_retire_card(player, tmp_path, rom):
     assert path.is_file() and player.library()[0].image == "original.raw"
 
 
+def test_add_table_review_checks_set_and_defers_save(player, tmp_path, rom, monkeypatch):
+    source = write_set(tmp_path / "renamed.zip")
+    table = tmp_path / "ready.vpx"
+    table.touch()
+    script = table.with_suffix(".vbs")
+    script.write_text(f'Const cGameName="{rom.name}"\nLoadVPMALT "", "spike2.vbs", 3.61')
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda vr=False: tmp_path / "player.exe")
+    runtime = Mock()
+    monkeypatch.setattr(vpmu, "runtime", runtime)
+    with pytest.raises(ValueError, match="Selected set"):
+        add_table.review(player, source, table, add_table.READY, Mock(), "other")
+    with pytest.raises(ValueError, match="catalog selection"):
+        add_table.review(player, source, table, add_table.READY, Mock(), expected_game="Another game")
+    with pytest.raises(ValueError, match="require VPMU"):
+        add_table.review(player, source, table, add_table.UNSPIKE, Mock())
+    plan = add_table.review(player, source, table, add_table.READY, Mock(), rom.name)
+    assert plan.rom == rom.name and not player.library()
+    assert runtime.call_args.args[2:] == (rom.name, table)
+    assert (tmp_path / "vpmu/pinmame/roms" / (rom.name + ".zip")).is_file()
+    saved = add_table.finish(player, plan, Mock())
+    assert saved.active_table == str(table) and player.library() == [saved]
+    second = add_table.review(player, source, table, add_table.READY, Mock())
+    script.write_text("changed")
+    with pytest.raises(ValueError, match="changed after review"):
+        add_table.finish(player, second, Mock())
+    assert player.library() == [saved]
+
+
+def test_add_table_blocks_invalid_local_rom(player, tmp_path, rom, monkeypatch):
+    source = write_set(tmp_path / "source.zip")
+    local = tmp_path / "pinmame/roms"
+    local.mkdir(parents=True)
+    conflict = write_set(local / (rom.name + ".zip"), b"wrong")
+    original = conflict.read_bytes()
+    table = tmp_path / "ready.vpx"
+    table.touch()
+    table.with_suffix(".vbs").write_text(f'Const cGameName="{rom.name}"\nLoadVPMALT "", "spike2.vbs", 3.61')
+    monkeypatch.setattr(add_table, "check_player", lambda *_: tmp_path / "player.exe")
+    with pytest.raises(ValueError, match="Unknown"):
+        add_table.review(player, source, table, add_table.READY, Mock())
+    assert conflict.read_bytes() == original
+    assert not player.library()
+
+
+def test_add_table_conversion_preserves_unspike(player, tmp_path, rom, monkeypatch):
+    source, original, converted = [tmp_path / name for name in ("card.raw", "original.vpx", "copy.vpx")]
+    for path in (source, original, converted):
+        path.touch()
+    old = Game(rom.title, str(source), table="prior.vpx", favorite=True)
+    player.save(old)
+    monkeypatch.setattr(player, "prepare_image", lambda *a, **kw: (Game(rom.title, str(source)), ""))
+    monkeypatch.setattr(add_table, "check_player", lambda *_: tmp_path / "player.exe")
+    monkeypatch.setattr(add_table.vpmu_patch, "check_source", Mock())
+    convert = Mock(side_effect=[(rom.name, "check switches"), converted, converted])
+    monkeypatch.setattr(add_table.vpmu_patch, "convert", convert)
+    converted.with_suffix(".vbs").write_text(f'Const cGameName="{rom.name}"\nLoadVPMALT "", "spike2.vbs", 3.61')
+    plan = add_table.review(player, source, original, add_table.CONVERT, Mock())
+    assert "check switches" in plan.report and convert.call_args.kwargs["preview"]
+    assert player.library() == [old]
+    trial = add_table.finish(player, plan, Mock(), save=False)
+    signatures = add_table.inputs(trial, converted)
+    assert trial.uses_vpmu and player.library() == [old]
+    converted.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="during test play"):
+        add_table.save_trial(player, trial, old, signatures)
+    assert player.library() == [old]
+    saved = add_table.finish(player, plan, Mock())
+    assert saved.table == old.table and saved.favorite and saved.vpmu_original == str(original)
+    assert saved.active_table == str(converted)
+    assert player.library() == [saved]
+
+
 def test_mismatch_and_corruption_fail_before_publish(tmp_path, rom):
     path = write_set(tmp_path / "wrong.zip", b"nope")
     with pytest.raises(ValueError, match="Unknown"):
@@ -103,6 +175,33 @@ def test_raw_build_cache_and_failed_rebuild(tmp_path, rom, monkeypatch):
     assert not list(home.glob(".vpmu-*"))
 
 
+@pytest.mark.parametrize("vr", [False, True])
+def test_profile_isolation_across_vr_and_desktop(tmp_path, vr):
+    import padvpx
+    exe = tmp_path / "VPinballX_BGFX64.exe"
+    original = tmp_path / "cabinet.ini"
+    original.write_text("[Player]\nPlayfieldDisplay = 2\nSoundDevice = 4\n"
+                        "[Plugin.DOF]\nEnable = 1\n[Plugin.Spike2LCD]\nEnable = 1\n"
+                        "[Plugin.VPMU]\nEnable = 1\n[ScoreView]\nScoreViewOutput = 2\n")
+    before = original.read_bytes()
+    home = tmp_path / "pinmame"
+    nvram = home / "nvram/demo.nv"
+    nvram.parent.mkdir(parents=True)
+    nvram.write_bytes(b"test score")
+    work = tmp_path / "session"
+    work.mkdir()
+    args = vpmu.launch_args(exe, ["-Ini", str(original)], original, work, home, vr)
+    ini = Path(args[args.index("-Ini") + 1])
+    assert ini.parent == work
+    for section, key, expected in [("Player", "PlayfieldDisplay", "2"), ("Player", "SoundDevice", "4"),
+                                   ("Plugin.DOF", "Enable", "1"), ("Plugin.Spike2LCD", "Enable", "0"),
+                                   ("Plugin.VPMU", "Enable", "1"), ("Plugin.VPMU", "PinMAMEPath", str(home)),
+                                   ("ScoreView", "ScoreViewOutput", "2"),
+                                   ("PlayerVR", "AskToTurnOn", "0" if vr else "2")]:
+        assert padvpx.vpx_ini_get([key], section=section, path=ini)[key] == expected
+    assert original.read_bytes() == before and nvram.read_bytes() == b"test score"
+
+
 def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     exe = tmp_path / "VPX.exe"
@@ -114,7 +213,8 @@ def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeyp
     player.save(game)
     monkeypatch.setattr(player.setup, "vpx_executable", lambda vr: exe)
     monkeypatch.setattr("vpxsetup.vpx_is_bgfx", lambda exe: True)
-    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda exe: (10, 9, 0, 1))
+    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda exe: (10, 9, 0, 7092))
+    monkeypatch.setattr("vpxsetup._is_amd64_pe", lambda exe: True)
     monkeypatch.setattr("native_session.configured_runtime", Mock(side_effect=AssertionError))
     monkeypatch.setattr("play_spike2.embedded_script", lambda _: 'Const cGameName="dpool_116h"\n'
                         'LoadVPMALT "", "spike2.vbs", 3.61')
@@ -129,6 +229,15 @@ def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeyp
         (plugin / name).touch()
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "spike2.vbs").touch()
+    with pytest.raises(ValueError, match="Invalid Windows x64 VPMU plugin configuration"):
+        player.play(game, Mock(), vr=False, vpx_arguments="")
+    (plugin / "plugin.cfg").write_text('[configuration]\nid="VPMU"\nversion="1.2.8"\n'
+                                       '[libraries]\nwindows.x64="plugin-vpmu64.dll"')
+    override = tmp_path / "spike2.vbs"
+    override.write_bytes(b"custom")
+    assert "differs" in player.preflight(game)[0]
+    override.write_bytes(b"")
+    assert not player.preflight(game)
 
     def launch(args, cwd):
         assert args[0] == str(exe) and args[-2:] == ["-play", str(table)]
@@ -154,6 +263,108 @@ def test_upstream_catalog_and_bad_card(tmp_path):
     assert path.read_bytes() == bytes(512)
 
 
+def test_direct_download_and_zip64_cache(tmp_path, player, rom, monkeypatch):
+    source = tmp_path / "download.sdcard.raw.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("demo.sdcard.raw", b"synthetic card")
+    before = source.read_bytes()
+    def build(inputs, output, progress):
+        assert inputs == [source]
+        target = output / "built.zip"
+        with ZipFile(target, "w") as archive:
+            for name, content in (("game", b"test"), ("boot/zImage", b"k"), ("image.bin", b"img")):
+                with archive.open(name, "w", force_zip64=True) as member:
+                    member.write(content)
+        return target
+    build = Mock(side_effect=build)
+    monkeypatch.setattr(vpmu, "run_builder", build)
+    game = player.prepare_download(source, Mock())
+    assert game.imported_set == rom.name and vpmu.inspect_set(Path(game.image)) == rom
+    assert player.prepare_vpmu_rom(game, tmp_path / "vpmu/pinmame", Mock()) == rom
+    assert player.prepare_download(source, Mock()) == game
+    build.assert_called_once()
+    assert source.read_bytes() == before
+
+
+def test_bundled_map_requires_opt_in_and_rechecks_active_script(player, tmp_path, rom, monkeypatch):
+    import padvpx
+    from spike2_vpx import batch
+
+    original = tmp_path / "original.vpx"
+    original.touch()
+    sidecar = original.with_suffix(".vbs")
+    sidecar.write_text('Const myVersion = "1.0.2"')
+    mapping = tmp_path / "demo.shadow.json"
+    mapping.write_text("{}")
+    info = dict(kind="shadow", game=rom.title, map=str(mapping), table={"name": "Demo 1.0.12"})
+    fits = Mock(return_value=[("demo", info)])
+    monkeypatch.setattr(padvpx, "fitting", fits)
+    game = Game(rom.title, str(write_set(tmp_path / "game.zip")), imported_set=rom.name)
+    monkeypatch.setattr(player, "prepare_image", lambda *a, **kw: (game, ""))
+    monkeypatch.setattr(add_table, "check_player", lambda *_: tmp_path / "player.exe")
+    convert = Mock(side_effect=ValueError("this table loads no PinMAME system script"))
+    monkeypatch.setattr(add_table.vpmu_patch, "convert", convert)
+
+    def review(options=add_table.Options()):
+        return add_table.review(player, game.image, original, add_table.CONVERT, Mock(), options=options)
+
+    with pytest.raises(add_table.MapAvailable, match="1.0.2.*1.0.12") as result:
+        review()
+    fits.assert_called_once_with(str(original), sidecar.read_text())
+    entry = batch.Entry(original)
+    entry.failed(result.value)
+    assert entry.plan is None and "Games" in entry.detail
+    with pytest.raises(ValueError, match="no PinMAME"):
+        review(add_table.Options(mapping=mapping))
+    fits.assert_called_once()
+    options = add_table.Options(bundled=result.value.suggestion)
+    for matches in ([], [("a", info), ("b", info)], [("a", dict(info, game="other"))],
+                    [("a", dict(info, builds_on="other"))]):
+        fits.return_value = matches
+        with pytest.raises(ValueError, match="no longer matches"):
+            review(options)
+    fits.return_value = [("demo", info)]
+    convert.side_effect = None
+    convert.return_value = rom.name, "preview"
+    plan = review(options)
+    assert convert.call_args.kwargs["mapping"] == mapping
+    assert plan.map_hash and "Experimental" in plan.report and not player.library()
+
+
+def test_conversion_rejects_changed_map_and_preserves_old_pairing_on_interruption(player, tmp_path, rom, monkeypatch):
+    source = tmp_path / "game.raw"
+    original = tmp_path / "original.vpx"
+    mapping = tmp_path / "custom.shadow.json"
+    mapping.write_text("{}")
+    source.touch()
+    original.touch()
+    old = Game(rom.title, str(source), table="old.vpx", original_table=str(original))
+    player.save(old)
+    monkeypatch.setattr(player, "prepare_image", lambda *a, **kw: (old, ""))
+    monkeypatch.setattr(add_table, "check_player", lambda *_: tmp_path / "player.exe")
+    convert = Mock(side_effect=[(rom.name, "preview"), OSError("interrupted")])
+    monkeypatch.setattr(add_table.vpmu_patch, "convert", convert)
+    plan = add_table.review(player, source, original, add_table.CONVERT, Mock(),
+                            options=add_table.Options(mapping=mapping))
+    mapping.write_text('{"changed":true}')
+    with pytest.raises(ValueError, match="map changed"):
+        add_table.finish(player, plan, Mock())
+    convert.assert_called_once()
+    mapping.write_text("{}")
+    with pytest.raises(OSError, match="interrupted"):
+        add_table.finish(player, plan, Mock())
+    assert player.library() == [old]
+
+
+def test_insufficient_space_preserves_source(tmp_path, rom, monkeypatch):
+    source = write_set(tmp_path / "input.zip")
+    before = source.read_bytes()
+    monkeypatch.setattr(vpmu.shutil, "disk_usage", lambda _: Mock(free=0))
+    with pytest.raises(ValueError, match="space"):
+        vpmu.prepare(source, tmp_path / "cache", rom, rom.name, Mock(), {})
+    assert source.read_bytes() == before and not list((tmp_path / "cache").iterdir())
+
+
 def test_vpmu_only_card_can_be_imported_without_a_native_map(player, tmp_path, rom, monkeypatch):
     image = tmp_path / "card.raw"
     image.touch()
@@ -164,6 +375,80 @@ def test_vpmu_only_card_can_be_imported_without_a_native_map(player, tmp_path, r
     game, _ = player.prepare_image(image)
     assert game.uses_vpmu and not game.imported_set
     assert game.image == str(image)
+
+
+@pytest.mark.parametrize("version", [(10, 8, 1, 9999), (10, 9, 0, 7091), (10, 10, 0, 1), None])
+def test_vpmu_rejects_incompatible_players(tmp_path, monkeypatch, version):
+    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: version)
+    monkeypatch.setattr("vpxsetup._is_amd64_pe", lambda _: True)
+    with pytest.raises(ValueError, match="10.9 BGFX"):
+        vpmu.runtime(tmp_path / "VPinballX_BGFX64.exe", [])
+
+
+@pytest.mark.parametrize("setting,supported,uses_vpmu", [
+    (None, True, True), ("auto", True, True), ("unspike", True, False),
+    (None, False, False), ("vpmu", False, False), ("vpmu", True, True),
+])
+def test_new_card_selection(player, tmp_path, rom, monkeypatch, setting, supported, uses_vpmu):
+    image = tmp_path / "card.raw"
+    image.touch()
+    if setting:
+        player.setup.settings["default_engine"] = setting
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPX.exe")
+    monkeypatch.setattr("vpxsetup.native_player_supported", lambda _: supported)
+    monkeypatch.setattr(vpmu, "BUILDER", image)
+    monkeypatch.setattr("native_session.configured_runtime", lambda: tmp_path)
+    monkeypatch.setattr("native_card.identify_game", lambda *_: rom.title)
+    monkeypatch.setattr("padvpx.maps", lambda: {"test": {"game": rom.title}})
+    assert player.inspect_image(image).uses_vpmu is uses_vpmu
+    monkeypatch.setattr(vpmu, "catalog", lambda: {})
+    if setting in (None, "auto"):
+        assert not player.inspect_image(image).uses_vpmu
+
+
+def test_card_without_unspike_uses_verified_builder_output(player, tmp_path, rom, monkeypatch):
+    image = tmp_path / "card.raw"
+    image.write_bytes(b"original")
+    monkeypatch.setattr("native_session.configured_runtime", lambda: None)
+    monkeypatch.setattr(vpmu, "BUILDER", image)
+    build = Mock(side_effect=lambda image, work, progress: write_set(work / "set.zip"))
+    monkeypatch.setattr(vpmu, "build", build)
+    game, _ = player.prepare_image(image)
+    assert game.uses_vpmu and game.title == rom.title and game.image_version == rom.version
+    assert game.image == str(image) and image.read_bytes() == b"original"
+    assert player.prepare_vpmu_rom(game, tmp_path / "vpmu/pinmame", Mock(), rom) == rom
+    build.assert_called_once()
+
+
+def test_card_zip_fallback_reports_progress_and_reuses_moved_card(player, tmp_path, rom, monkeypatch):
+    from spike2_vpx import collection
+    source = tmp_path / "download.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("card_9_9_9.raw", b"original")
+    builder = tmp_path / "builder.exe"
+    builder.touch()
+    monkeypatch.setattr("native_session.configured_runtime", lambda: None)
+    monkeypatch.setattr(vpmu, "BUILDER", builder)
+    def build(image, work, progress):
+        progress("Reading card 42%", False)
+        return write_set(work / "set.zip")
+    build = Mock(side_effect=build)
+    monkeypatch.setattr(vpmu, "build", build)
+    events = Mock()
+    game, _ = player.prepare_image(source, progress=events)
+    events.assert_any_call("Building VPMU ROMs")
+    events.assert_any_call("Reading card 42%")
+    assert game.image_version == rom.version
+    player.setup.settings = player.setup._read_settings()
+    assert collection.cached(game, player.setup.settings) == rom.name
+    assert player.prepare_image(source)[0] == game
+    home = tmp_path / "vpmu/pinmame"
+    assert player.prepare_vpmu_rom(game, home, Mock(), rom) == rom
+    build.assert_called_once()
+    Path(game.image).write_bytes(b"new image")
+    assert not collection.cached(game, player.setup.settings)
+    player.prepare_vpmu_rom(game, home, Mock(), rom)
+    assert build.call_count == 2
 
 
 def test_card_zip_keeps_native_path_without_vpmu(player, tmp_path, monkeypatch):
@@ -202,6 +487,17 @@ def test_canonical_patcher_uses_cache_and_keeps_companions(player, tmp_path, rom
 
     mapping = tmp_path / "trusted.shadow.json"
     mapping.write_text("{}")
+    def preview(*args):
+        args[-1].write_text(f'Const cGameName="{rom.name}"\nLoadVPMALT "", "spike2.vbs", 3.61')
+        return "  ! untested"
+    dry_run = Mock(side_effect=preview)
+    monkeypatch.setattr(vpmu_patch, "invoke", dry_run)
+    assert vpmu_patch.convert(player, game, source, Mock(), preview=True) == (rom.name, "  ! untested")
+    dry_run.assert_called_once()
+    assert dry_run.call_args.args[:-1] == (source, "--dry-run", "--rom",
+                                           tmp_path / "vpmu/pinmame/roms" / (rom.name + ".zip"), "--script-out")
+    assert not dry_run.call_args.args[-1].exists()
+    assert not (tmp_path / "vpmu/tables").exists()
     monkeypatch.setattr(vpmu_patch, "invoke", invoke)
     first = vpmu_patch.convert(player, game, source, Mock())
     second = vpmu_patch.convert(player, game, source, Mock(), mapping)
@@ -223,5 +519,5 @@ def test_patcher_contract():
     if not vpmu_patch.PATCHER.exists() and not os.environ.get("SPIKE2_VPMU_PATCHER"):
         pytest.skip("Stage vpmu-patcher to exercise its API")
     help_text = vpmu_patch.invoke("--help")
-    for flag in ("--map", "--set", "--rom", "--output"):
+    for flag in ("--map", "--set", "--rom", "--output", "--dry-run"):
         assert flag in help_text

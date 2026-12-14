@@ -2,10 +2,16 @@
 
 from hashlib import file_digest
 import os
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, ttk
 
 from spike2_vpx import vpu_dif
+
+
+def discord_button(parent):
+    return ttk.Button(parent, text="Find VPMU patches on Discord ↗",
+                      command=lambda: webbrowser.open("https://discord.gg/7p3n6wugn"))
 
 
 def original_for(game):
@@ -87,6 +93,7 @@ class DifPage:
         self.run = self.button(actions, "", self.submit)
         self.run.configure(style="Primary.TButton")
         self.run.pack(side="left")
+        self.discord = discord_button(actions)
         self.paired = self.button(actions, "Use paired table as edited", self.use_paired)
         self.status = ttk.Label(page, wraplength=700, justify="left")
         self.status.grid(row=5, sticky="w", pady=(0, 6))
@@ -129,6 +136,10 @@ class DifPage:
         self.render()
 
     def select(self, creating):
+        if creating:
+            self.discord.pack_forget()
+        else:
+            self.discord.pack(side="right")
         self.creating = creating
         for index, button in enumerate(self.modes):
             button.configure(style="SelectedCard.TButton" if index == creating else "GameCard.TButton")

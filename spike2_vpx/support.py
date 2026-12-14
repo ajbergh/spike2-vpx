@@ -68,7 +68,12 @@ def read_backup(path):
         imported = row.get("imported_set", "")
         if not isinstance(imported, str) or (imported and not re.fullmatch(r"[a-z0-9_]+", imported)):
             raise ValueError("The backup contains an invalid ROM set name.")
+        pack = row.get("native_pack", "")
+        if (not isinstance(pack, str) or bool(pack) != bool(row.get("source_card"))
+                or (pack and (not imported or not re.fullmatch("[0-9a-f]{64}", pack)))):
+            raise ValueError("The backup contains an invalid shared ROM reference.")
         for key, suffixes in (("image", {".zip"} if imported else {".raw"}), ("table", {".vpx"}),
+                              ("source_card", {".raw"}),
                               ("vpmu_table", {".vpx"}), ("original_table", {".vpx"}),
                               ("vpmu_original", {".vpx"}), ("artwork", {".png", ".gif"})):
             path = row.get(key, "")

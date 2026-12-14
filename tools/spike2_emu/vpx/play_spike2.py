@@ -1013,7 +1013,7 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None,
         player = Player(setup)
         # Exported pairings follow the saved engine, including later switches.
         game = next((row for row in player.library()
-                     if row.title == title and Path(row.image) == Path(card)
+                     if row.title == title and Path(card) in (Path(row.image), Path(row.source_card))
                      and Path(table) in (Path(row.table), Path(row.vpmu_table))), None)
         if game is None:
             if Path(card).suffix.lower() == ".zip":

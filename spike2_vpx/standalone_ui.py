@@ -1,10 +1,136 @@
-"""Manage standalone copies and launch profiles without changing the source VPX folder."""
+"""Manage standalone copies, confirmed VPMU repairs and private launch profiles."""
 
 from pathlib import Path
+from http.client import HTTPException
+from queue import SimpleQueue
+from threading import Thread
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from spike2_vpx import standalone as st
+from spike2_vpx import readiness, vpmu_install
+
+
+class ReleaseMonitor:
+    """Keep GitHub I/O independent of Setup and game launches."""
+
+    def __init__(self, app):
+        self.app = app
+        self.check = st.ReleaseCheck.cached(app.setup.settings)
+        self.started = False
+        self.automatic_result = ""
+        self.startup_player = None
+        self.pending = None
+        self.installed = None
+        self.profile = readiness.Profile("Run the player checks in Setup.")
+        self.status = tk.StringVar(app.root)
+
+    def selected_player(self):
+        app = self.app
+        self.installed = None
+        self.profile = readiness.Profile("Choose a VPX 10.9 BGFX x64 player, build 7092 or later, in Setup.")
+        if app.vpmu_player_ready and (exe := app.setup.vpx_executable()):
+            try:
+                args = st.arguments(app.setup.data, exe, app.player.vpx_arguments())
+                self.profile = readiness.inspect_profile(app.setup.data, exe, args)
+                self.installed = st.plugins(exe, args).get("vpmu")
+            except (OSError, ValueError) as exc:
+                self.profile = readiness.Profile(str(exc))
+                app.setup.log.warning("Could not inspect the VPMU profile.")
+            if not self.started and app.setup.settings.get("check_vpmu_updates", True):
+                self.started = True
+                self.startup_player = exe
+                if not self.check.fresh() or vpmu_install.automatic_policy(app.setup.settings, exe):
+                    results = self.pending = SimpleQueue()
+                    previous = self.check
+                    def worker():
+                        results.put(previous.refresh())
+                    Thread(target=worker, daemon=True).start()
+                    app.root.after(150, self.poll)
+        self.display()
+
+    def poll(self):
+        if self.pending is None:
+            return
+        if self.pending.empty() or self.app.busy:
+            self.app.root.after(250, self.poll)
+            return
+        self.accept(self.pending.get())
+        self.app.update_buttons()
+        app = self.app
+        exe = app.setup.vpx_executable()
+        policy = vpmu_install.automatic_policy(app.setup.settings, exe)
+        if (self.check.asset and exe and exe == self.startup_player and policy
+                and app.setup.settings.get("check_vpmu_updates", True)):
+            if app.root.grab_current():
+                self.automatic_result = "Automatic update deferred while a dialog is open."
+                self.display()
+                return
+            self.install(exe, policy)
+
+    def install(self, exe, policy):
+        app, check = self.app, self.check
+
+        def work():
+            args = st.arguments(app.setup.data, exe, app.player.vpx_arguments())
+            updated = vpmu_install.automatic_update(app.setup.data, exe, args, check, policy, app.report_activity)
+            if updated != policy:
+                def save(settings):
+                    if settings.get("vpmu_automatic") != policy:
+                        return False
+                    settings["vpmu_automatic"] = updated
+                    return True
+                app.setup.update_settings(save)
+            return f"Verified VPMU {check.version}."
+
+        def finish(message):
+            self.automatic_result = message
+            app.refresh_vpmu()
+            app.summary.configure(text=message)
+
+        app.start(work, finish, "Checking VPMU installation…",
+                  lambda exc: finish(f"Automatic VPMU check stopped. {exc}"))
+
+    def accept(self, check):
+        # A manual refresh supersedes any older, in-flight startup request.
+        self.pending = None
+        self.check = check
+        if check.asset:
+            def save(settings):
+                settings["vpmu_release_check"] = dict(version=check.version, checked_at=check.checked_at)
+                return True
+            try:
+                self.app.setup.update_settings(save)
+            except OSError:
+                self.app.setup.log.warning("Could not save VPMU release check.")
+        self.display()
+
+    def display(self):
+        if not self.app.vpmu_player_ready:
+            self.status.set("")
+            return
+        local = f"Installed {self.installed.version}" if self.installed else "Plugin missing or unreadable"
+        if self.installed and not self.installed.available:
+            local += " · Plugin DLL missing"
+        elif self.check.update_available(self.installed):
+            local += " · Update available"
+        detail = "Checking GitHub…" if self.pending else self.check.summary()
+        issue = self.profile.problem
+        if self.profile.missing:
+            issue = "Missing shared scripts " + ", ".join(sorted(self.profile.missing))
+        auto = self.automatic_result if self.app.setup.vpx_executable() == self.startup_player else ""
+        self.status.set(" · ".join(filter(None, ("VPMU", local, detail, issue, auto))))
+
+    def play_hint(self):
+        if not self.installed or not self.installed.available:
+            return "Check the VPMU installation in Setup → VPX & plugins."
+        if self.check.update_available(self.installed):
+            if self.check.error:
+                return f"{self.check.error}. Last known VPMU {self.check.version}. You can keep playing."
+            return f"VPMU {self.check.version} available. Check releases in Setup → VPX & plugins."
+        if self.check.error:
+            return f"{self.check.error}. Play uses your local VPMU installation."
+        return "VPX with VPMU. First launch verifies or builds the ROM set."
 
 
 class Manager:
@@ -12,7 +138,8 @@ class Manager:
         import vpxsetup
         self.app = app
         self.data = app.setup.data
-        self.assets = st.VPX, st.VPMU
+        self.assets = st.VPX, app.releases.check.asset or st.VPMU
+        self.vpx_checked = False
         self.win = win = tk.Toplevel(app.root)
         win.title("VPX Standalone & plugins")
         win.transient(app.root)
@@ -37,7 +164,7 @@ class Manager:
         self.use.pack(side="left", padx=(8, 0))
         self.location = ttk.Label(pane, style="Hint.TLabel", wraplength=730)
         self.location.grid(row=1, sticky="w", pady=5)
-        self.versions = ttk.Label(pane, style="Unsaved.TLabel")
+        self.versions = ttk.Label(pane, style="Unsaved.TLabel", wraplength=730)
         self.versions.grid(row=2, sticky="w")
         downloads = ttk.Frame(pane)
         downloads.grid(row=3, sticky="ew", pady=8)
@@ -45,6 +172,18 @@ class Manager:
         ttk.Button(downloads, text="Get VPX + plugins", command=lambda: self.download(False)).pack(side="left", padx=6)
         self.update = ttk.Button(downloads, text="Update VPMU in a copy", command=lambda: self.download(True))
         self.update.pack(side="left")
+        self.verify = ttk.Button(downloads, text="Verify VPMU", command=self.verify_plugin)
+        self.verify.pack(side="left", padx=6)
+        maintenance = ttk.Frame(pane)
+        maintenance.grid(row=7, sticky="ew", pady=(8, 0))
+        ttk.Label(maintenance, text="Selected installation").pack(side="left")
+        self.repair = ttk.Button(maintenance, text="Install or repair VPMU…",
+                                 command=lambda: self.verify_plugin(repair=True))
+        self.repair.pack(side="left", padx=8)
+        self.restore = ttk.Button(maintenance, text="Restore VPMU…", command=self.restore_plugin)
+        self.restore.pack(side="left")
+        self.automatic = ttk.Button(maintenance, command=self.toggle_automatic)
+        self.automatic.pack(side="left", padx=6)
         area = ttk.Frame(pane)
         area.grid(row=4, sticky="nsew")
         area.rowconfigure(0, weight=1)
@@ -95,16 +234,74 @@ class Manager:
         bottom.grid(row=6, sticky="ew")
         self.load_ini = ttk.Button(bottom, text="Import INI...", command=self.import_ini)
         self.load_ini.pack(side="left")
+        self.auto_check = tk.BooleanVar(win, value=app.setup.settings.get("check_vpmu_updates", True))
+        ttk.Checkbutton(bottom, text="Check VPMU on startup", variable=self.auto_check,
+                        command=self.toggle_checks).pack(side="left", padx=8)
         self.save_button = ttk.Button(bottom, text="Save launch profile", command=self.save, style="Primary.TButton")
         self.save_button.pack(side="right")
         ttk.Button(bottom, text="Close", command=win.destroy).pack(side="right", padx=8)
         self.select(self.players[0] if self.players else None)
-        self.version_text("Pinned ZIPs")
+        self.trace = app.releases.status.trace_add("write", lambda *_: self.version_text())
+        self.win.bind("<Destroy>", self.closed)
 
-    def version_text(self, label):
+    def closed(self, event):
+        if event.widget == self.win:
+            self.app.releases.status.trace_remove("write", self.trace)
+
+    def toggle_checks(self):
+        enabled = self.auto_check.get()
+        def save(settings):
+            settings["check_vpmu_updates"] = enabled
+            return True
+        try:
+            self.app.setup.update_settings(save)
+        except OSError as exc:
+            self.auto_check.set(not enabled)
+            messagebox.showerror("Startup checks", str(exc), parent=self.win)
+
+    def toggle_automatic(self):
+        setup, exe = self.app.setup, self.exe
+        def persist(policy):
+            def save(settings):
+                if policy:
+                    settings["vpmu_automatic"] = policy
+                    settings["check_vpmu_updates"] = True
+                else:
+                    settings.pop("vpmu_automatic", None)
+                return True
+            try:
+                setup.update_settings(save)
+            except OSError as exc:
+                messagebox.showerror("Automatic updates", str(exc), parent=self.win)
+                return
+            self.auto_check.set(setup.settings.get("check_vpmu_updates", True))
+            self.app.releases.automatic_result = ""
+            self.automatic.configure(text="Disable auto-install" if policy else "Auto-install…")
+            self.app.releases.display()
+
+        if vpmu_install.automatic_policy(setup.settings, exe):
+            persist(None)
+            return
+        if not messagebox.askokcancel("Automatic VPMU installation",
+                f"Enable startup checks and automatic stable VPMU installation for this player only?\n{exe}\n\n"
+                "This replaces any previous automatic update selection. Starting next launch, the app can "
+                "download and replace verified plugin files and scripts while VPX is closed. "
+                "Changes are backed up. Local edits require manual review. INI settings stay unchanged.",
+                parent=self.win, default="cancel"):
+            return
+        args, asset = self.args, self.assets[1]
+        self.run(lambda: vpmu_install.authorize(self.data, exe, args, asset, self.app.report_activity),
+                 persist, "Verifying the selected installation…")
+
+    def version_text(self):
+        check = self.app.releases.check
+        self.assets = self.assets[0], check.asset or st.VPMU
         vpx, plugin = self.assets
-        self.versions.configure(text=f"{label}   |   VPX {vpx.version} (Standalone)   |   VPMU {plugin.version}"
-                                     "   |   Nixie updates with VPX")
+        source = "GitHub" if self.vpx_checked else "pinned"
+        origin = "GitHub" if check.asset else "pinned"
+        status = st.plugin_status(self.inventory.get("vpmu"), plugin, bool(check.asset)) if self.exe else ""
+        self.versions.configure(text=f"Downloads   |   VPX {vpx.version} ({source})   |   VPMU {plugin.version} ({origin})"
+                                     f"\n{status}\n{check.summary()}")
 
     def select(self, exe):
         import vpxsetup
@@ -112,31 +309,43 @@ class Manager:
         if exe and exe not in self.players:
             self.players.insert(0, exe)
         active = self.app.setup.vpx_executable()
+        authorized = vpmu_install.automatic_policy(self.app.setup.settings, exe)
+        self.automatic.configure(text="Disable auto-install" if authorized else "Auto-install…",
+                                 state="normal" if exe and (authorized or exe == active) else "disabled")
         self.choice["values"] = [f"{'Active  |  ' if p == active else ''}VPX {vpxsetup.dotted(vpxsetup.vpx_file_version(p))}"
                                  f"  |  {p.parent.name}" for p in self.players]
-        for button in (self.use, self.update, self.load_ini, self.save_button):
+        for button in (self.use, self.update, self.verify, self.repair, self.restore, self.load_ini, self.save_button):
             button.state(["!disabled" if exe else "disabled"])
         if not exe:
+            self.version_text()
             self.location.configure(text="Choose a 10.9 BGFX player or download Standalone from the release ZIP.")
             return
         self.choice.current(self.players.index(exe))
         self.location.configure(text=str(exe))
         args = self.app.player.vpx_arguments() if exe == active else ""
-        self.inventory = st.plugins(exe, st.arguments(self.data, exe, args))
+        self.args = st.arguments(self.data, exe, args)
+        self.inventory = st.plugins(exe, self.args)
+        self.version_text()
         self.read(st.source_ini(self.data, exe, args))
+
+    def refresh_plugins(self):
+        import padvpx
+        self.tree.delete(*self.tree.get_children())
+        for key, plug in sorted(self.inventory.items(), key=lambda pair: (pair[0] not in ("vpmu", "nixie"), pair[0])):
+            section = "Plugin." + plug.id
+            saved = padvpx.vpx_ini_get(("Enable",), section=section, path=self.source)["Enable"]
+            enabled = self.changes.get(section, {}).get("Enable", saved)
+            state = {"1": "On", "0": "Off"}.get(enabled, "Default") if plug.available else "Missing"
+            origin = "Player" if plug.path.parent.parent == self.exe.parent else "Profile"
+            self.tree.insert("", "end", iid=key, values=(plug.id, plug.version, state, origin))
 
     def read(self, source):
         import padvpx
         self.source = source
         self.changes = {}
-        self.tree.delete(*self.tree.get_children())
+        self.refresh_plugins()
         def get(section, key):
             return padvpx.vpx_ini_get((key,), section=section, path=source)[key] or ""
-        for key, plug in sorted(self.inventory.items(), key=lambda pair: (pair[0] not in ("vpmu", "nixie"), pair[0])):
-            enabled = get("Plugin." + plug.id, "Enable")
-            state = {"1": "On", "0": "Off"}.get(enabled, "Default") if plug.available else "Missing"
-            origin = "Player" if plug.path.parent.parent == self.exe.parent else "Profile"
-            self.tree.insert("", "end", iid=key, values=(plug.id, plug.version, state, origin))
         for key, var in self.fields.items():
             var.set(get("Player" if key.startswith("Playfield") else "ScoreView", key))
         self.initial = {k: v.get() for k, v in self.fields.items()}
@@ -202,6 +411,7 @@ class Manager:
                 raise ValueError("Select a layout directory.")
             path = st.save_profile(self.data, self.exe, self.source, changes)
             self.read(path)
+            self.app.refresh_vpmu()
             self.profile.configure(text=f"Saved for this player   {path}\nUsed at launch instead of a custom -Ini argument.")
         except (OSError, ValueError) as exc:
             messagebox.showerror("Launch profile", str(exc), parent=self.win)
@@ -244,17 +454,114 @@ class Manager:
         messagebox.showerror("VPX Standalone", str(error), parent=self.win)
 
     def check(self):
-        def done(assets):
-            self.assets = assets
-            self.version_text("GitHub release ZIPs")
-        self.run(st.latest, done, "Checking VPX and VPMU releases...")
+        def work():
+            check = self.app.releases.check.refresh()
+            try:
+                return check, st.latest_asset("VPX")
+            except (OSError, HTTPException, ValueError):
+                return check, None
+
+        def done(result):
+            check, player = result
+            self.vpx_checked = bool(player)
+            self.assets = player or st.VPX, check.asset or st.VPMU
+            self.app.releases.accept(check)
+            self.app.refresh_vpmu()
+            if self.exe:
+                self.inventory = st.plugins(self.exe, self.args)
+                self.refresh_plugins()
+            self.version_text()
+            if not player:
+                messagebox.showwarning("VPX releases", "VPX release check failed. Using the pinned VPX download.",
+                                       parent=self.win)
+        self.run(work, done, "Checking VPX and VPMU releases...")
+
+    def verify_plugin(self, repair=False):
+        if self.needs_refresh():
+            return
+        asset = self.assets[1]
+        def work():
+            if repair:
+                vpmu_install.require_complete(self.data, self.exe)
+            return st.verify_vpmu(self.data, self.exe, self.args, asset, self.app.report_activity)
+
+        def done(preview):
+            self.inventory = st.plugins(self.exe, self.args)
+            self.refresh_plugins()
+            self.version_text()
+            title = f"Verify against VPMU {asset.version}"
+            issues = preview.differences()
+            if repair and any(item.action != "Keep" for item in preview.files):
+                installed = self.inventory.get("vpmu")
+                downgrade = installed and st.version_number(installed.version) > st.version_number(asset.version)
+                text = f"Change the selected installation to VPMU {asset.version}?\n{self.exe}\n\n"
+                if downgrade:
+                    text += f"This downgrades VPMU from {installed.version}.\n\n"
+                text += preview.summary() + "\n" + "\n".join(issues)
+                if (self.exe.parent / st.MARKER).is_file():
+                    text += "\nUpdate the managed player version record."
+                text += ("\n\nClose all VPX players first. Profile files can be shared by other players. "
+                         "Changed files will be backed up. INI settings and saves stay in place.")
+                if messagebox.askokcancel("Install or repair VPMU", text, parent=self.win, default="cancel"):
+                    self.run(lambda: vpmu_install.apply(self.data, self.exe, self.args, asset, preview,
+                                                        self.app.report_activity),
+                             self.maintenance_done, "Backing up and updating VPMU...")
+                return
+            if issues:
+                messagebox.showwarning(title, f"Repair preview · {preview.summary()}\n\n" + "\n".join(issues)
+                                       + "\n\nNo VPX files changed. Use Update VPMU in a copy for a separate player.",
+                                       parent=self.win)
+            else:
+                messagebox.showinfo(title, "Plugin, emulator, dependencies and player scripts match the release. "
+                                    "Play compares table-local system scripts with the installed scripts.",
+                                    parent=self.win)
+
+        self.run(work, done, f"Checking installed files against {asset.filename}...")
+
+    def restore_plugin(self):
+        def done(record):
+            lines = [("Restore " if row["before"] is not None else "Remove added file ") + row["path"]
+                     for row in record["files"]]
+            text = (f"Undo the last VPMU update for {self.exe}?\n\n" + "\n".join(lines)
+                    + "\n\nClose VPX first. Restore stops if a file has since been edited.")
+            if messagebox.askokcancel("Restore VPMU", text, parent=self.win, default="cancel"):
+                self.run(lambda: vpmu_install.restore(self.data, self.exe, self.args, record),
+                         self.maintenance_done, "Restoring previous VPMU files...")
+        self.run(lambda: vpmu_install.restore_preview(self.data, self.exe, self.args), done, "Checking backup...")
+
+    def maintenance_done(self, backup):
+        self.app.releases.automatic_result = ""
+        self.inventory = st.plugins(self.exe, self.args)
+        self.version_text()
+        self.refresh_plugins()
+        self.app.refresh_vpmu()
+        self.app.update_buttons()
+        message = (f"VPMU files verified. Backup saved in {backup}.\n"
+                   "Check that VPMU is On and save your launch profile before playing."
+                   if backup else "Previous VPMU files restored.")
+        messagebox.showinfo("VPMU", message, parent=self.win)
+
+    def needs_refresh(self):
+        check = self.app.releases.check
+        if not check.asset and check.update_available(st.VPMU):
+            if messagebox.askokcancel("Refresh VPMU download",
+                    f"VPMU {check.version} is newer than the pinned ZIP. Check releases to get its verified "
+                    "download details, then retry this action.", parent=self.win):
+                self.check()
+            return True
+        return False
 
     def download(self, keep):
         import vpxsetup
+        if self.needs_refresh():
+            return
         player, plugin = self.assets
         source = self.exe if keep else player
         version = vpxsetup.dotted(vpxsetup.vpx_file_version(self.exe)) if keep else player.version
         warning = ""
+        if (keep and (installed := self.inventory.get("vpmu"))
+                and st.version_number(installed.version) > st.version_number(plugin.version)):
+            warning = f"This copy would downgrade VPMU from {installed.version} to {plugin.version}.\n\n"
         if not keep and self.exe and vpxsetup.vpx_file_version(self.exe) > tuple(map(int, version.split("."))):
             warning = "Your selected VPX is newer. Use Update VPMU in a copy to keep that build.\n\n"
         if not messagebox.askokcancel("Create a separate VPX folder",
