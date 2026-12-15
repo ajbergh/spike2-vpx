@@ -50,13 +50,15 @@ def accept_files(win, receive):
 
 
 class Dialog:
-    def __init__(self, app):
+    def __init__(self, app, *, upgrade=None):
         self.app = app
+        self.upgrade = upgrade is not None
+        self.destination = None
         self.queue = batch.Queue()
         self.rows = {}
         self.running = False
         self.win = win = tk.Toplevel(app.root)
-        win.title("VPMU preparation")
+        win.title("Convert existing RAW cards" if self.upgrade else "VPMU preparation")
         win.transient(app.root)
         win.grab_set()
         win.protocol("WM_DELETE_WINDOW", self.close)
@@ -68,19 +70,18 @@ class Dialog:
         def button(parent, name, callback):
             item = self.buttons[name] = ttk.Button(parent, text=name, command=callback)
             item.pack(side="left", padx=(0, 5))
-        button(top, "Add folder…", self.folder)
-        button(top, "Add files…", self.files)
-        button(top, "Review UnSpike library", self.migrations)
+        if self.upgrade:
+            ttk.Label(top, text="Convert your RAW cards to shared ROMs?", style="Heading.TLabel").pack(side="left")
+        else:
+            button(top, "Add folder…", self.folder)
+            button(top, "Add files…", self.files)
+            button(top, "Review UnSpike library", self.migrations)
+            storage = ttk.Frame(pane)
+            storage.pack(fill="x", pady=(6, 0))
+            button(storage, "Load library cards", self.cards)
+            for name in ("Share ROMs", "Restore cards", "Clean up"):
+                button(storage, name, lambda op=name: self.start(op))
         button(top, "Select all", lambda: self.tree.selection_set(*self.rows))
-        storage = ttk.Frame(pane)
-        storage.pack(fill="x", pady=(6, 0))
-        button(storage, "Load library cards", self.cards)
-        for name in ("Share ROMs", "Restore cards", "Clean up"):
-            button(storage, name, lambda op=name: self.start(op))
-        self.auto = tk.BooleanVar(win, value=app.setup.settings.get("share_new_cards") is True)
-        self.auto_button = ttk.Checkbutton(pane, text="Automatically share new card imports (experimental, keeps raw files)",
-                                           variable=self.auto, command=self.save_auto)
-        self.auto_button.pack(anchor="w", pady=(6, 0))
         self.hint = ttk.Label(pane, wraplength=720, style="Hint.TLabel")
         self.hint.pack(anchor="w", pady=8)
         area = ttk.Frame(pane)
@@ -98,17 +99,41 @@ class Dialog:
         self.report.pack(fill="x", pady=8)
         bottom = ttk.Frame(pane)
         bottom.pack(fill="x")
-        for name in ("Prepare", "Preview", "Convert"):
-            button(bottom, name, lambda op=name: self.start(op))
+        if self.upgrade:
+            button(bottom, "Share ROMs", lambda: self.start("Share ROMs"))
+            self.buttons["Share ROMs"].configure(text="Convert selected…")
+            button(bottom, "Don’t ask again", self.keep_raw)
+        else:
+            for name in ("Prepare", "Preview", "Convert"):
+                button(bottom, name, lambda op=name: self.start(op))
         button(bottom, "Pause", self.pause)
         button(bottom, "Resume", self.resume)
         button(bottom, "Cancel queue", self.cancel)
         button(bottom, "Close", self.close)
+        if self.upgrade:
+            self.buttons["Close"].configure(text="Ask later")
+            self.add(upgrade)
+            self.hint.configure(text="Select cards to convert, then review the destination. Both engines will use "
+                                "one verified ZIP per game. UnSpike also needs a small local companion. "
+                                "Your tables, maps, saves and original RAW files stay in place. "
+                                "Use Ctrl or Shift to select multiple cards.")
+            return
         drop = accept_files(win, self.discover)
         self.hint.configure(text=("Drop files or folders here. " if drop else "") +
             "Select cards or ZIPs to prepare ROMs. For UnSpike, preview selected originals before converting. "
             "Pause and cancel take effect after the current file.")
         self.controls()
+
+    def keep_raw(self):
+        if not messagebox.askokcancel("Keep RAW files", "Stop asking about all remaining cards in this list? "
+                                     "You can still convert them in Games → VPMU batch.", parent=self.win):
+            return
+        try:
+            batch.keep_raw(self.app.setup, self.rows.values())
+        except OSError as error:
+            messagebox.showerror("Could not save preference", str(error), parent=self.win)
+            return
+        self.close()
 
     def close(self):
         if not self.running and not self.queue.pending:
@@ -136,14 +161,6 @@ class Dialog:
                 messagebox.showwarning("Skipped folders", "\n".join(errors[:6]), parent=self.win)
         self.app.start(lambda: batch.sources(paths), done, "Finding cards and ROMs…",
                        lambda error: done(([], [str(error)])))
-
-    def save_auto(self):
-        setup = self.app.setup
-        try:
-            setup.update_settings(lambda settings: settings.update(share_new_cards=self.auto.get()) or True)
-        except OSError as exc:
-            self.auto.set(setup.settings.get("share_new_cards") is True)
-            messagebox.showerror("ROM sharing", str(exc), parent=self.win)
 
     def cards(self):
         self.add([batch.Entry(Path(g.image), g, "Shared" if g.native_pack else "Raw card")
@@ -189,16 +206,18 @@ class Dialog:
         self.controls()
 
     def selected(self, operation):
+        if self.upgrade and operation == "Share ROMs":
+            return [self.rows[k] for k in self.tree.selection() if self.rows[k].source.suffix.lower() == ".raw"]
         if operation in ("Share ROMs", "Restore cards", "Clean up"):
             return [r for k in self.tree.selection() if (r := self.rows[k]).game and not r.complete
-                    and bool(r.game.native_pack) == (operation != "Share ROMs")]
+                    and bool(r.game.native_pack) == (operation != "Share ROMs")
+                    and (operation != "Clean up" or Path(r.game.source_card).suffix.lower() == ".raw")]
         return [self.rows[k] for k in self.tree.selection() if not self.rows[k].complete and
                 (bool(self.rows[k].game) == (operation != "Prepare")) and
                 (operation != "Convert" or self.rows[k].plan)]
 
     def controls(self):
         active = self.running or bool(self.queue.pending)
-        self.auto_button.state(["disabled" if active else "!disabled"])
         for name, button in self.buttons.items():
             enabled = not active
             if name in ("Prepare", "Preview", "Convert", "Share ROMs", "Restore cards", "Clean up"):
@@ -210,11 +229,20 @@ class Dialog:
 
     def start(self, operation):
         rows = self.selected(operation)
+        if not rows:
+            return
+        if operation == "Share ROMs":
+            try:
+                self.destination = self.app.player.import_home()
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Configure VPX 10.9", str(error), parent=self.win)
+                return
         if operation in ("Share ROMs", "Restore cards", "Clean up"):
+            folder = self.destination / "roms" if self.destination else ""
             detail = {
-                "Share ROMs": "Build and verify VPMU ZIPs and local UnSpike companions? Original cards stay "
-                              "in place. UnSpike needs temporary free space about the size of the ROM at launch. "
-                              "Compatibility is experimental. Unsupported cards keep their current pairing.",
+                "Share ROMs": f"Save verified VPMU ZIPs in {folder}?\n\n"
+                              "Update the selected game pairings and direct table launches after verification. "
+                              "Original RAW files stay in place. Games that fail keep their current pairing.",
                 "Restore cards": "Switch these entries back to their original raw cards? ZIPs are kept.",
                 "Clean up": "Permanently delete the selected managed raw copies? Only copies with a verified "
                             "original ZIP download and successful shared UnSpike playback qualify. "
@@ -222,7 +250,7 @@ class Dialog:
             }[operation]
             for offset in range(0, len(rows) if operation == "Clean up" else 1, 8):
                 group = rows[offset:offset + 8]
-                paths = "\n".join(r.game.source_card or r.game.image for r in group)
+                paths = "\n".join(r.game.source_card if operation != "Share ROMs" else str(r.source) for r in group)
                 if operation != "Clean up" and len(rows) > len(group):
                     paths += f"\n… and {len(rows) - len(group)} more"
                 if not messagebox.askokcancel(f"{operation} · {len(rows)} games",
@@ -268,7 +296,15 @@ class Dialog:
         if not row:
             if not self.queue.pending:
                 self.refresh_library()
-                self.hint.configure(text="Queue stopped. Select a row to review its result or retry an issue.")
+                if self.upgrade:
+                    converted = sum(r.status == "Shared" for r in self.rows.values())
+                    self.hint.configure(text=f"Converted {converted} of {len(self.rows)} cards. "
+                                        "Select a row for details. You can retry any remaining RAW cards.")
+                    self.buttons["Close"].configure(text="Close")
+                    if converted == len(self.rows):
+                        self.buttons["Don’t ask again"].pack_forget()
+                else:
+                    self.hint.configure(text="Queue stopped. Select a row to review its result or retry an issue.")
                 self.app.summary.configure(text="VPMU preparation finished.")
             self.controls()
             return
@@ -285,5 +321,6 @@ class Dialog:
             self.draw(key)
             self.selection()
             self.advance()
-        self.app.start(lambda: row.perform(self.app.player, self.queue.operation, self.app.report_activity),
+        self.app.start(lambda: row.perform(self.app.player, self.queue.operation, self.app.report_activity,
+                                           destination=self.destination),
                        finished, f"{self.queue.operation} · {row.source.name}", finished)

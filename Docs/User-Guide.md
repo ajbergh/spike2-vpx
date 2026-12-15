@@ -27,7 +27,7 @@ Close VPX and run the 0.9.0-beta installer over your native installation.
 Existing games keep their selected engine. On VPX 10.9, open **Setup → VPX
 & plugins** to check VPMU before trying a conversion. On VPX 10.8, keep
 using UnSpike. [Shared ROM storage](#share-a-rom-between-vpx-108-and-109)
-is experimental and opt-in.
+is automatic for new supported cards. Migration of existing cards is optional.
 
 **Upgrading from a WSL release?** Back up your saves and card files outside
 the app's storage. Uninstall the old release with WSL enabled.
@@ -45,9 +45,12 @@ menu shortcut is always created.
 
 1. Open SPIKE 2 VPX. In **Setup**, choose your supported VPX x64 installation
    and complete the controller check.
-2. In **Games**, select **Import image** and choose a local `.raw` card or a ZIP
-   containing one `.raw` card. The app reads raw images in place and extracts
-   ZIP imports into its Windows library.
+2. In VPX 10.9, open the **PinMAME** plugin settings and set **PinMAME Folder**
+   to the existing VPinMAME directory that contains `roms`. Save and close VPX.
+   In **Games**, select **Import image** and choose a local `.raw` card, a ZIP
+   containing one card or a prepared VPMU set. The app reads the folder setting
+   on each import and saves a verified `roms/<set>.zip`. If the folder is missing,
+   configure it in VPX and retry. The app leaves your source file unchanged.
 3. Select **Choose table** and pick a matching VPX table release. A supported
    card revision plays with an **Untested card build** label until the project
    records a native run.
@@ -96,6 +99,27 @@ Close SPIKE 2 VPX and Visual Pinball X before running a newer native installer
 over an existing native installation. In-place native upgrades preserve your
 game library, prepared table paths, display layout, DOF and backglass settings,
 VPX launch arguments, and native saves.
+
+### Convert existing RAW cards
+
+When the app starts, it checks saved games, legacy table registrations,
+the managed image folder and configured SPIKE 2 library folders for RAW
+cards. It skips cards already used as backups for shared ROMs.
+
+1. In **Convert existing RAW cards**, select the games you want. Use Ctrl
+   or Shift to select multiple cards. Select **Ask later** to postpone, or
+   **Don’t ask again** to skip the remaining paths on future launches.
+2. Select **Convert selected…** and review the files and destination. If
+   prompted, set **PinMAME Folder** in VPX 10.9, save, close VPX and retry.
+3. Confirm to build each ZIP and its private UnSpike companion. You can
+   pause or cancel between cards. Select any row to see its result.
+
+Successful conversions update the saved pairing and its history. Direct
+table launches and previously exported app launchers follow the new ROM.
+Table files and map wiring stay unchanged. Each game keeps its engine and
+saves. Failed conversions leave the previous pairing available. Original
+RAW files still take up space until you choose to remove eligible copies
+through [Clean up](#share-a-rom-between-vpx-108-and-109).
 
 ### Choose your VPX version
 
@@ -249,23 +273,28 @@ only. SPIKE 1 rows offer **Build ROM set** without playback.
    checked when saving. A matching external `.vbs` can override the table
    script. Only use files you trust.
 4. Review the game, set and warnings. **Back** keeps the selected files.
-   **Cancel** leaves the library pairing unchanged. Extracted cards and
-   verified ROMs may remain cached. **Save** adds or updates the pairing
+   **Cancel** leaves the library pairing unchanged. Verified ROMs and
+   companions may remain on disk. **Save** adds or updates the pairing
    and **Save and play** continues to the normal launch checks. An existing
    pairing for the other engine stays available.
 
 When UnSpike is unavailable, the app shows VPMU builder progress while
-identifying the card. It retains the detected code version and reuses the
-verified ROM after moving an extracted card into the image cache. Changing
-the card, ROM or builder invalidates that cached verification.
+identifying the card. It retains the detected code version and can reuse the
+verified ROM. Changing the source, ROM or builder invalidates that cached
+verification.
 
 ### Share a ROM between VPX 10.8 and 10.9
 
-In **Games → VPMU batch**, choose **Load library cards**. Select the games
-you want to migrate and click **Share ROMs**. This experimental operation
-prepares each supported card automatically. **Automatically share new card
-imports** also runs after saving a new raw card from Games or Add table.
-Leave it unchecked to choose which games to migrate.
+New SPIKE 2 card imports automatically prepare a shared ROM when the UnSpike
+runtime and a matching map are available. Keep the original card or download.
+Importing a zipped card may need temporary space for the extracted RAW and
+the new ROM. The app releases the temporary RAW when preparation finishes,
+including after an error. Original downloads and user-supplied RAW files stay
+in place. If only VPMU is available, import the card again after setting up
+UnSpike to add its companion.
+
+For existing raw entries, open **Games → VPMU batch → Load library cards**.
+Select the games to migrate and click **Share ROMs**.
 
 Each successful entry points to one verified, standard VPMU ZIP. UnSpike
 also needs a small local companion under the app's native/rom-packs folder.
@@ -276,14 +305,17 @@ VPMU ZIP still requires VPMU. The app cannot derive the companion from it.
 On 10.8, keep **UnSpike** and its existing table. On 10.9, choose the
 engine and compatible table in Games. Sharing the ROM preserves the active
 engine, both table paths and separate saves. It does not convert the table.
-UnSpike checks the ZIP and builds a temporary filesystem on each launch.
-Allow roughly the ZIP's size again in free space on the application data
-drive, plus room for the companion. Initial migration keeps the raw card too.
+The updated Windows UnSpike engine reads both verified ZIPs directly.
+Each launch creates a small temporary index of filenames and byte ranges.
+It does not extract a second ROM. Save files and normal session data still
+use space. **Share ROMs** keeps previously managed RAW cards until you
+choose **Clean up**.
 
 Check the result for each game. Unsupported cards keep their original pairing.
 Test startup, sound, controls and saves before retiring any card. To revert,
-select the shared game in **Load library cards → Restore cards**. If a ZIP
-or companion changes, restore the original card and share it again.
+select the shared game in **Load library cards → Restore cards**. Restoring
+from a ZIP download creates a managed RAW again and needs space for it.
+If a ZIP or companion changes, restore the original card and share it again.
 
 **Clean up** permanently removes only eligible app-managed raw copies after
 confirmation. First play the shared UnSpike table and exit successfully.
@@ -298,9 +330,9 @@ In **Games → VPMU batch**, add a folder, choose files or drop them onto
 the dialog from Explorer. Folder discovery includes subfolders and skips
 directory links. Select the desired raw cards and ZIPs, then choose
 **Prepare**. Each successful item gets a verified ROM and a Games entry.
-Existing pairings and older cards stay in place. A Stern download ending
-in `.sdcard.raw.zip` builds directly to a VPMU-only ROM entry without a
-second card copy. Import the card separately in Games for UnSpike.
+Existing pairings and older cards stay in place. With UnSpike installed,
+batch imports temporarily extract zipped cards to prepare the companion. Without
+UnSpike, a Stern `.sdcard.raw.zip` download builds directly to a VPMU set.
 Use **Supported Tables → Build ROM set** for multi-file machine software.
 
 **Review UnSpike library** lists saved UnSpike entries without a VPMU copy.
@@ -528,17 +560,16 @@ loads the key definitions, and older conversions could load them twice.
    10.9 BGFX x64 player (build 7092 or later) you select in Setup.
    Enable VPMU in VPX's plugin settings
    and close VPX. Keep the plugin, emulator and system scripts from the same release.
-2. In Games, import a raw SD card or ZIP containing a raw card as usual.
-   Without the UnSpike runtime the bundled builder prepares and verifies
-   the ROM during card import. Allow space for the ROM and temporary files.
-   Select **VPMU** beside **Choose table** if needed. You can also import a stored VPMU
-   ROM set ZIP directly. The app checks its contents and locks that entry to VPMU.
+2. Configure **PinMAME Folder** in VPX 10.9 as described above. In Games,
+   import a raw SD card or a ZIP containing one raw card. Allow space for
+   the ROM and temporary files. Select **VPMU** beside **Choose table** if
+   needed. A standalone stored VPMU ZIP without a companion requires VPMU.
 3. Choose a VPMU-compatible VPX table for the same edition and code version.
    The app checks the effective script, including a matching external .vbs file.
    It reads the script's cGameName and looks for a call to load spike2.vbs.
    Existing UnSpike tables stay paired separately. See the supported
    experimental conversions above.
-4. Press **Play**. The first launch builds or copies and verifies the ROM set.
+4. Press **Play**. The app verifies the prepared set and builds legacy sets as needed.
    Allow space for the ZIP and, when a hard link is unavailable for a renamed
    card, a temporary copy of the card. A different version requires a matching
    table. The app leaves existing sets in place and reports verification failures.
@@ -552,9 +583,14 @@ loads the key definitions, and older conversions could load them twice.
 
 VPMU runs only through VPX in this app. The plugin controls displays, sound,
 DOF and NVRAM. UnSpike save data and cabinet adjustments are separate.
-VPX uses an existing pinmame/roms folder beside the table first. Otherwise
-the app uses its own vpmu/pinmame/roms folder under the app data directory
-and a temporary VPX settings file. Removing a pairing leaves the ROM ZIP
+VPX uses an existing pinmame/roms folder beside the table first. In that
+case the app verifies existing sets. If the local set is missing, the app
+creates a hard link to the prepared ZIP. The two names share the same bytes,
+so editing either changes both. Hard links require the same drive and a
+filesystem that supports them. Otherwise, use a table folder without a local
+pinmame/roms directory. VPX then uses the configured VPinMAME folder through
+a temporary settings file. Existing library paths and legacy app-data sets
+remain available. Removing a pairing leaves the ROM ZIP
 and VPMU saves in place. Exported scripts follow the engine selected for
 a saved pairing. Re-export after replacing the source or table.
 

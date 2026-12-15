@@ -2,8 +2,11 @@
 
 from dataclasses import asdict, replace
 from hashlib import sha256
+import json
+import os
 from pathlib import Path
-import tarfile
+import subprocess
+import struct
 from unittest.mock import Mock
 from zipfile import ZipFile
 import zlib
@@ -20,6 +23,12 @@ import native_session
 @pytest.fixture
 def legacy(tmp_path, monkeypatch):
     player = Player(Setup(tmp_path, log_to_file=False))
+    home = tmp_path / "PinMAME"
+    home.mkdir()
+    ini = tmp_path / "legacy.ini"
+    ini.write_text(f"[Plugin.PinMAME]\nPinMAMEPath = {home}\n")
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda vr=False: tmp_path / "VPX.exe")
+    player.setup.settings["vpx_arguments"] = "-Ini legacy.ini"
     directory = tmp_path / "images"
     directory.mkdir()
     card = directory / ("demo-1-" + "1" * 32 + ".raw")
@@ -52,7 +61,123 @@ def legacy(tmp_path, monkeypatch):
     return player, game
 
 
-def test_shared_roundtrip_and_tar(legacy, tmp_path, monkeypatch):
+def test_upgrade_detection_and_decline_are_scoped_to_existing_cards(legacy, tmp_path):
+    player, game = legacy
+    external = tmp_path / "external.RAW"
+    external.touch()
+    folder = tmp_path / "old library"
+    folder.mkdir()
+    stored = folder / "demo-1.sdcard.raw"
+    stored.touch()
+    kit = {"cards": {"demo": game.image, "variant": str(external), "missing": str(tmp_path / "missing.raw")},
+           "libraries": {"spike2": str(folder)}}
+    (tmp_path / "vpx.json").write_text(json.dumps(kit))
+    unpaired = tmp_path / "images/extra.raw"
+    unpaired.touch()
+    (tmp_path / "unrelated.raw").touch()
+    entries = batch.legacy_cards(player)
+    assert [row.source for row in entries] == [Path(game.image), external, unpaired, stored]
+    assert entries[0].game == game
+    batch.keep_raw(player.setup, entries)
+    assert not batch.legacy_cards(player)
+    assert player.library() == [game] and Path(game.image).is_file()
+    new = tmp_path / "images/new.raw"
+    new.touch()
+    assert [row.source for row in batch.legacy_cards(player)] == [new]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows upgrade wizard")
+def test_upgrade_wizard_confirms_selected_cards_and_refreshes_library(legacy, tmp_path, monkeypatch):
+    import tkinter as tk
+    from spike2_vpx import batch_ui
+
+    player, game = legacy
+    extra = tmp_path / "images/extra.raw"
+    extra.touch()
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = Mock(root=root, player=player, setup=player.setup, game=game, busy=False)
+        app.start.side_effect = lambda work, done, *_: done(work())
+        dialog = batch_ui.Dialog(app, upgrade=batch.legacy_cards(player))
+        first, second = dialog.rows
+        dialog.tree.selection_set(first)
+        confirm = Mock(side_effect=[False, True, True])
+        monkeypatch.setattr(batch_ui.messagebox, "askokcancel", confirm)
+        dialog.buttons["Share ROMs"].invoke()
+        assert player.library() == [game]
+        assert str(tmp_path / "PinMAME/roms") in confirm.call_args.args[1]
+        dialog.buttons["Share ROMs"].invoke()
+        assert dialog.rows[first].status == "Shared" and dialog.rows[second].status == "Raw card"
+        assert player.library()[0].native_pack and Path(game.image).exists()
+        app.reload_library.assert_called_once()
+        dialog.buttons["Don’t ask again"].invoke()
+        assert player.setup.settings["keep_raw_cards"] == [str(extra)]
+        assert not batch.legacy_cards(player)
+    finally:
+        root.destroy()
+
+
+def test_upgrade_direct_registration_without_a_saved_game(legacy, tmp_path, monkeypatch):
+    import padlaunch
+
+    player, game = legacy
+    player.setup.settings["games"] = []
+    player.setup.save()
+    external = tmp_path / "registered.raw"
+    Path(game.image).rename(external)
+    kit = tmp_path / "vpx.json"
+    kit.write_text(json.dumps({"cards": {"demo": str(external)}}))
+    monkeypatch.setattr(padlaunch, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(padlaunch, "KIT", str(kit))
+    monkeypatch.delenv("PAD_VPX_CARD", raising=False)
+    monkeypatch.setattr(player, "native_map_title", lambda _: "demo")
+    entry, = batch.legacy_cards(player)
+    assert not entry.game
+    entry.perform(player, "Share ROMs", Mock(), destination=tmp_path / "PinMAME")
+    assert player.library() == [entry.game]
+    assert padlaunch.card_for("demo") == entry.game.image
+    assert external.read_bytes() == b"synthetic" and not batch.legacy_cards(player)
+
+
+def test_upgrade_redirects_map_variants_and_exports(legacy, tmp_path, monkeypatch):
+    import padlaunch
+    import play_spike2
+    import spike2_vpx_setup
+
+    player, game = legacy
+    kit = tmp_path / "vpx.json"
+    kit.write_text(json.dumps({"cards": {"variant": game.image}}))
+    monkeypatch.setattr(padlaunch, "DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(padlaunch, "KIT", str(kit))
+    monkeypatch.setattr(padlaunch, "game_for", lambda title: game.title)
+    monkeypatch.delenv("PAD_VPX_CARD", raising=False)
+    assert native_session.registered_card("variant") == game.image
+    entry, = batch.legacy_cards(player)
+    with pytest.raises(ValueError, match="changed"):
+        entry.perform(player, "Share ROMs", Mock(), destination=tmp_path / "other")
+    assert player.library() == [game]
+    entry.perform(player, "Share ROMs", Mock(), destination=tmp_path / "PinMAME")
+    shared = entry.game
+    assert Path(shared.image) == tmp_path / "PinMAME/roms/demo_100.zip"
+    assert shared.table == game.table and not batch.legacy_cards(player)
+    assert padlaunch.card_for("variant") == shared.image
+    assert native_session.registered_card("variant") == shared.image
+    assert native_session.registered_guest(tmp_path, "variant", Path(shared.image)).key == shared.native_pack
+    monkeypatch.setattr(spike2_vpx_setup, "Setup", lambda: player.setup)
+    monkeypatch.setattr(Player, "preflight", lambda *_: [])
+    play = Mock(return_value=0)
+    monkeypatch.setattr(Player, "play", play)
+    play_spike2.play_app_game(game.title, game.image, game.table, 10)
+    assert play.call_args.args[0] == shared
+    monkeypatch.setenv("PAD_VPX_CARD", game.image)
+    assert native_session.registered_card("variant") == game.image
+    monkeypatch.delenv("PAD_VPX_CARD")
+    shared_rom.restore(player, shared)
+    assert native_session.registered_card("variant") == game.image
+
+
+def test_shared_roundtrip_and_direct_zip_ranges(legacy, tmp_path, monkeypatch):
     player, game = legacy
     entry = batch.Entry(Path(game.image), game)
     entry.perform(player, "Share ROMs", Mock())
@@ -68,17 +193,86 @@ def test_shared_roundtrip_and_tar(legacy, tmp_path, monkeypatch):
     monkeypatch.setattr(native_session.padlaunch, "game_for", lambda _: game.title)
     assert native_session.registered_guest(tmp_path, "demo", Path(shared.image).resolve()) == guest
     path = guest.stage(tmp_path, lambda: False)
-    with tarfile.open(path) as archive:
-        for name in ("games/demo/game", "games/demo/media/sample", "lib/test", "mnt/boot/zImage"):
-            assert archive.extractfile(name).read() == b"program"
-        assert archive.extractfile("usr/lib/libasound.so.2").read() == b"local"
-        assert "profile.json" not in archive.getnames()
-    command = native_card.engine_command(tmp_path, shared.image, guest.profile, tmp_path, tmp_path, guest_tar=path)
-    assert command[1:3] == ["--tar", str(path)] and "--card" not in command
+    assert not (tmp_path / "guest.tar").exists()
+    files = {}
+    with path.open("rb") as index:
+        assert index.read(8) == b"S2VZIP01"
+        while header := index.read(19):
+            which, offset, length, size = struct.unpack("<BQQH", header)
+            name = index.read(size).decode()
+            with (guest.rom, guest.pack)[which].open("rb") as source:
+                source.seek(offset)
+                files[name] = source.read(length)
+    for name in ("/games/demo/game", "/games/demo/media/sample", "/lib/test", "/mnt/boot/zImage"):
+        assert files[name] == b"program"
+    assert files["/usr/lib/libasound.so.2"] == b"local"
+    assert "/profile.json" not in files
+    command = native_card.engine_command(tmp_path, shared.image, guest.profile, tmp_path, tmp_path,
+                                         guest_index=path, companion=guest.pack)
+    assert command[1:5] == ["--rom-index", str(path), shared.image, str(guest.pack)]
+    assert "--card" not in command and "--tar" not in command
     entry.perform(player, "Restore cards", Mock())
     assert player.library() == [game] and Path(shared.image).exists()
     with pytest.raises(ValueError, match="companion"):
         native_session.registered_guest(tmp_path, "demo", Path(shared.image).resolve())
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing modes")
+def test_native_session_protects_both_archives_until_shutdown(legacy, tmp_path, monkeypatch):
+    player, game = legacy
+    shared = shared_rom.migrate(player, game, Mock())
+    guest = shared_rom.guest(tmp_path, shared)
+    launch = native_session.NativeLaunch(game.title, shared.image, data=tmp_path, runtime=tmp_path,
+                                         shared_guest=guest)
+    launch.upper = tmp_path / "saves"
+    start = Mock(return_value=(None, Mock(), 123))
+    monkeypatch.setattr(native_session, "start_engine", start)
+    monkeypatch.setattr(native_session, "process_stamp", lambda process: "123")
+    monkeypatch.setattr(launch, "_close_engine", Mock())
+    with launch._attempt:
+        launch._start_attempt(guest.profile)
+        index = launch.session / "guest.idx"
+        assert start.call_args.args[0][1:5] == ["--rom-index", str(index), str(guest.rom), str(guest.pack)]
+        assert index.is_file()
+        for path in (guest.rom, guest.pack):
+            with pytest.raises(PermissionError), path.open("r+b"):
+                pass
+    assert not index.exists()
+    for path in (guest.rom, guest.pack):
+        with path.open("r+b"):
+            pass
+
+
+def test_native_engine_reads_indexed_zip64_and_companion(tmp_path):
+    runtime = os.environ.get("SPIKE2_NATIVE_TEST_RUNTIME")
+    if not runtime:
+        pytest.skip("Set SPIKE2_NATIVE_TEST_RUNTIME to a built UnSpike runtime")
+    # A minimal ARM ELF that exits with status 42. Exercise both mappings
+    # through the real guest loader without firmware, a display or a VPX table.
+    header = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01", 2, 40, 1, 0x10054,
+                         52, 0, 0x5000400, 52, 32, 1, 0, 0, 0)
+    segment = struct.pack("<8I", 1, 0, 0x10000, 0, 96, 96, 5, 4096)
+    program = header + segment + struct.pack("<3I", 0xe3a0002a, 0xe3a07001, 0xef000000)
+    rom, pack = tmp_path / "démo.zip", tmp_path / "pack.zip"
+    with ZipFile(rom, "w") as archive:
+        archive.writestr("image.bin", bytes(1024 * 1024))
+        with archive.open("game", "w", force_zip64=True) as member:
+            member.write(program)
+    with ZipFile(pack, "w") as archive:
+        archive.writestr("profile.json", "{}")
+        archive.writestr("usr/lib/libasound.so.2", program)
+    guest = shared_rom.Guest(Mock(game="demo"), pack, rom, {"rom": shared_rom.digest(rom)}, shared_rom.digest(pack))
+    index = guest.stage(tmp_path, lambda: False)
+    assert index.stat().st_size < 1024
+    upper = tmp_path / "saves"
+    upper.mkdir()
+    command = [Path(runtime) / "s2v-engine.exe", "--rom-index", index, rom, pack, "--upper", upper, "--"]
+    for program_path in ("/games/demo/game", "/usr/lib/libasound.so.2"):
+        result = subprocess.run([*command, program_path], capture_output=True, timeout=20)
+        assert result.returncode == 42, result.stderr
+    index.write_bytes(index.read_bytes()[:-1])
+    result = subprocess.run([*command, "/games/demo/game"], capture_output=True, timeout=20)
+    assert result.returncode != 42 and b"cannot open indexed ROM" in result.stderr
 
 
 def test_native_save_path_checked_before_launch(tmp_path):
@@ -136,23 +330,66 @@ def test_missing_guest_dependency_keeps_old_game(legacy):
     assert player.library() == [game] and Path(game.image).read_bytes() == b"synthetic"
 
 
-def test_automatic_import_requires_opt_in_and_preserves_unsupported(legacy):
+@pytest.mark.parametrize("archive", [False, True])
+def test_new_import_prepares_both_engines_before_save(legacy, tmp_path, monkeypatch, archive):
     player, game = legacy
-    assert shared_rom.automatic(player, game, Mock()) == (game, "")
-    player.setup.settings["share_new_cards"] = True
+    exe = tmp_path / "VPX.exe"
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda vr=False: exe)
+    monkeypatch.setattr(player, "native_map_title", lambda title: "demo")
+    player.setup.settings["vpx_arguments"] = '-Ini "VPX profile.ini"'
     player.setup.save()
+    ini = tmp_path / "VPX profile.ini"
+    source = tmp_path / "backup.zip" if archive else Path(game.image)
+    before = source.read_bytes()
+    cards = list(tmp_path.rglob("*.raw"))
+    for setting in ("", "PinMAMEPath = ", f"PinMAMEPath = {tmp_path / 'missing'}"):
+        ini.write_text(f"[Plugin.PinMAME]\n{setting}\n[Plugin.VPMU]\nPinMAMEPath = {tmp_path}")
+        with pytest.raises(ValueError, match="VPX 10.9.*PinMAME Folder"):
+            player.prepare_image(source)
+    home = tmp_path / "Visual PinMAME"
+    home.mkdir()
+    ini.write_text(f"[Plugin.PinMAME]\npinmamepath = {home}\n")
+    original = ini.read_bytes()
     native_card.CardReader.return_value._inspect.return_value = None
-    unchanged, note = shared_rom.automatic(player, game, Mock())
-    assert unchanged == game and "Kept" in note and player.library() == [game]
+    with pytest.raises(ValueError, match="libasound"):
+        player.prepare_image(source)
+    assert player.library() == [game]
+    assert list(tmp_path.rglob("*.raw")) == cards
     native_card.CardReader.return_value._inspect.return_value = b"library"
-    migrated, note = shared_rom.automatic(player, game, Mock())
-    assert migrated.native_pack and "demo_100" in note
-    assert shared_rom.automatic(player, migrated, Mock()) == (migrated, "")
+    prepared, _ = player.prepare_image(source)
+    assert Path(prepared.image) == home / "roms/demo_100.zip"
+    assert not prepared.vpmu_only and prepared.imported_set == "demo_100"
+    assert player.rom_home(prepared) == home
+    assert prepared.source_card == str(source)
+    assert list(tmp_path.rglob("*.raw")) == cards
+    assert player.prepare_image(source)[0].native_pack == prepared.native_pack
+    assert shared_rom.guest(tmp_path, prepared).rom == Path(prepared.image)
+    assert player.library() == [game]
+    assert source.read_bytes() == before and ini.read_bytes() == original
+    assert not (tmp_path / "vpmu/pinmame").exists()
+
+    # A previously imported bare set gains the companion without losing its table.
+    bare = replace(prepared, native_pack="", source_card="", vpmu_table="keep.vpx", preferred_engine="vpmu")
+    player.save(bare)
+    if archive:
+        download = tmp_path / "demo.sdcard.raw.zip"
+        download.write_bytes(before)
+        batch.prepare(player, download, Mock())
+    else:
+        player.install_image(prepared)
+    saved = player.library()[0]
+    assert saved.native_pack and saved.vpmu_table == "keep.vpx"
+    assert saved.uses_vpmu and not replace(saved, preferred_engine="unspike").uses_vpmu
+    assert list(tmp_path.rglob("*.raw")) == cards
+    if archive:
+        restored = shared_rom.restore(player, saved)
+        assert Path(restored.image).read_bytes() == b"synthetic"
+        assert source.read_bytes() == before
 
 
 def test_existing_rom_record_and_changed_pairing_are_never_overwritten(legacy, tmp_path):
     player, game = legacy
-    other = Game("demo", str(tmp_path / "vpmu/pinmame/roms/demo_100.zip"), imported_set="demo_100")
+    other = Game("demo", str(tmp_path / "PinMAME/roms/demo_100.zip"), imported_set="demo_100")
     player.save(other)
     with pytest.raises(ValueError, match="already paired"):
         shared_rom.migrate(player, game, Mock())

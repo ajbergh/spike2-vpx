@@ -2,10 +2,11 @@
 
 from collections import deque
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 
-from spike2_vpx import add_table, shared_rom
+from spike2_vpx import add_table, shared_rom, storage
 
 
 def sources(paths):
@@ -34,25 +35,88 @@ def sources(paths):
     return sorted(found), errors
 
 
+def legacy_cards(player):
+    """Find existing pairings, direct table registrations and local cache files."""
+    settings = player.setup.settings
+    games = player.library()
+    known = {Path(g.source_card) for g in games if g.source_card}
+    ignored = settings.get("keep_raw_cards", [])
+    if isinstance(ignored, list):
+        known.update(Path(p) for p in ignored if isinstance(p, str))
+    found = []
+
+    def include(path, game=None):
+        if path in known or path.suffix.lower() != ".raw" or not path.is_absolute():
+            return
+        try:
+            if not path.is_file() or path.is_symlink():
+                return
+        except (OSError, ValueError):
+            return
+        known.add(path)
+        details = [str(path)]
+        if game:
+            details.extend(p for p in (game.table, game.vpmu_table) if p)
+        found.append(Entry(path, game, "Raw card", "\n".join(details)))
+
+    for game in games:
+        if not game.imported_set:
+            include(Path(game.image), game)
+    folders = [storage.native_image_dir(player.setup.data, settings)]
+    try:
+        kit = json.loads((player.setup.data / "vpx.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        kit = {}
+    if isinstance(kit, dict):
+        cards = kit.get("cards")
+        if isinstance(cards, dict):
+            for path in cards.values():
+                if isinstance(path, str):
+                    include(Path(path))
+        libraries = kit.get("libraries")
+        for folder in (kit.get("library"), libraries.get("spike2") if isinstance(libraries, dict) else None):
+            if isinstance(folder, str) and Path(folder).is_absolute():
+                folders.append(Path(folder))
+    for folder in dict.fromkeys(folders):
+        try:
+            if storage.plain_directory(folder):
+                for path in storage.cached_raw_files(folder):
+                    include(path)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return found
+
+
+def keep_raw(setup, entries):
+    def change(settings):
+        previous = settings.get("keep_raw_cards", [])
+        paths = {p for p in previous if isinstance(p, str)} if isinstance(previous, list) else set()
+        paths.update(str(row.source) for row in entries if row.source.suffix.lower() == ".raw")
+        settings["keep_raw_cards"] = sorted(paths)
+        return True
+
+    setup.update_settings(change)
+
+
 def prepare(player, path, progress):
     def report(message, _playing):
         progress(message)
 
     if path.name.lower().endswith(".sdcard.raw.zip"):
         game = player.prepare_download(path, report)
-        key = game.imported_set
     else:
         game, _ = player.prepare_image(path, progress=progress)
-        key = player.prepare_vpmu_rom(game, player.setup.data / "vpmu/pinmame", report).name
+    key = game.imported_set
     existing = add_table.existing_pairing(player, game)
     if existing:
         if existing.imported_set != game.imported_set:
             raise ValueError("The saved image now identifies a different ROM. Review it in Games.")
+        if game.native_pack and not existing.native_pack:
+            player.install_image(game)
         return f"Verified {key} · existing pairing kept"
     # Batch imports never retire an older card, even for the same title.
     player.save(game)
-    _, note = shared_rom.automatic(player, game, progress)
-    return f"Prepared {key} · saved in Games. {note}".strip()
+    return f"Prepared {key} · saved in Games."
 
 
 @dataclass
@@ -64,12 +128,26 @@ class Entry:
     plan: add_table.Review | None = None
     complete: bool = False
 
-    def perform(self, player, operation, progress):
+    def perform(self, player, operation, progress, *, destination=None):
         if operation in ("Share ROMs", "Restore cards", "Clean up"):
             self.plan = None
             if operation == "Share ROMs":
-                self.game = shared_rom.migrate(player, self.game, progress)
-                self.detail = f"Verified {self.game.imported_set} · original retained at {self.game.source_card}"
+                if self.game:
+                    self.game = shared_rom.migrate(player, self.game, progress, destination=destination)
+                else:
+                    # Older direct-table registrations may never have been saved in Games.
+                    if destination != player.import_home():
+                        raise ValueError("The PinMAME folder changed. Review the destination and retry.")
+                    prepared, _ = player.prepare_image(self.source, progress=progress)
+                    if not prepared.native_pack:
+                        raise ValueError("No compatible UnSpike map or runtime. Original card kept.")
+                    if Path(prepared.image).parent != destination / "roms":
+                        raise ValueError("The PinMAME folder changed. Original card kept.")
+                    if existing := add_table.existing_pairing(player, prepared):
+                        if Path(existing.source_card) != self.source:
+                            raise ValueError("This ROM is already paired with another source. Review Games.")
+                    self.game, _ = player.install_image(prepared)
+                self.detail = f"Verified {self.game.image}\nOriginal retained at {self.game.source_card}"
                 self.status = "Shared"
             elif operation == "Restore cards":
                 self.game = shared_rom.restore(player, self.game)

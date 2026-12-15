@@ -464,6 +464,9 @@ class Player:
                 previous = old
         if previous is None:
             saved = next((row for row in matches if Path(row.image) == Path(image.image)), None)
+            if saved and image.native_pack and not saved.native_pack:
+                saved = replace(saved, native_pack=image.native_pack, source_card=image.source_card)
+                self.save(saved)
             if saved is None:
                 self.save(image)
             return saved or image, ""
@@ -501,7 +504,7 @@ class Player:
         native = native_session.configured_runtime()
         if not native:
             if vpmu.BUILDER.is_file() and (not expected or expected.uses_vpmu):
-                home = self.setup.data / "vpmu" / "pinmame"
+                home = self.import_home()
                 def report(message, _playing):
                     if progress:
                         progress(message)
@@ -510,9 +513,7 @@ class Player:
                 return Game(rom.title, str(image), image_version=rom.version, preferred_engine="vpmu")
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
         title = native_card.identify_game(native, image, expected.title if expected else None)
-        bundled = any(mapping["game"].casefold() == title.casefold() for mapping in padvpx.maps().values())
-        imported = padvpx.user_table_maps(self.setup.data / "maps")
-        if not bundled and not any(game.casefold() == title.casefold() for _, _, game, _ in imported):
+        if not self.native_map_title(title):
             if vpmu.BUILDER.is_file() and any(item.title == title for item in vpmu.catalog().values()):
                 return Game(title, str(image), image_version=image_version(image.name), preferred_engine="vpmu")
             raise ValueError(f"No SPIKE 2 VPX table map was found for {title}.")
@@ -528,7 +529,7 @@ class Player:
         return Game(title, str(image), image_version=image_version(image.name),
                     preferred_engine=engine if engine in ("auto", "vpmu") else "unspike")
 
-    def import_archive(self, path, expected=None, *, progress=None):
+    def import_archive(self, path, expected=None, *, progress=None, prepare=None):
         source = file_of_type(path, ".zip")
         key = os.path.normcase(str(source))
         imports = self.setup.settings.get("zip_imports")
@@ -546,13 +547,15 @@ class Player:
                 signature = [info.st_size, info.st_mtime_ns, info.st_ino,
                              member.filename, member.file_size, member.CRC]
                 cached = imports.get(key)
-                if isinstance(cached, dict) and cached.get("signature") == signature:
+                if not prepare and isinstance(cached, dict) and cached.get("signature") == signature:
                     game = game_from_row(cached.get("game"))
                     if game and Path(game.image).is_file():
                         self.check_image_title(game, expected)
                         return game
                 with archive.open(member) as data:
                     version = image_version(Path(member.filename).name) or image_version(source.name)
+                    if prepare:
+                        return self.extract_card(data, member.file_size, expected, progress=progress, prepare=prepare)
                     game = self.extract_card(data, member.file_size, expected, version=version, progress=progress)
         except (BadZipFile, RuntimeError, NotImplementedError) as exc:
             raise ValueError(f"Unable to extract this ZIP. Download it again or extract the .raw manually. {exc}") from exc
@@ -594,11 +597,11 @@ class Player:
         out.truncate(size)
         return holes
 
-    def extract_card(self, data, size, expected, *, version="", progress=None):
+    def extract_card(self, data, size, expected, *, version="", progress=None, prepare=None):
         directory = storage.native_image_dir(self.setup.data, self.setup.settings)
         directory.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=directory) as stage:
-            extracted = Path(stage) / "card.raw"
+            extracted = Path(stage) / ("card.sdcard.raw" if prepare else "card.raw")
             try:
                 with extracted.open("wb") as out:
                     sparse = False
@@ -619,6 +622,9 @@ class Player:
                 raise ValueError(f"Free up space on {directory.anchor} to extract this SD-card image.") from exc
             if progress:
                 progress("Verifying the SD-card image…")
+            if prepare:
+                # Only legacy restore/relink operations need to publish a managed RAW.
+                return prepare(extracted)
             game = self.inspect_image(extracted, expected, progress=progress)
             self.check_image_title(game, expected)
             title = re.sub(r"[^a-z0-9_-]+", "_", game.title.casefold()).strip("_") or "game"
@@ -642,7 +648,84 @@ class Player:
         if expected and game.title != expected.title:
             raise ValueError(f"This image is for {game.name}. Choose an image for {expected.name}.")
 
+    def import_home(self):
+        """Read the VPX 10.9 PinMAME plugin setting afresh for every import."""
+        exe = self.setup.vpx_executable(vr=self.setup.vr_wanted())
+        version = vpxsetup.vpx_file_version(exe) if exe else None
+        if exe and (not version or version[:2] == (10, 9)):
+            ini = standalone.source_ini(self.setup.data, exe, self.vpx_arguments())
+        else:
+            ini = Path(padvpx.vpx_ini_path()).parent / "10.9" / "VPinballX.ini"
+        value = padvpx.vpx_ini_get(("PinMAMEPath",), section="Plugin.PinMAME", path=ini)["PinMAMEPath"]
+        home = Path((value or "").strip('"').strip())
+        if not home.is_absolute() or not home.is_dir() or (
+                (home / "roms").exists() and not (home / "roms").is_dir()):
+            raise ValueError("In VPX 10.9, open the PinMAME plugin settings and set PinMAME Folder "
+                             "to the VPinMAME directory containing roms. Save and close VPX, then retry "
+                             f"the import. Checked {ini}.")
+        return home
+
+    def rom_home(self, game):
+        image = Path(game.image)
+        if game.imported_set and image.parent.name.casefold() == "roms":
+            return image.parent.parent
+        return self.setup.data / "vpmu/pinmame"
+
     def prepare_image(self, path, expected=None, *, progress=None):
+        """Prepare a canonical ROM before saving or reviewing a new pairing."""
+        from spike2_vpx import shared_rom
+
+        # Rechecking a saved pairing or relinking a legacy card isn't a new import.
+        if expected and (not expected.imported_set or Path(path) == Path(expected.image)):
+            return self.read_source(path, expected, progress=progress)
+        home = self.import_home()
+        report = progress or (lambda message: None)
+
+        def notify(message, _playing):
+            report(message)
+
+        def prepared(rom):
+            image = home / "roms" / (rom.name + ".zip")
+            game = Game(rom.title, str(image), imported_set=rom.name,
+                        image_version=rom.version, preferred_engine="vpmu")
+            self.check_image_title(game, expected)
+            return game
+
+        source = file_of_type(path, ".zip" if Path(path).suffix.lower() == ".zip" else ".raw")
+        original = vpmu.signature(source)
+
+        def prepare_card(card):
+            runtime = native_session.configured_runtime()
+            if not runtime:
+                rom = self._prepare_rom(card, home, None, "", notify, expected.title if expected else None,
+                                        origin=source)
+                return prepared(rom)
+            game = self.inspect_image(card, expected, progress=progress)
+            self.check_image_title(game, expected)
+            title = self.native_map_title(game.title)
+            if title:
+                return shared_rom.prepare(self, game, report, home, runtime, title, origin=source)
+            return prepared(self._prepare_rom(card, home, None, "", notify, game.title, origin=source))
+
+        if source.suffix.lower() != ".zip":
+            game = prepare_card(source)
+        elif rom := vpmu.inspect_set(source, allow_card=True):
+            game = prepared(rom)
+            self._prepare_rom(source, home, rom, rom.name, notify, rom.title)
+        else:
+            game = self.import_archive(source, expected, progress=progress, prepare=prepare_card)
+        if original != vpmu.signature(source):
+            raise ValueError("The source changed during import. Try again.")
+        return game, f"Saved ROM at {game.image}"
+
+    def native_map_title(self, title):
+        for name, mapping in padvpx.maps().items():
+            if mapping["game"].casefold() == title.casefold():
+                return name
+        return next((name for _, name, game, _ in padvpx.user_table_maps(self.setup.data / "maps")
+                     if game.casefold() == title.casefold()), None)
+
+    def read_source(self, path, expected=None, *, progress=None):
         if Path(path).suffix.casefold() == ".zip":
             source = file_of_type(path, ".zip")
             if rom := vpmu.inspect_set(source, allow_card=True):
@@ -1068,28 +1151,30 @@ class Player:
         return result
 
     def prepare_download(self, source, progress):
-        """Build a SPIKE 2 download directly, without extracting a second card."""
+        """Only skip raw extraction when there is no native companion to build."""
         source = file_of_type(source, ".zip")
         if not source.name.lower().endswith(".sdcard.raw.zip"):
             raise ValueError("Choose a SPIKE 2 .sdcard.raw.zip download.")
-        home = self.setup.data / "vpmu/pinmame"
+        if native_session.configured_runtime():
+            return self.prepare_image(source, progress=lambda message, *args: progress(message, False))[0]
+        home = self.import_home()
         rom = self._prepare_rom(source, home, None, "", progress, None)
         return Game(rom.title, str(home / "roms" / (rom.name + ".zip")), image_version=rom.version,
                     preferred_engine="vpmu", imported_set=rom.name)
 
-    def prepare_vpmu_rom(self, game, home, progress, rom=None):
+    def prepare_vpmu_rom(self, game, home, progress, rom=None, *, origin=None):
         image = file_of_type(game.image, ".zip" if game.imported_set else ".raw")
         if game.imported_set and rom is None:
             rom = (vpmu.machine_rom(game.imported_set) if platforms.external(game.imported_set)
                    else vpmu.catalog().get(game.imported_set))
             if not rom or rom.title != game.title:
                 raise ValueError("The imported set does not match this game.")
-        return self._prepare_rom(image, home, rom, game.imported_set, progress, game.title)
+        return self._prepare_rom(image, home, rom, game.imported_set, progress, game.title, origin=origin)
 
-    def _prepare_rom(self, image, home, rom, imported, progress, title):
+    def _prepare_rom(self, image, home, rom, imported, progress, title, *, origin=None):
         cache = self.setup.settings.get("vpmu_cache")
         cache = dict(cache) if isinstance(cache, dict) else {}
-        rom = vpmu.prepare(image, home, rom, imported, progress, cache, title=title)
+        rom = vpmu.prepare(image, home, rom, imported, progress, cache, title=title, origin=origin)
 
         def remember(settings):
             latest = settings.get("vpmu_cache")
@@ -1114,7 +1199,11 @@ class Player:
         rom = vpmu.table_set(table, game.title, game.imported_set)
         ini = vpmu.runtime(exe, args, rom.name, table)
         local = table.parent / "pinmame"
-        home = local if (local / "roms").is_dir() else self.setup.data / "vpmu" / "pinmame"
+        home = self.rom_home(game)
+        if (local / "roms").is_dir():
+            home = local
+            if game.imported_set:
+                vpmu.link_local_set(Path(game.image), local / "roms", rom)
         self.prepare_vpmu_rom(game, home, progress, rom)
         progress("Opening VPX with VPMU", False)
         with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:

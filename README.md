@@ -18,9 +18,13 @@ alongside UnSpike. VPMU requires Windows x64 VPX 10.9 BGFX build 7092+
 and is the default for new catalog-matched cards on that player. VPX 10.8
 uses UnSpike. Import a card once, choose a compatible VPX table for each
 engine, and switch engines from Games. A prebuilt VPMU ROM ZIP also works.
-The experimental [shared ROM workflow](Docs/User-Guide.md#share-a-rom-between-vpx-108-and-109)
-lets UnSpike and VPMU use the same standard ZIP with a local UnSpike
-companion derived from your original card.
+Before importing, set **PinMAME Folder** in the VPX 10.9 PinMAME plugin
+settings. New imports save a verified VPMU ZIP in its `roms` subfolder.
+For supported cards, the app also creates a private [UnSpike companion](Docs/User-Guide.md#share-a-rom-between-vpx-108-and-109)
+so both engines can read the same ZIP directly. New imports keep the original
+download and discard the temporary RAW after preparation.
+On upgrade, the [RAW conversion wizard](Docs/User-Guide.md#convert-existing-raw-cards)
+offers to update existing pairings while keeping the original cards.
 Use [Add table](Docs/User-Guide.md#add-a-table) in Games or Supported Tables
 to review the files and conversion warnings before saving a pairing.
 [Chicago Gaming and FunHouse 2.0](Docs/User-Guide.md#chicago-gaming-and-funhouse-20)

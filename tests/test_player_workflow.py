@@ -357,16 +357,16 @@ def test_imported_map_allows_sd_card_import_for_its_game(player, tmp_path, monke
     monkeypatch.setattr(native_session, "configured_runtime", lambda: tmp_path / "native-engine")
     monkeypatch.setattr(native_card, "identify_game", lambda runtime, card, expected: game)
     with pytest.raises(ValueError, match="No SPIKE 2 VPX table map"):
-        player.prepare_image(image)
+        player.read_source(image)
 
     player.import_table_map(source)
-    direct, _ = player.prepare_image(image)
+    direct, _ = player.read_source(image)
     assert (direct.title, direct.image) == (game, str(image))
 
     archive = tmp_path / "avengers.zip"
     with ZipFile(archive, "w") as zip:
         zip.writestr(image.name, b"RAW fixture")
-    cached, _ = player.prepare_image(archive)
+    cached, _ = player.read_source(archive)
     assert cached.title == game
     assert Path(cached.image).read_bytes() == b"RAW fixture"
 
@@ -769,7 +769,7 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
 
     player.inspect_image = inspect
     events = Mock()
-    game, _ = player.prepare_image(source, progress=events)
+    game, _ = player.read_source(source, progress=events)
     assert game.title == "godzilla_le"
     assert Path(game.image).name.startswith("godzilla_le-1.12.0-")
     assert Path(game.image).parent == cache
@@ -799,7 +799,7 @@ def test_zip_import_checks_full_size_when_sparse_is_unavailable(player, tmp_path
     monkeypatch.setattr("spike2_vpx.storage.set_sparse", Mock(side_effect=OSError("unsupported filesystem")))
     monkeypatch.setattr("spike2_vpx.player.shutil.disk_usage", lambda _: SimpleNamespace(free=2))
     with pytest.raises(ValueError, match="Free up space"):
-        player.prepare_image(source)
+        player.read_source(source)
     assert not list((tmp_path / "images").iterdir())
 
 
@@ -836,7 +836,7 @@ def test_zip_import_with_progress_stays_sparse_before_verification(player, tmp_p
 
     player.inspect_image = inspect
     progress = Mock()
-    game, _ = player.prepare_image(source, progress=progress)
+    game, _ = player.read_source(source, progress=progress)
     assert Path(game.image).read_bytes() == payload
     assert progress.call_args_list[0].args[1:] == (0, len(payload))
     assert progress.call_args_list[-2].args[1:] == (len(payload), len(payload))
@@ -850,7 +850,7 @@ def test_zip_import_cleans_up_after_disk_full_during_write(player, tmp_path, mon
         archive.writestr("card.raw", b"card")
     monkeypatch.setattr(player, "copy_card", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
     with pytest.raises(ValueError, match="Free up space"):
-        player.prepare_image(source)
+        player.read_source(source)
     assert not list((tmp_path / "images").iterdir())
 
 
@@ -875,12 +875,12 @@ def test_reimport_reuses_verified_image_and_reimports_if_missing_or_changed(play
         archive.writestr("godzilla_1_12_0.raw", b"first version")
     identify = Mock(side_effect=lambda path, expected=None, **kwargs: Game("godzilla_le", str(path)))
     monkeypatch.setattr(player, "inspect_image", identify)
-    first, _ = player.prepare_image(source)
+    first, _ = player.read_source(source)
     player.save(first)
 
     # A fresh player uses the saved import record without extracting or inspecting again.
     player.setup.settings = json.loads(player.setup.settings_path.read_text(encoding="utf-8"))
-    second, _ = player.prepare_image(source)
+    second, _ = player.read_source(source)
     player.save(second)
     assert second == first
     assert player.library() == [first]
@@ -888,11 +888,11 @@ def test_reimport_reuses_verified_image_and_reimports_if_missing_or_changed(play
     identify.assert_called_once()
 
     Path(first.image).unlink()
-    recovered, _ = player.prepare_image(source)
+    recovered, _ = player.read_source(source)
     assert Path(recovered.image).read_bytes() == b"first version"
     with ZipFile(source, "w") as archive:
         archive.writestr("godzilla_1_13_0.raw", b"new version")
-    updated, _ = player.prepare_image(source)
+    updated, _ = player.read_source(source)
     assert updated.image_version == "1.13.0"
     assert Path(updated.image).read_bytes() == b"new version"
     assert identify.call_count == 3

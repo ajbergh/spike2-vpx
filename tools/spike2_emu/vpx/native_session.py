@@ -445,7 +445,17 @@ class NativeLaunch:
                                 f"ELF SHA-256 {profile.elf_sha256}\n{identities}\n{retry_note}", encoding="utf-8")
         options = {}
         if self.shared_guest:
-            options["guest_tar"] = self.shared_guest.stage(self.session, self.cancelled.is_set)
+            if self.card.resolve() != self.shared_guest.rom.resolve():
+                raise ValueError("The selected ROM differs from the verified guest.")
+            if os.name == "nt":
+                # Deny replacement and writes from verification through engine shutdown.
+                import win32file
+                for path in (self.card, self.shared_guest.pack):
+                    handle = win32file.CreateFile(str(path), win32file.GENERIC_READ, win32file.FILE_SHARE_READ,
+                                                  None, win32file.OPEN_EXISTING, 0, None)
+                    self._attempt.callback(handle.Close)
+            options["guest_index"] = self.shared_guest.stage(self.session, self.cancelled.is_set)
+            options["companion"] = self.shared_guest.pack
         command = native_card.engine_command(self.runtime, self.card, profile, self.upper,
                                              self.scratch, self.mains_hz,
                                              fallback_table_dir=fallback_table_dir, **options)

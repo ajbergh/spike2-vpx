@@ -72,18 +72,20 @@ def review(player, image, table, mode, progress, expected="", expected_game="", 
     if mode not in (READY, CONVERT, UNSPIKE):
         raise ValueError("Choose a table preparation method.")
     table = file_of_type(table, ".vpx")
-    game, _ = player.prepare_image(image, progress=progress)
+    saved = next((row for row in player.library() if Path(row.image) == Path(image)), None)
+    game, _ = player.prepare_image(image, saved, progress=progress)
     if expected_game and game.name != expected_game:
         raise ValueError(f"The catalog selection requires {expected_game}. The image contains {game.name}.")
     old = existing_pairing(player, game)
     if old:
         if old.imported_set != game.imported_set:
             raise ValueError("The saved ROM ZIP now identifies a different set. Choose another file.")
-        game = replace(old, image_version=game.image_version or old.image_version)
+        game = replace(old, image_version=game.image_version or old.image_version,
+                       native_pack=old.native_pack or game.native_pack, source_card=old.source_card or game.source_card)
     signatures = inputs(game, table)
     if mode == UNSPIKE:
         if expected or game.vpmu_only:
-            raise ValueError("VPMU ROM sets require VPMU. Choose a raw card for UnSpike.")
+            raise ValueError("Standalone sets require VPMU. Import the original card with UnSpike installed.")
         if not player.setup.vpx_executable(vr=player.setup.vr_wanted()):
             raise ValueError("Choose a player in Setup before preparing an UnSpike table.")
         if player.setup.check_native_runtime().state != "Ready":
@@ -124,7 +126,7 @@ def review(player, image, table, mode, progress, expected="", expected_game="", 
         rom = vpmu.table_set(table, game.title, game.imported_set)
         if expected and expected != rom.name:
             raise ValueError(f"Selected set {expected} does not match the table's {rom.name}.")
-        home = player.setup.data / "vpmu/pinmame"
+        home = player.rom_home(game)
         local = table.parent / "pinmame/roms"
         local_set = local / (rom.name + ".zip")
         if local_set.is_file():
@@ -137,7 +139,8 @@ def review(player, image, table, mode, progress, expected="", expected_game="", 
         if local_set.is_file():
             details += f"\nVerified the table's local ROM set at {local_set}."
         elif local.is_dir():
-            details += f"\nPlay will prepare a copy in {local}."
+            action = "link the verified ROM" if game.imported_set else "prepare a copy"
+            details += f"\nPlay will {action} in {local}."
     if expected and key != expected:
         raise ValueError(f"Selected set {expected} does not match the prepared set {key}.")
     if signatures != inputs(game, table):

@@ -118,12 +118,25 @@ both tabs in Library.
 
 Run `python -m pytest -q tests/test_shared_rom.py tests/test_vpmu_batch.py`
 with the Windows dependencies installed. The fixtures use synthetic data.
+New imports read [Plugin.PinMAME] PinMAMEPath from the VPX 10.9 profile
+and publish to its roms subfolder. Test with a temporary profile and check
+that an unset folder stops preparation before extraction. The launch-only
+[Plugin.VPMU] override does not configure the import destination.
 The app stores private companions by SHA-256 in native/rom-packs. A pack
 binds a native profile schema, executable identity, local libraries and
 the exact ROM digest. Keep these files out of source, logs and releases.
 Rebuild a stale companion from its source card. The ZIP remains usable
-by VPMU without the companion. UnSpike builds a temporary USTAR guest
-filesystem in its existing session directory and removes it on shutdown.
+by VPMU without the companion. New imports extract zipped cards into
+temporary storage and keep the original archive path for explicit restore.
+Legacy managed card cleanup still requires the original checks.
+
+The patched Windows engine accepts --rom-index followed by the session index,
+ROM ZIP and companion ZIP. The launcher locks both archives against changes,
+verifies their hashes and indexes stored member offsets. The engine maps
+both archives read-only and validates each index range before starting.
+Rebuild the native engine with the matching patch. Set SPIKE2_NATIVE_TEST_RUNTIME
+to the built runtime directory to exercise the synthetic ARM ZIP64 launch in
+tests/test_shared_rom.py.
 
 For live validation use an isolated registered controller, original card,
 matching table and separate application data. Compare both engines, then

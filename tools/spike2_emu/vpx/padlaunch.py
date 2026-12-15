@@ -126,6 +126,26 @@ def game_for(title):
     return game if isinstance(game, str) and game else title
 
 
+def shared_card(game, card):
+    """Resolve a legacy map's exact RAW reference through the saved pairing.
+
+    The pairing and its history change atomically. Keeping the original kit
+    registration lets Restore cards undo the redirect without editing maps.
+    """
+    if Path(card).suffix.lower() != ".raw":
+        return card
+    try:
+        saved = json.loads((Path(DATA_ROOT) / "setup.json").read_text(encoding="utf-8"))
+        for row in saved.get("games", ()):
+            if (isinstance(row, dict) and row.get("title") == game and row.get("native_pack")
+                    and row.get("imported_set") and row.get("source_card")
+                    and Path(row["source_card"]) == Path(card) and Path(row["image"]).suffix.lower() == ".zip"):
+                return row["image"]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    return card
+
+
 def card_for(title, platform="spike2"):
     """Find the SPIKE 2 card image for this title."""
     env = os.environ.get("PAD_VPX_CARD")
@@ -135,6 +155,8 @@ def card_for(title, platform="spike2"):
     game = game_for(title)
     for key in dict.fromkeys((title, game)):
         card = (kit.get("cards") or {}).get(key)
+        if card and platform == "spike2":
+            card = shared_card(game, card)
         if card and os.path.isfile(card):
             return card
     for lib in libraries(platform, kit):
@@ -145,7 +167,8 @@ def card_for(title, platform="spike2"):
             # of one version, the stock Release build over a custom one beside
             # it (turtles_pro-1_59_0.1987-upscaled tied with the Release and
             # was taken - PAD-811); `padvpx card` names a custom one
-            return max(found, key=lambda p: (_version_key(p), ".Release." in os.path.basename(p)))
+            card = max(found, key=lambda p: (_version_key(p), ".Release." in os.path.basename(p)))
+            return shared_card(game, card) if platform == "spike2" else card
     return None
 
 

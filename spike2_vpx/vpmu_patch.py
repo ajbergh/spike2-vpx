@@ -107,7 +107,8 @@ def convert(player, game, source, progress, mapping=None, *, preview=False, fade
             review_script=False):
     source = check_source(source, game.imported_set)
     root = player.setup.data / "vpmu"
-    home = root / "pinmame"
+    root.mkdir(parents=True, exist_ok=True)
+    home = player.rom_home(game)
     rom = player.prepare_vpmu_rom(game, home, progress)
     args = ["--rom", home / "roms" / (rom.name + ".zip")]
     if fades:

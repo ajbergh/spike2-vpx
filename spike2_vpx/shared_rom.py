@@ -5,9 +5,9 @@ from hashlib import file_digest
 import json
 from pathlib import Path
 import re
-import tarfile
+import struct
 from tempfile import TemporaryDirectory
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from spike2_vpx import storage, vpmu
 
@@ -45,8 +45,8 @@ def members(archive, title):
         if name.casefold() in seen or item.compress_type or item.flag_bits & 1:
             raise ValueError("Conflicting, encrypted or compressed shared ROM member.")
         seen.add(name.casefold())
-        # Refuse names the engine's simple USTAR reader cannot represent before switching.
-        tarfile.TarInfo(name).tobuf(format=tarfile.USTAR_FORMAT)
+        if len(name.encode("utf-8")) >= 4096 or name.count("/") >= 128 or chr(0) in name:
+            raise ValueError("Invalid shared ROM path.")
         yield name, item
 
 
@@ -65,7 +65,7 @@ def create_pack(data, runtime, card, rom, profile, source):
         with ZipFile(path, "w") as pack:
             manifest = dict(schema=native_card.PROFILE_SCHEMA, profile=asdict(profile),
                             rom=digest(rom), source=source)
-            pack.writestr("profile.json", json.dumps(manifest))
+            pack.writestr(ZipInfo("profile.json"), json.dumps(manifest))
             for lib in LIBRARIES:
                 if any(folder + lib in names for folder in ("lib/", "usr/lib/")):
                     continue
@@ -74,7 +74,7 @@ def create_pack(data, runtime, card, rom, profile, source):
                     target = reader.resolve(profile.root_part, "/" + name, "")
                     content = reader._inspect(profile.root_part, "read", target)
                     if content:
-                        pack.writestr(name, content)
+                        pack.writestr(ZipInfo(name), content)
                         break
                 else:
                     raise ValueError(f"Missing {lib}. Keep this game on the original card.")
@@ -96,29 +96,35 @@ class Guest:
     key: str
 
     def stage(self, directory, cancelled):
-        """Produce a temporary read-only lower filesystem, never extract host paths."""
+        """Index stored ZIP ranges for UnSpike without copying any payload."""
         before = vpmu.signature(self.rom), vpmu.signature(self.pack)
         if digest(self.pack) != self.key or digest(self.rom) != self.manifest["rom"]:
             raise ValueError("Shared ROM or companion changed. Restore the card and migrate again.")
-        target = directory / "guest.tar"
-        with ZipFile(self.rom) as archive, ZipFile(self.pack) as pack:
-            files = list(members(archive, self.profile.game))
+        target = directory / "guest.idx"
+        with ZipFile(self.rom) as archive, ZipFile(self.pack) as pack, target.open("xb") as index:
+            index.write(b"S2VZIP01")
             extras = [(item.filename, item) for item in pack.infolist() if item.filename != "profile.json"]
             allowed = {folder + lib for folder in ("lib/", "usr/lib/") for lib in LIBRARIES}
             if any(name not in allowed for name, _ in extras):
                 raise ValueError("Unexpected UnSpike companion library.")
-            vpmu.require_space(directory, sum(i.file_size + 1024 for _, i in files + extras) + 10240)
-            with tarfile.open(target, "x", format=tarfile.USTAR_FORMAT) as tar:
-                for container, entries in ((archive, files), (pack, extras)):
-                    for name, item in entries:
-                        if cancelled():
-                            raise RuntimeError("Shared ROM launch cancelled.")
-                        info = tarfile.TarInfo(name)
-                        info.mode, info.size = 0o755, item.file_size
-                        with container.open(item) as stream:
-                            tar.addfile(info, stream)
+            seen = set()
+            for which, container, entries in ((0, archive, members(archive, self.profile.game)), (1, pack, extras)):
+                for name, item in entries:
+                    if cancelled():
+                        raise RuntimeError("Shared ROM launch cancelled.")
+                    if (name.casefold() in seen or item.compress_type or item.flag_bits & 1
+                            or item.compress_size != item.file_size):
+                        raise ValueError("Invalid stored shared ROM member.")
+                    seen.add(name.casefold())
+                    # ZipFile.open checks the local header, name and overlapping ranges.
+                    # The next byte is the payload, including for ZIP64 local headers.
+                    with container.open(item):
+                        offset = container.fp.tell()
+                    path = ("/" + name).encode("utf-8")
+                    index.write(struct.pack("<BQQH", which, offset, item.file_size, len(path)))
+                    index.write(path)
         if before != (vpmu.signature(self.rom), vpmu.signature(self.pack)):
-            raise ValueError("The shared files changed while staging. Retry the launch.")
+            raise ValueError("The shared files changed while indexing. Retry the launch.")
         return target
 
 
@@ -160,36 +166,37 @@ def switch(player, old, new):
         changes = {k: getattr(new, k) for k in ("image", "imported_set", "source_card", "native_pack")}
         matches[0].update(changes, image_version=new.image_version)
         for row in settings.get("pairing_history", []):
-            if (prior := game_from_row(row)) and prior.title == old.title and prior.image == old.image:
-                row.update(changes)
+            if (prior := game_from_row(row)) and prior.title == old.title and Path(prior.image) == Path(old.image):
+                row.update(changes, image_version=new.image_version)
         return True
 
     player.setup.update_settings(change)
     return new
 
 
-def automatic(player, game, progress):
-    """Run only after the ordinary card pairing has been saved successfully."""
-    if game.imported_set or player.setup.settings.get("share_new_cards") is not True:
-        return game, ""
-    try:
-        migrated = migrate(player, game, progress)
-    except (OSError, ValueError, RuntimeError, BadZipFile) as error:
-        return game, f"Kept the raw card. ROM sharing failed. {error}"
-    return migrated, f"Shared ROM {migrated.imported_set} ready."
-
-
-def migrate(player, game, progress):
-    import native_card
+def migrate(player, game, progress, *, destination=None):
     import native_session
 
     runtime = native_session.configured_runtime()
     if not runtime or game.imported_set or Path(game.image).suffix.lower() != ".raw":
         raise ValueError("Choose a legacy card with an installed UnSpike runtime.")
+    home = player.import_home()
+    if destination is not None and home != destination:
+        raise ValueError("The VPX PinMAME folder changed. Review the destination and retry.")
+    prepared = prepare(player, game, progress, home, runtime,
+                       player.native_map_title(game.title) or game.title)
+    return switch(player, game, prepared)
+
+
+def prepare(player, game, progress, home, runtime, title, *, origin=None):
+    """Build the ZIP and companion without modifying the library."""
+    import native_card
+
     card = Path(game.image)
     source = vpmu.signature(card)
-    home = player.setup.data / "vpmu/pinmame"
-    rom = player.prepare_vpmu_rom(game, home, lambda text, _: progress(text))
+    origin = origin or card
+    original = vpmu.signature(origin)
+    rom = player.prepare_vpmu_rom(game, home, lambda text, _: progress(text), origin=origin)
     path = home / "roms" / (rom.name + ".zip")
     before = vpmu.signature(path)
     if rom.title != game.title or vpmu.inspect_set(path, rom.name) != rom:
@@ -197,20 +204,20 @@ def migrate(player, game, progress):
     if game.vpmu_table:
         vpmu.table_set(Path(game.vpmu_table), game.title, rom.name)
     progress("Preparing local UnSpike libraries and save identity…")
-    title = game.title
     if game.table and Path(game.table).is_file():
         import play_spike2
         table = Path(game.table)
         title = play_spike2.read_title(table, play_spike2.embedded_script(table))
-    profile = native_card.derive_profile(runtime, card, title, player.setup.data / "native/profiles")
+    cache = player.setup.data / "native/profiles" if origin == card else None
+    profile = native_card.derive_profile(runtime, card, title, cache)
     if profile.game != game.title:
         raise ValueError("The native profile does not match this game.")
     check_save_path(player.setup.data, profile)
-    key = create_pack(player.setup.data, runtime, card, path, profile, source)
-    if source != vpmu.signature(card) or before != vpmu.signature(path):
+    key = create_pack(player.setup.data, runtime, card, path, profile, original)
+    if source != vpmu.signature(card) or original != vpmu.signature(origin) or before != vpmu.signature(path):
         raise ValueError("Files changed during migration. Original pairing kept.")
-    return switch(player, game, replace(game, image=str(path), imported_set=rom.name,
-                  source_card=game.image, native_pack=key, image_version=rom.version))
+    return replace(game, image=str(path), imported_set=rom.name,
+                   source_card=str(origin), native_pack=key, image_version=rom.version)
 
 
 def download_for(settings, game):
@@ -272,7 +279,11 @@ def restore(player, game):
     card = Path(game.source_card)
     if not game.native_pack:
         raise ValueError("Choose a shared ROM.")
-    if not card.is_file():
+    if card.suffix.lower() == ".zip":
+        if not card.is_file():
+            raise ValueError("Locate the original ZIP download before restoring the card.")
+        card = Path(player.import_archive(card, game).image)
+    elif not card.is_file():
         download = download_for(player.setup.settings, game)
         card = Path(player.import_archive(download, game).image)
     player.inspect_image(card, game)

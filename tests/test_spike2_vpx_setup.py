@@ -894,6 +894,37 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertIn("Locate the original VPX", window.card_buttons[0][1].cget("text"))
             self.assertIn("Convert to VPMU", window.patch_button.cget("text"))
 
+    def test_first_check_offers_raw_upgrade_once_and_allows_deferral(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            app = setup.Setup(folder, log_to_file=False)
+            image = Path(folder) / "old.raw"
+            image.write_bytes(b"original")
+            app.settings["games"] = [{"title": "godzilla_le", "image": str(image)}]
+            app.save()
+            window = self.player(root, app)
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            checks = {"vpx": setup.Check("Ready", "")}
+            with patch.object(self.desktop["batch_ui"], "Dialog") as wizard:
+                for _ in range(2):
+                    window.show_checks(window.with_library_snapshot(lambda: checks)())
+                    root.update_idletasks()
+                wizard.assert_called_once()
+                entries = wizard.call_args.kwargs["upgrade"]
+                self.assertEqual([r.source for r in entries], [image])
+            dialog = self.desktop["batch_ui"].Dialog(window, upgrade=entries)
+            self.assertEqual(dialog.buttons["Close"].cget("text"), "Ask later")
+            with patch.object(window.player, "import_home", side_effect=ValueError("Configure VPX 10.9")), \
+                    patch.object(self.desktop["messagebox"], "showerror") as error:
+                dialog.buttons["Share ROMs"].invoke()
+                error.assert_called_once()
+            dialog.buttons["Close"].invoke()
+            self.assertEqual(app._read_settings()["games"][0]["image"], str(image))
+            self.assertNotIn("keep_raw_cards", app.settings)
+            self.assertEqual(image.read_bytes(), b"original")
+
     def test_first_check_prunes_the_table_cache_once_in_its_worker(self):
         window = Mock(prune_pending=True)
         window.player.library.return_value = []

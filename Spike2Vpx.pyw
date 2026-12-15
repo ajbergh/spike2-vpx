@@ -20,7 +20,7 @@ from spike2_vpx.player import (STERN_IMAGES, TABLE_TEST_LABELS, Player, artwork_
                                supported_tables)
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
 from native_card import card_label, hash_image
-from spike2_vpx import (add_table, add_table_ui, backglass, batch_ui, cabinet, collection, community, dif_page, dof,
+from spike2_vpx import (add_table, add_table_ui, backglass, batch, batch_ui, cabinet, collection, community, dif_page, dof,
                         library_page, log_health, platforms, readiness, standalone_ui, support, vpmu, vpmu_patch)
 import padisplay
 import padvpx
@@ -161,6 +161,7 @@ class PlayerWindow:
         # The prepared-table cache is pruned by the first setup check, off the UI thread.
         self.player = Player(setup, prune=False)
         self.prune_pending = True
+        self.upgrade_rows = None
         self.results = queue.Queue()
         self.saved = []
         self.visible_games = []
@@ -1919,6 +1920,8 @@ class PlayerWindow:
                 return work()
             finally:
                 self.file_snapshot = self.library_files()
+                if self.upgrade_rows is None:
+                    self.upgrade_rows = batch.legacy_cards(self.player)
         return run
 
     def library_files(self):
@@ -1984,6 +1987,17 @@ class PlayerWindow:
                                "Repair" if "Repair needed" in required_states else "Set up")
         if prompt_vpx and not self.vpx_prompted and checks["vpx"].state == "Missing" and not self.vpx_choices:
             self.root.after_idle(self.prompt_for_vpx)
+        if self.upgrade_rows:
+            self.root.after_idle(self.offer_rom_upgrade)
+
+    def offer_rom_upgrade(self):
+        if not self.upgrade_rows:
+            return
+        if self.busy or self.root.grab_current() is not None:
+            self.root.after(500, self.offer_rom_upgrade)
+            return
+        rows, self.upgrade_rows = self.upgrade_rows, []
+        batch_ui.Dialog(self, upgrade=rows)
 
     def prompt_for_vpx(self):
         if self.vpx_prompted or self.busy or self.checks["vpx"].state != "Missing":
@@ -2130,11 +2144,9 @@ class PlayerWindow:
 
     def load_image(self, path, expected=None):
         def work():
-            from spike2_vpx import shared_rom
-            image, _ = self.player.prepare_image(path, expected, progress=self.report_activity)
+            image, note = self.player.prepare_image(path, expected, progress=self.report_activity)
             self.report_activity("Saving the game to the library…")
             image, removed_version = self.player.install_image(image, expected)
-            image, note = shared_rom.automatic(self.player, image, self.report_activity)
             return image, removed_version, note
 
         def done(result):

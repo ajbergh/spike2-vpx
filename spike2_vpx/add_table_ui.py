@@ -74,8 +74,8 @@ class Wizard:
         self.method.trace_add("write", options)
         options()
         ttk.Label(form, wraplength=510, style="Hint.TLabel",
-                  text="Checking may cache an extracted card and verified ROM. Conversion uses automatic detection by default "
-                       "and creates a separate copy only after review.").grid(
+                  text="Checking a new image saves the ROM in the VPX 10.9 PinMAME folder and may extract a card. "
+                       "Conversion creates a separate table copy after review.").grid(
                            row=10, columnspan=2, sticky="w", pady=(12, 0))
         self.results = ttk.Frame(pane)
         style = ttk.Style(win)
@@ -195,9 +195,8 @@ class Wizard:
     def save(self, plan, play):
         app = self.app
         def work():
-            from spike2_vpx import shared_rom
             prepared = add_table.finish(app.player, plan, app.report, app.choose_map_variant)
-            return shared_rom.automatic(app.player, prepared, app.report_activity)
+            return prepared, f"ROM: {prepared.image}"
         def done(result):
             prepared, note = result
             self.win.destroy()

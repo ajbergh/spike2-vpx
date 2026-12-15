@@ -37,7 +37,11 @@ def test_external_launch(machine, tmp_path, monkeypatch, key):
     source = machine(key)
     setup = Setup(tmp_path / "profile")
     player = Player(setup)
+    home = tmp_path / "Visual PinMAME"
+    home.mkdir()
+    monkeypatch.setattr(player, "import_home", lambda: home)
     game, _ = player.prepare_image(source)
+    assert Path(game.image) == home / "roms" / (key + ".zip")
     assert game.imported_set == key and game.uses_vpmu and game.name == platforms.machine(key)["title"]
     table = tmp_path / "table.vpx"
     table.touch()
@@ -78,7 +82,7 @@ def test_external_launch(machine, tmp_path, monkeypatch, key):
     monkeypatch.setattr(vpmu.subprocess, "Popen", popen)
     assert player.play(game, Mock(), vr=False, vpx_arguments="") == 0
     assert popen.call_args.args[0][-2:] == ["-play", str(table)]
-    assert (setup.data / "vpmu/pinmame/roms" / (key + ".zip")).read_bytes() == source.read_bytes()
+    assert (home / "roms" / (key + ".zip")).read_bytes() == source.read_bytes()
     assert "PinMAMEPath" not in ini.read_text()
     for handler in setup.log.handlers:
         handler.close()

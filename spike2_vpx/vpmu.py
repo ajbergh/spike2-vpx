@@ -231,9 +231,11 @@ def signature(path):
     return [str(path.resolve()), info.st_size, info.st_mtime_ns, info.st_ino]
 
 
-def prepare(image, home, rom, imported, progress, cache, *, title=None):
+def prepare(image, home, rom, imported, progress, cache, *, title=None, origin=None):
     """Publish only after the builder output matches this table's exact set."""
-    source = signature(image)
+    # Temporary raw paths change on each import. Cache against the original download.
+    staged_image = signature(image)
+    source = signature(origin) if origin else staged_image
     builder = signature(BUILDER) if BUILDER.is_file() else None
     # Without a native card probe the builder identifies both title and revision.
     candidates = [rom] if rom else [s for s in catalog().values() if title is None or s.title == title]
@@ -268,7 +270,7 @@ def prepare(image, home, rom, imported, progress, cache, *, title=None):
             require_space(work, image.stat().st_size)
             shutil.copyfile(image, staged)
             inspect_set(staged, rom.name)
-        if source != signature(image):
+        if staged_image != signature(image) or (origin and source != signature(origin)):
             raise ValueError("The source image changed during preparation. Try again.")
         if not existing:
             publish(staged, target)
@@ -282,6 +284,23 @@ def prepare(image, home, rom, imported, progress, cache, *, title=None):
                 and len(previous_record) == 3 and previous_record[1:] == [actual, builder]):
             cache[str(target)] = [source, actual, builder]
         return rom
+
+
+def link_local_set(image, directory, rom):
+    """VPX gives table-local ROM directories precedence over PinMAMEPath."""
+    target = directory / (rom.name + ".zip")
+    if target.is_file():
+        return  # Verified by prepare(), never replace a user's existing set.
+    inspect_set(image, rom.name)
+    try:
+        target.hardlink_to(image)
+    except FileExistsError:
+        if not target.is_file():
+            raise
+    except OSError as error:
+        raise ValueError(f"VPX uses {directory} first. Could not link the verified ROM there. "
+                         "Use a table folder without a local pinmame/roms directory or put the "
+                         "table on the same drive as the ROM.") from error
 
 
 def publish(staged, target):

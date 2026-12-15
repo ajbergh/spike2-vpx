@@ -18,12 +18,11 @@ def test_discovery_prepare_preserves_existing_pairings(tmp_path):
     download.touch()
     (folder / "original.vpx").touch()
     assert batch.sources([tmp_path, raw, folder]) == (sorted([raw, download]), [])
-    old = Game("demo", str(raw), table="keep.vpx", favorite=True)
+    old = Game("demo", str(tmp_path / "demo_100.zip"), imported_set="demo_100", table="keep.vpx", favorite=True)
     player = Mock()
     player.setup.data = tmp_path
     player.library.return_value = [old]
-    player.prepare_image.return_value = Game("demo", str(raw)), ""
-    player.prepare_vpmu_rom.return_value.name = "demo_100"
+    player.prepare_image.return_value = Game("demo", old.image, imported_set=old.imported_set), ""
     entry = batch.Entry(raw)
     entry.perform(player, "Prepare", Mock())
     assert entry.complete and "kept" in entry.detail
@@ -107,8 +106,8 @@ def test_explorer_drop_and_queue_controls(tmp_path):
         root.update()
         assert dialog.buttons["Share ROMs"].instate(["!disabled"])
         assert dialog.buttons["Clean up"].instate(["disabled"])
-        dialog.auto_button.invoke()
-        app.setup.update_settings.assert_called_once()
+        assert not hasattr(dialog, "auto_button")
+        app.setup.update_settings.assert_not_called()
         dialog.close()
     finally:
         root.destroy()
