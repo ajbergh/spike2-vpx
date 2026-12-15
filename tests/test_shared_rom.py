@@ -167,7 +167,7 @@ def test_upgrade_wizard_confirms_selected_cards_and_refreshes_library(legacy, tm
         assert str(tmp_path / "PinMAME/roms") in confirm.call_args.args[1]
         dialog.buttons["Share ROMs"].invoke()
         assert dialog.rows[first].status == "Shared" and dialog.rows[second].status == "Raw card"
-        assert player.library()[0].native_pack and Path(game.image).exists()
+        assert player.library()[0].native_pack and not Path(game.image).exists()
         app.reload_library.assert_called_once()
         dialog.buttons["Don’t ask again"].invoke()
         assert player.setup.settings["keep_raw_cards"] == [str(extra)]
@@ -196,6 +196,43 @@ def test_upgrade_direct_registration_without_a_saved_game(legacy, tmp_path, monk
     assert player.library() == [entry.game]
     assert padlaunch.card_for("demo") == entry.game.image
     assert external.read_bytes() == b"synthetic" and not batch.legacy_cards(player)
+
+
+def test_startup_migration_removes_converted_raw_only_after_success(legacy):
+    player, game = legacy
+    source = Path(game.image)
+    entry = batch.Entry(source, game)
+
+    entry.perform(player, "Share ROMs", Mock(), remove_source=True)
+
+    assert not source.exists()
+    assert Path(entry.game.image).is_file()
+    assert entry.game.source_card == str(source)
+
+
+def test_startup_migration_failure_keeps_original_raw(legacy, monkeypatch):
+    player, game = legacy
+    source = Path(game.image)
+    entry = batch.Entry(source, game)
+    monkeypatch.setattr(shared_rom, "migrate", Mock(side_effect=ValueError("conversion failed")))
+
+    with pytest.raises(ValueError, match="conversion failed"):
+        entry.perform(player, "Share ROMs", Mock(), remove_source=True)
+
+    assert source.is_file()
+    assert player.library() == [game]
+
+
+def test_startup_migration_keeps_raw_referenced_by_another_game(legacy):
+    player, game = legacy
+    source = Path(game.image)
+    player.save(Game("other", str(source)))
+    entry = batch.Entry(source, game)
+
+    with pytest.raises(ValueError, match="Another game still references"):
+        entry.perform(player, "Share ROMs", Mock(), remove_source=True)
+
+    assert source.is_file()
 
 
 def test_upgrade_redirects_map_variants_and_exports(legacy, tmp_path, monkeypatch):

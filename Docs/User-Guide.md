@@ -120,9 +120,10 @@ cards. It skips cards already used as backups for shared ROMs.
 Successful conversions update the saved pairing and its history. Direct
 table launches and previously exported app launchers follow the new ROM.
 Table files and map wiring stay unchanged. Each game keeps its engine and
-saves. Failed conversions leave the previous pairing available. Original
-RAW files still take up space until you choose to remove eligible copies
-through [Clean up](#share-a-rom-between-vpx-108-and-109).
+saves. After the ZIP and UnSpike companion are verified and the pairing is
+updated, the wizard removes that converted RAW file. Failed conversions leave
+the original RAW and previous pairing available. Keep a separate backup if
+you may need to restore or rebuild from the original card.
 
 ### Choose your VPX version
 
@@ -294,9 +295,9 @@ New SPIKE 2 card imports automatically prepare a shared ROM when the UnSpike
 runtime and a matching map are available. Keep the original card or download.
 Importing a zipped card may need temporary space for the extracted RAW and
 the new ROM. The app releases the temporary RAW when preparation finishes,
-including after an error. Original downloads and user-supplied RAW files stay
-in place. If only VPMU is available, import the card again after setting up
-UnSpike to add its companion.
+including after an error. For new imports, original downloads and
+user-supplied RAW files stay in place. If only VPMU is available, import the
+card again after setting up UnSpike to add its companion.
 
 For existing raw entries, open **Games → VPMU batch → Load library cards**.
 Select the games to migrate and click **Share ROMs**.

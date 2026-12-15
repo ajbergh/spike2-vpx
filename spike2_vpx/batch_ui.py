@@ -115,7 +115,8 @@ class Dialog:
             self.add(upgrade)
             self.hint.configure(text="Select cards to convert, then review the destination. Both engines will use "
                                 "one verified ZIP per game. UnSpike also needs a small local companion. "
-                                "Your tables, maps, saves and original RAW files stay in place. "
+                                "Your tables, maps and saves stay in place. Successfully converted RAW files "
+                                "are removed; failed conversions keep their originals. "
                                 "Use Ctrl or Shift to select multiple cards.")
             return
         drop = accept_files(win, self.discover)
@@ -243,7 +244,8 @@ class Dialog:
                 "Share ROMs": f"Save new VPMU ZIPs in {folder}? Existing shared games keep their ZIP "
                               "and rebuild only the UnSpike companion from the original source.\n\n"
                               "Update the selected game pairings and direct table launches after verification. "
-                              "Original RAW files stay in place. Games that fail keep their current pairing.",
+                              f"{'The startup wizard removes each converted RAW after verification.' if self.upgrade else 'Original RAW files stay in place.'} "
+                              "Games that fail keep their current pairing.",
                 "Restore cards": "Switch these entries back to their original raw cards? ZIPs are kept.",
                 "Clean up": "Permanently delete the selected managed raw copies? Only copies with a verified "
                             "original ZIP download and successful shared UnSpike playback qualify. "
@@ -323,5 +325,5 @@ class Dialog:
             self.selection()
             self.advance()
         self.app.start(lambda: row.perform(self.app.player, self.queue.operation, self.app.report_activity,
-                                           destination=self.destination),
+                                           destination=self.destination, remove_source=self.upgrade),
                        finished, f"{self.queue.operation} · {row.source.name}", finished)

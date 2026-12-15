@@ -24,7 +24,7 @@ For supported cards, the app also creates a private [UnSpike companion](Docs/Use
 so both engines can read the same ZIP directly. New imports keep the original
 download and discard the temporary RAW after preparation.
 On upgrade, the [RAW conversion wizard](Docs/User-Guide.md#convert-existing-raw-cards)
-offers to update existing pairings while keeping the original cards.
+updates existing pairings and removes each original RAW only after a successful conversion.
 Use [Add table](Docs/User-Guide.md#add-a-table) in Games or Supported Tables
 to review the files and conversion warnings before saving a pairing.
 [Chicago Gaming and FunHouse 2.0](Docs/User-Guide.md#chicago-gaming-and-funhouse-20)

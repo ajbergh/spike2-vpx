@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from spike2_vpx import add_table, shared_rom, storage
+from spike2_vpx import add_table, shared_rom, storage, vpmu
 
 
 def sources(paths):
@@ -128,10 +128,12 @@ class Entry:
     plan: add_table.Review | None = None
     complete: bool = False
 
-    def perform(self, player, operation, progress, *, destination=None):
+    def perform(self, player, operation, progress, *, destination=None, remove_source=False):
         if operation in ("Share ROMs", "Restore cards", "Clean up"):
             self.plan = None
             if operation == "Share ROMs":
+                source = self.source if remove_source and self.source.suffix.lower() == ".raw" else None
+                before = vpmu.signature(source) if source else None
                 if self.game:
                     self.game = shared_rom.migrate(player, self.game, progress, destination=destination)
                 else:
@@ -147,7 +149,11 @@ class Entry:
                         if Path(existing.source_card) != self.source:
                             raise ValueError("This ROM is already paired with another source. Review Games.")
                     self.game, _ = player.install_image(prepared)
-                self.detail = f"Verified {self.game.image}\nOriginal retained at {self.game.source_card}"
+                if source:
+                    remove_converted_raw(player, source, self.game, before)
+                    self.detail = f"Verified {self.game.image}\nRemoved converted RAW at {source}"
+                else:
+                    self.detail = f"Verified {self.game.image}\nOriginal retained at {self.game.source_card}"
                 self.status = "Shared"
             elif operation == "Restore cards":
                 self.game = shared_rom.restore(player, self.game)
@@ -202,6 +208,21 @@ class Entry:
             self.status = "Unsupported"
         else:
             self.status = "Needs attention"
+
+
+def remove_converted_raw(player, source, game, before):
+    """Delete a startup-migrated RAW only while it is unchanged and no other game uses it."""
+    if not source.exists() and not source.is_symlink():
+        return
+    if source.is_symlink() or not source.is_file() or vpmu.signature(source) != before:
+        raise ValueError("The original RAW changed during migration. Keep it and review the game.")
+    resolved = source.resolve()
+    for saved in player.library():
+        if saved == game:
+            continue
+        if any(path and Path(path).resolve() == resolved for path in (saved.image, saved.source_card)):
+            raise ValueError("Another game still references this RAW. Keep it and review the library.")
+    source.unlink()
 
 
 class Queue:
