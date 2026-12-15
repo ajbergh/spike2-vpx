@@ -119,13 +119,20 @@ both tabs in Library.
 Run `python -m pytest -q tests/test_shared_rom.py tests/test_vpmu_batch.py`
 with the Windows dependencies installed. The fixtures use synthetic data.
 New imports read [Plugin.PinMAME] PinMAMEPath from the VPX 10.9 profile
-and publish to its roms subfolder. Test with a temporary profile and check
+and publish to its roms subfolder. Resolve the VPX settings file on each
+attempt, including explicit -Ini or -PrefPath arguments. The private launch
+profile can contain stale paths. Test with a temporary profile and check
 that an unset folder stops preparation before extraction. The launch-only
 [Plugin.VPMU] override does not configure the import destination.
 The app stores private companions by SHA-256 in native/rom-packs. A pack
 binds a native profile schema, executable identity, local libraries and
 the exact ROM digest. Keep these files out of source, logs and releases.
-Rebuild a stale companion from its source card. The ZIP remains usable
+The video_pipeline marker identifies packs with the GStreamer 0.10 core,
+ISO MP4 and VPU plugins. The builder follows ELF DT_NEEDED dependencies
+and reuses libraries in the ROM ZIP. The shared guest scans plugins in
+process with a session-local registry. Check that qtdemux, queue, vpudec
+and fakesink all load before assessing LCD output and sound. Rebuild an
+older companion with Share ROMs on its shared entry. The ZIP remains usable
 by VPMU without the companion. New imports extract zipped cards into
 temporary storage and keep the original archive path for explicit restore.
 Legacy managed card cleanup still requires the original checks.

@@ -64,7 +64,7 @@ def check_player(player, table, key):
         raise ValueError("Choose a VPX 10.9 BGFX x64 player in VPX & plugins.")
     vpmu_install.require_complete(player.setup.data, exe)
     args = standalone.arguments(player.setup.data, exe, player.vpx_arguments())
-    vpmu.runtime(exe, args, key, table)
+    vpmu.runtime(exe, args, key, table, data=player.setup.data)
     return exe
 
 
@@ -135,7 +135,7 @@ def review(player, image, table, mode, progress, expected="", expected_game="", 
         key = player.prepare_vpmu_rom(game, home, report, rom).name
         if rom.version:
             game = replace(game, image_version=rom.version)
-        details = f"Table script matches {key} and loads {platforms.loader(key)}."
+        details = f"Table script matches VPMU set {key}."
         if local_set.is_file():
             details += f"\nVerified the table's local ROM set at {local_set}."
         elif local.is_dir():

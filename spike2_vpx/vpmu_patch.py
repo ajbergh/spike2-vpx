@@ -96,7 +96,7 @@ def check_source(path, key=""):
         if (key not in WPC or [name.lower() for name in names] != [WPC[key]]
                 or not re.search(r'(?im)^[ \t]*LoadVPM\s+"[^"]*",\s*"WPC\.vbs"', script)):
             raise ValueError(f"Choose a ready-made VPMU table for {key} or a tested original WPC revision.")
-    if vpmu.script_set(script) and re.search(r'(?im)^\s*LoadVPMALT\b', script):
+    if vpmu.pad_vpmu_set(script) or (re.search(r'(?im)^\s*LoadVPMALT\b', script) and vpmu.script_set(script)):
         raise ValueError("This looks like a VPMU table. Use Choose table to pair it directly.")
     if play_spike2.patched_script(script) or "==== pad:" in script.lower():
         raise ValueError("Already patched by PAD. Select the original unmodified VPX table.")

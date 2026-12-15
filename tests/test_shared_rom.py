@@ -13,11 +13,28 @@ import zlib
 
 import pytest
 
-from spike2_vpx import batch, shared_rom, vpmu
+from spike2_vpx import batch, shared_rom, standalone, vpmu
 from spike2_vpx.player import Game, Player
 from spike2_vpx_setup import Setup
 import native_card
 import native_session
+
+
+def library(*needed):
+    """Little-endian ARM ELF with PT_LOAD and PT_DYNAMIC, no section headers."""
+    strings = b"\0"
+    entries = []
+    for name in needed:
+        entries.append((1, len(strings)))
+        strings += name.encode() + b"\0"
+    offset = 116 + 8 * (len(entries) + 3)
+    entries.extend([(5, 0x10000 + offset), (10, len(strings)), (0, 0)])
+    size = offset + len(strings)
+    return (struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01", 3, 40, 1, 0,
+                        52, 0, 0x5000400, 52, 32, 2, 0, 0, 0)
+            + struct.pack("<8I", 1, 0, 0x10000, 0, size, size, 5, 4096)
+            + struct.pack("<8I", 2, 116, 0x10074, 0, offset - 116, offset - 116, 4, 4)
+            + b"".join(struct.pack("<II", *entry) for entry in entries) + strings)
 
 
 @pytest.fixture
@@ -46,7 +63,7 @@ def legacy(tmp_path, monkeypatch):
     monkeypatch.setattr(native_card, "derive_profile", lambda *a: profile)
     monkeypatch.setattr(native_card, "identify_game", lambda *a: "demo")
     monkeypatch.setattr(native_card, "CardReader", Mock())
-    native_card.CardReader.return_value._inspect.return_value = b"local"
+    native_card.CardReader.return_value._inspect.return_value = library()
     monkeypatch.setattr(native_card, "boot_switches_for", lambda *a: "")
     monkeypatch.setattr(player, "inspect_image", lambda path, *a, **kw: replace(game, image=str(path)))
     item = vpmu.RomSet("demo_100", "demo", "1", {"game": (7, zlib.crc32(b"program"))})
@@ -84,6 +101,47 @@ def test_upgrade_detection_and_decline_are_scoped_to_existing_cards(legacy, tmp_
     new = tmp_path / "images/new.raw"
     new.touch()
     assert [row.source for row in batch.legacy_cards(player)] == [new]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows upgrade wizard")
+def test_upgrade_retries_after_saving_pinmame_in_vpx(legacy, tmp_path, monkeypatch):
+    import tkinter as tk
+    from spike2_vpx import batch_ui
+
+    player, game = legacy
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    player.setup.settings.pop("vpx_arguments")
+    player.setup.save()
+    exe = player.setup.vpx_executable()
+    ini = tmp_path / "roaming/VPinballX/10.9/VPinballX.ini"
+    ini.parent.mkdir(parents=True)
+    ini.write_text("[Plugin.PinMAME]\nPinMAMEPath =\n")
+    private = standalone.save_profile(tmp_path, exe, ini, {"Plugin.VPMU": {"Enable": 1}})
+    before = private.read_bytes()
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = Mock(root=root, player=player, setup=player.setup, game=game, busy=False)
+        app.start.side_effect = lambda work, done, *_: done(work())
+        error, confirm = Mock(), Mock(return_value=True)
+        monkeypatch.setattr(batch_ui.messagebox, "showerror", error)
+        monkeypatch.setattr(batch_ui.messagebox, "askokcancel", confirm)
+        dialog = batch_ui.Dialog(app, upgrade=batch.legacy_cards(player))
+        convert = dialog.buttons["Share ROMs"]
+        convert.invoke()
+        error.assert_called_once()
+        confirm.assert_not_called()
+        assert player.library() == [game]
+        home = tmp_path / "PinMAME"
+        ini.write_text(f"[Plugin.PinMAME]\nPinMAMEPath = {home}\n")
+        convert.invoke()
+        error.assert_called_once()
+        assert str(ini) in error.call_args.args[1]
+        assert str(home / "roms") in confirm.call_args.args[1]
+        assert Path(player.library()[0].image) == home / "roms/demo_100.zip"
+        assert private.read_bytes() == before
+    finally:
+        root.destroy()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows upgrade wizard")
@@ -205,12 +263,16 @@ def test_shared_roundtrip_and_direct_zip_ranges(legacy, tmp_path, monkeypatch):
                 files[name] = source.read(length)
     for name in ("/games/demo/game", "/games/demo/media/sample", "/lib/test", "/mnt/boot/zImage"):
         assert files[name] == b"program"
-    assert files["/usr/lib/libasound.so.2"] == b"local"
+    assert files["/usr/lib/libasound.so.2"] == library()
+    for plugin in ("libgstcoreelements.so", "libgstisomp4.so", "libmfw_vpu.so"):
+        assert files["/usr/lib/gstreamer-0.10/" + plugin] == library()
     assert "/profile.json" not in files
     command = native_card.engine_command(tmp_path, shared.image, guest.profile, tmp_path, tmp_path,
                                          guest_index=path, companion=guest.pack)
     assert command[1:5] == ["--rom-index", str(path), shared.image, str(guest.pack)]
     assert "--card" not in command and "--tar" not in command
+    assert "GST_REGISTRY_FORK=no" in command
+    assert "GST_PLUGIN_SYSTEM_PATH=/usr/lib/gstreamer-0.10" in command
     entry.perform(player, "Restore cards", Mock())
     assert player.library() == [game] and Path(shared.image).exists()
     with pytest.raises(ValueError, match="companion"):
@@ -322,6 +384,74 @@ def test_changed_rom_and_pack_refused(legacy, tmp_path):
     assert shared_rom.restore(player, shared) == game
 
 
+def test_video_plugin_dependency_chain_and_missing_module(legacy, tmp_path):
+    player, game = legacy
+    reader = native_card.CardReader.return_value
+    reader.resolve.side_effect = lambda part, path, tree: path
+    modules = {
+        "/usr/lib/gstreamer-0.10/libmfw_vpu.so": library("libvpu.so.4"),
+        "/usr/lib/libvpu.so.4": None,
+        "/lib/libvpu.so.4": library("libcodec.so.1"),
+        "/usr/lib/libcodec.so.1": None,
+        "/lib/libcodec.so.1": None,
+    }
+    reader._inspect.side_effect = lambda part, action, path: modules.get(path, library())
+    with pytest.raises(ValueError, match="libcodec"):
+        shared_rom.migrate(player, game, Mock())
+    assert player.library() == [game]
+    modules["/lib/libcodec.so.1"] = library("libvpu.so.4")
+    shared = shared_rom.migrate(player, game, Mock())
+    guest = shared_rom.guest(tmp_path, shared)
+    with ZipFile(guest.pack) as pack:
+        assert pack.namelist().count("lib/libvpu.so.4") == 1
+        assert pack.read("lib/libcodec.so.1") == modules["/lib/libcodec.so.1"]
+    guest.stage(tmp_path, lambda: False)
+
+
+def test_failed_rebuild_preserves_pairing_and_files(legacy, tmp_path):
+    player, game = legacy
+    shared = shared_rom.migrate(player, game, Mock())
+    guest = shared_rom.guest(tmp_path, shared)
+    reader = native_card.CardReader.return_value
+    reader.resolve.side_effect = lambda part, path, tree: path
+    reader._inspect.side_effect = lambda part, action, path: None if path.endswith("libmfw_vpu.so") else library()
+    with pytest.raises(ValueError, match="libmfw_vpu"):
+        shared_rom.migrate(player, shared, Mock())
+    Path(game.image).write_bytes(b"changed source")
+    with pytest.raises(ValueError, match="source missing or changed"):
+        shared_rom.migrate(player, shared, Mock())
+    assert player.library() == [shared]
+    assert shared_rom.digest(guest.pack) == shared.native_pack
+    assert shared_rom.digest(guest.rom) == guest.manifest["rom"]
+
+
+def test_old_companion_can_be_rebuilt_without_replacing_rom(legacy, tmp_path):
+    player, game = legacy
+    shared = shared_rom.migrate(player, game, Mock())
+    guest = shared_rom.guest(tmp_path, shared)
+    original = guest.rom.read_bytes()
+    old = guest.pack.parent / "old.zip"
+    with ZipFile(old, "w") as pack:
+        del guest.manifest["video_pipeline"]
+        pack.writestr("profile.json", json.dumps(guest.manifest))
+    key = shared_rom.digest(old)
+    old.rename(old.with_name(key + ".zip"))
+    stale = replace(shared, native_pack=key)
+    player.save(stale)
+    with pytest.raises(ValueError, match="Share ROMs"):
+        shared_rom.guest(tmp_path, stale)
+    entry = batch.Entry(guest.rom, stale)
+    entry.perform(player, "Share ROMs", Mock())
+    assert entry.game == shared and player.library() == [shared]
+    assert guest.rom.read_bytes() == original
+
+
+@pytest.mark.parametrize("content", [b"truncated", library("../libbad.so"), library("libok.so")[:-1]])
+def test_reject_malformed_plugin_dependencies(content):
+    with pytest.raises(ValueError, match="Invalid shared library"):
+        shared_rom.needed_libraries(content)
+
+
 def test_missing_guest_dependency_keeps_old_game(legacy):
     player, game = legacy
     native_card.CardReader.return_value._inspect.return_value = None
@@ -355,7 +485,7 @@ def test_new_import_prepares_both_engines_before_save(legacy, tmp_path, monkeypa
         player.prepare_image(source)
     assert player.library() == [game]
     assert list(tmp_path.rglob("*.raw")) == cards
-    native_card.CardReader.return_value._inspect.return_value = b"library"
+    native_card.CardReader.return_value._inspect.return_value = library()
     prepared, _ = player.prepare_image(source)
     assert Path(prepared.image) == home / "roms/demo_100.zip"
     assert not prepared.vpmu_only and prepared.imported_set == "demo_100"
@@ -380,6 +510,8 @@ def test_new_import_prepares_both_engines_before_save(legacy, tmp_path, monkeypa
     saved = player.library()[0]
     assert saved.native_pack and saved.vpmu_table == "keep.vpx"
     assert saved.uses_vpmu and not replace(saved, preferred_engine="unspike").uses_vpmu
+    assert list(tmp_path.rglob("*.raw")) == cards
+    assert shared_rom.migrate(player, saved, Mock()) == saved
     assert list(tmp_path.rglob("*.raw")) == cards
     if archive:
         restored = shared_rom.restore(player, saved)

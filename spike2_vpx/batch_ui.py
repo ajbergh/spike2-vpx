@@ -165,8 +165,8 @@ class Dialog:
     def cards(self):
         self.add([batch.Entry(Path(g.image), g, "Shared" if g.native_pack else "Raw card")
                   for g in self.app.player.library() if not g.vpmu_only])
-        self.hint.configure(text="Select raw cards and choose Share ROMs. Both engines keep their own tables "
-                            "and saves. Test shared games before cleaning up managed copies.")
+        self.hint.configure(text="Share ROMs converts raw cards or rebuilds existing UnSpike companions. "
+                            "Test shared games before cleaning up managed copies.")
 
     def migrations(self):
         self.add([batch.Entry(Path(game.image), game, reason)
@@ -210,7 +210,7 @@ class Dialog:
             return [self.rows[k] for k in self.tree.selection() if self.rows[k].source.suffix.lower() == ".raw"]
         if operation in ("Share ROMs", "Restore cards", "Clean up"):
             return [r for k in self.tree.selection() if (r := self.rows[k]).game and not r.complete
-                    and bool(r.game.native_pack) == (operation != "Share ROMs")
+                    and (operation == "Share ROMs" or r.game.native_pack)
                     and (operation != "Clean up" or Path(r.game.source_card).suffix.lower() == ".raw")]
         return [self.rows[k] for k in self.tree.selection() if not self.rows[k].complete and
                 (bool(self.rows[k].game) == (operation != "Prepare")) and
@@ -240,7 +240,8 @@ class Dialog:
         if operation in ("Share ROMs", "Restore cards", "Clean up"):
             folder = self.destination / "roms" if self.destination else ""
             detail = {
-                "Share ROMs": f"Save verified VPMU ZIPs in {folder}?\n\n"
+                "Share ROMs": f"Save new VPMU ZIPs in {folder}? Existing shared games keep their ZIP "
+                              "and rebuild only the UnSpike companion from the original source.\n\n"
                               "Update the selected game pairings and direct table launches after verification. "
                               "Original RAW files stay in place. Games that fail keep their current pairing.",
                 "Restore cards": "Switch these entries back to their original raw cards? ZIPs are kept.",

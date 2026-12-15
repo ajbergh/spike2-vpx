@@ -8,7 +8,7 @@ import zlib
 
 import pytest
 
-from spike2_vpx import add_table, vpmu
+from spike2_vpx import add_table, standalone, vpmu
 from spike2_vpx.player import Game, Player, game_from_row
 from spike2_vpx_setup import Setup
 
@@ -33,9 +33,9 @@ def player(tmp_path, monkeypatch):
     setup = Setup(tmp_path)
     home = tmp_path / "vpmu/pinmame"
     home.mkdir(parents=True)
-    ini = tmp_path / "profile.ini"
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    ini = tmp_path / "VPinballX.ini"
     ini.write_text(f"[Plugin.PinMAME]\nPinMAMEPath = {home}\n")
-    monkeypatch.setattr("spike2_vpx.standalone.source_ini", lambda *_: ini)
     monkeypatch.setattr(setup, "vpx_executable", lambda vr=False: tmp_path / "player.exe")
     yield Player(setup)
     for handler in setup.log.handlers:
@@ -47,6 +47,10 @@ def test_import_reads_selected_109_profile_and_rechecks_destination(tmp_path, mo
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     monkeypatch.setattr(player.setup, "vpx_executable", lambda vr=False: tmp_path / "player.exe")
     monkeypatch.setattr("vpxsetup.vpx_file_version", lambda _: (10, 9, 0, 7092))
+    stale = tmp_path / "old PinMAME"
+    stale.mkdir()
+    standalone.save_profile(tmp_path, player.setup.vpx_executable(), tmp_path / "absent.ini",
+                            {"Plugin.PinMAME": {"PinMAMEPath": str(stale)}})
     prefs = tmp_path / "custom prefs"
     prefs.mkdir()
     player.setup.settings["vpx_arguments"] = '-PrefPath "custom prefs"'
@@ -67,6 +71,38 @@ def test_import_reads_selected_109_profile_and_rechecks_destination(tmp_path, mo
     roaming.parent.mkdir(parents=True)
     roaming.write_text(f"[Plugin.PinMAME]\nPinMAMEPath = {tmp_path / 'first'}\n")
     assert player.import_home() == tmp_path / "first"
+
+
+def test_ready_pad_vpmu_table_uses_controller_set(player, tmp_path, monkeypatch):
+    from spike2_vpx import collection, vpmu_patch
+
+    table = tmp_path / "converted.vpx"
+    table.touch()
+    script = """
+Const cGameName = "local_scores"
+Const PadVpmuSet = "IRON_118H"
+Set Controller = PadVpmuController()  ' converted
+Set vp = CreateObject("VPMU.Controller")
+With vp
+    .GameName = PadVpmuSet
+End With
+""".replace("\n", "\r\n")
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    game = Game("iron_maiden_le", "iron_118h.zip", imported_set="iron_118h", preferred_engine="vpmu")
+    assert player.prepare_table(game, table, Mock()).vpmu_table == str(table)
+    assert collection.identify(table, vpmu.catalog(), []).rom == "iron_118h"
+    with pytest.raises(ValueError, match="pair it directly"):
+        vpmu_patch.check_source(table)
+    with pytest.raises(ValueError, match="requests iron_118h"):
+        vpmu.table_set(table, game.title, "iron_117h")
+    with pytest.raises(ValueError, match="requests iron_118h"):
+        vpmu.table_set(table, "deadpool_le")
+    for line in ("Set Controller", "Set vp", ".GameName", "Const PadVpmuSet"):
+        assert not vpmu.script_set(script.replace(line, "'" + line))
+    assert not vpmu.script_set(script + 'Const PadVpmuSet = "other"')
+    table.with_suffix(".vbs").write_text('Const PadVpmuSet = "iron_118h"')
+    with pytest.raises(ValueError, match="override"):
+        player.prepare_table(game, table, Mock())
 
 
 def test_legacy_library_switches_without_losing_tables(player, tmp_path, rom):
@@ -286,7 +322,12 @@ def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeyp
     override.write_bytes(b"")
     assert not player.preflight(game)
 
+    ini.write_text("[Plugin.VPMU]\nEnable = 0\n")
+
     def launch(args, cwd):
+        import padvpx
+        assert padvpx.vpx_ini_get(["Enable"], section="Plugin.VPMU", path=Path(args[2]))["Enable"] == "1"
+        assert ini.read_text() == "[Plugin.VPMU]\nEnable = 0\n"
         assert args[0] == str(exe) and args[-2:] == ["-play", str(table)]
         assert "PinMAMEPath" in Path(args[2]).read_text()
         assert (player.setup.data / "vpmu/pinmame/roms/dpool_116h.zip").is_file()

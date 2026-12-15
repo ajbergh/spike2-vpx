@@ -28,7 +28,7 @@ class Profile:
 def inspect_profile(data, exe, args):
     try:
         vpmu_install.require_complete(data, exe)
-        _, prefs = vpmu.installation(exe, args)
+        _, prefs = vpmu.installation(exe, args, data=data)
         loaders = {platforms.loader(key) for key in platforms.data()[2].get("sets", {})}
         return Profile(missing=frozenset(name for name in loaders
                        if not standalone.system_script(exe, prefs, name).is_file()))

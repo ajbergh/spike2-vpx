@@ -653,7 +653,9 @@ class Player:
         exe = self.setup.vpx_executable(vr=self.setup.vr_wanted())
         version = vpxsetup.vpx_file_version(exe) if exe else None
         if exe and (not version or version[:2] == (10, 9)):
-            ini = standalone.source_ini(self.setup.data, exe, self.vpx_arguments())
+            # VPX's settings UI updates its own INI. Our private launch profile
+            # is a snapshot and can retain a blank or outdated PinMAMEPath.
+            ini = play_spike2._effective_bgfx_ini(exe, self.vpx_arguments())
         else:
             ini = Path(padvpx.vpx_ini_path()).parent / "10.9" / "VPinballX.ini"
         value = padvpx.vpx_ini_get(("PinMAMEPath",), section="Plugin.PinMAME", path=ini)["PinMAMEPath"]
@@ -1197,7 +1199,7 @@ class Player:
         args = play_spike2.split_vpx_arguments(arguments)
         table = file_of_type(game.vpmu_table, ".vpx")
         rom = vpmu.table_set(table, game.title, game.imported_set)
-        ini = vpmu.runtime(exe, args, rom.name, table)
+        ini = vpmu.runtime(exe, args, rom.name, table, data=self.setup.data)
         local = table.parent / "pinmame"
         home = self.rom_home(game)
         if (local / "roms").is_dir():

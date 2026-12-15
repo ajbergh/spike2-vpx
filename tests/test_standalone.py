@@ -227,7 +227,21 @@ def test_roaming_plugin_and_script_fallback_and_precedence(tmp_path, monkeypatch
     assert not profile.issue("pulpf_102", tmp_path / "table.vpx")
     assert vpmu.runtime(exe, args, "pulpf_102", tmp_path / "table.vpx") == ini
     ini.write_text("[Plugin.VPMU]\nEnable = 0\n")
-    assert "Enable VPMU" in readiness.inspect_profile(tmp_path, exe, args).problem
+    with pytest.raises(ValueError, match="Enable VPMU"):
+        vpmu.runtime(exe, args)
+    assert not readiness.inspect_profile(tmp_path, exe, args).problem
+    private = st.profile(tmp_path, exe)
+    assert ini.read_text() == "[Plugin.VPMU]\nEnable = 0\n"
+    assert vpmu.runtime(exe, args, data=tmp_path) == private
+    for disabled in ("Enable = 0", ""):
+        private.write_text(f"[Plugin.VPMU]\n{disabled}\nPinMAMEPath = custom\n[Plugin.Nixie]\nEnable = 0\n")
+        assert not readiness.inspect_profile(tmp_path, exe, ["-Ini", str(private)]).problem
+        assert padvpx.vpx_ini_get(["Enable", "PinMAMEPath"], section="Plugin.VPMU", path=private) == {
+            "Enable": "1", "PinMAMEPath": "custom"}
+        assert padvpx.vpx_ini_get(["Enable"], section="Plugin.Nixie", path=private)["Enable"] == "0"
+    with monkeypatch.context() as check:
+        check.setattr(st, "save_profile", Mock(side_effect=AssertionError))
+        assert not readiness.inspect_profile(tmp_path, exe, args).problem
     ini.write_text("[Plugin.VPMU]\nEnable = 1\n")
     make(exe.parent, "1.2.7")
     assert st.plugins(exe)["vpmu"].version == "1.2.7"

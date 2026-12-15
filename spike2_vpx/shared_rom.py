@@ -20,6 +20,52 @@ LIBRARIES = (
 )
 
 
+# The video bridge intercepts playback only after the game constructs a
+# GStreamer 0.10 pipeline. These modules are loaded dynamically, so scanning
+# the game's linked libraries alone cannot find them.
+GST_DIR = "usr/lib/gstreamer-0.10/"
+GST_MODULES = ("libgstcoreelements.so", "libgstisomp4.so", "libmfw_vpu.so")
+SONAME = re.compile(r"(?:lib[A-Za-z0-9_+.-]+|ld-linux(?:-armhf)?)\.so(?:\.[0-9]+)*")
+
+
+def needed_libraries(content):
+    """Read DT_NEEDED from a little-endian ELF32, including stripped libraries."""
+    try:
+        if content[:6] != b"\x7fELF\x01\x01":
+            raise ValueError
+        start, = struct.unpack_from("<I", content, 28)
+        stride, count = struct.unpack_from("<HH", content, 42)
+        if stride < 32 or count > 256:
+            raise ValueError
+        segments = [struct.unpack_from("<5I", content, start + i * stride) for i in range(count)]
+        _, offset, _, _, size = next(s for s in segments if s[0] == 2)  # PT_DYNAMIC
+        if offset + size > len(content) or size > 65536:
+            raise ValueError
+        entries = []
+        for tag, value in struct.iter_unpack("<II", content[offset:offset + size]):
+            if not tag:
+                break
+            entries.append((tag, value))
+        address = next(v for t, v in entries if t == 5)  # DT_STRTAB
+        length = next(v for t, v in entries if t == 10)  # DT_STRSZ
+        _, base, va, _, _ = next(s for s in segments if s[0] == 1 and
+                                  s[2] <= address and address + length <= s[2] + s[4])
+        pos = base + address - va
+        if pos + length > len(content):
+            raise ValueError
+        names = []
+        for tag, index in entries:
+            if tag == 1:
+                end = content.index(b"\0", pos + index, pos + length)
+                name = content[pos + index:end].decode("ascii")
+                if not SONAME.fullmatch(name):
+                    raise ValueError
+                names.append(name)
+        return names
+    except (ValueError, struct.error, StopIteration) as exc:
+        raise ValueError("Invalid shared library on the source card.") from exc
+
+
 def digest(path):
     with path.open("rb") as file:
         return file_digest(file, "sha256").hexdigest()
@@ -50,6 +96,34 @@ def members(archive, title):
         yield name, item
 
 
+def add_libraries(reader, partition, archive, names, pack):
+    """Preserve the video pipeline and its dependencies at guest loader paths."""
+    pending = list(LIBRARIES) + [GST_DIR + plugin for plugin in GST_MODULES]
+    seen = set()
+    for lib in pending:
+        if lib in seen:
+            continue
+        seen.add(lib)
+        if len(seen) > 128:
+            raise ValueError("Too many shared library dependencies on the source card.")
+        candidates = (lib,) if lib.startswith(GST_DIR) else ("usr/lib/" + lib, "lib/" + lib)
+        existing = next((names[name] for name in candidates if name in names), None)
+        if existing:
+            if existing.file_size > 32 * 1024 * 1024:
+                raise ValueError(f"Oversized shared library {lib}.")
+            content = archive.read(existing)
+        else:
+            for name in candidates:
+                target = reader.resolve(partition, "/" + name, "")
+                content = reader._inspect(partition, "read", target)
+                if content:
+                    pack.writestr(ZipInfo(name), content)
+                    break
+            else:
+                raise ValueError(f"Missing {lib}. Keep this game on the original card.")
+        pending.extend(needed_libraries(content))
+
+
 def create_pack(data, runtime, card, rom, profile, source):
     import native_card
 
@@ -64,20 +138,9 @@ def create_pack(data, runtime, card, rom, profile, source):
         path = Path(temp) / "pack.zip"
         with ZipFile(path, "w") as pack:
             manifest = dict(schema=native_card.PROFILE_SCHEMA, profile=asdict(profile),
-                            rom=digest(rom), source=source)
+                            rom=digest(rom), source=source, video_pipeline=1)
             pack.writestr(ZipInfo("profile.json"), json.dumps(manifest))
-            for lib in LIBRARIES:
-                if any(folder + lib in names for folder in ("lib/", "usr/lib/")):
-                    continue
-                for folder in ("usr/lib/", "lib/"):
-                    name = folder + lib
-                    target = reader.resolve(profile.root_part, "/" + name, "")
-                    content = reader._inspect(profile.root_part, "read", target)
-                    if content:
-                        pack.writestr(ZipInfo(name), content)
-                        break
-                else:
-                    raise ValueError(f"Missing {lib}. Keep this game on the original card.")
+            add_libraries(reader, profile.root_part, archive, names, pack)
         key = digest(path)
         destination = directory / (key + ".zip")
         if not destination.exists():
@@ -104,8 +167,10 @@ class Guest:
         with ZipFile(self.rom) as archive, ZipFile(self.pack) as pack, target.open("xb") as index:
             index.write(b"S2VZIP01")
             extras = [(item.filename, item) for item in pack.infolist() if item.filename != "profile.json"]
-            allowed = {folder + lib for folder in ("lib/", "usr/lib/") for lib in LIBRARIES}
-            if any(name not in allowed for name, _ in extras):
+            plugins = {GST_DIR + plugin for plugin in GST_MODULES}
+            if any(name not in plugins and not (
+                    name.rpartition("/")[0] in ("lib", "usr/lib") and SONAME.fullmatch(name.rpartition("/")[2]))
+                   for name, _ in extras):
                 raise ValueError("Unexpected UnSpike companion library.")
             seen = set()
             for which, container, entries in ((0, archive, members(archive, self.profile.game)), (1, pack, extras)):
@@ -136,7 +201,7 @@ def check_save_path(data, profile):
         raise ValueError("UnSpike cannot write NVRAM at this path. Use a shorter application data path.")
 
 
-def guest(data, game):
+def guest(data, game, *, rebuilding=False):
     import native_card
 
     if not re.fullmatch("[0-9a-f]{64}", game.native_pack):
@@ -151,6 +216,9 @@ def guest(data, game):
             or not re.fullmatch(r"[A-Za-z0-9_-]+", profile.game)
             or not re.fullmatch(r"[a-f0-9]{64}", profile.elf_sha256)):
         raise ValueError("Incompatible UnSpike companion. Restore the card and migrate again.")
+    if not rebuilding and manifest.get("video_pipeline") != 1:
+        raise ValueError("This UnSpike companion lacks video plugins. In VPMU batch, load library cards, "
+                         "select this game and choose Share ROMs to rebuild it from the original card.")
     check_save_path(data, profile)
     return Guest(profile, path, Path(game.image), manifest, game.native_pack)
 
@@ -161,7 +229,8 @@ def switch(player, old, new):
     def change(settings):
         rows = settings.get("games", [])
         matches = [r for r in rows if game_from_row(r) == old]
-        if len(matches) != 1 or any(Path(r["image"]) == Path(new.image) for r in rows if game_from_row(r)):
+        if len(matches) != 1 or any(r is not matches[0] and Path(r["image"]) == Path(new.image)
+                                    for r in rows if game_from_row(r)):
             raise ValueError("Library changed or destination already paired. Review Games.")
         changes = {k: getattr(new, k) for k in ("image", "imported_set", "source_card", "native_pack")}
         matches[0].update(changes, image_version=new.image_version)
@@ -174,10 +243,35 @@ def switch(player, old, new):
     return new
 
 
+def rebuild_companion(player, game, runtime, progress):
+    data = player.setup.data
+    old = guest(data, game, rebuilding=True)
+    source = Path(game.source_card)
+    if not source.is_file() or vpmu.signature(source) != old.manifest["source"]:
+        raise ValueError("Original source missing or changed. Restore the card and share it again.")
+    before = vpmu.signature(old.rom)
+    if digest(old.rom) != old.manifest["rom"]:
+        raise ValueError("Shared ROM changed. Restore the card and share it again.")
+
+    def rebuild(card):
+        progress("Rebuilding UnSpike media libraries from the original card…")
+        return create_pack(data, runtime, card, old.rom, old.profile, old.manifest["source"])
+
+    if source.suffix.lower() == ".zip":
+        key = player.import_archive(source, progress=progress, prepare=rebuild)
+    else:
+        key = rebuild(source)
+    if before != vpmu.signature(old.rom) or vpmu.signature(source) != old.manifest["source"]:
+        raise ValueError("Source or ROM changed during repair. Original pairing kept.")
+    return switch(player, game, replace(game, native_pack=key))
+
+
 def migrate(player, game, progress, *, destination=None):
     import native_session
 
     runtime = native_session.configured_runtime()
+    if runtime and game.native_pack:
+        return rebuild_companion(player, game, runtime, progress)
     if not runtime or game.imported_set or Path(game.image).suffix.lower() != ".raw":
         raise ValueError("Choose a legacy card with an installed UnSpike runtime.")
     home = player.import_home()

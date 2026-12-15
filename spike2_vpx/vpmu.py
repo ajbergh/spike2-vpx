@@ -97,7 +97,27 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False):
         raise ValueError(f"Unable to extract this ZIP. {exc}") from exc
 
 
+def pad_vpmu_set(script):
+    # PAD conversions keep cGameName for table-local features such as PuP.
+    # The wrapper assigns the actual ROM set to its VPMU controller.
+    names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)[ \t]+)?const[ \t]+padvpmuset[ \t]*=[ \t]*"(\w+)"'
+                       r"[ \t]*(?:'[^\r\n]*)?\r?$", script)
+    if len(names) != 1:
+        return ""
+    required = (
+        r"set\s+controller\s*=\s*padvpmucontroller\s*\(\s*\)",
+        r'set\s+\w+\s*=\s*createobject\s*\(\s*"VPMU\.Controller"\s*\)',
+        r"(?:\w+)?\.gamename\s*=\s*padvpmuset",
+    )
+    if all(re.search(r"(?im)^[ \t]*" + pattern + r"[ \t]*(?:'[^\r\n]*)?\r?$", script)
+           for pattern in required):
+        return names[0].lower()
+    return ""
+
+
 def script_set(script):
+    if name := pad_vpmu_set(script):
+        return name
     names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
     if len(names) != 1 or not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"spike2\.vbs"', script):
         return ""
@@ -122,7 +142,8 @@ def table_set(table, title, imported=""):
         return machine_rom(name)
     name = script_set(script)
     if not name:
-        raise ValueError("Choose a VPMU table with cGameName and LoadVPMALT for spike2.vbs. "
+        raise ValueError("Choose a VPMU table using spike2.vbs and cGameName or a PAD-VPMU "
+                         "conversion using PadVpmuSet and VPMU.Controller. "
                          "Check for a .vbs override beside the table.")
     rom = catalog().get(name)
     if not rom or rom.title != title or (imported and rom.name != imported):
@@ -130,7 +151,7 @@ def table_set(table, title, imported=""):
     return rom
 
 
-def installation(exe, arguments):
+def installation(exe, arguments, *, data=None):
     """Check the common profile before resolving any machine-specific script."""
     import padvpx
     import play_spike2
@@ -148,13 +169,27 @@ def installation(exe, arguments):
     if not entry or entry.id.casefold() != "vpmu" or not entry.available:
         raise ValueError(f"Invalid Windows x64 VPMU plugin configuration in {plugin}. Check Setup > VPX & plugins.")
     ini = play_spike2._effective_bgfx_ini(exe, arguments)
-    if padvpx.vpx_ini_get(("Enable",), section="Plugin.VPMU", path=ini)["Enable"] != "1":
-        raise ValueError(f"Enable VPMU in Setup > VPX & plugins before playing ({ini}).")
+    # Setup, table review and direct launches can repair only the app-owned
+    # profile. Standalone package verification remains strictly read-only.
+    if data is not None:
+        private = standalone.profile(data, exe)
+        if private.is_file():
+            ini = private
+
+    def enabled(path):
+        return padvpx.vpx_ini_get(("Enable",), section="Plugin.VPMU", path=path)["Enable"] == "1"
+
+    if not enabled(ini):
+        if data is None:
+            raise ValueError(f"Enable VPMU in Setup > VPX & plugins before playing ({ini}).")
+        ini = standalone.save_profile(data, exe, ini, {"Plugin.VPMU": {"Enable": 1}})
+        if not enabled(ini):
+            raise ValueError(f"Could not enable VPMU in the private launch profile ({ini}).")
     return ini, prefs
 
 
-def runtime(exe, arguments, key="", table=None):
-    ini, prefs = installation(exe, arguments)
+def runtime(exe, arguments, key="", table=None, *, data=None):
+    ini, prefs = installation(exe, arguments, data=data)
     script = standalone.system_script(exe, prefs, platforms.loader(key), table)
     if not script.is_file():
         raise ValueError(f"Install VPMU for this VPX player. Missing {script}.")

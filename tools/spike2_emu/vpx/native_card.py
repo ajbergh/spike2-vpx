@@ -177,6 +177,11 @@ def engine_command(runtime, card, profile, upper, scratch, mains_hz=60, fallback
         raise ValueError("Mains frequency must be 50 or 60 Hz.")
     guest_game = f"/games/{profile.game}"
     env = engine_environment(profile)
+    if guest_index:
+        # The shared guest contains the plugins, without a helper process or a
+        # card registry. Scan in-process and keep the cache local to this run.
+        env.update(GST_REGISTRY_FORK="no", GST_REGISTRY="/tmp/registry.bin",
+                   GST_PLUGIN_SYSTEM_PATH="/usr/lib/gstreamer-0.10")
     source = (["--rom-index", str(guest_index), str(card), str(companion)] if guest_index else [
         "--card", str(card), "--root-part", str(profile.root_part), "--boot-part", str(profile.boot_part),
         "--part", f"{profile.games_part}:{profile.game_path}:{guest_game}"])

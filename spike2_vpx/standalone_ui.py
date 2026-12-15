@@ -410,8 +410,8 @@ class Manager:
             if any(c in self.folder.get() for c in "\r\n\0"):
                 raise ValueError("Select a layout directory.")
             path = st.save_profile(self.data, self.exe, self.source, changes)
-            self.read(path)
             self.app.refresh_vpmu()
+            self.read(path)
             self.profile.configure(text=f"Saved for this player   {path}\nUsed at launch instead of a custom -Ini argument.")
         except (OSError, ValueError) as exc:
             messagebox.showerror("Launch profile", str(exc), parent=self.win)
