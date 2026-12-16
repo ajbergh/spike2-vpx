@@ -61,6 +61,9 @@ jobs:
           python-version: '3.13'
           architecture: x64
 
+      - name: Stage Tcl/Tk for UI tests
+        run: .\scripts\stage-ci-tk.ps1
+
       - name: Build pinned native engine
         shell: powershell
         run: |
