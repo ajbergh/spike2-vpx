@@ -707,6 +707,24 @@ inside the table through the VPX plugin. The **Automatic (spare screen)**
 default uses a spare secondary screen when available and renders in-table
 otherwise.
 
+For SPIKE 2 VPMU tables, the embedded LCD controls set its X, Y, width and
+height in playfield pixels. The preview uses the selected VPX launch profile's
+playfield window size. Table-specific VPX settings can change that size.
+If VPX has not been selected, the preview identifies its primary-screen
+fallback. An unavailable configured display or exclusive fullscreen mode
+must be resolved before previewing.
+Drag the LCD to move it, or drag its lower-right handle to resize it while
+preserving the chosen 1360 × 768 or 800 × 480 LCD aspect ratio. The aspect
+selector affects resizing only; existing numeric values remain editable.
+Save the layout, then select **Apply VPMU
+display to paired tables** to review and update their `.ini` and `.nix`
+files, or let the app prepare them when launching. Existing files are
+replaced only after confirmation and backed up beside the table with a
+`.spike2-backup-` suffix. Replacement does not retain other settings in
+those files. Noninteractive launches stop on conflicts; apply
+the layout in the app first. VR launches do not update these files, but may
+still use files left by desktop launches. Other VPMU platforms are unchanged.
+
 ![Cabinet tab with three screens assigned and a borderless Stern LCD region](../assets/screenshots/cabinet.png)
 
 ### Position the Stern LCD

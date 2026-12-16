@@ -631,6 +631,58 @@ class UnsavedChangesTest(unittest.TestCase):
         window.player.layout.assert_called_once_with(window.screens)
         window.set_screen_choices.assert_called_once_with(window.player.layout.return_value)
 
+    def test_vpmu_preview_tracks_window_and_mouse_edits(self):
+        from types import SimpleNamespace
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        screen = {"n": 1, "x": 0, "y": 0, "w": 3440, "h": 1440, "primary": True}
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"), \
+                patch.object(self.desktop["padisplay"], "monitors", return_value=[screen]):
+            app = setup.Setup(folder, log_to_file=False)
+            with patch.object(app, "vpx_executable", return_value=None):
+                window = self.player(root, app)
+                self.addCleanup(window.preview_executor.shutdown, wait=False)
+                window.set_screen_choices({"lcd": "windowed"})
+                self.assertEqual(window.vpmu_geometry[:2], (3440, 1440))
+                self.assertIn("3440 × 1440", window.vpmu_preview_note.cget("text"))
+                _, _, scale, x, y, right, bottom = window.vpmu_geometry
+                window.vpmu_preview_press(SimpleNamespace(x=x + 5, y=y + 5))
+                window.vpmu_preview_drag(SimpleNamespace(x=x + 5 + 400 * scale, y=y + 5 + 200 * scale))
+                self.assertEqual(int(window.embedded_pixels["rx"].get()), 400)
+                self.assertEqual(int(window.embedded_pixels["ry"].get()), 200)
+                _, _, scale, _, _, right, bottom = window.vpmu_geometry
+                window.vpmu_preview_press(SimpleNamespace(x=right, y=bottom))
+                window.vpmu_preview_drag(SimpleNamespace(x=right + 200 * scale, y=bottom + 100 * scale))
+                width = int(window.embedded_pixels["w"].get())
+                height = int(window.embedded_pixels["h"].get())
+                self.assertGreater(width, 640)
+                self.assertAlmostEqual(height, width * 768 / 1360, delta=0.5)
+                window.vpmu_aspect.set("800 × 480")
+                window.resize_vpmu_aspect()
+                self.assertAlmostEqual(int(window.embedded_pixels["h"].get()), width * 480 / 800, delta=0.5)
+                self.assertTrue(window.layout_unsaved())
+
+    def test_vpmu_preview_reads_configured_vpx_display_and_window(self):
+        primary = {"n": 1, "x": 0, "y": 0, "w": 3440, "h": 1440, "primary": True}
+        second = {"n": 2, "x": -1920, "y": 0, "w": 1920, "h": 1080, "primary": False}
+        with TemporaryDirectory() as folder:
+            ini = Path(folder) / "VPinballX.ini"
+            ini.write_text("[Player]\nPlayfieldDisplay = Second [-1920, 0]\n"
+                           "PlayfieldFullScreen = 0\nPlayfieldWidth = 1280\nPlayfieldHeight = 720\n")
+            window = Mock(screens=[primary, second], vpmu_display_cache={})
+            window.setup.vpx_executable.return_value = Path(folder) / "VPX.exe"
+            with patch.object(self.desktop["standalone"], "source_ini", return_value=ini), \
+                    patch.object(self.desktop["vpmu_display"], "vpx_display",
+                                 side_effect=lambda exe, m: "Main [0, 0]" if m is primary
+                                 else "Second [-1920, 0]"):
+                self.assertEqual(self.player.vpmu_playfield_size(window),
+                                 ((1280, 720), "VPX launch profile"))
+                ini.write_text("[Player]\nPlayfieldDisplay = Second [-1920, 0]\nPlayfieldFullScreen = 1\n")
+                self.assertEqual(self.player.vpmu_playfield_size(window),
+                                 ((1920, 1080), "VPX launch profile"))
+
     def test_supported_tables_map_button_imports_without_a_selected_game(self):
         root = self.desktop["tk"].Tk()
         root.withdraw()
@@ -755,6 +807,7 @@ class UnsavedChangesTest(unittest.TestCase):
             window.reload_library(game)
             with patch.object(window, "start", side_effect=lambda work, done, *_: done(work())), \
                     patch.object(window.player, "preflight", return_value=[]), \
+                    patch.object(window.player, "vpmu_display_plan", return_value=()), \
                     patch.object(window.player, "play", side_effect=[1, 0, 0]), \
                     patch.object(window, "_recent_log_attention", return_value=""), \
                     patch.object(self.desktop["messagebox"], "askyesno", side_effect=[False, True]) as confirm:
@@ -767,6 +820,20 @@ class UnsavedChangesTest(unittest.TestCase):
                 window.switch_back.invoke()
                 self.assertEqual(window.game.active_table, str(old))
                 self.assertEqual(window.game.vpmu_table, str(new))
+
+    def test_vpmu_launch_confirms_replacing_display_files(self):
+        from spike2_vpx.player import Game
+        from spike2_vpx.vpmu_display import Change
+
+        game = Game("deadpool_le", "card.zip", preferred_engine="vpmu", vpmu_table="table.vpx")
+        window = Mock(game=game)
+        window.player.preflight.return_value = []
+        window.player.vpmu_display_plan.return_value = (Change(Path("table.ini"), b"custom", b"new"),)
+        with patch.object(self.desktop["messagebox"], "askokcancel", return_value=False) as confirm:
+            self.player.play(window)
+        self.assertIn("table.ini", confirm.call_args.args[1])
+        self.assertIn("not be retained", confirm.call_args.args[1])
+        window.start.assert_not_called()
 
     def test_supported_tables_filters_platforms_and_separates_roms_from_maps(self):
         root = self.desktop["tk"].Tk()

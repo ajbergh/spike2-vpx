@@ -9,6 +9,7 @@ import importlib.util
 import json
 from pathlib import Path
 import queue
+import subprocess
 import sys
 import threading
 from time import monotonic
@@ -21,7 +22,8 @@ from spike2_vpx.player import (STERN_IMAGES, TABLE_TEST_LABELS, Player, artwork_
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
 from native_card import card_label, hash_image
 from spike2_vpx import (add_table, add_table_ui, backglass, batch, batch_ui, cabinet, collection, community, dif_page, dof,
-                        library_page, log_health, platforms, readiness, standalone_ui, support, vpmu, vpmu_patch)
+                        library_page, log_health, platforms, readiness, standalone, standalone_ui, support, vpmu, vpmu_display,
+                        vpmu_patch)
 import padisplay
 import padvpx
 import play_spike2
@@ -793,7 +795,16 @@ class PlayerWindow:
         self.vpx_picker.configure(values=list(self.vpx_choices))
 
     def build_cabinet(self):
-        page = self.cabinet_page
+        canvas = tk.Canvas(self.cabinet_page, background=BACKGROUND, highlightthickness=0)
+        scroll = ttk.Scrollbar(self.cabinet_page, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        page = ttk.Frame(canvas)
+        window = canvas.create_window((0, 0), window=page, anchor="nw")
+        page.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
+        canvas.bind("<MouseWheel>", lambda event: canvas.yview_scroll(-int(event.delta / 120), "units"))
         page.columnconfigure(1, weight=1)
         ttk.Label(page, text="Cabinet display setup", style="Section.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w")
@@ -863,6 +874,33 @@ class PlayerWindow:
         self.load_profile_button.pack(side="left", padx=(0, 8))
         self.tone_button = ttk.Button(profile_tools, text="Test speakers", command=self.test_speakers)
         self.tone_button.pack(side="left")
+        self.vpmu_editor = ttk.LabelFrame(page, text="SPIKE 2 VPMU embedded LCD")
+        self.vpmu_editor.grid(row=13, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        self.embedded_pixels = {}
+        for column, (key, label) in enumerate(cabinet.LCD_RECT_FIELDS.items()):
+            ttk.Label(self.vpmu_editor, text=label).grid(row=0, column=column, sticky="w")
+            value = self.embedded_pixels[key] = tk.StringVar()
+            entry = ttk.Entry(self.vpmu_editor, textvariable=value, width=9)
+            entry.grid(row=1, column=column, sticky="w", padx=(0, 12))
+            entry.bind("<KeyRelease>", lambda _: self.check_layout())
+        self.vpmu_aspect = tk.StringVar(value="1360 × 768")
+        aspect = ttk.Combobox(self.vpmu_editor, textvariable=self.vpmu_aspect, state="readonly",
+                              values=("1360 × 768", "800 × 480"), width=14)
+        aspect.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        aspect.bind("<<ComboboxSelected>>", self.resize_vpmu_aspect)
+        self.vpmu_preview = tk.Canvas(self.vpmu_editor, width=440, height=220, highlightthickness=0,
+                                      background="#11151c")
+        self.vpmu_preview.grid(row=3, column=0, columnspan=4, sticky="w", pady=6)
+        self.vpmu_preview.bind("<ButtonPress-1>", self.vpmu_preview_press)
+        self.vpmu_preview.bind("<B1-Motion>", self.vpmu_preview_drag)
+        self.vpmu_preview.bind("<ButtonRelease-1>", lambda _: setattr(self, "vpmu_drag", None))
+        self.vpmu_drag = None
+        self.vpmu_geometry = None
+        self.vpmu_display_cache = {}
+        self.vpmu_preview_note = ttk.Label(self.vpmu_editor, style="Hint.TLabel", wraplength=440)
+        self.vpmu_preview_note.grid(row=4, column=0, columnspan=4, sticky="w")
+        ttk.Button(page, text="Apply VPMU display to paired tables",
+                   command=self.apply_vpmu_displays).grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.overlays = []
         self.overlay_timer = None
         self.set_screen_choices(self.player.layout(self.screens))
@@ -874,6 +912,14 @@ class PlayerWindow:
             layout["lcd"] = cabinet.WINDOWED_LCD
         elif self.lcd_mode.get() == LCD_REGION_MODE:
             layout[cabinet.LCD_RECT] = {key: value.get() for key, value in self.lcd_pixels.items()}
+        embedded = {key: value.get() for key, value in self.embedded_pixels.items()}
+        try:
+            pixels = cabinet.lcd_rectangle(embedded)
+        except ValueError:
+            layout[cabinet.EMBED_RECT] = embedded
+        else:
+            if pixels != vpmu_display.DEFAULT_EMBEDDED:
+                layout[cabinet.EMBED_RECT] = pixels
         return {role: key for role, key in layout.items() if key}
 
     def set_screen_choices(self, layout):
@@ -884,6 +930,8 @@ class PlayerWindow:
         defaults = {"rx": 0, "ry": 0, "w": 1024, "h": 576}
         for key, value in self.lcd_pixels.items():
             value.set((rect or {}).get(key, defaults[key]))
+        for key, value in self.embedded_pixels.items():
+            value.set(layout.get(cabinet.EMBED_RECT, vpmu_display.DEFAULT_EMBEDDED)[key])
         self.screen_choices = {}
         for role, variable in self.screen_vars.items():
             choices = {cabinet.DEFAULTS[role]: ""}
@@ -908,8 +956,11 @@ class PlayerWindow:
         layout, saved = self.selected_layout(), self.player.layout(self.screens)
         try:
             for shown in (layout, saved):
-                if cabinet.LCD_RECT in shown:
-                    shown[cabinet.LCD_RECT] = cabinet.lcd_rectangle(shown[cabinet.LCD_RECT])
+                for key in (cabinet.LCD_RECT, cabinet.EMBED_RECT):
+                    if key in shown:
+                        shown[key] = cabinet.lcd_rectangle(shown[key])
+                if shown.get(cabinet.EMBED_RECT) == vpmu_display.DEFAULT_EMBEDDED:
+                    shown.pop(cabinet.EMBED_RECT)
         except ValueError:
             return True
         return layout != saved
@@ -928,10 +979,15 @@ class PlayerWindow:
             self.lcd_region.grid()
         self.screen_boxes["lcd"].configure(state="disabled" if windowed else "readonly")
         try:
+            embedded = cabinet.lcd_rectangle(layout.get(cabinet.EMBED_RECT, vpmu_display.DEFAULT_EMBEDDED))
             roles = cabinet.resolve(layout, self.screens)
         except ValueError as exc:
             self.cabinet_hint.configure(text=str(exc))
+            self.vpmu_geometry = None
+            self.vpmu_preview.delete("all")
+            self.vpmu_preview_note.configure(text="Enter a valid layout to show the VPMU preview.")
         else:
+            self.draw_vpmu_preview(embedded)
             lcd = roles.get("lcd")
             if lcd:
                 mode = "in a borderless region" if rect is not None else "borderless fullscreen"
@@ -945,6 +1001,136 @@ class PlayerWindow:
             if layout.get("backglass") == cabinet.DISABLED_B2S:
                 text += " B2S will stay off on the next launch."
             self.cabinet_hint.configure(text=text)
+
+    def vpmu_playfield_size(self):
+        primary = next((screen for screen in self.screens if screen["primary"]), None)
+        if not primary:
+            raise ValueError("No primary playfield screen is available. Refresh screens.")
+        exe = self.setup.vpx_executable(vr=False)
+        if not exe:
+            return (primary["w"], primary["h"]), "primary screen; choose VPX to read its window size"
+        ini = standalone.source_ini(self.setup.data, exe, self.player.vpx_arguments())
+        keys = ("PlayfieldDisplay", "PlayfieldFullScreen", "PlayfieldWidth", "PlayfieldHeight")
+        settings = padvpx.vpx_ini_get(keys, path=ini)
+        selected = settings["PlayfieldDisplay"]
+        monitor = primary
+        if selected:
+            cache_key = (str(exe), tuple((m["x"], m["y"], m["w"], m["h"]) for m in self.screens))
+            if cache_key not in self.vpmu_display_cache:
+                self.vpmu_display_cache[cache_key] = {
+                    vpmu_display.vpx_display(exe, m): m for m in self.screens}
+            monitor = self.vpmu_display_cache[cache_key].get(selected)
+            if monitor is None:
+                raise ValueError("VPX's configured playfield screen is unavailable. Update its display setting.")
+        return vpmu_display.playfield_size(settings, monitor), "VPX launch profile"
+
+    def draw_vpmu_preview(self, rect):
+        canvas = self.vpmu_preview
+        canvas.delete("all")
+        self.vpmu_geometry = None
+        try:
+            (width, height), source = self.vpmu_playfield_size()
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self.vpmu_preview_note.configure(text=str(exc))
+            return
+        scale = min(436 / width, 216 / height)
+        left, top = (440 - width * scale) / 2, (220 - height * scale) / 2
+        x, y = left + rect["rx"] * scale, top + rect["ry"] * scale
+        right, bottom = x + rect["w"] * scale, y + rect["h"] * scale
+        canvas.create_rectangle(left, top, left + width * scale, top + height * scale, outline="#acbbcd")
+        canvas.create_rectangle(x, y, right, bottom, fill="#79ddc5", outline="#79ddc5")
+        canvas.create_rectangle(right - 5, bottom - 5, right + 5, bottom + 5, fill="#edf2f7", outline="")
+        self.vpmu_geometry = (width, height, scale, x, y, right, bottom)
+        self.vpmu_preview_note.configure(
+            text=f"{width} × {height} ({source}). Drag the LCD; drag its corner to resize. "
+                 "Table-specific VPX settings may differ.")
+
+    def resize_vpmu_aspect(self, _event=None):
+        if self.vpmu_geometry is None:
+            return
+        try:
+            rect = cabinet.lcd_rectangle({key: value.get() for key, value in self.embedded_pixels.items()})
+            lcd = (1360, 768) if self.vpmu_aspect.get() == "1360 × 768" else (800, 480)
+            resized = vpmu_display.resize_embedded(rect, rect["w"], self.vpmu_geometry[:2], lcd)
+        except ValueError as exc:
+            self.vpmu_preview_note.configure(text=str(exc))
+            return
+        for key, value in resized.items():
+            self.embedded_pixels[key].set(value)
+        self.check_layout()
+
+    def vpmu_preview_press(self, event):
+        if self.vpmu_geometry is None:
+            return
+        _, _, _, x, y, right, bottom = self.vpmu_geometry
+        if abs(event.x - right) <= 8 and abs(event.y - bottom) <= 8:
+            mode = "resize"
+        elif x <= event.x <= right and y <= event.y <= bottom:
+            mode = "move"
+        else:
+            return
+        try:
+            rect = cabinet.lcd_rectangle({key: value.get() for key, value in self.embedded_pixels.items()})
+        except ValueError:
+            return
+        self.vpmu_drag = (mode, event.x, event.y, rect)
+
+    def vpmu_preview_drag(self, event):
+        if self.vpmu_drag is None or self.vpmu_geometry is None:
+            return
+        mode, start_x, start_y, rect = self.vpmu_drag
+        width, height, scale, *_ = self.vpmu_geometry
+        dx, dy = round((event.x - start_x) / scale), round((event.y - start_y) / scale)
+        if mode == "move":
+            updated = {**rect, "rx": max(0, min(rect["rx"] + dx, width - rect["w"])),
+                       "ry": max(0, min(rect["ry"] + dy, height - rect["h"]))}
+        else:
+            lcd = (1360, 768) if self.vpmu_aspect.get() == "1360 × 768" else (800, 480)
+            try:
+                w, h = lcd
+                delta = (dx * w + dy * h) * w / (w * w + h * h)
+                updated = vpmu_display.resize_embedded(rect, rect["w"] + delta, (width, height), lcd)
+            except ValueError as exc:
+                self.vpmu_preview_note.configure(text=str(exc))
+                return
+        for key, value in updated.items():
+            self.embedded_pixels[key].set(value)
+        self.check_layout()
+
+    def apply_vpmu_displays(self):
+        if self.layout_unsaved():
+            messagebox.showerror("Apply VPMU display", "Save the display layout before applying it.",
+                                 parent=self.root)
+            return
+        try:
+            changes = []
+            seen = set()
+            for game in self.player.library():
+                if not game.vpmu_table or platforms.external(game.imported_set):
+                    continue
+                for change in self.player.vpmu_display_plan(game, vr=False):
+                    if change.path in seen:
+                        if change not in changes:
+                            raise ValueError(f"Conflicting VPMU layouts for {change.path}.")
+                        continue
+                    seen.add(change.path)
+                    changes.append(change)
+            if not changes:
+                messagebox.showinfo("Apply VPMU display", "Paired SPIKE 2 tables are already up to date.",
+                                    parent=self.root)
+                return
+            listing = "\n".join(str(change.path) + (" (replace; backup created)" if change.before is not None
+                                                   else " (create)") for change in changes)
+            if not messagebox.askokcancel("Apply VPMU display",
+                                          "Apply the saved layout to these files? Replaced files may contain "
+                                          f"other table settings, which will not be retained.\n\n{listing}",
+                                          parent=self.root):
+                return
+            backups = vpmu_display.apply(changes, replace_existing=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            messagebox.showerror("Apply VPMU display", str(exc), parent=self.root)
+            return
+        self.summary.configure(text=f"Updated {len(changes)} VPMU display files; created {len(backups)} backups.")
 
     def load_profile(self):
         profile = self.profile.get()
@@ -2331,6 +2517,19 @@ class PlayerWindow:
         if warnings and not messagebox.askokcancel("VPMU script" if game.uses_vpmu else "Backglass setup", "\n".join(warnings) +
                                                   "\n\nContinue playing?", parent=self.root):
             return
+        display_changes = None
+        if game.uses_vpmu:
+            try:
+                display_changes = self.player.vpmu_display_plan(game)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                messagebox.showerror("VPMU display", str(exc), parent=self.root)
+                return
+            existing = [change.path for change in display_changes if change.before is not None]
+            if existing and not messagebox.askokcancel(
+                    "VPMU display", "Replace these display files? Other settings in them will not be retained. "
+                    "Backups will be created first.\n\n"
+                    + "\n".join(map(str, existing)), parent=self.root):
+                return
 
         self.launching = True
         self.launch_error_game = None
@@ -2376,7 +2575,8 @@ class PlayerWindow:
             self.launch_text.set(f"Stopped at {self.last_stage.lower()}\n{text}")
             self.reload_library(self.game)
 
-        self.start(self.with_library_snapshot(lambda: self.player.play(game, self.report)),
+        self.start(self.with_library_snapshot(lambda: self.player.play(game, self.report,
+                                                                       display_changes=display_changes)),
                    done, f"Starting {game.name}…", failed)
 
     def attach_backglass(self):

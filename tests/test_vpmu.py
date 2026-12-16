@@ -1,14 +1,16 @@
 """Synthetic ZIPs only. No game software or installed VPX is needed."""
 
 from pathlib import Path
+import os
 import subprocess
+import sys
 from unittest.mock import Mock
 from zipfile import ZipFile
 import zlib
 
 import pytest
 
-from spike2_vpx import add_table, standalone, vpmu
+from spike2_vpx import add_table, cabinet, standalone, vpmu, vpmu_display
 from spike2_vpx.player import Game, Player, game_from_row
 from spike2_vpx_setup import Setup
 
@@ -294,6 +296,8 @@ def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeyp
     source = write_set(tmp_path / "import.zip")
     game = Game(rom.title, str(source), imported_set=rom.name, vpmu_table=str(table))
     player.save(game)
+    player.setup.settings["cabinet_layout"] = {"lcd": cabinet.WINDOWED_LCD}
+    player.setup.save()
     monkeypatch.setattr(player.setup, "vpx_executable", lambda vr: exe)
     monkeypatch.setattr("vpxsetup.vpx_is_bgfx", lambda exe: True)
     monkeypatch.setattr("vpxsetup.vpx_file_version", lambda exe: (10, 9, 0, 7092))
@@ -339,6 +343,121 @@ def test_vpmu_launch_isolated_from_native_runtime(player, tmp_path, rom, monkeyp
     assert "PinMAMEPath" not in ini.read_text()
     assert not (tmp_path / "pinmame").exists()
     assert player.library()[0].last_played
+    assert "ScoreViewOutput = 2" in table.with_suffix(".ini").read_text()
+    assert "Size: [1360, 768]" in table.with_suffix(".nix").read_text()
+
+
+def test_vpmu_display_layouts_and_sets(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    monitor = {"n": 2, "x": -1920, "y": 0, "w": 1920, "h": 1080,
+               "primary": False, "device": "DISPLAY2"}
+    embedded = {"lcd": cabinet.WINDOWED_LCD,
+                cabinet.EMBED_RECT: {"rx": 10, "ry": 20, "w": 860, "h": 1440}}
+    ini, nix = vpmu_display.plan(table, "jpark_105e", embedded, [monitor])
+    assert b"ScoreViewOutput = 2" in ini.after
+    assert b"ScoreViewWidth = 860" in ini.after
+    assert b"Size: [800, 480]" in nix.after
+    region = {"lcd": "DISPLAY2", cabinet.LCD_RECT: {"rx": 40, "ry": 60, "w": 800, "h": 480}}
+    ini, _ = vpmu_display.plan(table, "dpool_116h", region, [monitor], "Test [-1920, 0]")
+    assert b"ScoreViewOutput = 1" in ini.after
+    assert b"ScoreViewDisplay = Test [-1920, 0]" in ini.after
+    assert b"ScoreViewWndX = 40" in ini.after
+    fullscreen, _ = vpmu_display.plan(table, "dpool_116h", {"lcd": "DISPLAY2"}, [monitor],
+                                      "Test [-1920, 0]")
+    assert b"ScoreViewFullScreen = 1" in fullscreen.after
+    assert b"ScoreViewWidth = 1920" in fullscreen.after
+    with pytest.raises(ValueError, match="identify the selected LCD"):
+        vpmu_display.plan(table, "dpool_116h", region, [monitor])
+    with pytest.raises(ValueError, match="disconnected"):
+        vpmu_display.plan(table, "dpool_116h", region, [])
+    with pytest.raises(ValueError, match="not a supported SPIKE 2"):
+        vpmu_display.plan(table, "gbust_117h", embedded, [monitor])
+
+
+def test_vpmu_playfield_size_uses_vpx_window_and_fullscreen():
+    screen = {"w": 3440, "h": 1440}
+    assert vpmu_display.playfield_size({}, screen) == (3440, 1440)
+    assert vpmu_display.playfield_size({"PlayfieldWidth": "1280", "PlayfieldHeight": "720"}, screen) == (1280, 720)
+    assert vpmu_display.playfield_size({"PlayfieldFullScreen": "1", "PlayfieldWidth": "600"}, screen) == (3440, 1440)
+    assert vpmu_display.playfield_size({"PlayfieldWidth": "4000", "PlayfieldHeight": "2000"}, screen) == (2880, 1440)
+    with pytest.raises(ValueError, match="Exclusive fullscreen"):
+        vpmu_display.playfield_size({"PlayfieldFullScreen": "2"}, screen)
+    with pytest.raises(ValueError, match="invalid"):
+        vpmu_display.playfield_size({"PlayfieldWidth": "bad"}, screen)
+
+
+@pytest.mark.parametrize("lcd", [(1360, 768), (800, 480)])
+def test_vpmu_resize_preserves_aspect_and_stays_inside_playfield(lcd):
+    rect = {"rx": 1000, "ry": 300, "w": 640, "h": 360}
+    resized = vpmu_display.resize_embedded(rect, 9000, (3440, 1440), lcd)
+    assert resized["rx"] == 1000 and resized["ry"] == 300
+    assert resized["rx"] + resized["w"] <= 3440
+    assert resized["ry"] + resized["h"] <= 1440
+    assert abs(resized["h"] - resized["w"] * lcd[1] / lcd[0]) <= 0.5
+    with pytest.raises(ValueError, match="minimum size"):
+        vpmu_display.resize_embedded({**rect, "rx": 3430}, 500, (3440, 1440), lcd)
+
+
+def test_vpmu_display_matches_physical_screen_to_sdl_coordinates(tmp_path, monkeypatch):
+    exe = tmp_path / "player.exe"
+    (tmp_path / "SDL364.dll").touch()
+    result = Mock(returncode=0, stderr="", stdout='[{"name":"LCD","x":-1280,"y":0,"w":1280,"h":720,'
+                  '"physical":{"x":-1920,"y":0,"w":1920,"h":1080}}]')
+    monkeypatch.setattr(vpmu_display.subprocess, "run", lambda *args, **kwargs: result)
+    monitor = {"x": -1920, "y": 0, "w": 1920, "h": 1080}
+    assert vpmu_display.vpx_display(exe, monitor) == "LCD [-1280, 0]"
+    result.stdout = "[]"
+    with pytest.raises(ValueError, match="no unique VPX display match"):
+        vpmu_display.vpx_display(exe, monitor)
+
+
+def test_vpmu_display_skips_vr_and_other_platforms(player, tmp_path):
+    game = Game("test", "", vpmu_table=str(tmp_path / "missing.vpx"), imported_set="gbust_117h")
+    assert player.vpmu_display_plan(game, vr=False) == ()
+    assert player.vpmu_display_plan(game, vr=True) == ()
+
+
+def test_vpmu_display_requires_confirmation_and_detects_changes(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    old = table.with_suffix(".ini")
+    old.write_bytes(b"custom ini")
+    changes = vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, [])
+    with pytest.raises(ValueError, match="Confirm replacement"):
+        vpmu_display.apply(changes)
+    assert old.read_bytes() == b"custom ini"
+    old.write_bytes(b"changed after review")
+    with pytest.raises(ValueError, match="changed since review|requires Windows"):
+        vpmu_display.apply(changes, replace_existing=True)
+    assert old.read_bytes() == b"changed after review"
+    assert not table.with_suffix(".nix").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
+def test_vpmu_display_backup_and_idempotence(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    old = table.with_suffix(".ini")
+    old.write_bytes(b"custom ini")
+    layout = {"lcd": cabinet.WINDOWED_LCD}
+    changes = vpmu_display.plan(table, "dpool_116h", layout, [])
+    backups = vpmu_display.apply(changes, replace_existing=True)
+    assert len(backups) == 1 and backups[0].read_bytes() == b"custom ini"
+    assert not vpmu_display.plan(table, "dpool_116h", layout, [])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
+def test_vpmu_display_rejects_hardlinked_companion(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    original = tmp_path / "other.ini"
+    original.write_bytes(b"shared settings")
+    os.link(original, table.with_suffix(".ini"))
+    changes = vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, [])
+    with pytest.raises(ValueError, match="hard-linked"):
+        vpmu_display.apply(changes, replace_existing=True)
+    assert original.read_bytes() == b"shared settings"
 
 
 @pytest.mark.skipif(not vpmu.BUILDER.exists(), reason="Build the native VPMU helper first")

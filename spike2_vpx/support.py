@@ -85,12 +85,15 @@ def read_backup(path):
         raise ValueError("The backup contains an invalid display profile.")
     for layout in [preferences.get("cabinet_layout", {}), *profiles.values()]:
         if not isinstance(layout, dict) or any(role not in cabinet.ROLES or not isinstance(key, str)
-                                                for role, key in layout.items() if role != cabinet.LCD_RECT):
+                                                for role, key in layout.items()
+                                                if role not in (cabinet.LCD_RECT, cabinet.EMBED_RECT)):
             raise ValueError("The backup contains an invalid display assignment.")
         if cabinet.LCD_RECT in layout:
             cabinet.lcd_rectangle(layout[cabinet.LCD_RECT])
             if layout.get("lcd") == cabinet.WINDOWED_LCD:
                 raise ValueError("The backup assigns a Stern LCD region in windowed mode.")
+        if cabinet.EMBED_RECT in layout:
+            cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])
     volume = preferences.get("volume", 100)
     if type(volume) is not int or not 0 <= volume <= 100:
         raise ValueError("The backup contains an invalid volume.")

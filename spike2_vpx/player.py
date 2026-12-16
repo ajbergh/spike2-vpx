@@ -30,7 +30,7 @@ import play_spike2
 import native_card
 import native_session
 import vpxsetup
-from spike2_vpx import cabinet, platforms, standalone, storage, support, vpmu, vpmu_install
+from spike2_vpx import cabinet, platforms, standalone, storage, support, vpmu, vpmu_display, vpmu_install
 
 LAUNCH, BEGINS = "Launch", "begins"
 TABLE_TEST_LABELS = {"working": "Working", "not_working": "Not working"}
@@ -1118,7 +1118,7 @@ class Player:
                        table_release=info["table"].get("name") or prepared.stem)
 
     def play(self, game, progress, timeout=180, *, vpx_arguments=None, vr=None,
-             hardware_video=None, perf_log=None):
+             hardware_video=None, perf_log=None, display_changes=None):
         if vpx_arguments is None:
             vpx_arguments = self.vpx_arguments()
         begun = monotonic()
@@ -1145,7 +1145,8 @@ class Player:
         try:
             with ExitStack() as cleanup:
                 result = self._play(cleanup, game, report, timeout, vpx_arguments, vr=vr,
-                                    hardware_video=hardware_video, perf_log=perf_log)
+                                    hardware_video=hardware_video, perf_log=perf_log,
+                                    display_changes=display_changes)
         except BaseException as exc:
             ended(str(exc) or type(exc).__name__)
             raise
@@ -1190,7 +1191,28 @@ class Player:
             self.setup.update_settings(remember)
         return rom
 
-    def _play_vpmu(self, game, progress, arguments, vr):
+    def vpmu_display_plan(self, game, *, vr=None, layout=None, monitors=None, exe=None):
+        vr = self.setup.vr_wanted() if vr is None else vr
+        platform = platforms.machine(game.imported_set).get("platform") if game.imported_set else None
+        if vr or not game.vpmu_table or (platform and platform != "spike2"):
+            return ()
+        table = file_of_type(game.vpmu_table, ".vpx")
+        rom = vpmu.table_set(table, game.title, game.imported_set)
+        if platforms.machine(rom.name).get("platform") != "spike2":
+            return ()
+        monitors = padisplay.monitors() if monitors is None else monitors
+        layout = self.layout(monitors) if layout is None else layout
+        lcd = cabinet.resolve(layout, monitors).get("lcd")
+        if lcd:
+            exe = exe or self.setup.vpx_executable(vr=False)
+            if not exe:
+                raise ValueError("Choose a VPX player in Setup before configuring a VPMU screen.")
+            display = vpmu_display.vpx_display(exe, lcd)
+        else:
+            display = None
+        return vpmu_display.plan(table, rom.name, layout, monitors, display)
+
+    def _play_vpmu(self, game, progress, arguments, vr, display_changes=None):
         vr = self.setup.vr_wanted() if vr is None else vr
         exe = self.setup.vpx_executable(vr=vr)
         if exe:
@@ -1207,6 +1229,10 @@ class Player:
             if game.imported_set:
                 vpmu.link_local_set(Path(game.image), local / "roms", rom)
         self.prepare_vpmu_rom(game, home, progress, rom)
+        changes = self.vpmu_display_plan(game, vr=vr, exe=exe)
+        if display_changes is not None and changes != display_changes:
+            raise ValueError("The VPMU display files or layout changed since confirmation. Review them again.")
+        vpmu_display.apply(changes, replace_existing=display_changes is not None)
         progress("Opening VPX with VPMU", False)
         with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
@@ -1222,9 +1248,9 @@ class Player:
         return result
 
     def _play(self, cleanup, game, progress, timeout, vpx_arguments, *, vr=None,
-              hardware_video=None, perf_log=None):
+              hardware_video=None, perf_log=None, display_changes=None):
         if game.uses_vpmu:
-            return self._play_vpmu(game, progress, vpx_arguments, vr)
+            return self._play_vpmu(game, progress, vpx_arguments, vr, display_changes)
         native = native_session.configured_runtime()
         if not native:
             raise ValueError("The Windows-native SPIKE 2 runtime is not configured. Open Setup for details.")
@@ -1316,6 +1342,8 @@ class Player:
         board = self.setup.data / "rig-board"
         if cabinet.LCD_RECT in layout:
             layout = {**layout, cabinet.LCD_RECT: cabinet.lcd_rectangle(layout[cabinet.LCD_RECT])}
+        if cabinet.EMBED_RECT in layout:
+            layout = {**layout, cabinet.EMBED_RECT: cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])}
         cabinet.apply(board, cabinet.resolve(layout, monitors), monitors,
                       lcd_rect=layout.get(cabinet.LCD_RECT))
         self.setup.settings.pop("lcd_monitor", None)
