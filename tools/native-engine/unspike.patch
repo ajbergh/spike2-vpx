@@ -450,8 +450,7 @@ diff --git a/src/lowerfs.cpp b/src/lowerfs.cpp
 index 51531e5..4b72381 100644
 --- a/src/lowerfs.cpp
 +++ b/src/lowerfs.cpp
-@@ -84,6 +84,50 @@ static std::string parent_of(const std::string& p) {
-
+@@ -85,5 +85,49 @@ static std::string parent_of(const std::string& p) {
  class TarFs : public LowerFs {
  public:
 +    ~TarFs() override {
