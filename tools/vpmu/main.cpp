@@ -27,9 +27,17 @@ static void platforms()
     cgc(cactus_canyon_117);
     for (const auto* game : wpc_remakes)
         cgc(*game);
+#ifdef SPIKE2_VPMU_PEDRETTI_KITS
+    for (const auto* kit : pedretti_kits) {
+        emit("pedretti", kit->set, kit->title, kit->roms);
+        for (const auto& file : pedretti_root_files)
+            std::cout << "required\troot" << file << "\t0\t0\n";
+    }
+#else
     emit("pedretti", fh2::set, fh2::title, fh2_roms);
     for (const auto& file : fh2::root_files)
         std::cout << "required\troot" << file << "\t0\t0\n";
+#endif
 }
 
 int wmain(int argc, wchar_t** argv)
