@@ -961,6 +961,24 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertIn("Locate the original VPX", window.card_buttons[0][1].cget("text"))
             self.assertIn("Convert to VPMU", window.patch_button.cget("text"))
 
+    def test_game_card_status_names_selected_ready_engine(self):
+        from dataclasses import replace
+        from spike2_vpx.player import Game
+
+        native = Game("deadpool_le", "card.raw", table="native.vpx", vpmu_table="vpmu.vpx")
+        vpmu = replace(native, preferred_engine="vpmu")
+        window = Mock(busy=False, vpmu_player_ready=True)
+        window.file_present.return_value = True
+        window.engine_ready.return_value = True
+        window.ready.return_value = True
+        window.availability.issues = {}
+        self.assertEqual(self.player.library_status(window, native), "Ready with UnSpike")
+        self.assertEqual(self.player.library_status(window, vpmu), "Ready with VPMU")
+        window.availability.issues[vpmu] = "Missing script"
+        self.assertEqual(self.player.library_status(window, vpmu), "Check VPMU setup")
+        window.file_present.side_effect = lambda path: path != "vpmu.vpx"
+        self.assertEqual(self.player.library_status(window, vpmu), "Needs table")
+
     def test_first_check_offers_raw_upgrade_once_and_allows_deferral(self):
         root = self.desktop["tk"].Tk()
         root.withdraw()

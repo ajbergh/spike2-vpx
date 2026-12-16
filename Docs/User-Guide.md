@@ -634,6 +634,9 @@ choose the VPX file in **Games**, the app checks it against the imported map.
 4. Select the pairing in **Game library** and click **Play**. Closing VPX stops
    the run and returns you to the library.
 
+Ready game cards identify the selected engine as **Ready with VPMU** or
+**Ready with UnSpike**. VPMU still checks the table and ROM when launched.
+
 To pick up a new table map, use **Choose table…** with the original `.vpx` to
 prepare a fresh copy. Do this for the beta's Deadpool Hell House or Foo Fighters
 Pro shaker changes. Re-export any front-end launch script that points to the
@@ -721,7 +724,9 @@ display to paired tables** to review and update their `.ini` and `.nix`
 files, or let the app prepare them when launching. Existing files are
 replaced only after confirmation and backed up beside the table with a
 `.spike2-backup-` suffix. Replacement does not retain other settings in
-those files. Noninteractive launches stop on conflicts; apply
+those files. Equivalent INI settings do not prompt just because VPX has
+reformatted the file, and unrelated settings remain untouched when no
+replacement is needed. Noninteractive launches stop on conflicts; apply
 the layout in the app first. VR launches do not update these files, but may
 still use files left by desktop launches. Other VPMU platforms are unchanged.
 

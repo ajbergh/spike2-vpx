@@ -1820,8 +1820,8 @@ class PlayerWindow:
         if game.uses_vpmu:
             if self.vpmu_player_ready and self.availability.issues.get(game):
                 return "Check VPMU setup"
-            return "VPMU / Check on launch" if self.engine_ready(game) else "Needs VPX"
-        return "Ready" if self.ready(*REQUIRED_ROWS) else "Needs setup"
+            return "Ready with VPMU" if self.engine_ready(game) else "Needs VPX"
+        return "Ready with UnSpike" if self.ready(*REQUIRED_ROWS) else "Needs setup"
 
     def scroll_library(self, event):
         self.library_canvas.yview_scroll(-int(event.delta / 120), "units")

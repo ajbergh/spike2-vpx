@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from contextlib import ExitStack
+import configparser
 from pathlib import Path
 import json
 import os
@@ -164,6 +165,35 @@ class Change:
     after: bytes
 
 
+def ini_matches(current, expected):
+    """Compare managed VPX values without treating formatting as a layout change."""
+    def parse(data):
+        ini = configparser.ConfigParser(interpolation=None, strict=True, delimiters=("=",),
+                                        default_section="__spike2_reserved_defaults__")
+        ini.read_string(data.decode("utf-8-sig", errors="surrogateescape"))
+        sections = {section.casefold(): section for section in ini.sections()}
+        if len(sections) != len(ini.sections()) or ini.defaults():
+            return None, None
+        return ini, sections
+
+    try:
+        actual, sections = parse(current)
+        wanted, required_sections = parse(expected)
+        if actual is None or wanted is None:
+            return False
+        for section, name in required_sections.items():
+            if section not in sections:
+                return False
+            for key, value in wanted.items(name, raw=True):
+                if section == "scoreview" and key == "scoreviewdisplay" and not value:
+                    continue
+                if actual.get(sections[section], key, raw=True, fallback=None) != value:
+                    return False
+        return True
+    except configparser.Error:
+        return False
+
+
 def plan(table, rom, layout, monitors, display_name=None):
     """Describe exact writes without changing files."""
     table = Path(table)
@@ -192,7 +222,7 @@ def plan(table, rom, layout, monitors, display_name=None):
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError(f"Refusing to replace non-regular display file: {path}")
         old = path.read_bytes() if path.exists() else None
-        if old != content:
+        if old != content and not (old is not None and path.suffix == ".ini" and ini_matches(old, content)):
             changes.append(Change(path, old, content))
     return tuple(changes)
 

@@ -447,6 +447,41 @@ def test_vpmu_display_backup_and_idempotence(tmp_path):
     assert not vpmu_display.plan(table, "dpool_116h", layout, [])
 
 
+def test_vpmu_display_ignores_vpx_ini_reformatting_but_detects_layout_changes(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    layout = {"lcd": cabinet.WINDOWED_LCD,
+              cabinet.EMBED_RECT: {"rx": 2275, "ry": 0, "w": 1165, "h": 658}}
+    vpmu_display.apply(vpmu_display.plan(table, "dpool_116h", layout, []))
+    ini = table.with_suffix(".ini")
+    rewritten = (ini.read_text().replace("ScoreViewDisplay = \n", "")
+                 + "\n[Player]\nPlayfieldWidth = 3440\n")
+    ini.write_bytes(b"\xef\xbb\xbf" + rewritten.replace("\n", "\r\n").encode())
+    before = ini.read_bytes()
+    assert vpmu_display.plan(table, "dpool_116h", layout, []) == ()
+    assert ini.read_bytes() == before
+    ini.write_bytes(before.replace(b"ScoreViewWidth = 1165", b"ScoreViewWidth = 900"))
+    changes = vpmu_display.plan(table, "dpool_116h", layout, [])
+    assert len(changes) == 1 and changes[0].path == ini
+    with pytest.raises(ValueError, match="Confirm replacement"):
+        vpmu_display.apply(changes)
+
+
+def test_vpmu_display_still_reviews_ambiguous_ini_and_changed_screen(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    screen = {"n": 2, "x": 1920, "y": 0, "w": 1920, "h": 1080,
+              "primary": False, "device": "DISPLAY2"}
+    layout = {"lcd": "DISPLAY2"}
+    changes = vpmu_display.plan(table, "dpool_116h", layout, [screen], "LCD [1920, 0]")
+    vpmu_display.apply(changes)
+    ini = table.with_suffix(".ini")
+    ini.write_bytes(ini.read_bytes().replace(b"LCD [1920, 0]", b"Other [1920, 0]"))
+    assert len(vpmu_display.plan(table, "dpool_116h", layout, [screen], "LCD [1920, 0]")) == 1
+    ini.write_bytes(changes[0].after + b"ScoreViewWidth = 100\n")
+    assert len(vpmu_display.plan(table, "dpool_116h", layout, [screen], "LCD [1920, 0]")) == 1
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
 def test_vpmu_display_rejects_hardlinked_companion(tmp_path):
     table = tmp_path / "table.vpx"
