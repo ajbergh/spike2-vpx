@@ -508,7 +508,8 @@ index 51531e5..4b72381 100644
      const u8* tar_ = nullptr;
      u64 size_ = 0;
  };
-
+-
++
 +std::unique_ptr<LowerFs> open_rom_fs(const std::string& index, const std::string& rom, const std::string& pack) {
 +    auto fs = std::make_unique<TarFs>();
 +    if (!fs->load_index(index, rom, pack)) return nullptr;
@@ -876,7 +877,7 @@ index 9473b80..1ab8fa5 100644
          else if (a == "--clearenv") env.clear();
          else if (a == "--strace") strace = true;
          else if (a == "--display") display = true;
-@@ -146,11 +354,12 @@ int main(int argc, char** argv) {
+@@ -146,10 +354,11 @@ int main(int argc, char** argv) {
          }
          else if (a == "--switches" && i + 1 < argc) switches = argv[++i];
          else if (a == "--keys" && i + 1 < argc) keys = argv[++i];
@@ -889,7 +890,6 @@ index 9473b80..1ab8fa5 100644
 +    if ((!tar.empty() + !index_path.empty() + !!root_part != 1) || i >= argc) usage();  // exactly one root
      if ((root_part || boot_part) && card.empty()) usage();
      std::vector<std::string> gargv(argv + i, argv + argc);
-
 @@ -158,7 +367,11 @@ int main(int argc, char** argv) {
      g_guest_base = p->mem.base();
      g_mem = &p->mem;
