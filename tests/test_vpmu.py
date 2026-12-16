@@ -78,6 +78,9 @@ def test_import_reads_selected_109_profile_and_rechecks_destination(tmp_path, mo
 def test_ready_pad_vpmu_table_uses_controller_set(player, tmp_path, monkeypatch):
     from spike2_vpx import collection, vpmu_patch
 
+    known = vpmu.RomSet("iron_118h", "iron_maiden_le", "1.18.0", {})
+    monkeypatch.setattr(vpmu, "catalog", lambda: {known.name: known})
+
     table = tmp_path / "converted.vpx"
     table.touch()
     script = """
@@ -766,3 +769,4 @@ def test_patcher_contract():
     help_text = vpmu_patch.invoke("--help")
     for flag in ("--map", "--set", "--rom", "--output", "--dry-run"):
         assert flag in help_text
+
