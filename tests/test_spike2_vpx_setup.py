@@ -54,7 +54,25 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(set(checks), {"runtime", "vpx", "controller", "dof"})
         self.assertEqual(checks["runtime"].state, "Missing")
 
-    @unittest.skipUnless(sys.platform == "win32" and sys.getwindowsversion().build >= 19044,
+    def test_windows_minimum_matches_installer(self):
+        installer = (setup.APP / "installer" / "spike2_vpx.iss").read_text(encoding="utf-8")
+        self.assertIn("MinVersion=10.0.17763", installer.splitlines())
+        with patch.object(setup.sys, "platform", "win32"), \
+                patch.object(setup.sys, "getwindowsversion", create=True) as windows, \
+                patch.object(self.app, "probe", return_value=setup.Check("Ready", "OK")) as probe:
+            windows.return_value.build = 17762
+            blocked = self.app.checks()
+            self.assertEqual(set(blocked), set(setup.ROWS))
+            for check in blocked.values():
+                self.assertEqual(check.state, "Unavailable")
+                self.assertIn("17763", check.detail)
+            probe.assert_not_called()
+
+            windows.return_value.build = 17763
+            self.assertEqual(self.app.checks()["runtime"].state, "Ready")
+            self.assertEqual(probe.call_count, len(setup.ROWS))
+
+    @unittest.skipUnless(sys.platform == "win32" and sys.getwindowsversion().build >= setup.MIN_WINDOWS_BUILD,
                          "Setup checks run on supported Windows builds")
     def test_dof_recheck_reuses_only_a_verified_runtime(self):
         verified = setup.Check("Ready", "Verified")

@@ -61,7 +61,7 @@ before installing the unsigned Windows package.
 
 ## Requirements
 
-Requires Windows 10 build 19044 or later (x64) and Visual Pinball X
+Requires Windows 10 version 1809 (build 17763) or later (x64) and Visual Pinball X
 **10.8 DirectX 9 or OpenGL x64** or **10.9 BGFX x64 (build 7092 or later)**.
 Bring your own Stern SPIKE 2 SD-card image and compatible VPX table.
 

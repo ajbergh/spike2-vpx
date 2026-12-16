@@ -68,8 +68,9 @@ outside app-managed storage, VPX, and B2S and DOF installations are kept.
 
 Open **SPIKE 2 VPX** from the Start menu.
 
-**Windows 10 build 19044 or later (x64) and a supported Visual Pinball X
-player are required.** No WSL or virtualization features are
+**Windows 10 version 1809 (build 17763) or later (x64) and a supported Visual
+Pinball X player are required.** Windows 10 Enterprise LTSC 2019 meets this
+minimum. No WSL or virtualization features are
 needed. When the installer opens the app, setup checks the Windows-native
 **SPIKE 2 runtime**, **Visual Pinball X**, and the per-user **Table controller**
 registration. Select **Set up** to register the controller if needed, or
