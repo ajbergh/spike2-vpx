@@ -387,9 +387,14 @@ separate from the EEPROM.
 ## Run tests
 
 ```powershell
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt -r requirements-windows.txt
 python -m pytest -q
 ```
+
+Windows CI stages Python's Tcl/Tk files in runner temporary storage and
+checks that a Tk window opens before running the UI tests. This avoids
+intermittent read failures from the hosted Python toolcache without skipping
+any tests.
 
 To run the DOF discovery, migration, ownership, and Expression Lighting suites
 directly:
