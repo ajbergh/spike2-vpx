@@ -126,6 +126,12 @@ def game_for(title):
     return game if isinstance(game, str) and game else title
 
 
+def matches_saved_path(path, *saved_paths):
+    """Exports use resolved paths, but the library can retain junctions or symlinks."""
+    target = Path(path).resolve()
+    return any(saved and Path(saved).resolve() == target for saved in saved_paths)
+
+
 def shared_card(game, card):
     """Resolve a legacy map's exact RAW reference through the saved pairing.
 
@@ -139,7 +145,7 @@ def shared_card(game, card):
         for row in saved.get("games", ()):
             if (isinstance(row, dict) and row.get("title") == game and row.get("native_pack")
                     and row.get("imported_set") and row.get("source_card")
-                    and Path(row["source_card"]) == Path(card) and Path(row["image"]).suffix.lower() == ".zip"):
+                    and matches_saved_path(card, row["source_card"]) and Path(row["image"]).suffix.lower() == ".zip"):
                 return row["image"]
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass

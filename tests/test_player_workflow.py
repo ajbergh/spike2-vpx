@@ -1596,6 +1596,75 @@ def test_prepare_table_preserves_matching_readonly_helper_and_updates_stale_read
 
 
 
+@pytest.fixture
+def linked_game(tmp_path):
+    target = tmp_path / "Shared files"
+    target.mkdir()
+    alias = tmp_path / "VPX B"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(alias))
+    else:
+        alias.symlink_to(target, target_is_directory=True)
+    for name in ("demo.zip", "backup.raw", "Native.vpx", "VPMU.vpx"):
+        (target / name).touch()
+    return Game("demo", str(alias / "demo.zip"), str(alias / "Native.vpx"),
+                imported_set="demo", native_pack="pack", source_card=str(alias / "backup.raw"),
+                vpmu_table=str(alias / "VPMU.vpx"))
+
+
+def test_linked_pairing_recheck_and_legacy_redirect(player, linked_game, tmp_path, monkeypatch):
+    import padlaunch
+
+    player.save(linked_game)
+    monkeypatch.setattr(padlaunch, "DATA_ROOT", str(tmp_path))
+    target = tmp_path / "Shared files"
+    assert padlaunch.shared_card("demo", target / "backup.raw") == linked_game.image
+    read = Mock(return_value=(linked_game, "verified"))
+    monkeypatch.setattr(player, "read_source", read)
+    assert player.prepare_image(target / "demo.zip", linked_game) == (linked_game, "verified")
+    read.assert_called_once_with(target / "demo.zip", linked_game, progress=None)
+
+
+def test_export_linked_shared_rom(player, linked_game, tmp_path, monkeypatch):
+    import play_spike2
+    from spike2_vpx import shared_rom
+
+    guest = Mock()
+    monkeypatch.setattr(shared_rom, "guest", guest)
+    monkeypatch.setattr(player, "preflight", lambda game: [])
+    monkeypatch.setattr(player, "compatible", Mock())
+    monkeypatch.setattr(play_spike2, "embedded_script", Mock())
+    script = tmp_path / "Launch.bat"
+    player.export(linked_game, script)
+    guest.assert_called_once_with(player.setup.data, linked_game)
+    assert script.is_file()
+    other = tmp_path / "demo.zip"
+    other.touch()
+    with pytest.raises(ValueError, match="existing .raw"):
+        player.inspect_image(other, linked_game)
+
+
+def test_exported_launch_matches_linked_pairing(player, linked_game, tmp_path, monkeypatch):
+    import play_spike2
+    import spike2_vpx_setup
+
+    player.save(linked_game)
+    monkeypatch.setattr(spike2_vpx_setup, "Setup", lambda: player.setup)
+    monkeypatch.setattr(Player, "preflight", lambda *_: [])
+    play = Mock(return_value=0)
+    monkeypatch.setattr(Player, "play", play)
+    target = tmp_path / "Shared files"
+    for card, table in (("demo.zip", "Native.vpx"), ("backup.raw", "VPMU.vpx")):
+        play_spike2.play_app_game("demo", target / card, target / table, 10)
+        assert play.call_args.args[0] == linked_game
+    for card, table in ((tmp_path / "demo.zip", target / "Native.vpx"),
+                        (target / "demo.zip", tmp_path / "Native.vpx")):
+        with pytest.raises(ValueError, match="Restore"):
+            play_spike2.play_app_game("demo", card, table, 10)
+    assert play.call_count == 2
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")
 @pytest.mark.parametrize("arguments", ["", r'-c1 "C:\Cartes é & !%PATH%\VPX" -c2 "say \"hello\""'])
 def test_export_preserves_paths_arguments_and_exit_code(player, tmp_path, monkeypatch, arguments):

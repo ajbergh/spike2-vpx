@@ -1016,6 +1016,8 @@ and leave emulator selection off. The script stays running until VPX closes.
 New launch scripts capture the [saved VPX arguments](#vpx-launch-arguments)
 when you export them.
 Export again after changing those arguments or moving the app, table, or image.
+ROM and table folders can be Windows junctions or symbolic links. The script
+stores their resolved paths, so export again if you point a link at a new folder.
 
 ## Uninstall
 

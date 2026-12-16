@@ -496,7 +496,7 @@ class Player:
         return True
 
     def inspect_image(self, path, expected=None, *, progress=None):
-        if expected and expected.native_pack and Path(path) == Path(expected.image):
+        if expected and expected.native_pack and padlaunch.matches_saved_path(path, expected.image):
             from spike2_vpx import shared_rom
             shared_rom.guest(self.setup.data, expected)
             return expected
@@ -678,7 +678,7 @@ class Player:
         from spike2_vpx import shared_rom
 
         # Rechecking a saved pairing or relinking a legacy card isn't a new import.
-        if expected and (not expected.imported_set or Path(path) == Path(expected.image)):
+        if expected and (not expected.imported_set or padlaunch.matches_saved_path(path, expected.image)):
             return self.read_source(path, expected, progress=progress)
         home = self.import_home()
         report = progress or (lambda message: None)
