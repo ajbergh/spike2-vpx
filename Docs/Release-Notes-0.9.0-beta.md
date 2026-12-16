@@ -34,15 +34,28 @@ before uninstalling. The old uninstaller can remove private cards and saves.
   Use the DIF tab to apply a trusted patch for the exact table revision.
 - **Games → Review UnSpike conversions** helps find existing pairings to
   upgrade. Test a copy before switching. The engines keep separate saves.
+- **Cabinet → Apply VPMU display to paired tables** previews the embedded
+  SPIKE 2 LCD position and updates paired table `.ini` and `.nix` files after
+  confirmation. The app backs up replaced files beside each table. Review
+  conflicts in the app before using a noninteractive launcher.
 
 ## Experimental shared ROMs
 
-In **Games → VPMU batch**, load your library cards and select **Share ROMs**
-to prepare a standard VPMU ZIP and a private UnSpike companion. Automatic
-sharing for future imports is opt-in. UnSpike needs temporary disk space
-roughly equal to the ZIP size on each launch. Keep the original card until
-you have verified play and save persistence. Standalone ROM ZIP imports
-without a companion remain VPMU-only.
+New SPIKE 2 card imports automatically prepare a standard VPMU ZIP and a
+private UnSpike companion when the native runtime and a matching map are
+available. A ZIP download needs temporary extraction space during preparation;
+the temporary RAW is removed afterward. The original download and any
+user-supplied RAW stay in place. UnSpike reads the verified archives directly
+on each launch.
+
+For existing cards, use **Convert existing RAW cards** when prompted at
+startup, or **Games → VPMU batch → Load library cards → Share ROMs**. The
+startup wizard removes each converted RAW after verifying the ZIP and
+companion and updating its pairing. **Share ROMs** retains eligible managed
+RAW copies until you choose **Clean up**. Back up an original card before
+conversion if you may need to restore it later. Standalone VPMU ROM ZIPs
+without a companion remain VPMU-only. See the
+[shared ROM guide](User-Guide.md#share-a-rom-between-vpx-108-and-109).
 
 ## Known limitations
 
@@ -53,3 +66,4 @@ without a companion remain VPMU-only.
   unverified. The VPX 10.9 desktop test logged audio underruns.
 - Physical cabinet outputs and VR still need beta testing. Use an isolated
   setup before deploying to a working cabinet.
+
