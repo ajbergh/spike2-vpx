@@ -28,7 +28,33 @@ def content(node):
 
 
 def relation_id(node):
-    return next(value for key, value in node.items() if key.endswith("}id"))
+    return next((value for key, value in node.items() if key.endswith("}id")), None)
+
+
+def column_number(letters):
+    number = 0
+    for letter in letters:
+        number = number * 26 + ord(letter.upper()) - ord("A") + 1
+    return number
+
+
+def hyperlink_range(ref, name):
+    match = re.fullmatch(r"([A-Z]+)([1-9]\d*)(?::([A-Z]+)([1-9]\d*))?", ref or "", re.I)
+    if not match:
+        raise ValueError(f"Unexpected hyperlink range at {name} {ref}")
+    first_column, first_row = column_number(match[1]), int(match[2])
+    last_column = column_number(match[3] or match[1])
+    last_row = int(match[4] or match[2])
+    if last_column < first_column or last_row < first_row:
+        raise ValueError(f"Unexpected hyperlink range at {name} {ref}")
+    return first_column, first_row, last_column, last_row
+
+
+def link_at(links, column, row):
+    for first_column, first_row, last_column, last_row, url in reversed(links):
+        if first_column <= column <= last_column and first_row <= row <= last_row:
+            return url
+    return None
 
 
 def safe_url(value):
@@ -46,7 +72,16 @@ def read_sheet(archive, path, name, strings, epoch):
     if rel_path in archive.namelist():
         rels = {e.get("Id"): e.get("Target") for e in ET.fromstring(archive.read(rel_path))
                 if e.get("Type", "").endswith("/hyperlink")}
-    links = {e.get("ref"): safe_url(rels[relation_id(e)]) for e in sheet.findall(".//{*}hyperlink")}
+    links = []
+    for element in sheet.findall(".//{*}hyperlink"):
+        rel_id = relation_id(element)
+        if rel_id is None:
+            continue
+        target = rels.get(rel_id)
+        if target is None:
+            raise ValueError(f"Unknown hyperlink relationship at {name} {element.get('ref')}")
+        first_column, first_row, last_column, last_row = hyperlink_range(element.get("ref"), name)
+        links.append((first_column, first_row, last_column, last_row, safe_url(target)))
     rows = []
     fields = FIELDS[name]
     for row in sheet.findall(".//{*}row"):
@@ -65,7 +100,8 @@ def read_sheet(archive, path, name, strings, epoch):
                 match = re.fullmatch(r'HYPERLINK\("([^"]+)"\s*[,;]\s*"((?:[^"]|"")*)"\)', formula, re.I)
                 if not match:
                     raise ValueError(f"Review formula at {name} {ref}")
-                links[ref] = safe_url(match[1])
+                column, row, _, _ = hyperlink_range(ref, name)
+                links.append((column, row, column, row, safe_url(match[1])))
                 raw = raw or match[2].replace('""', '"')
             if not raw.strip():
                 continue
@@ -93,7 +129,7 @@ def read_sheet(archive, path, name, strings, epoch):
         if record["url"].startswith("https://"):
             urls.append(safe_url(record["url"]))
         for col in range(len(fields)):
-            url = links.get(f"{chr(65 + col)}{number}")
+            url = link_at(links, col + 1, number)
             if url and url not in urls:
                 urls.append(url)
         record["url"] = urls[0] if urls else ""
@@ -114,8 +150,14 @@ def capture(source, output=OUTPUT):
         props = book.find("{*}workbookPr")
         epoch = datetime(1904, 1, 1) if props is not None and props.get("date1904") in ("1", "true") else datetime(1899, 12, 30)
         rels = {e.get("Id"): e.get("Target") for e in ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))}
-        paths = {e.get("name"): posixpath.normpath(posixpath.join("xl", rels[relation_id(e)])).lstrip("/")
-                 for e in book.findall(".//{*}sheet")}
+        paths = {}
+        for element in book.findall(".//{*}sheet"):
+            rel_id = relation_id(element)
+            if rel_id is None or rel_id not in rels:
+                raise ValueError(f"Unknown workbook relationship for sheet {element.get('name')}")
+            paths[element.get("name")] = posixpath.normpath(
+                posixpath.join("xl", rels[rel_id])
+            ).lstrip("/")
         strings = ([content(s) for s in ET.fromstring(archive.read("xl/sharedStrings.xml"))]
                    if "xl/sharedStrings.xml" in archive.namelist() else [])
         sheets = {name: read_sheet(archive, paths[name], name, strings, epoch) for name in FIELDS}

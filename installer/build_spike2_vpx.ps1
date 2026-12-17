@@ -81,7 +81,8 @@ if ($LASTEXITCODE -ne 0) { throw "Could not build the VPMU builder." }
 & cmake --install $builderBuild --config Release --prefix $builderStage
 if ($LASTEXITCODE -ne 0) { throw "Could not stage the VPMU builder." }
 $catalog = & (Join-Path $builderStage "vpmu-rombuilder.exe") --catalog
-if ($LASTEXITCODE -ne 0 -or -not ($catalog -match '^set\s+dpool_116h\s')) {
+if ($LASTEXITCODE -ne 0 -or -not ($catalog -match '^set\t[^\t]+\t[^\t]*\t[^\r\n]*$') `
+    -or -not ($catalog -match '^rom\t[^\t]+\t[0-9]+\t[0-9]+$')) {
     throw "The VPMU builder did not return its SPIKE 2 catalog."
 }
 

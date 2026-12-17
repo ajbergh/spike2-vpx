@@ -78,6 +78,30 @@ def test_originals_and_vpmu_set_survive_backup(tmp_path):
     assert game_from_row(support.read_backup(path)["preferences"]["games"][0]) == game
 
 
+def test_vpmu_cache_matches_card_through_path_alias(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    image = source / "card.raw"
+    image.write_bytes(b"card")
+    link = tmp_path / "linked-source"
+    try:
+        link.symlink_to(source, target_is_directory=True)
+        image_path = link / image.name
+    except OSError:
+        image_path = source / ".." / source.name / image.name
+
+    cache = tmp_path / "vpmu" / "set.zip"
+    cache.parent.mkdir()
+    cache.write_bytes(b"cached set")
+    builder = tmp_path / "vpmu-rombuilder.exe"
+    builder.touch()
+    monkeypatch.setattr(vpmu, "BUILDER", builder)
+    game = Game("godzilla_le", str(image_path))
+    signatures = [vpmu.signature(Path(game.image)), vpmu.signature(cache), vpmu.signature(builder)]
+
+    assert lib.cached(game, {"vpmu_cache": {str(cache): signatures}}) == cache.stem
+
+
 def test_pinned_data_only_catalog(tmp_path):
     snapshot = json.loads((community.CATALOGS / "pad.json").read_bytes())
     assert len(snapshot["commit"]) == 40 and "MIT License" in snapshot["license"]

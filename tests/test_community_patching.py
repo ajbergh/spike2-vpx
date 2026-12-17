@@ -2,6 +2,7 @@
 
 from io import BytesIO
 import json
+from zipfile import ZipFile
 import pytest
 
 from spike2_vpx import community, vpmu_patch, vpu_dif
@@ -145,6 +146,60 @@ def test_community_workbook_snapshot_has_both_tabs_and_references():
     assert patches[0]["date"] == "2026-12-03"
     assert patches[24]["where"] == "VPU #16087" and not patches[24]["url"]
     assert sum(bool(r["url"]) for r in tables + patches) == 47
+
+
+def test_workbook_snapshot_handles_internal_and_range_hyperlinks():
+    from datetime import datetime
+    from tools.vpmu import community_snapshot
+
+    headers = community_snapshot.HEADERS["Tables"]
+    header_cells = "".join(
+        f'<c r="{chr(65 + index)}1" t="inlineStr"><is><t>{header}</t></is></c>'
+        for index, header in enumerate(headers)
+    )
+    data_cells = '<c r="A2" t="inlineStr"><is><t>Example Game</t></is></c>'
+    sheet = (
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f'<sheetData><row r="1">{header_cells}</row><row r="2">{data_cells}'
+        '</row></sheetData><hyperlinks>'
+        '<hyperlink ref="B2" location="Sheet2!A1"/>'
+        '<hyperlink ref="D2:D3" r:id="rId1"/>'
+        '</hyperlinks></worksheet>'
+    )
+    rels = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+        'Target="https://example.com/table" TargetMode="External"/>'
+        '</Relationships>'
+    )
+    with ZipFile(BytesIO(), "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", sheet)
+        archive.writestr("xl/worksheets/_rels/sheet1.xml.rels", rels)
+        result = community_snapshot.read_sheet(
+            archive, "xl/worksheets/sheet1.xml", "Tables", [], datetime(1899, 12, 30)
+        )
+
+    assert result[0]["url"] == "https://example.com/table"
+
+
+def test_workbook_snapshot_rejects_unknown_hyperlink_relationship():
+    from datetime import datetime
+    from tools.vpmu import community_snapshot
+
+    with ZipFile(BytesIO(), "w") as archive:
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheetData><row r="1"/></sheetData><hyperlinks>'
+            '<hyperlink ref="A2" r:id="missing"/>'
+            '</hyperlinks></worksheet>',
+        )
+        with pytest.raises(ValueError, match="Unknown hyperlink relationship"):
+            community_snapshot.read_sheet(
+                archive, "xl/worksheets/sheet1.xml", "Tables", [], datetime(1899, 12, 30)
+            )
 
 
 def test_latest_community_snapshot_preserves_multiple_editions(tmp_path):

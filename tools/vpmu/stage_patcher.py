@@ -3,7 +3,6 @@
 import hashlib
 from io import BytesIO
 from pathlib import Path
-import shutil
 import sys
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -22,7 +21,7 @@ def stage(parent, archive_path=None):
     if hashlib.sha256(data).hexdigest() != DIGEST:
         raise ValueError("Unexpected vpmu-patcher archive SHA-256")
     target = parent / "vpmu-patcher"
-    target.mkdir(parents=True)
+    target.mkdir(parents=True, exist_ok=True)
     with ZipFile(BytesIO(data)) as archive:
         for entry in archive.infolist():
             name = entry.filename.removeprefix(f"vpmu-patcher-{REVISION}/")
@@ -31,8 +30,13 @@ def stage(parent, archive_path=None):
                 continue
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(entry) as source, path.open("xb") as dest:
-                shutil.copyfileobj(source, dest)
+            content = archive.read(entry)
+            if path.exists():
+                if path.read_bytes() != content:
+                    raise ValueError(f"Existing staged file differs: {path}")
+                continue
+            with path.open("xb") as dest:
+                dest.write(content)
     for required in ("LICENSE", "vpmu_patcher/upstream/LICENSE", "vpmu_patcher/cli.py",
                      "maps/godzilla_pro.shadow.json"):
         if not (target / required).is_file():

@@ -154,7 +154,7 @@ def cache_path(game, settings):
             continue
         try:
             path = Path(filename)
-            if Path(record[0][0]) != Path(game.image):
+            if Path(record[0][0]) != Path(game.image).resolve():
                 continue
             if record == [vpmu.signature(Path(game.image)), vpmu.signature(path), vpmu.signature(vpmu.BUILDER)]:
                 return path

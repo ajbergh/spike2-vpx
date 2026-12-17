@@ -508,6 +508,41 @@ def test_upstream_catalog_and_bad_card(tmp_path):
     assert path.read_bytes() == bytes(512)
 
 
+def test_catalog_rejects_empty_set_title(monkeypatch):
+    result = Mock(returncode=0, stdout="set\tcustom\tfolder\t \nrom\tgame\t4\t1\n", stderr="")
+    monkeypatch.setattr(vpmu.subprocess, "run", Mock(return_value=result))
+    vpmu._catalog.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="Unexpected VPMU catalog format"):
+            vpmu._catalog("builder", 0)
+    finally:
+        vpmu._catalog.cache_clear()
+
+
+def test_patcher_staging_can_be_repeated(tmp_path, monkeypatch):
+    import hashlib
+    from tools.vpmu import stage_patcher
+
+    revision = "test-revision"
+    monkeypatch.setattr(stage_patcher, "REVISION", revision)
+    entries = {
+        f"vpmu-patcher-{revision}/LICENSE": b"license",
+        f"vpmu-patcher-{revision}/vpmu_patcher/upstream/LICENSE": b"upstream license",
+        f"vpmu-patcher-{revision}/vpmu_patcher/cli.py": b"cli",
+        f"vpmu-patcher-{revision}/maps/godzilla_pro.shadow.json": b"{}",
+    }
+    archive_path = tmp_path / "patcher.zip"
+    with ZipFile(archive_path, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    monkeypatch.setattr(stage_patcher, "DIGEST", hashlib.sha256(archive_path.read_bytes()).hexdigest())
+
+    stage_patcher.stage(tmp_path, archive_path)
+    stage_patcher.stage(tmp_path, archive_path)
+
+    assert (tmp_path / "vpmu-patcher/vpmu_patcher/cli.py").read_bytes() == b"cli"
+
+
 def test_direct_download_and_zip64_cache(tmp_path, player, rom, monkeypatch):
     monkeypatch.setattr("native_session.configured_runtime", lambda: None)
     source = tmp_path / "download.sdcard.raw.zip"

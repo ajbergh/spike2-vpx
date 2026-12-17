@@ -5,6 +5,11 @@
 The Windows installer builds vpmu-rombuilder.exe from tools/vpmu. For a
 source checkout, run these commands at the repository root with CMake 3.25+
 and Visual Studio C++ x64 installed.
+The first build fetches the pinned VPMU source from GitHub during CMake
+configuration; installer staging also downloads the pinned patcher archive.
+Both steps need network access for the standard installer build. A local VPMU
+checkout can replace its fetch with `FETCHCONTENT_SOURCE_DIR_VPMU`, but patcher
+staging still retrieves its pinned archive from GitHub.
 
 ```powershell
 cmake -S tools/vpmu -B installer/build/vpmu -A x64

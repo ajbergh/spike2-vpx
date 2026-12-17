@@ -66,7 +66,8 @@ def dif_base(game, patch):
 def recommendations(game, key, rows, files):
     """Return (listing, evidence, associated local file) in descending confidence."""
     names = aliases(game, key)
-    edition = words(game.title).split()[-1]
+    parts = words(game.title).split()
+    edition = parts[-1] if parts else ""
     platform = platforms.machine(game.imported_set).get("platform", "spike2")
     system = platforms.data()[0][platform]
     local = {}

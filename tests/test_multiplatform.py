@@ -134,6 +134,11 @@ def test_rank_patches_sets_and_local_filenames():
     assert not matching.local_match(game, key, collection.Asset("DIF", "NotGodzilla.dif"))
 
 
+@pytest.mark.parametrize("title", ["_", "--"])
+def test_recommendations_accept_titles_without_alphanumeric_characters(title):
+    assert matching.recommendations(Game(title, "card.raw"), "", [], []) == []
+
+
 def test_dif_base_proposes_only_unambiguous_filename():
     patch = collection.Asset("DIF", "folder/Custom (VPMU).dif")
     game = Game("test", "card.raw", original_table="source/Custom.vpx")

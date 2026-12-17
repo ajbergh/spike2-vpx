@@ -34,7 +34,10 @@ def _catalog(builder, modified):
     for line in result.stdout.splitlines():
         kind, name, first, second = line.split("\t")
         if kind == "set" and re.fullmatch(r"[a-z0-9_]+", name):
-            current = sets[name] = RomSet(name, first, second.split()[-1], {})
+            version = second.split()
+            if not version:
+                raise ValueError("Unexpected VPMU catalog format.")
+            current = sets[name] = RomSet(name, first, version[-1], {})
         elif kind == "rom" and sets:
             current.files[name] = (int(first), int(second))
         else:
