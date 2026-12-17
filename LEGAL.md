@@ -26,6 +26,14 @@ used only for linking and are not distributed. The build uses Dynarmic and
 Boost headers.
 [UnSpike license](https://github.com/mGGk-fr/unspike-emulator/blob/5593939cc09480655f437fb255fef1cc3a5e1734/LICENSE)
 
+## VPMU ROM builder
+
+The Windows build links the BSD-3-Clause marked ROM builder and helper
+sources from [VPMU](https://github.com/VPMUnleashed/vpmu/tree/v1.2.7/src/vpmu-app)
+with its zlib, infback9 and LZMA SDK dependencies. The installer includes
+the upstream license and third-party notices under licenses/vpmu.
+Users install the VPMU emulator and VPX plugin separately.
+
 ## Game images and tables
 
 Users supply their own compatible Stern SD-card image and VPX table. The
@@ -64,3 +72,19 @@ before replacing or uninstalling the runtime.
 
 This notice was informed by the
 [upstream PAD legal guide](https://github.com/davidvanderburgh/pinball-asset-decryptor/blob/main/docs/guide/legal.md).
+
+Table conversion uses [vpmu-patcher 0.2.11](https://github.com/stenou/vpmu-patcher/tree/d3565f577362c0928415173d6b3c98998e706176).
+The installer includes the MIT notices in vpmu-patcher/LICENSE and
+vpmu-patcher/vpmu_patcher/upstream/LICENSE for the patcher and its PAD modules.
+
+The optional PAD listing data comes from
+[Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor/tree/1e24506defc12143936fe81df596ea4a91b594c1/tools/spike2_emu/vpx).
+The snapshot catalogs/pad.json contains the source revision and full MIT
+notice, copyright 2026 David Vanderburgh. The standalone data ZIP includes
+that notice as LICENSE-PAD.txt. Catalog links confer no rights to the
+referenced tables, media or firmware.
+
+The offline machine index catalogs/vpmu.json is derived from the pinned
+[VPMU ROM builder set tables](https://github.com/VPMUnleashed/vpmu/tree/1304c574d14edf2b2f2f425d73b035447eba3e4b/src/vpmu-app/rombuild).
+It includes release names, set identifiers and file metadata. The installer
+carries VPMU's license and notices in licenses/vpmu. No ROMs are included.
