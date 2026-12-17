@@ -12,8 +12,8 @@ $project = Split-Path -Parent $PSScriptRoot
 if (-not $AppVersion) {
     $AppVersion = (Get-Content -LiteralPath (Join-Path $project "VERSION") -Raw).Trim()
 }
-if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
-    throw "Use a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
+if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta([1-9][0-9]*)?)?\z') {
+    throw "Use MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN."
 }
 $versionNumber = [version]($AppVersion.Split('-')[0])
 if (!$NativeEngineDir) {

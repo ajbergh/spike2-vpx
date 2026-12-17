@@ -14,14 +14,25 @@ $initialVersion = $Version
 if ($PreviousInstaller) {
     $initialPackage = Get-Item -LiteralPath $PreviousInstaller
     $initialVersion = $initialPackage.VersionInfo.ProductVersion.Trim()
-    $nativeVersion = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z'
+    $nativeVersion = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta([1-9][0-9]*)?)?\z'
     if ($initialVersion -cnotmatch $nativeVersion -or $Version -cnotmatch $nativeVersion) {
         throw 'Upgrade testing requires versioned native installers.'
     }
     $from = [version]$initialVersion.Split('-')[0]
     $to = [version]$Version.Split('-')[0]
-    if ($from -lt [version]'0.8.0' -or $from -gt $to -or
-        ($from -eq $to -and !($initialVersion.EndsWith('-beta') -and !$Version.EndsWith('-beta')))) {
+    $initialBeta = [regex]::Match($initialVersion, '-beta([0-9]*)$')
+    $targetBeta = [regex]::Match($Version, '-beta([0-9]*)$')
+    $initialBetaNumber = if ($initialBeta.Success) {
+        if ($initialBeta.Groups[1].Value) { [int]$initialBeta.Groups[1].Value } else { 1 }
+    } else { 0 }
+    $targetBetaNumber = if ($targetBeta.Success) {
+        if ($targetBeta.Groups[1].Value) { [int]$targetBeta.Groups[1].Value } else { 1 }
+    } else { 0 }
+    $sameVersionNotNewer = $from -eq $to -and (
+        $initialBetaNumber -eq 0 -or
+        ($targetBetaNumber -ne 0 -and $targetBetaNumber -le $initialBetaNumber)
+    )
+    if ($from -lt [version]'0.8.0' -or $from -gt $to -or $sameVersionNotNewer) {
         throw 'PreviousInstaller must be an older native release.'
     }
 }

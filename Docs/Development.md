@@ -263,7 +263,7 @@ apply the player check when preparing a table from the command line.
 
 Use **Actions → Windows installer → Run workflow** to build an installer.
 Leave the version field blank to build the version in the repository's
-`VERSION` file, currently `0.9.0-beta`. You can enter another version for a
+`VERSION` file, currently `0.9.0-beta2`. You can enter another version for a
 specific build. The workflow builds the pinned Windows-native engine,
 runs the tests, and smoke-tests the per-user installer. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section.
@@ -276,10 +276,12 @@ The same workflow builds the Linux release archive on Ubuntu 24.04 (see
 **Artifacts** section has it too.
 
 Pushing a version tag uses the tag's version and attaches the installer,
-the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.9.0-beta`
+the Linux archive and their checksums to a draft release. Pre-release tags such as `v0.9.0-beta2`
 create an unsigned prerelease draft with the matching release notes;
-stable tags such as `v0.9.0` create a normal draft release.
-[0.9.0-beta release notes](Release-Notes-0.9.0-beta.md)
+stable tags such as `v0.9.0` create a normal draft release. The version
+validators accept both an unnumbered `-beta` suffix and numbered suffixes such
+as `-beta2`.
+[0.9.0-beta2 release notes](Release-Notes-0.9.0-beta2.md)
 
 ### Build locally
 
@@ -308,8 +310,8 @@ process-start events, run the installer smoke test with two verified native
 packages. Keep each build under a different filename.
 
 ```powershell
-.\installer\Test-NativeInstaller.ps1 -Installer C:\work\SPIKE2-VPX-Setup-0.9.0-beta-x64.exe `
-    -Version 0.9.0-beta -PreviousInstaller C:\work\SPIKE2-VPX-Setup-0.8.5-x64.exe
+.\installer\Test-NativeInstaller.ps1 -Installer C:\work\SPIKE2-VPX-Setup-0.9.0-beta2-x64.exe `
+    -Version 0.9.0-beta2 -PreviousInstaller C:\work\SPIKE2-VPX-Setup-0.9.0-beta-x64.exe
 ```
 
 The test installs and repairs the previous version, updates it in place,
@@ -334,7 +336,7 @@ To build and check one on Linux (needs git, cmake, g++ and curl):
 
 ```sh
 scripts/build-linux-release.sh            # VERSION, into dist/
-scripts/test-linux-release.sh dist/SPIKE2-VPX-0.9.0-beta-Linux-x64.tar.gz
+scripts/test-linux-release.sh dist/SPIKE2-VPX-0.9.0-beta2-Linux-x64.tar.gz
 ```
 
 The archive is built from the commit, so uncommitted changes aren't in it.

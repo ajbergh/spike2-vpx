@@ -5,11 +5,11 @@ playfield and the SPIKE 2 runtime runs the game, LCD, and audio. The bundled
 `Spike2Vpx.Controller` connects them. It has its own name, so SPIKE 2 VPX and
 Pinball Asset Decryptor can be installed side by side.
 
-## SPIKE 2 VPX 0.9.0-beta
+## SPIKE 2 VPX 0.9.0-beta2
 
-[Beta release notes](Docs/Release-Notes-0.9.0-beta.md) · [Windows and Linux packages and checksums](https://github.com/ajbergh/spike2-vpx/releases) · [Linux setup](Docs/Linux.md)
+[Beta release notes](Docs/Release-Notes-0.9.0-beta2.md) · [Windows and Linux packages and checksums](https://github.com/ajbergh/spike2-vpx/releases) · [Linux setup](Docs/Linux.md)
 
-Look for the **0.9.0-beta** prerelease when downloading this branch's build.
+Look for the **0.9.0-beta2** prerelease when downloading this branch's build.
 
 ## Dual-engine beta
 
@@ -54,7 +54,7 @@ No Stern or game code is shipped in this repo.
 
 ## Windows-native development preview
 
-SPIKE 2 VPX 0.9.0-beta runs the Stern runtime directly on Windows x64 without WSL.
+SPIKE 2 VPX 0.9.0-beta2 runs the Stern runtime directly on Windows x64 without WSL.
 VPX 10.8 and 10.9 x64 support desktop and cabinet play. For [VR](Docs/User-Guide.md#play-in-vr),
 use 10.8 OpenGL with OpenVR or 10.9 BGFX with OpenXR.
 See [setup and upgrade](Docs/User-Guide.md#windows-native-development-preview)
