@@ -21,8 +21,9 @@ engine, and switch engines from Games. A prebuilt VPMU ROM ZIP also works.
 Before importing, set **PinMAME Folder** in the VPX 10.9 PinMAME plugin
 settings. New imports save a verified VPMU ZIP in its `roms` subfolder.
 For supported cards, the app also creates a private [UnSpike companion](Docs/User-Guide.md#share-a-rom-between-vpx-108-and-109)
-so both engines can read the same ZIP directly. New imports keep the original
-download and discard the temporary RAW after preparation.
+so UnSpike can use the verified VPMU ZIP together with its companion. VPMU
+uses the standard ZIP directly. New imports keep the original download and
+discard only a temporary extracted RAW after preparation.
 On upgrade, the [RAW conversion wizard](Docs/User-Guide.md#convert-existing-raw-cards)
 updates existing pairings and removes each original RAW only after a successful conversion.
 Use [Add table](Docs/User-Guide.md#add-a-table) in Games or Supported Tables

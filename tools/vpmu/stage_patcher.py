@@ -1,4 +1,4 @@
-"""Stage the pinned upstream Python package, maps and notices for offline use."""
+"""Stage the pinned upstream package, maps and notices for offline runtime use."""
 
 import hashlib
 from io import BytesIO

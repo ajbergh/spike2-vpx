@@ -1,4 +1,4 @@
-"""Read-only discovery and table pairing for the game library."""
+"""Local asset discovery, pairing history, and preparation helpers."""
 
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone

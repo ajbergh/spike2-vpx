@@ -1,12 +1,14 @@
 # The native Linux port: what changed from the Windows version
 
-On Windows, SPIKE 2 VPX runs the game in the UnSpike engine and connects it
-to VPX through a launcher app and a Python COM server. The Linux route runs
-the game in the emulator rig (qemu-user, `tools/spike2_emu`) and connects it
-to Linux VPX 10.9 through a small VPX plugin. The two routes share the
-session code (`native_session.py`), the controller (`padcontroller.Bridge`),
-the table maps and the patcher. The Windows route is unchanged; the
-Linux-only behaviour switches on only off Windows.
+This is an architectural note about the original Linux port and its Windows
+UnSpike counterpart. The current Windows 0.9.0-beta also supports VPMU on
+VPX 10.9; see the [user guide](User-Guide.md#play-a-spike-2-game-with-vpmu-on-windows).
+The Linux route still runs the game in the emulator rig (`qemu-user`,
+`tools/spike2_emu`) and connects it to Linux VPX 10.9 through a small VPX
+plugin. The routes share session code (`native_session.py`), the controller
+(`padcontroller.Bridge`), table maps and the patcher. The Windows UnSpike
+route was unchanged by the Linux port; Linux-specific process and plugin
+behavior is selected on Linux.
 
 The setup steps are in [Linux.md](Linux.md).
 
