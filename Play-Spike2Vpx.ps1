@@ -17,6 +17,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'portable-profile.txt') -PathType Leaf) {
+    $env:LOCALAPPDATA = Join-Path $PSScriptRoot 'Profile'
+}
 $localPython = Join-Path $PSScriptRoot 'python/python.exe'
 $hasLocalPython = Test-Path -LiteralPath $localPython -PathType Leaf
 if (-not $Python) {

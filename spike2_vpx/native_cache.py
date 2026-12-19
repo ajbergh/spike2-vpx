@@ -38,13 +38,16 @@ def update_image_paths(settings, moved):
     games = settings.get("games")
     imports = settings.get("zip_imports")
     rows = list(games) if isinstance(games, list) else []
+    if isinstance(settings.get("pairing_history"), list):
+        rows.extend(settings["pairing_history"])
     if isinstance(imports, dict):
         rows.extend(entry.get("game") for entry in imports.values() if isinstance(entry, dict))
     for row in rows:
-        if isinstance(row, dict) and isinstance(row.get("image"), str):
-            destination = moved.get(Path(row["image"]))
-            if destination is not None:
-                row["image"] = str(destination)
+        for field in ("image", "source_card"):
+            if isinstance(row, dict) and isinstance(row.get(field), str) and row[field]:
+                destination = moved.get(Path(row[field]))
+                if destination is not None:
+                    row[field] = str(destination)
 
 
 def migrate(setup, selection):

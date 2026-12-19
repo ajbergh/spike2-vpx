@@ -1011,7 +1011,15 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None,
     setup = Setup()
     try:
         player = Player(setup)
-        game = Game(title, str(card), str(table))
+        # Exported pairings follow the saved engine, including later switches.
+        game = next((row for row in player.library()
+                     if row.title == title
+                     and padlaunch.matches_saved_path(card, row.image, row.source_card)
+                     and padlaunch.matches_saved_path(table, row.table, row.vpmu_table)), None)
+        if game is None:
+            if Path(card).suffix.lower() == ".zip":
+                raise ValueError("Restore the VPMU game in the library and export it again.")
+            game = Game(title, str(card), str(table))
         for warning in player.preflight(game):
             print(warning, file=sys.stderr, flush=True)
         return player.play(game, lambda message, _: print(message, flush=True), timeout,

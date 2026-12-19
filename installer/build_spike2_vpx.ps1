@@ -12,8 +12,8 @@ $project = Split-Path -Parent $PSScriptRoot
 if (-not $AppVersion) {
     $AppVersion = (Get-Content -LiteralPath (Join-Path $project "VERSION") -Raw).Trim()
 }
-if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
-    throw "Use a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
+if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta([1-9][0-9]*)?)?\z') {
+    throw "Use MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN."
 }
 $versionNumber = [version]($AppVersion.Split('-')[0])
 if (!$NativeEngineDir) {
@@ -72,6 +72,23 @@ if ($VpxPluginSdk) {
 } else {
     $VpxPluginSdk = & $sdkScript -Path (Join-Path $stage "vpx-plugin-sdk") -Download
 }
+$builderBuild = Join-Path $stage "vpmu-build"
+$builderStage = Join-Path $stage "vpmu-builder"
+& cmake -S (Join-Path $project "tools/vpmu") -B $builderBuild -A x64
+if ($LASTEXITCODE -ne 0) { throw "Could not configure the VPMU builder." }
+& cmake --build $builderBuild --config Release
+if ($LASTEXITCODE -ne 0) { throw "Could not build the VPMU builder." }
+& cmake --install $builderBuild --config Release --prefix $builderStage
+if ($LASTEXITCODE -ne 0) { throw "Could not stage the VPMU builder." }
+$catalog = & (Join-Path $builderStage "vpmu-rombuilder.exe") --catalog
+if ($LASTEXITCODE -ne 0 -or -not ($catalog -match '^set\t[^\t]+\t[^\t]*\t[^\r\n]*$') `
+    -or -not ($catalog -match '^rom\t[^\t]+\t[0-9]+\t[0-9]+$')) {
+    throw "The VPMU builder did not return its SPIKE 2 catalog."
+}
+
+& $Python -I (Join-Path $project "tools/vpmu/stage_patcher.py") $builderStage
+if ($LASTEXITCODE -ne 0) { throw "Could not stage vpmu-patcher." }
+
 $pluginBuild = Join-Path $stage "lcd-build"
 $pluginStage = Join-Path $stage "plugins"
 & cmake -S (Join-Path $project "plugins\spike2lcd") -B $pluginBuild -A x64 "-DVPX_PLUGIN_SDK=$VpxPluginSdk"
@@ -108,7 +125,7 @@ Set-Content -LiteralPath $appVersionFile -Value $AppVersion -Encoding ASCII
 $nativeMarker = Join-Path $stage 'native-install.txt'
 Set-Content -LiteralPath $nativeMarker -Value 'Windows-native SPIKE 2 VPX' -Encoding ASCII
 $nativeOptions = @("/DNativeEngineDir=$NativeEngineDir", "/DNativeInstallMarker=$nativeMarker")
-& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" `
+& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" "/DVpmuBuilderDir=$builderStage" `
     "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" @nativeOptions "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
 if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }
 $exe = Join-Path $output 'SPIKE2-VPX-Setup.exe'
