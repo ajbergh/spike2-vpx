@@ -4518,7 +4518,10 @@ class Bridge:
                     self._coil_off_at[key] = now + max(length, MIN_PULSE_MS) / 1000.0
                     on = 1
                 elif until == 0 and seen[1] != 0:
-                    on = 0                           # an OFF (cmd 4d) landed
+                    # An OFF (cmd 4d) ends the command's time as well: a rule
+                    # coil the game held must follow its switch again at once.
+                    on = 0
+                    self._coil_off_at.pop(key, None)
                 elif on and now >= self._coil_off_at.get(key, 0):
                     on = 0
                 if seen != (count, until):
