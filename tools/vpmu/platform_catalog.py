@@ -1,0 +1,46 @@
+"""Produce the offline inventory from the VPMU helper's linked set tables."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+OUTPUT = ROOT / "catalogs/vpmu.json"
+
+
+def export(builder):
+    revision = re.search(r"GIT_TAG\s+([a-f0-9]{40})", (ROOT / "tools/vpmu/CMakeLists.txt").read_text())[1]
+    lines = subprocess.check_output([builder, "--platforms"], encoding="utf-8").splitlines()
+    sets = {}
+    for line in lines:
+        kind, key, first, second = line.split("\t")
+        if kind == "platform":
+            if first in sets or not re.fullmatch("[a-z0-9_]+", first):
+                raise ValueError(f"Duplicate or invalid set {first}")
+            current = sets[first] = dict(platform=key, title=second, files={})
+        elif kind == "required" and sets:
+            current.setdefault("required", []).append(key)
+        elif kind == "file" and sets:
+            current["files"][key] = [int(first), int(second)]
+        else:
+            raise ValueError(f"Invalid platform record {line}")
+    if not {"gbust_117", "godzilla_116h", "pulpf_102", "fh2_11"} <= sets.keys():
+        raise ValueError("Missing platform data from VPMU")
+    return dict(commit=revision, sets=sets)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("builder", type=Path)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--upstream", action="store_true", help="Validate the upstream contract without publishing")
+    args = parser.parse_args()
+    snapshot = export(args.builder.resolve())
+    print(len(snapshot["sets"]), "VPMU sets")
+    if args.check or args.upstream:
+        if not args.upstream and snapshot != json.loads(OUTPUT.read_bytes()):
+            raise ValueError("Rebuild catalogs/vpmu.json from the pinned source")
+    else:
+        OUTPUT.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")

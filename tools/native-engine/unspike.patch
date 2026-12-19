@@ -447,10 +447,79 @@ index 8d6bd32..9e84ee6 100644
      li.phdr = prog.phdr;
      li.phnum = prog.phnum;
 diff --git a/src/lowerfs.cpp b/src/lowerfs.cpp
-index 51531e5..2bd8a7e 100644
+index 51531e5..4b72381 100644
 --- a/src/lowerfs.cpp
 +++ b/src/lowerfs.cpp
-@@ -183,6 +183,50 @@ static u32 le32(const u8* p) { return u32(p[0]) | (u32(p[1]) << 8) | (u32(p[2])
+@@ -85,5 +85,49 @@ static std::string parent_of(const std::string& p) {
+ class TarFs : public LowerFs {
+ public:
++    ~TarFs() override {
++        if (tar_) UnmapViewOfFile(tar_);
++        for (auto view : archives_) if (view) UnmapViewOfFile(view);
++    }
++
++    // The launcher validates ZIP/ZIP64 headers and hashes. Reuse the same
++    // directory tree and MemFile reads as tar, pointing into stored members.
++    bool load_index(const std::string& index, const std::string& rom, const std::string& pack) {
++        u64 sizes[2]{};
++        archives_[0] = map_whole_file(rom, sizes[0]);
++        archives_[1] = map_whole_file(pack, sizes[1]);
++        tar_ = map_whole_file(index, size_);
++        if (!archives_[0] || !archives_[1] || !tar_ || size_ <= 8 || memcmp(tar_, "S2VZIP01", 8)) return false;
++        make("/");
++        u64 pos = 8;
++        while (pos < size_) {
++            // Little endian <BQQH>, followed by the UTF-8 guest path.
++            if (size_ - pos < 19) return false;
++            const unsigned which = tar_[pos];
++            u64 offset, length;
++            u16 count;
++            memcpy(&offset, tar_ + pos + 1, 8);
++            memcpy(&length, tar_ + pos + 9, 8);
++            memcpy(&count, tar_ + pos + 17, 2);
++            pos += 19;
++            if (which > 1 || offset > sizes[which] || length > sizes[which] - offset ||
++                !count || count > size_ - pos || count > 4096) return false;
++            std::string rel(reinterpret_cast<const char*>(tar_ + pos), count);
++            pos += count;
++            if (rel[0] != '/' || rel.find_first_of("\\:") != std::string::npos ||
++                rel.find('\0') != std::string::npos || path_normalize(rel) != rel ||
++                ents_.count(rel) || std::count(rel.begin(), rel.end(), '/') > 128) return false;
++            for (size_t i = 1; (i = rel.find('/', i)) != std::string::npos; ++i) {
++                auto parent = ents_.find(rel.substr(0, i));
++                if (parent != ents_.end() && parent->second.n.type != '5') return false;
++            }
++            Ent& e = make(rel);
++            e.n.type = '0';
++            e.n.size = length;
++            e.data = archives_[which] + offset;
++        }
++        return true;
++    }
++
+     bool load(const std::string& path) {
+         tar_ = map_whole_file(path, size_);
+         if (!tar_) return false;
+@@ -167,10 +211,17 @@ private:
+         return e;
+     }
+     std::unordered_map<std::string, Ent> ents_;
++    const u8* archives_[2]{};
+     const u8* tar_ = nullptr;
+     u64 size_ = 0;
+ };
+-
++
++std::unique_ptr<LowerFs> open_rom_fs(const std::string& index, const std::string& rom, const std::string& pack) {
++    auto fs = std::make_unique<TarFs>();
++    if (!fs->load_index(index, rom, pack)) return nullptr;
++    return fs;
++}
++
+ std::unique_ptr<LowerFs> open_tar_fs(const std::string& host_path) {
+     auto fs = std::make_unique<TarFs>();
+     if (!fs->load(host_path)) return nullptr;
+@@ -183,6 +234,50 @@ static u32 le32(const u8* p) { return u32(p[0]) | (u32(p[1]) << 8) | (u32(p[2])
  
  struct Extent { u64 lblk, pblk; u32 len; bool uninit; };
  
@@ -501,7 +570,7 @@ index 51531e5..2bd8a7e 100644
  class Ext4Fs;
  
  class Ext4File : public File {
-@@ -212,17 +256,20 @@ private:
+@@ -212,17 +307,20 @@ private:
  
  class Ext4Fs : public LowerFs {
  public:
@@ -529,7 +598,7 @@ index 51531e5..2bd8a7e 100644
          ipg_ = le32(sb + 0x28);
          isz_ = le32(sb + 0x4C) >= 1 ? le16(sb + 0x58) : 128;
          const u32 incompat = le32(sb + 0x60);
-@@ -230,6 +277,7 @@ public:
+@@ -230,6 +328,7 @@ public:
          dsz_ = is64_ ? le16(sb + 0xFE) : 32;
          gdt_ = le32(sb + 0x14) + 1;
          filetype_ = incompat & 0x2;
@@ -538,7 +607,7 @@ index 51531e5..2bd8a7e 100644
          u32 ino;
          return walk(sub_.empty() ? "/" : sub_, ino);
 diff --git a/src/main.cpp b/src/main.cpp
-index 9473b80..ab0582c 100644
+index 9473b80..1ab8fa5 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -21,6 +21,8 @@
@@ -566,7 +635,13 @@ index 9473b80..ab0582c 100644
  #include "unspike.h"
  #include "version.h"
  
-@@ -93,11 +102,200 @@ static void usage() {
+@@ -88,16 +97,205 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS* e) {
+ static void usage() {
+     fprintf(stderr,
+             UNSPIKE_NAME "\n"
+-            "usage: unspike (--tar <guest.tar> | --card <card.raw> --root-part N [--boot-part N])\n"
++            "usage: unspike (--rom-index <index> <rom.zip> <pack.zip> | --tar <guest.tar> | --card <card.raw> --root-part N [--boot-part N])\n"
+             "             [--part N:<dir>:<guest path>]... [--overlay <host dir>:<guest path>]...\n"
              "             [--upper <dir>] [--volatile <dir>] [--null-dev <path>]...\n"
              "             [--display [--no-activate] [--splash] [--title <text>]]\n"
              "             [--switches <fn>=<ids>,...] [--keys <fn>=<vk>,...]\n"
@@ -769,15 +844,28 @@ index 9473b80..ab0582c 100644
      SetUnhandledExceptionFilter(on_crash);
      AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* e) -> LONG {
          const DWORD c = e->ExceptionRecord->ExceptionCode;
-@@ -106,6 +304,7 @@ int main(int argc, char** argv) {
+@@ -106,6 +304,8 @@ int main(int argc, char** argv) {
          return EXCEPTION_CONTINUE_SEARCH;
      });
      std::string tar, upper, card, vol, switches, keys, cwd = "/";
 +    std::wstring wperf;
++    std::string index_path, rom_zip, pack_zip;
      std::vector<std::string> parts, null_devs, overlays;
      int root_part = 0, boot_part = 0;
      std::vector<std::string> env = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/home/root", "TERM=dumb"};
-@@ -125,7 +324,10 @@ int main(int argc, char** argv) {
+@@ -116,6 +316,11 @@ int main(int argc, char** argv) {
+         std::string a = argv[i];
+         if (a == "--") { i++; break; }
+         if (a == "--tar" && i + 1 < argc) tar = argv[++i];
++        else if (a == "--rom-index" && i + 3 < argc) {
++            index_path = argv[++i];
++            rom_zip = argv[++i];
++            pack_zip = argv[++i];
++        }
+         else if (a == "--card" && i + 1 < argc) card = argv[++i];
+         else if (a == "--part" && i + 1 < argc) parts.push_back(argv[++i]);
+         else if (a == "--upper" && i + 1 < argc) upper = argv[++i];
+@@ -125,7 +330,10 @@ int main(int argc, char** argv) {
          else if (a == "--overlay" && i + 1 < argc) overlays.push_back(argv[++i]);
          else if (a == "--null-dev" && i + 1 < argc) null_devs.push_back(argv[++i]);
          else if (a == "--cwd" && i + 1 < argc) cwd = argv[++i];
@@ -789,7 +877,7 @@ index 9473b80..ab0582c 100644
          else if (a == "--clearenv") env.clear();
          else if (a == "--strace") strace = true;
          else if (a == "--display") display = true;
-@@ -146,6 +348,7 @@ int main(int argc, char** argv) {
+@@ -146,10 +354,11 @@ int main(int argc, char** argv) {
          }
          else if (a == "--switches" && i + 1 < argc) switches = argv[++i];
          else if (a == "--keys" && i + 1 < argc) keys = argv[++i];
@@ -797,7 +885,25 @@ index 9473b80..ab0582c 100644
          else if (a == "--mains-hz" && i + 1 < argc) mains_hz = atoi(argv[++i]) == 50 ? 50 : 60;
          else if (a == "-v") g_verbose++;
          else usage();
-@@ -207,6 +410,14 @@ int main(int argc, char** argv) {
+     }
+-    if ((tar.empty() == !root_part) || i >= argc) usage();  // exactly one root
++    if ((!tar.empty() + !index_path.empty() + !!root_part != 1) || i >= argc) usage();  // exactly one root
+     if ((root_part || boot_part) && card.empty()) usage();
+     std::vector<std::string> gargv(argv + i, argv + argc);
+@@ -158,7 +367,11 @@ int main(int argc, char** argv) {
+     g_guest_base = p->mem.base();
+     g_mem = &p->mem;
+     p->strace = strace;
+-    if (!tar.empty()) {
++    if (!index_path.empty()) {
++        auto root = open_rom_fs(index_path, rom_zip, pack_zip);
++        if (!root) fatal("cannot open indexed ROM %s", index_path.c_str());
++        p->vfs.mount("/", std::move(root));
++    } else if (!tar.empty()) {
+         auto root = open_tar_fs(tar);
+         if (!root) fatal("cannot open %s", tar.c_str());
+         p->vfs.mount("/", std::move(root));
+@@ -207,6 +420,14 @@ int main(int argc, char** argv) {
              if (e.rfind(pre, 0) == 0) return e.substr(pre.size());
          return {};
      };
@@ -812,7 +918,7 @@ index 9473b80..ab0582c 100644
      {
          // the outputs block (padled.h): the guest's shim publishes every LED level,
          // coil fire and coil rule into the file PAD_LED_SHM names, if it exists and
-@@ -228,7 +439,8 @@ int main(int argc, char** argv) {
+@@ -228,7 +449,8 @@ int main(int argc, char** argv) {
              }
          }
      }
@@ -822,7 +928,7 @@ index 9473b80..ab0582c 100644
          // the keyboard's switch block, before the game starts: it carries the
          // machine at rest (48 V closed, trough full) from the first scan
          std::string sw = getenv_g("PAD_SW_SHM");
-@@ -236,6 +448,10 @@ int main(int argc, char** argv) {
+@@ -236,6 +458,10 @@ int main(int argc, char** argv) {
          if (!start_input(p->vfs.upper_path(path_normalize(sw)), switches, keys))
              logf("[unspike] continuing without the keyboard\n");
      }
@@ -833,7 +939,7 @@ index 9473b80..ab0582c 100644
      if (display) {
          // the GL ring the guest's glbridge attaches to, at the game's own size
          std::string ring = getenv_g("PAD_GL_BRIDGE");
-@@ -283,6 +499,8 @@ int main(int argc, char** argv) {
+@@ -283,6 +509,8 @@ int main(int argc, char** argv) {
      LoadInfo li;
      if (int r = load_program(*p, prog, li); r < 0) fatal("cannot load %s (%d)", gargv[0].c_str(), r);
      map_vector_page(*p);
@@ -1672,17 +1778,26 @@ index 3777391..b464048 100644
          for (;;) {
              std::vector<std::pair<PTimer, int>> fire;
 diff --git a/src/unspike.h b/src/unspike.h
-index ed1ca6c..3209981 100644
+index ed1ca6c..70d1f1f 100644
 --- a/src/unspike.h
 +++ b/src/unspike.h
-@@ -146,5 +146,6 @@ public:
+@@ -145,6 +145,7 @@ public:
+     virtual s64 getdents64(u8*, u32) { return -L_ENOTDIR; }
      virtual int ioctl(Process&, u32 /*req*/, u32 /*arg*/) { return -L_ENOTTY; }
      virtual int truncate(s64) { return -L_EINVAL; }
 +    virtual int sync() { return -L_EINVAL; }
      // poll(2) readiness, as POLLIN 1 | POLLOUT 4 | POLLERR 8 | POLLHUP 16: a plain
      // file is always ready; pipes and eventfds say when they are
      virtual int poll_events() { return 1 | 4; }
-@@ -193,6 +193,8 @@ public:
+@@ -171,6 +172,7 @@ public:
+     virtual void list(const std::string& rel, std::vector<std::pair<std::string, char>>& out) = 0;
+     virtual FilePtr open(const std::string& rel, const LNode& n) = 0;
+ };
++std::unique_ptr<LowerFs> open_rom_fs(const std::string& index, const std::string& rom, const std::string& pack);
+ std::unique_ptr<LowerFs> open_tar_fs(const std::string& host_path);
+ // partition: 1-based MBR partition number; subdir: the directory of it to expose
+ std::unique_ptr<LowerFs> open_ext4_fs(const std::string& card_path, int partition, const std::string& subdir);
+@@ -193,6 +195,8 @@ public:
      std::map<std::string, std::function<FilePtr()>> dev_hooks;
      // contents of a synthesised /proc or /sys file ("" + false = absent)
      std::function<bool(const std::string& canon, std::string& out)> proc_gen;
@@ -1691,7 +1806,7 @@ index ed1ca6c..3209981 100644
      int open(const std::string& abs, int flags, u32 mode, FilePtr& out);
      int stat(const std::string& abs, Stat& st, bool follow);
      int readlink(const std::string& abs, std::string& out);
-@@ -249,6 +251,7 @@ public:
+@@ -249,6 +253,7 @@ public:
      std::vector<Thread*> thread_pool;
      std::atomic<u32> next_tid{1000};
      std::atomic<bool> exiting{false};
@@ -1699,7 +1814,7 @@ index ed1ca6c..3209981 100644
      std::atomic<int> exit_code{0};
      std::atomic<int> live_threads{0};
      u32 pid = 1000;
-@@ -268,6 +271,9 @@ public:
+@@ -268,6 +273,9 @@ public:
      int run_main(u32 entry, u32 sp);
      Thread* new_thread();
      void invalidate_code(u32 addr, u32 len);
@@ -1709,7 +1824,7 @@ index ed1ca6c..3209981 100644
      s64 syscall(Thread& t);
      bool strace = false;
  };
-@@ -296,6 +302,9 @@ public:
+@@ -296,6 +304,9 @@ public:
      size_t cpu_id;
      std::atomic<bool> halt_req{false};
      bool exited = false;
@@ -1719,7 +1834,7 @@ index ed1ca6c..3209981 100644
      u32* regs();         // r0..r15
      u32* ext_regs();     // s0..s63 / d0..d31
      u32 cpsr();
-@@ -316,6 +325,7 @@ struct LoadInfo {
+@@ -316,6 +327,7 @@ struct LoadInfo {
      u32 entry = 0;        // where to start (interpreter entry if any)
      u32 prog_entry = 0;   // AT_ENTRY
      u32 phdr = 0, phnum = 0, phent = 0;

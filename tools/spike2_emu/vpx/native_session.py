@@ -58,9 +58,28 @@ def registered_card(title):
         saved = json.loads(settings.read_text(encoding="utf-8")).get("games", ())
         game = padlaunch.game_for(title)
         return next((row["image"] for row in saved if row.get("title") == game
+                     and (not row.get("imported_set") or row.get("native_pack"))
                      and row.get("image") and Path(row["image"]).is_file()), None)
     except (OSError, ValueError, TypeError, AttributeError):
         return None
+
+
+def registered_guest(data, title, card):
+    """Direct table launches do not have a Player instance to pass the companion."""
+    import sys
+    app = str(Path(__file__).resolve().parents[3])
+    if app not in sys.path:
+        sys.path.insert(0, app)
+    from spike2_vpx import shared_rom
+    from spike2_vpx.player import game_from_row
+
+    rows = json.loads((data / "setup.json").read_text(encoding="utf-8")).get("games", [])
+    for row in rows:
+        game = game_from_row(row)
+        if (game and game.title == padlaunch.game_for(title) and game.native_pack
+                and Path(game.image).resolve() == card):
+            return shared_rom.guest(data, game)
+    raise ValueError("UnSpike requires a shared ROM with its local companion. Choose Share ROMs in Games.")
 
 
 def open_player(window):
@@ -303,8 +322,9 @@ def b2s_plugins_off(session):
 
 class NativeLaunch:
     def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None,
-                 hardware_video=True, perf_log=False):
+                 hardware_video=True, perf_log=False, shared_guest=None):
         self.title = title
+        self.shared_guest = shared_guest
         self.card = Path(card).resolve()
         self.runtime = Path(runtime or runtime_folder()).resolve()
         self.data = Path(data or padlaunch.DATA_ROOT).resolve()
@@ -352,8 +372,15 @@ class NativeLaunch:
             derive_kwargs = {}
             if "cancelled" in inspect.signature(native_card.derive_profile).parameters:
                 derive_kwargs["cancelled"] = lambda: self.cancelled.is_set() or not self.owner_alive()
-            self.profile = native_card.derive_profile(self.runtime, self.card, self.title,
-                                                      native / "profiles", **derive_kwargs)
+            if not self.shared_guest and self.card.suffix.lower() == ".zip":
+                self.shared_guest = registered_guest(self.data, self.title, self.card)
+            if self.shared_guest:
+                self.profile = self.shared_guest.profile
+                if self.profile.game != padlaunch.game_for(self.title):
+                    raise ValueError("Shared ROM does not match the UnSpike table.")
+            else:
+                self.profile = native_card.derive_profile(self.runtime, self.card, self.title,
+                                                          native / "profiles", **derive_kwargs)
             self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
             with self._cleanup_lock:
                 if self._stopped or self.cancelled.is_set() or not self.owner_alive():
@@ -416,9 +443,22 @@ class NativeLaunch:
                       if node_count else "Node identities: no rows derived, using the guest's built-in table")
         self.logfile.write_text(f"Card {self.card}\n{profile.build_label}\n"
                                 f"ELF SHA-256 {profile.elf_sha256}\n{identities}\n{retry_note}", encoding="utf-8")
+        options = {}
+        if self.shared_guest:
+            if self.card.resolve() != self.shared_guest.rom.resolve():
+                raise ValueError("The selected ROM differs from the verified guest.")
+            if os.name == "nt":
+                # Deny replacement and writes from verification through engine shutdown.
+                import win32file
+                for path in (self.card, self.shared_guest.pack):
+                    handle = win32file.CreateFile(str(path), win32file.GENERIC_READ, win32file.FILE_SHARE_READ,
+                                                  None, win32file.OPEN_EXISTING, 0, None)
+                    self._attempt.callback(handle.Close)
+            options["guest_index"] = self.shared_guest.stage(self.session, self.cancelled.is_set)
+            options["companion"] = self.shared_guest.pack
         command = native_card.engine_command(self.runtime, self.card, profile, self.upper,
                                              self.scratch, self.mains_hz,
-                                             fallback_table_dir=fallback_table_dir)
+                                             fallback_table_dir=fallback_table_dir, **options)
         env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),
                    PAD_AUDIO_CTL=str(self.data / "audio.json"))
         if self.display_rect:
