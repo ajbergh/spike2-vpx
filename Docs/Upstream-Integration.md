@@ -9,7 +9,7 @@
 
 The strongest immediate backport candidates are the latest TMNT LE/Pro, John Wick LE/Pro, and Rush LE table-mechanics and lighting fixes. These address observable gameplay defects rather than merely adding features. A second group of changes improves LCD window handling, VPX version-specific configuration, native-runtime compatibility, test coverage, and I/O performance.
 
-Do **not** perform a blanket upstream merge. SPIKE 2 VPX 0.8.x is a purpose-built Windows-native application with a different runtime, packaging, controller, DOF, and VR architecture. Port the behavioral intent of shared components while preserving downstream-specific code and tests.
+Do **not** perform a blanket upstream merge. SPIKE 2 VPX 0.9.0-beta2 is a purpose-built Windows-native application with a different runtime, packaging, controller, DOF, and VR architecture. Port the behavioral intent of shared components while preserving downstream-specific code and tests.
 
 | Area | Priority | Decision | Initial target |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ Both repositories moved after the review watermark. None of the changes below al
 
 ## 2. Architecture and integration boundaries
 
-SPIKE 2 VPX 0.8.x uses a native Windows x64 engine based on UnSpike v1.0.0 and Dynarmic. It builds from pinned revisions, applies [unspike.patch](../tools/native-engine/unspike.patch), and bundles the native engine, guest overlay and runtime dependencies. See [native engine build documentation](../tools/native-engine/README.md), [development guide](Development.md), and [0.8.2 release notes](Release-Notes-0.8.2.md).
+The UnSpike path in SPIKE 2 VPX 0.9.0-beta2 uses a native Windows x64 engine based on UnSpike v1.0.0 and Dynarmic. It builds from pinned revisions, applies [unspike.patch](../tools/native-engine/unspike.patch), and bundles the native engine, guest overlay and runtime dependencies. See [native engine build documentation](../tools/native-engine/README.md), [development guide](Development.md), and [0.8.2 release notes](Release-Notes-0.8.2.md).
 
 | Layer | Upstream PAD | Downstream SPIKE 2 VPX | Integration treatment |
 | --- | --- | --- | --- |
@@ -333,7 +333,7 @@ Adapt to the downstream Windows UI, not PAD's web UI and extraction project mode
 | --- | --- |
 | JJP Godfather/Wonka, Kiss the Ring, JJP key server and custom modes | Skip: other manufacturer |
 | American Pinball and other non-Stern emulators | Skip: unrelated to SPIKE 2 VPX |
-| WSL startup/recovery, shared mounts, key cleanup and distro setup | Skip for native 0.8.x; legacy documentation only if needed |
+| WSL startup/recovery, shared mounts, key cleanup and distro setup | Skip for native builds. Preserve legacy upgrade guidance. |
 | Physical card writing/resizing and embedded project bundles | Skip: outside native read-only play workflow |
 | Custom sound-bank encoding and other asset-modification workflows | Skip: outside scope |
 | PAD project UI/web UI, release numbering, installer/update tooling | Skip: downstream architecture and release process differ |
