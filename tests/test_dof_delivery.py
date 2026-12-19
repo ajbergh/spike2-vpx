@@ -471,6 +471,41 @@ def test_between_poll_coil_pulse_reaches_dof():
     assert sink.values("S", number) == [0, 1, 0]
 
 
+def test_light_sharing_a_coils_number_leaves_the_coils_dof_event_alone(wait_for_output):
+    coil, shared, free = (9, 3), (8, 71), (8, 72)
+    sink, bridge = Sink(), pc.Bridge()
+    # the coil's DOF number is its `dof`, not its key
+    bridge.map.load_mapping({"solenoids": {"12": {"coil": list(coil), "dof": 5}},
+                             "lamps": {"f5": {"leds": [list(shared)]}, "f6": {"leds": [list(free)]}}})
+    assert bridge.map.leds(pc.lamp_number(*shared)) == [shared]     # the table still finds its light
+    lit = bytearray(frame())
+    for node, index in (shared, free):
+        lit[20 + 96 * node + index] = 200
+    assert bridge.dof_init("test", "test.vpx", lambda: sink)
+    try:
+        bridge._poll_dof(frame())
+        bridge._poll_dof(bytes(lit))
+        bridge._coil_set(coil, 1)
+        bridge._coil_set(coil, 0)
+        bridge._poll_dof(frame())
+        wait_for_output(lambda: len(sink.values("S", 6)) >= 3)
+    finally:
+        bridge.dof_finish()
+    assert sink.values("S", 5) == [0, 1, 0]
+    assert sink.values("S", 6) == [0, 200, 0]
+
+
+def test_no_bundled_map_sends_a_coil_and_a_light_as_one_dof_event():
+    paths = [path for pattern in ("*.shadow.json", "*.vpxmap.json") for path in VPX.glob(pattern)]
+    maps = {path.name: pc.padlaunch.read_table_map(str(path)) for path in paths}
+    maps.update(pc._stern_dof_maps())
+    assert paths
+    for name, table_map in maps.items():
+        mapping = pc.VpxMap()
+        mapping._load_dof(table_map)
+        assert not mapping.dof_sols.keys() & mapping.dof_flashers.keys(), name
+
+
 def test_engine_loss_turns_off_scripted_shaker_and_rejects_late_on(wait_for_output):
     sink, bridge = Sink(), pc.Bridge()
     bridge.set_game("foo_fighters_pro")
