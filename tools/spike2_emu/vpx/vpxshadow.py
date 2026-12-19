@@ -1768,7 +1768,8 @@ def gen(m, had, quiet=None, dof=None):
             sub = "PadFlip_" + const
         out.append("SolCallback(%s) = %s          ' the machine's flipper coil" % (const, vb(sub)))
     # ---- test hook
-    out += ["", "Sub PadTestTimer_Timer",
+    # the poll runs every tick: the file object and the path are made once
+    out += ["", "Dim PadTestFso, PadTestKeys", "Sub PadTestTimer_Timer",
             "\tOn Error Resume Next"]
     if lamps:
         # a light show the shadow game still runs (a LightSeq, a GI timer, a
@@ -1778,8 +1779,8 @@ def gen(m, had, quiet=None, dof=None):
     if m.get("test_shoot"):
         out.append("\tPadTraceTick")
     out += ["\tDim fso, p, f, parts",
-            "\tSet fso = CreateObject(\"Scripting.FileSystemObject\")",
-            "\tp = fso.GetSpecialFolder(2) & \"\\padvpx_keys.txt\"",
+            "\tIf IsEmpty(PadTestKeys) Then Set PadTestFso = CreateObject(\"Scripting.FileSystemObject\") : PadTestKeys = PadTestFso.GetSpecialFolder(2) & \"\\padvpx_keys.txt\"",
+            "\tSet fso = PadTestFso : p = PadTestKeys",
             "\tIf Not fso.FileExists(p) Then Exit Sub",
             "\tSet f = fso.OpenTextFile(p, 1)",
             "\tDo While Not f.AtEndOfStream",
