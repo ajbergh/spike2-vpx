@@ -23,6 +23,7 @@ import vpxsetup  # noqa: E402
 
 VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinbal")
 VPX_NATIVE_RELEASES = "https://github.com/vpinball/vpinball/releases"
+MIN_WINDOWS_BUILD = 17763  # Windows 10 version 1809 (LTSC 2019)
 REQUIRED_ROWS = ("runtime", "vpx", "controller")
 ROWS = {
     "runtime": "SPIKE 2 runtime",
@@ -460,9 +461,9 @@ class Setup:
         A DOF change cannot alter the runtime files, so the caller can skip hashing
         them again. Any other result runs the full runtime verification.
         """
-        if sys.platform != "win32" or sys.getwindowsversion().build < 19044:
-            return {key: Check("Unavailable", "Requires Windows 11 or Windows 10 build 19044 or newer.")
-                    for key in ROWS}
+        if sys.platform != "win32" or sys.getwindowsversion().build < MIN_WINDOWS_BUILD:
+            message = f"Requires Windows 10 version 1809 (build {MIN_WINDOWS_BUILD}) or later, x64."
+            return {key: Check("Unavailable", message) for key in ROWS}
         reuse = verified_runtime is not None and verified_runtime.state == "Ready"
         return {
             "runtime": verified_runtime if reuse else self.probe("runtime", self.check_native_runtime),
