@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -65,6 +66,42 @@ class CfbWriteTest(unittest.TestCase):
         cfbwrite.write(self.path("many.vpx"), streams)
         got, _ = read_all(self.path("many.vpx"))
         self.assertEqual(got, streams)
+
+    def test_iterative_reader_matches_olefile_for_nested_storages(self):
+        from vpxole import VpxOleFile
+
+        streams = {("GameStg", "A"): b"a", ("GameStg", "Sub", "B"): b"b",
+                   ("TableInfo", "Name"): b"name"}
+        path = self.path("nested.vpx")
+        cfbwrite.write(path, streams, storages=[("Empty",)])
+        expected, storages = read_all(path)
+        with VpxOleFile(path) as ole:
+            actual = {tuple(e): ole.openstream(e).read() for e in ole.listdir()}
+            actual_storages = {tuple(e) for e in ole.listdir(streams=False, storages=True)}
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual_storages, storages)
+
+    def test_iterative_reader_preserves_directory_defect_checks(self):
+        from vpxole import VpxOleFile
+
+        for defect in ("cycle", "out-of-range", "duplicate-name"):
+            with self.subTest(defect=defect):
+                path = self.path(defect + ".vpx")
+                names = ("A", "a") if defect == "duplicate-name" else ("A", "B")
+                cfbwrite.write(path, {("GameStg", name): b"" for name in names})
+                if defect != "duplicate-name":
+                    content = bytearray(Path(path).read_bytes())
+                    directory = (struct.unpack_from("<I", content, 48)[0] + 1) * cfbwrite.SECTOR
+                    sid = struct.unpack_from("<I", content, directory + 128 + 76)[0]
+                    struct.pack_into("<I", content, directory + sid * 128 + 68,
+                                     sid if defect == "cycle" else 9999)
+                    Path(path).write_bytes(content)
+                messages = []
+                for reader in (olefile.OleFileIO, VpxOleFile):
+                    with self.assertRaises(OSError) as error:
+                        reader(path, raise_defects=olefile.DEFECT_INCORRECT)
+                    messages.append((type(error.exception), str(error.exception)))
+                self.assertEqual(messages[0], messages[1])
 
     def test_a_file_past_109_fat_sectors_needs_the_difat(self):
         # 109 FAT sectors map 109 * 128 * 512 bytes (~7 MB); 8 MB needs a DIFAT

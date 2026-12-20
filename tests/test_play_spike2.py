@@ -3,16 +3,57 @@
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
+import struct
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import pytest
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "spike2_emu" / "vpx"))
 import padvpx  # noqa: E402
 import play_spike2 as play  # noqa: E402
+
+
+def test_deep_vpx_directory_supports_vpmu_selection_and_table_reading(tmp_path, monkeypatch):
+    pytest.importorskip("olefile")
+    import cfbwrite
+    import vpxfile
+    from spike2_vpx import vpmu
+
+    script = 'Const cGameName = "demo_100"\r\nLoadVPM "03000000", "spike2.vbs", 3.61\r\n'
+    code = script.encode()
+    data = vpxfile.biff_record("CODE", struct.pack("<I", len(code)) + code)
+    data += vpxfile.biff_record("ENDB", b"")
+    streams = {("GameStg", "Version"): struct.pack("<I", 1080), ("GameStg", "GameData"): data}
+    streams.update({("GameStg", f"GameItem{i}"): b"item" for i in range(1200)})
+    table = tmp_path / "deep.vpx"
+    cfbwrite.write(str(table), streams)
+
+    content = bytearray(table.read_bytes())
+    directory = (struct.unpack_from("<I", content, 48)[0] + 1) * cfbwrite.SECTOR
+    count = len(streams)
+    struct.pack_into("<I", content, directory + 128 + 76, 2)
+    for sid in range(2, count + 2):
+        entry = directory + sid * 128
+        struct.pack_into("<II", content, entry + 68, cfbwrite.NOSTREAM,
+                         sid + 1 if sid < count + 1 else cfbwrite.NOSTREAM)
+    table.write_bytes(content)
+    before = table.read_bytes()
+
+    rom = vpmu.RomSet("demo_100", "demo", "1.00", {})
+    monkeypatch.setattr(vpmu, "catalog", lambda: {rom.name: rom})
+    assert vpmu.table_set(table, "demo", rom.name) == rom
+    parsed = vpxfile.VpxTable(str(table))
+    try:
+        assert parsed.script() == script
+        assert len(parsed.items) == 1200
+    finally:
+        parsed.ole.close()
+    assert table.read_bytes() == before
 
 
 def test_vr_capture_fits_on_assigned_monitor_left_of_primary(tmp_path, monkeypatch):

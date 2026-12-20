@@ -25,11 +25,11 @@ import vpx_lcd  # noqa: E402
 
 
 def embedded_script(table):
-    import olefile
     from vpxfile import biff_records
+    from vpxole import VpxOleFile
 
     # Only the embedded script is needed. Skip the table's other streams.
-    with olefile.OleFileIO(str(table)) as ole:
+    with VpxOleFile(str(table)) as ole:
         data = ole.openstream("GameStg/GameData").read()
     return next((body[4:].decode("utf-8", "replace")
                  for tag, body, _ in biff_records(data) if tag == "CODE"), "")
@@ -77,7 +77,7 @@ def prepare_in_place(table, script, title, vr, *, cache_dir=None):
     return lines
 
 
-_CACHE_MODULES = ("play_spike2", "padmigrate", "vrfit", "scoredisplay", "vpxfile")
+_CACHE_MODULES = ("play_spike2", "padmigrate", "vrfit", "scoredisplay", "vpxfile", "vpxole")
 _SCOPE_RE = re.compile(r"^[0-9a-f]{24}$")
 _SCOPE_META = "source.json"
 

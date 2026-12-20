@@ -290,8 +290,8 @@ def main(argv):
     if len(argv) != 2:
         print(__doc__)
         return 2
-    import olefile
-    ole = olefile.OleFileIO(argv[1])
+    from vpxole import VpxOleFile
+    ole = VpxOleFile(argv[1])
     for stream, snd, keep in survey(ole):
         if snd is None:
             print("%-10s ?    (unknown layout)" % stream)

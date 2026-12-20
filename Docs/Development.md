@@ -72,6 +72,11 @@ installation. Play through UnSpike, switch to VPMU, verify the first build,
 repeat to check reuse, then switch back and verify the previous table and
 save data. Check a mismatched set, a renamed ZIP and an exported launcher.
 
+VPX compound-file reading uses `vpxole.VpxOleFile` to traverse directory
+entries iteratively, including tables with very deep sibling trees. It follows
+the defect checks of the pinned olefile 0.47; review that adapter when changing
+the olefile version. `tests/test_play_spike2.py` covers a synthetic deep table.
+
 ## Review upstream changes and stage catalogs
 
 Run `python tools/vpmu/sync.py --check` to compare GitHub HEAD with the three pins.
