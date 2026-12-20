@@ -276,3 +276,14 @@ and covered by automated checks. Hardware and release checks are tracked separat
   resource and SHA-256 sidecar. Windows tests passed with 849 tests and
   85 subtests, including desktop, cabinet and Credits headings. 27 skipped.
   No installation, upgrade, tag or publication was performed.
+- 2026-12-19 · Independent review of main. The five WPC conversion tests
+  skipped without the staged patcher and failed once it was staged, because
+  they predated the ROM-home lookup. They are fixed and now run in CI.
+  Writes now keep their own error and leave no temporary file on failure,
+  and reach the disk before the rename (every settings, journal and player-file
+  write). Applying VPMU display files rolls back every earlier file when a
+  later write fails. The SD-card cache migration reads each copy back before
+  it removes an original. Downloads stop at the pinned size. Patcher staging
+  refuses paths outside its folder. Windows Python 3.13 with the staged
+  patcher passed 909 tests and 85 subtests with 38 skipped. The native helper,
+  real cards, cabinet hardware and a VPX 10.8 desktop run remain untested.

@@ -55,6 +55,7 @@ def test_wpc_patcher_copies_and_verifies(tmp_path, name, key):
     player = Mock()
     player.setup.data = tmp_path
     (tmp_path / "vpmu").mkdir()
+    player.rom_home.return_value = tmp_path / "pinmame"
     player.prepare_vpmu_rom.return_value = vpmu_patch.vpmu.machine_rom(key)
     detected, review = vpmu_patch.convert(player, game, source, Mock(), preview=True, review_script=True,
                                            fades=True, link=True)

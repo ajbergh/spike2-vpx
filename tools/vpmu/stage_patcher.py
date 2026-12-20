@@ -28,6 +28,8 @@ def stage(parent, archive_path=None):
             if entry.is_dir() or not (name in ("LICENSE", "README.md", "MAPS.md") or
                                       name.startswith(("maps/", "vpmu_patcher/"))):
                 continue
+            if any(part in ("", ".", "..") or ":" in part or "\\" in part for part in name.split("/")):
+                raise ValueError(f"Unsafe path in the vpmu-patcher archive: {entry.filename}")
             path = target / name
             path.parent.mkdir(parents=True, exist_ok=True)
             content = archive.read(entry)

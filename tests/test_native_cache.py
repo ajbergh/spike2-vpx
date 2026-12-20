@@ -90,6 +90,46 @@ def test_failed_settings_commit_leaves_original_cache_and_can_retry(tmp_path, mo
     assert (selection / NATIVE_CACHE_NAME / original.name).read_bytes() == b"original"
 
 
+def test_same_bytes_compares_every_byte_and_the_length(tmp_path):
+    from spike2_vpx.native_cache import CHUNK, same_bytes
+
+    data = os.urandom(CHUNK + 5)
+    files = {}
+    for name, content in {"a": data, "same": data, "last": data[:-1] + bytes([data[-1] ^ 1]),
+                          "short": data[:-1], "long": data + b"\0", "first": b"\0" + data[1:]}.items():
+        files[name] = tmp_path / name
+        files[name].write_bytes(content)
+    assert same_bytes(files["a"], files["same"])
+    assert not any(same_bytes(files["a"], files[other]) for other in ("last", "short", "long", "first"))
+    assert not same_bytes(files["long"], files["a"])
+
+
+def test_a_copy_that_differs_from_the_card_is_never_committed(tmp_path, monkeypatch):
+    setup = Setup(tmp_path / "data", log_to_file=False)
+    original = setup.data / "images" / "card.raw"
+    original.parent.mkdir(parents=True)
+    content = os.urandom(3 * 1024 * 1024 + 1)
+    original.write_bytes(content)
+    setup.settings = {"games": [{"image": str(original)}]}
+    setup.save()
+    saved = setup.settings_path.read_bytes()
+    selection = tmp_path / "New Cache"
+
+    def short_copy(data, out, size, message, progress):
+        out.write(data.read(size - 1))  # Silently drops the final byte.
+        out.truncate(size)
+        return []
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "link", lambda *_: (_ for _ in ()).throw(OSError("different drive")))
+        patch.setattr(Player, "copy_card", staticmethod(short_copy))
+        with pytest.raises(OSError, match="differs from the original"):
+            migrate(setup, str(selection))
+    assert original.read_bytes() == content
+    assert setup.settings_path.read_bytes() == saved
+    assert list((selection / NATIVE_CACHE_NAME).iterdir()) == []
+
+
 def test_padcontroller_register_sets_argv0_to_padcontroller_dir_from_other_module(monkeypatch):
     import sys
     import types

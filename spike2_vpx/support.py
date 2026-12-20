@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import io
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -20,15 +21,24 @@ BACKUP_FORMAT = "spike2-vpx-library"
 
 
 def atomic_write(path, content):
+    """Replace ``path`` with ``content`` or leave it untouched.
+
+    The bytes reach the disk before the rename, so a crash cannot leave a
+    zero-length file under the final name. A failure keeps its own error and
+    removes the temporary file, which Windows can only delete once it is closed.
+    """
     path = Path(path)
-    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        temporary = Path(file.name)
-        try:
+    file = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
             file.write(content)
-            file.close()
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def backup(settings, cache=None):
