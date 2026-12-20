@@ -666,7 +666,7 @@ def _stage_missing_profile(docs, files, cabinet, rom, title, kit, native_coils):
         return
     base_title = _base_title(title)
     planned = {}
-    if kit.get(PORTABLE_SETTING):
+    if kit.get(PORTABLE_SETTING, True):
         native_coils = native_coils or {}
         targets = _column_targets(docs, files, cabinet, MECHANICAL_ROLES)
         for role, address in CONTACTOR_COILS.items():

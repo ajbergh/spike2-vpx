@@ -4,6 +4,7 @@ AppName=SPIKE 2 VPX
 AppVersion={#AppVersion}
 AppVerName=SPIKE 2 VPX {#AppVersion}
 VersionInfoVersion={#Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1)}
+VersionInfoTextVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\SPIKE 2 VPX
 DisableDirPage=no
@@ -12,7 +13,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
-MinVersion=10.0.19044
+MinVersion=10.0.17763
 OutputBaseFilename=SPIKE2-VPX-Setup
 Compression=lzma2
 SolidCompression=yes
@@ -23,6 +24,11 @@ UninstallDisplayIcon={app}\assets\spike2_vpx.ico
 ConfirmUninstall=Remove %1 and its local settings and game library? Scores and settings in native saves will be deleted.
 
 [Files]
+Source: "{#ProjectDir}\catalogs\vpmu.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\pad.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\CommunityPatches-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#ProjectDir}\catalogs\VRRooms-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
+Source: "{#VpmuBuilderDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "{#AppVersionFile}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Spike2Vpx.pyw"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\spike2_vpx_setup.py"; DestDir: "{app}"; Flags: ignoreversion
@@ -56,8 +62,12 @@ Source: "{#ProjectDir}\tools\spike2_emu\swstruct.py"; DestDir: "{app}\tools\spik
 Source: "{#ProjectDir}\tools\spike2_emu\swtable.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
 Source: "{#ProjectDir}\tools\spike2_emu\valsite.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
 
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
+
 [Icons]
 Name: "{group}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"
+Name: "{autodesktop}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"" --setup"; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: CacheSetupReady

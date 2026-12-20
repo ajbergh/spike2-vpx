@@ -14,14 +14,25 @@ $initialVersion = $Version
 if ($PreviousInstaller) {
     $initialPackage = Get-Item -LiteralPath $PreviousInstaller
     $initialVersion = $initialPackage.VersionInfo.ProductVersion.Trim()
-    $nativeVersion = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z'
+    $nativeVersion = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta([1-9][0-9]*)?)?\z'
     if ($initialVersion -cnotmatch $nativeVersion -or $Version -cnotmatch $nativeVersion) {
         throw 'Upgrade testing requires versioned native installers.'
     }
     $from = [version]$initialVersion.Split('-')[0]
     $to = [version]$Version.Split('-')[0]
-    if ($from -lt [version]'0.8.0' -or $from -gt $to -or
-        ($from -eq $to -and !($initialVersion.EndsWith('-beta') -and !$Version.EndsWith('-beta')))) {
+    $initialBeta = [regex]::Match($initialVersion, '-beta([0-9]*)$')
+    $targetBeta = [regex]::Match($Version, '-beta([0-9]*)$')
+    $initialBetaNumber = if ($initialBeta.Success) {
+        if ($initialBeta.Groups[1].Value) { [int]$initialBeta.Groups[1].Value } else { 1 }
+    } else { 0 }
+    $targetBetaNumber = if ($targetBeta.Success) {
+        if ($targetBeta.Groups[1].Value) { [int]$targetBeta.Groups[1].Value } else { 1 }
+    } else { 0 }
+    $sameVersionNotNewer = $from -eq $to -and (
+        $initialBetaNumber -eq 0 -or
+        ($targetBetaNumber -ne 0 -and $targetBetaNumber -le $initialBetaNumber)
+    )
+    if ($from -lt [version]'0.8.0' -or $from -gt $to -or $sameVersionNotNewer) {
         throw 'PreviousInstaller must be an older native release.'
     }
 }
@@ -30,8 +41,12 @@ $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SPIKE
 $machineUninstall = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SPIKE2-VPX_is1'
 $controllerKey = 'HKCU:\Software\Classes\Spike2Vpx.Controller'
 $data = Join-Path $env:LOCALAPPDATA 'Spike2Vpx'
+$desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'SPIKE 2 VPX.lnk'
 foreach ($existing in @($uninstallKey, $machineUninstall, $controllerKey, $data)) {
     if (Test-Path -LiteralPath $existing) { throw "The smoke test requires a clean profile. Found $existing." }
+}
+if (Test-Path -LiteralPath $desktopShortcut) {
+    throw "The smoke test requires a clean profile. Found $desktopShortcut."
 }
 $work = Join-Path $env:TEMP ('spike2-native-smoke-' + [guid]::NewGuid())
 $target = Join-Path $work 'SPIKE2 VPX'
@@ -41,10 +56,11 @@ try {
 $setupArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"")
 $python = Join-Path $target 'python/python.exe'
 
-function Start-Setup($setup, [switch]$KeepPreviousDirectory, [string]$Cache) {
+function Start-Setup($setup, [switch]$KeepPreviousDirectory, [string]$Cache, [switch]$DesktopShortcut) {
     $arguments = $setupArgs
     if (!$KeepPreviousDirectory) { $arguments += "/DIR=`"$target`"" }
     if ($Cache) { $arguments += "/CACHE=`"$Cache`"" }
+    if ($DesktopShortcut) { $arguments += '/TASKS=desktopicon' }
     return Start-Process -FilePath $setup.FullName -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
 }
 
@@ -105,6 +121,9 @@ function Assert-SavedFiles($expectedHashes) {
         throw 'Fresh native installation failed.'
     }
     Test-InstalledApplication $initialVersion
+    if (Test-Path -LiteralPath $desktopShortcut) {
+        throw 'Fresh native installation created a desktop shortcut without the task being selected.'
+    }
     if ((Test-Path -LiteralPath (Join-Path $target 'installer/setup_spike2_wsl.ps1')) -or
         !(Test-Path -LiteralPath (Join-Path $target 'native-install.txt')) -or
         !(Test-Path -LiteralPath (Join-Path $target 'native-engine/s2v-engine.exe'))) {
@@ -134,8 +153,9 @@ function Assert-SavedFiles($expectedHashes) {
 
     $plugin = Join-Path $target 'plugins/spike2lcd/plugin-spike2lcd64.dll'
     Remove-Item -LiteralPath $plugin
-    if ((Start-Setup $initialPackage -KeepPreviousDirectory).ExitCode -ne 0 -or !(Test-Path -LiteralPath $plugin)) {
-        throw 'Native repair failed to restore the LCD plugin.'
+    if ((Start-Setup $initialPackage -KeepPreviousDirectory -DesktopShortcut).ExitCode -ne 0 -or
+        !(Test-Path -LiteralPath $plugin) -or !(Test-Path -LiteralPath $desktopShortcut)) {
+        throw 'Native repair failed to restore the LCD plugin or create the selected desktop shortcut.'
     }
     Assert-SavedFiles $expectedHashes
     if ($PreviousInstaller) {
@@ -201,7 +221,7 @@ function Assert-SavedFiles($expectedHashes) {
             (Test-Path -LiteralPath $controllerKey) -or (Test-Path -LiteralPath $uninstallKey) -or
             (Test-Path -LiteralPath $save) -or (Test-Path -LiteralPath $preferences) -or
             (Test-Path -LiteralPath $library) -or (Test-Path -LiteralPath $table) -or
-            (Test-Path -LiteralPath $migrated) -or
+            (Test-Path -LiteralPath $migrated) -or (Test-Path -LiteralPath $desktopShortcut) -or
             (Get-Content -LiteralPath $userFile) -ne 'user-owned fixture') {
             Get-Content -LiteralPath $uninstallLog -Tail 60
             throw 'Native uninstall failed its process, registry, or data cleanup checks.'

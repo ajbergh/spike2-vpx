@@ -58,9 +58,28 @@ def registered_card(title):
         saved = json.loads(settings.read_text(encoding="utf-8")).get("games", ())
         game = padlaunch.game_for(title)
         return next((row["image"] for row in saved if row.get("title") == game
+                     and (not row.get("imported_set") or row.get("native_pack"))
                      and row.get("image") and Path(row["image"]).is_file()), None)
     except (OSError, ValueError, TypeError, AttributeError):
         return None
+
+
+def registered_guest(data, title, card):
+    """Direct table launches do not have a Player instance to pass the companion."""
+    import sys
+    app = str(Path(__file__).resolve().parents[3])
+    if app not in sys.path:
+        sys.path.insert(0, app)
+    from spike2_vpx import shared_rom
+    from spike2_vpx.player import game_from_row
+
+    rows = json.loads((data / "setup.json").read_text(encoding="utf-8")).get("games", [])
+    for row in rows:
+        game = game_from_row(row)
+        if (game and game.title == padlaunch.game_for(title) and game.native_pack
+                and Path(game.image).resolve() == card):
+            return shared_rom.guest(data, game)
+    raise ValueError("UnSpike requires a shared ROM with its local companion. Choose Share ROMs in Games.")
 
 
 def open_player(window):
@@ -287,10 +306,25 @@ def dof_context(session):
     return "", "", "", ""
 
 
+def b2s_plugins_off(session):
+    """Whether the launch of *session* turned B2S.Server's plugins off, so a
+    classic B2S backglass cannot load DirectOutput beside the session's DOF."""
+    if session:
+        folder = Path(session)
+        try:
+            record = json.loads((folder / SESSION_RECORD).read_text(encoding="utf-8"))
+            if Path(record["session"]) == folder:
+                return record.get("b2s_plugins_off") is True
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return False
+
+
 class NativeLaunch:
     def __init__(self, title, card, *, runtime=None, data=None, mains_hz=60, owner=None,
-                 hardware_video=True, perf_log=False):
+                 hardware_video=True, perf_log=False, shared_guest=None):
         self.title = title
+        self.shared_guest = shared_guest
         self.card = Path(card).resolve()
         self.runtime = Path(runtime or runtime_folder()).resolve()
         self.data = Path(data or padlaunch.DATA_ROOT).resolve()
@@ -301,11 +335,15 @@ class NativeLaunch:
         self.perf_log = bool(perf_log)
         self.perf_file = None
         self.display_rect = None
+        self._display_hwnd = None
         self.original_table = ""
         self.dof_strips = None
         self.dof_base = ""
         self.dof_backend = ""
         self.dof_player_dir = ""
+        # play_spike2 turned B2S.Server's plugins off in the staged table
+        # settings (and read them back off)
+        self.b2s_plugins_off = False
         self.cancelled = threading.Event()
         self._cleanup_lock = threading.Lock()
         self._stopped = False
@@ -334,8 +372,15 @@ class NativeLaunch:
             derive_kwargs = {}
             if "cancelled" in inspect.signature(native_card.derive_profile).parameters:
                 derive_kwargs["cancelled"] = lambda: self.cancelled.is_set() or not self.owner_alive()
-            self.profile = native_card.derive_profile(self.runtime, self.card, self.title,
-                                                      native / "profiles", **derive_kwargs)
+            if not self.shared_guest and self.card.suffix.lower() == ".zip":
+                self.shared_guest = registered_guest(self.data, self.title, self.card)
+            if self.shared_guest:
+                self.profile = self.shared_guest.profile
+                if self.profile.game != padlaunch.game_for(self.title):
+                    raise ValueError("Shared ROM does not match the UnSpike table.")
+            else:
+                self.profile = native_card.derive_profile(self.runtime, self.card, self.title,
+                                                          native / "profiles", **derive_kwargs)
             self.profile = replace(self.profile, boot_switches=native_card.boot_switches_for(self.profile, self.title))
             with self._cleanup_lock:
                 if self._stopped or self.cancelled.is_set() or not self.owner_alive():
@@ -398,9 +443,22 @@ class NativeLaunch:
                       if node_count else "Node identities: no rows derived, using the guest's built-in table")
         self.logfile.write_text(f"Card {self.card}\n{profile.build_label}\n"
                                 f"ELF SHA-256 {profile.elf_sha256}\n{identities}\n{retry_note}", encoding="utf-8")
+        options = {}
+        if self.shared_guest:
+            if self.card.resolve() != self.shared_guest.rom.resolve():
+                raise ValueError("The selected ROM differs from the verified guest.")
+            if os.name == "nt":
+                # Deny replacement and writes from verification through engine shutdown.
+                import win32file
+                for path in (self.card, self.shared_guest.pack):
+                    handle = win32file.CreateFile(str(path), win32file.GENERIC_READ, win32file.FILE_SHARE_READ,
+                                                  None, win32file.OPEN_EXISTING, 0, None)
+                    self._attempt.callback(handle.Close)
+            options["guest_index"] = self.shared_guest.stage(self.session, self.cancelled.is_set)
+            options["companion"] = self.shared_guest.pack
         command = native_card.engine_command(self.runtime, self.card, profile, self.upper,
                                              self.scratch, self.mains_hz,
-                                             fallback_table_dir=fallback_table_dir)
+                                             fallback_table_dir=fallback_table_dir, **options)
         env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),
                    PAD_AUDIO_CTL=str(self.data / "audio.json"))
         if self.display_rect:
@@ -434,7 +492,8 @@ class NativeLaunch:
                        "session": str(self.session), "log": str(self.logfile),
                        "original_table": self.original_table, "dof_strips": self.dof_strips,
                        "dof_base": self.dof_base, "dof_backend": self.dof_backend,
-                       "dof_player_dir": self.dof_player_dir}
+                       "dof_player_dir": self.dof_player_dir,
+                       "b2s_plugins_off": bool(self.b2s_plugins_off)}
         self._write_record(self.session / SESSION_RECORD)
         if self.direct:
             self._publish(self._attempt)
@@ -671,10 +730,13 @@ class NativeLaunch:
         def place(window, _):
             try:
                 if (win32process.GetWindowThreadProcessId(window)[1] == self.pid
-                        and win32gui.GetClassName(window) == "unspike-display"):
+                        and win32gui.GetClassName(window) == "unspike-display"
+                        and win32gui.IsWindowVisible(window)):
+                    # Wait for the engine's ShowWindow before caching placement.
                     win32gui.SetWindowLong(window, win32con.GWL_STYLE, win32con.WS_POPUP | win32con.WS_VISIBLE)
                     win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, x, y, right - x, bottom - y,
                                           win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED)
+                    self._display_hwnd = window
             except win_error:
                 pass
 
@@ -682,37 +744,27 @@ class NativeLaunch:
 
     def keep_display_on_top(self):
         """Raise the Stern LCD again when another window (such as a B2S
-        backglass) has been stacked above it. Never activates or moves it."""
+        backglass) has been stacked above it. Place late or recreated windows
+        once, without moving an already placed display."""
         if not self.display_rect:
             return
         import win32con
         import win32gui
-        import win32process
         try:
             import pywintypes
             win_error = pywintypes.error
         except ImportError:
             win_error = OSError
 
-        window = getattr(self, "_display_hwnd", None)
+        window = self._display_hwnd
         if not window or not win32gui.IsWindow(window):
-            window = None
-
-            def find(candidate, _):
-                nonlocal window
-                try:
-                    if (win32process.GetWindowThreadProcessId(candidate)[1] == self.pid
-                            and win32gui.GetClassName(candidate) == "unspike-display"):
-                        window = candidate
-                except win_error:
-                    pass
-
+            # Guest switch readiness can precede creation of the LCD. Raising
+            # it alone would leave VPX capturing the empty VR target.
+            self._display_hwnd = None
             try:
-                win32gui.EnumWindows(find, None)
+                self.place_display()
             except win_error:
-                return
-            self._display_hwnd = window
-        if not window:
+                pass
             return
         x, y, right, bottom = self.display_rect
         try:
@@ -735,10 +787,27 @@ class NativeLaunch:
                 return
             self._stopped = True
             try:
-                self._cleanup.close()
+                self._log_shutdown_phase(
+                    "shutdown requested; the engine has no guest save-flush acknowledgement"
+                )
             finally:
-                self.process = None
-                self.owner = None
+                try:
+                    self._cleanup.close()
+                finally:
+                    self.process = None
+                    self.owner = None
+                    self._log_shutdown_phase("engine process stopped")
+
+    def _log_shutdown_phase(self, phase):
+        """Note a shutdown step in the engine log. Never in the way of stopping:
+        a log that cannot be written (folder gone, disk full) is skipped."""
+        logfile = getattr(self, "logfile", None)
+        if logfile is not None:
+            try:
+                with logfile.open("ab") as stream:
+                    stream.write(f"[native] {phase}\n".encode("utf-8"))
+            except OSError:
+                pass
 
 
 if os.name != "nt":

@@ -516,7 +516,7 @@ class VpxMap:
         self.load_mapping(mapping)
         self.base_dof_events = self.existing_dof_events()
         session_dir = os.environ.get("PAD_NATIVE_SESSION")
-        if session_dir and padlaunch.kit_load().get("native_stern_dof"):
+        if session_dir and padlaunch.kit_load().get("native_stern_dof", True):
             from native_session import dof_context
 
             if dof_context(session_dir)[2] == "native":
@@ -636,7 +636,9 @@ class VpxMap:
         own key read backwards - a solenoid's number (or its `dof`, where the
         key is core.vbs's flipper Const: null = not sent), a light named
         l<n> (lamp n) or f<n> (the flasher solenoid n), and every table
-        switch number the rewrite sends to a Spike 2 id."""
+        switch number the rewrite sends to a Spike 2 id. A coil owns its S
+        number: a light named f<n> with the same n is not sent, as it would
+        fire that coil's toy."""
         self.dof_sols = {}                  # S number -> (node, index)
         self.dof_coils = {}                 # (node, index) -> S numbers
         self.dof_lamps = {}                 # L number -> [(node, index), ...]
@@ -652,8 +654,10 @@ class VpxMap:
             hit = re.match(r"^([lf])(\d+)[a-z]?$", name, re.I)
             if not hit or not isinstance(v, dict) or not v.get("leds"):
                 continue
-            table = self.dof_lamps if hit.group(1).lower() == "l" else self.dof_flashers
-            leds = table.setdefault(int(hit.group(2)), [])
+            number, flasher = int(hit.group(2)), hit.group(1).lower() == "f"
+            if flasher and number in self.dof_sols:
+                continue
+            leds = (self.dof_flashers if flasher else self.dof_lamps).setdefault(number, [])
             leds.extend(tuple(x) for x in v["leds"] if tuple(x) not in leds)
         for key, led in m.get("dof_only_lamps", {}).items():
             if key == "_":
@@ -2049,7 +2053,6 @@ class DofHost:
         self.cabinet_releases = {}
         self.lamp_source = None
         self.switch_source = None
-        self.flashers = {}
         self._dlls = dlls
         self._libdof_dlls = () if (dlls is not None and libdof_dlls is None) else libdof_dlls
         self._backend = (
@@ -2702,7 +2705,7 @@ class Bridge:
 
     def shadow_dof_init(self, native_run="", *, legacy_player=False, rom=""):
         """Start a host for scripted tables when B2S does not supply DOF."""
-        from native_session import configured_runtime
+        from native_session import b2s_plugins_off, configured_runtime, dof_context
 
         self._shadow_owns_dof = False
         if not native_run and configured_runtime() is None:
@@ -2710,7 +2713,12 @@ class Bridge:
         self._dof_disabled = _dof_backend_preference() == "disabled"
         if self._dof_disabled:
             return False
-        if self.b2s and self.b2s.up:
+        # The session owns DOF only where its launch actually turned B2S's
+        # plugins off: a B2STableSettings.xml it could not change leaves a
+        # classic B2S loading DirectOutput, and two hosts would fight over it.
+        session_owns = bool(native_run and dof_context(native_run)[2]
+                            and b2s_plugins_off(native_run))
+        if self.b2s and self.b2s.up and not session_owns:
             modern_b2s = not legacy_player and _vpx_10_9_info()[-1] == "1"
             if not modern_b2s and any(
                 os.path.isfile(os.path.join(folder, arch, "DirectOutput.dll"))
@@ -2754,12 +2762,11 @@ class Bridge:
                 self._stern_award_host = host
         m = self.map
         if self._poll_dof_lamps(host, m, data):
-            # Coil edges already go through _coil_set. Reconcile when a host
-            # first sees the frame or the flasher levels may have changed.
+            # Coil edges already go through _coil_set. Reconcile for a host
+            # that has not seen them yet.
             with self.lock:
                 for n, key in m.dof_sols.items():
-                    level = max(host.flashers.get(n, 0), int(bool(self.sol_state.get(sol_number(*key)))))
-                    host.send_state("S", n, level)
+                    host.send_state("S", n, bool(self.sol_state.get(sol_number(*key))))
         if cabinet:
             fixed, strips = self._cab_snapshot(data)
             for role, number in getattr(host, "button_events", {}).items():
@@ -2802,13 +2809,10 @@ class Bridge:
                     continue
                 on = not on
             host.send_state("S", n, on)
-        flashers = {}
         for n, leds in mapping.dof_flashers.items():
             level = max(self._led_level(data, node, index) for node, index in leds)
-            flashers[n] = level if level >= LAMP_ON else 0
-            if n not in mapping.dof_sols:
-                host.send_state("S", n, flashers[n], brightness=True)
-        host.lamp_source, host.flashers = source, flashers
+            host.send_state("S", n, level if level >= LAMP_ON else 0, brightness=True)
+        host.lamp_source = source
         return True
 
     #: how often the controller log says what the strips sent DOF (PAD-1603)
@@ -4352,7 +4356,6 @@ class Bridge:
         if dof and dof.up:
             self._release_outputs(dof)
             dof.lamp_source = dof.switch_source = None
-            dof.flashers = {}
         if b2s and b2s.up:
             self._release_outputs(b2s, "B2SSetData")
 
@@ -4513,7 +4516,10 @@ class Bridge:
                     self._coil_off_at[key] = now + max(length, MIN_PULSE_MS) / 1000.0
                     on = 1
                 elif until == 0 and seen[1] != 0:
-                    on = 0                           # an OFF (cmd 4d) landed
+                    # An OFF (cmd 4d) ends the command's time as well: a rule
+                    # coil the game held must follow its switch again at once.
+                    on = 0
+                    self._coil_off_at.pop(key, None)
                 elif on and now >= self._coil_off_at.get(key, 0):
                     on = 0
                 if seen != (count, until):
@@ -4574,9 +4580,8 @@ class Bridge:
             self._sol_set(n, on)
         host = self.dof
         if changed and host and host.up and not self._outputs_cleared:
-            flashers = host.flashers if host.lamp_source and host.lamp_source[0] is self.map else {}
             for n in self.map.dof_coils.get(key, ()):
-                host.send_state("S", n, max(on, flashers.get(n, 0)))
+                host.send_state("S", n, on)
 
     def _fakes_tick(self, now):
         """A motor the table has no object for: when its coil fires, the end

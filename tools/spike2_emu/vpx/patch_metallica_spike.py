@@ -313,6 +313,7 @@ def gen_test_timer():
             "\tController.Switch(1093) = (CrossPos >= CrossMax)",
             "\tController.Switch(1092) = (CrossPos <= CrossMin)",
             "End Sub",
+            "Dim PadTestFso, PadTestKeys",   # the poll runs every tick: made once
             "Sub PadTestTimer_Timer",
             "\tOn Error Resume Next",
             "\tDim fso, p, f, parts",
@@ -321,8 +322,8 @@ def gen_test_timer():
             "\t\tPadSyncTick = 0",
             "\t\tPadSync",
             "\tEnd If",
-            "\tSet fso = CreateObject(\"Scripting.FileSystemObject\")",
-            "\tp = fso.GetSpecialFolder(2) & \"\\padvpx_keys.txt\"",
+            "\tIf IsEmpty(PadTestKeys) Then Set PadTestFso = CreateObject(\"Scripting.FileSystemObject\") : PadTestKeys = PadTestFso.GetSpecialFolder(2) & \"\\padvpx_keys.txt\"",
+            "\tSet fso = PadTestFso : p = PadTestKeys",
             "\tIf Not fso.FileExists(p) Then Exit Sub",
             "\tSet f = fso.OpenTextFile(p, 1)",
             "\tDo While Not f.AtEndOfStream",

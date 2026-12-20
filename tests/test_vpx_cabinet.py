@@ -180,6 +180,22 @@ def test_hide_b2s_dmd_keeps_the_rest_of_the_settings(tmp_path):
     assert not padcabinet.set_hide_b2s_dmd(str(tmp_path), "../x y", True)
 
 
+def test_b2s_plugins_are_session_switchable_without_losing_table_settings(tmp_path):
+    xml = tmp_path / "B2STableSettings.xml"
+    xml.write_text("<?xml version=\"1.0\"?><B2STableSettings><ArePluginsOn>1</ArePluginsOn>"
+                   "<jaws><HideGrill>1</HideGrill></jaws></B2STableSettings>", encoding="utf-8")
+
+    assert padcabinet.set_b2s_plugins(tmp_path, False)
+    root = ET.parse(xml).getroot()
+    assert root.find("ArePluginsOn").text == "0"
+    assert root.find("jaws/HideGrill").text == "1"
+    assert not padcabinet.set_b2s_plugins(tmp_path, False)
+
+    xml.write_text("<B2STableSettings><broken>", encoding="utf-8")
+    assert not padcabinet.set_b2s_plugins(tmp_path, True)
+    assert xml.read_text(encoding="utf-8") == "<B2STableSettings><broken>"
+
+
 def test_bulb_names_of_a_backglass(tmp_path):
     b2s = tmp_path / "t.directb2s"
     b2s.write_text('<?xml version="1.0"?><DirectB2SData><Name Value="t"/><Illumination>'

@@ -228,6 +228,40 @@ def test_bulk_coil_decode_preserves_pulse_duration_and_old_shim_flipper_rules(mo
     assert not bridge.solenoid(1000)
 
 
+def test_off_command_ends_a_game_hold_before_the_rule_switch_flips_again(monkeypatch):
+    # Jaws holds its mini flipper (a board-fired rule coil) by a long drive
+    # command and drops it early with an OFF; the next flip must end with the button.
+    monkeypatch.setattr(pc, "log", Mock())
+    bridge = pc.Bridge()
+    cm = pc.coilmap
+    tps = 100
+    data = bytearray(cm.RULE_READ)
+    struct.pack_into("<II", data, 0, cm.PADLED_MAGIC, 7)
+    struct.pack_into("<I", data, cm.DRIVE_TPS_OFF, tps)
+    data[cm.RULE_PWR_OFF + 1] = 0xFF
+    data[cm.RULE_IN_OFF + 1] = 0x40
+    bridge.sw_ids = {(0, 0): 66}
+    bridge.pipe = Mock(held={66: 0})
+    bridge._poll_coils(bytes(data), 10)
+
+    hold_ms = 30000
+    struct.pack_into("<I", data, cm.DRIVE_UNTIL_OFF + 4, 500)
+    struct.pack_into("<H", data, cm.DRIVE_HOLD_T_OFF + 2, hold_ms * tps // 1000)
+    bridge._poll_coils(bytes(data), 20)
+    assert bridge.solenoid(1001)
+
+    struct.pack_into("<I", data, cm.DRIVE_UNTIL_OFF + 4, 0)
+    bridge._poll_coils(bytes(data), 29)
+    assert not bridge.solenoid(1001)
+
+    bridge.pipe.held[66] = 1
+    bridge._poll_coils(bytes(data), 31)
+    assert bridge.solenoid(1001)
+    bridge.pipe.held[66] = 0
+    bridge._poll_coils(bytes(data), 32)
+    assert not bridge.solenoid(1001)
+
+
 def test_slow_switch_writer_does_not_block_table_and_keeps_edge_order(monkeypatch):
     monkeypatch.setattr(pc, "log", Mock())
     bridge = pc.Bridge()

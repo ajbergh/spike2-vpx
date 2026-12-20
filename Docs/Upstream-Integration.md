@@ -9,7 +9,7 @@
 
 The strongest immediate backport candidates are the latest TMNT LE/Pro, John Wick LE/Pro, and Rush LE table-mechanics and lighting fixes. These address observable gameplay defects rather than merely adding features. A second group of changes improves LCD window handling, VPX version-specific configuration, native-runtime compatibility, test coverage, and I/O performance.
 
-Do **not** perform a blanket upstream merge. SPIKE 2 VPX 0.8.x is a purpose-built Windows-native application with a different runtime, packaging, controller, DOF, and VR architecture. Port the behavioral intent of shared components while preserving downstream-specific code and tests.
+Do **not** perform a blanket upstream merge. SPIKE 2 VPX 0.9.0-beta2 is a purpose-built Windows-native application with a different runtime, packaging, controller, DOF, and VR architecture. Port the behavioral intent of shared components while preserving downstream-specific code and tests.
 
 | Area | Priority | Decision | Initial target |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ Both repositories moved after the review watermark. None of the changes below al
 
 ## 2. Architecture and integration boundaries
 
-SPIKE 2 VPX 0.8.x uses a native Windows x64 engine based on UnSpike v1.0.0 and Dynarmic. It builds from pinned revisions, applies [unspike.patch](../tools/native-engine/unspike.patch), and bundles the native engine, guest overlay and runtime dependencies. See [native engine build documentation](../tools/native-engine/README.md), [development guide](Development.md), and [0.8.2 release notes](Release-Notes-0.8.2.md).
+The UnSpike path in SPIKE 2 VPX 0.9.0-beta2 uses a native Windows x64 engine based on UnSpike v1.0.0 and Dynarmic. It builds from pinned revisions, applies [unspike.patch](../tools/native-engine/unspike.patch), and bundles the native engine, guest overlay and runtime dependencies. See [native engine build documentation](../tools/native-engine/README.md), [development guide](Development.md), and [0.8.2 release notes](Release-Notes-0.8.2.md).
 
 | Layer | Upstream PAD | Downstream SPIKE 2 VPX | Integration treatment |
 | --- | --- | --- | --- |
@@ -333,7 +333,7 @@ Adapt to the downstream Windows UI, not PAD's web UI and extraction project mode
 | --- | --- |
 | JJP Godfather/Wonka, Kiss the Ring, JJP key server and custom modes | Skip: other manufacturer |
 | American Pinball and other non-Stern emulators | Skip: unrelated to SPIKE 2 VPX |
-| WSL startup/recovery, shared mounts, key cleanup and distro setup | Skip for native 0.8.x; legacy documentation only if needed |
+| WSL startup/recovery, shared mounts, key cleanup and distro setup | Skip for native builds. Preserve legacy upgrade guidance. |
 | Physical card writing/resizing and embedded project bundles | Skip: outside native read-only play workflow |
 | Custom sound-bank encoding and other asset-modification workflows | Skip: outside scope |
 | PAD project UI/web UI, release numbering, installer/update tooling | Skip: downstream architecture and release process differ |
@@ -390,6 +390,7 @@ Entries marked **Ported (code/maps)** have been merged into `release/0.8.3` with
 | PAD-2018 / 6af5162f2 | Automatic nFozzy flipper arming & `.vbs` warning | Port | Ported (`release/0.8.4`) | `vpxshadow.py`, `tests/test_nfozzy_arming.py` (including `cscript` edge test) |
 | PAD-2023 / 4f6ef905f, ae09667cc, d0a332cf8 | `raw_coil_rewrite`, `gi_leds` `9/0` & `9/1` exclusion, multi-key `launch_key` | Port | Ported (`release/0.8.4`) | `padcontroller.py`, `vpxshadow.py`, `turtles_le.vpxmap.json`, `tests/test_pad2023_tmnt_glider.py`, `tests/test_tmnt_backport.py` |
 | PAD-2027 / ad295e482 | TMNT with Glider Remix, `vpxmerge`, `builds_on`, `rebase` | Port & adapt | Ported (`release/0.8.4`) | `vpxmerge.py`, `cfbwrite.py`, `vpxfile.py`, `patch_turtles_le.py`, `turtles_le_glider.vpxmap.json`, `padvpx.py`, `vpxsetup.py`, `spike2_vpx/player.py`, `tests/test_pad2027_tmnt_glider_remix.py` |
+| PAD-2027 / 321a70083f | Centre the Glider diverter and give the LE remix a distinct output name | Port | Ported (`release/0.8.5` branch) | `patch_turtles_le.py`, `turtles_le_glider.vpxmap.json`, `tests/test_pad2027_tmnt_glider_remix.py`, `tests/test_player_workflow.py`; headless VPX validation pending |
 | UnSpike `4f4a30fc` | GPU video decode (DXVA), `reposition()` seek-storm fix, and `--perf` / `UNSPIKE_PERF` engine monitor + `perf-report.py` | Port engine & report tool; skip `src/vpx/controller.cpp` | Ported (`release/0.8.4`) | `tools/native-engine/unspike.patch`, `tools/native-engine/perf-report.py`, `tests/test_native_perf.py`; live VPX/Metallica validation pending |
 | PAD-1987..2029 (non-VPX/out-of-scope) | JJP modes/UI, Spike 3 custom modes/co-op/Pokemon 0.88, Emulate/Practice/Write-tab card edits, CGC spaces, PAD updater/remote send | Skip | Skipped (`v1.745.0`–`v1.772.0`) | Outside Windows-native read-only Stern SPIKE 2 VPX scope |
 
@@ -403,7 +404,9 @@ Entries marked **Ported (code/maps)** have been merged into `release/0.8.3` with
 
 ## 11. Release qualification
 
-The matrix below is proposed, not completed. Use only table/player combinations supported by existing metadata; record unsupported and untested combinations rather than claiming universal support.
+The maintainer confirmed physical cabinet and VR testing for 0.8.5.
+The matrix below describes the validation scope. Individual results for every
+table and player combination were not recorded. Use only table/player combinations supported by existing metadata; record unsupported and untested combinations rather than claiming universal support.
 
 | Validation | VPX 10.8 DX9 | VPX 10.8 OpenGL | VPX 10.9 BGFX |
 | --- | --- | --- | --- |
@@ -413,7 +416,7 @@ The matrix below is proposed, not completed. Use only table/player combinations 
 | LCD focus, placement, fullscreen | Required | Required | Required |
 | Native DOF and Expression Lighting | Required | Required | Required |
 | Cabinet/multimonitor | Required | Required | Required |
-| OpenXR VR | N/A | N/A | Required |
+| VR and live Stern LCD | N/A | OpenVR capture | OpenXR with spike2lcd |
 | Repatch older prepared tables | If supported | If supported | If supported |
 | Native installer upgrade from 0.8.2 | Required (installer-level) | Required (installer-level) | Required (installer-level) |
 

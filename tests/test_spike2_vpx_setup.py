@@ -54,6 +54,41 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(set(checks), {"runtime", "vpx", "controller", "dof"})
         self.assertEqual(checks["runtime"].state, "Missing")
 
+    def test_windows_minimum_matches_installer(self):
+        installer = (setup.APP / "installer" / "spike2_vpx.iss").read_text(encoding="utf-8")
+        self.assertIn("MinVersion=10.0.17763", installer.splitlines())
+        with patch.object(setup.sys, "platform", "win32"), \
+                patch.object(setup.sys, "getwindowsversion", create=True) as windows, \
+                patch.object(self.app, "probe", return_value=setup.Check("Ready", "OK")) as probe:
+            windows.return_value.build = 17762
+            blocked = self.app.checks()
+            self.assertEqual(set(blocked), set(setup.ROWS))
+            for check in blocked.values():
+                self.assertEqual(check.state, "Unavailable")
+                self.assertIn("17763", check.detail)
+            probe.assert_not_called()
+
+            windows.return_value.build = 17763
+            self.assertEqual(self.app.checks()["runtime"].state, "Ready")
+            self.assertEqual(probe.call_count, len(setup.ROWS))
+
+    @unittest.skipUnless(sys.platform == "win32" and sys.getwindowsversion().build >= setup.MIN_WINDOWS_BUILD,
+                         "Setup checks run on supported Windows builds")
+    def test_dof_recheck_reuses_only_a_verified_runtime(self):
+        verified = setup.Check("Ready", "Verified")
+        with patch.object(self.app, "check_native_runtime", return_value=setup.Check("Ready", "Hashed")) as runtime, \
+                patch.object(self.app, "check_vpx", return_value=setup.Check("Ready", "VPX")), \
+                patch.object(self.app, "check_controller", return_value=setup.Check("Ready", "OK")), \
+                patch.object(self.app, "check_dof", return_value=setup.Check("Ready", "DOF")) as dof:
+            checks = self.app.checks(verified_runtime=verified)
+            self.assertIs(checks["runtime"], verified)
+            runtime.assert_not_called()
+            dof.assert_called_once_with()
+            for previous in (None, setup.Check("Repair needed", "Bad hash")):
+                self.assertEqual(self.app.checks(verified_runtime=previous)["runtime"].detail, "Hashed")
+            self.assertEqual(self.app.checks()["runtime"].detail, "Hashed")
+        self.assertEqual(runtime.call_count, 3)
+
     def test_native_runtime_verifies_manifest_and_hashes(self):
         runtime = Path(self.app.data) / "native-engine"
         required = (
@@ -174,8 +209,8 @@ class StandaloneSetupTest(unittest.TestCase):
                 self.assertEqual(self.app.check_dof().state, "Not configured")
                 self.assertEqual(self.app.dof_assessment.vpx_context.vpx_exe, bgfx)
                 self.assertFalse(self.app.native_lcd_available())
-                self.assertFalse(self.app.vr_wanted())
-                self.assertIsNone(self.app.vpx_executable(vr=True))
+                self.assertTrue(self.app.vr_wanted())
+                self.assertEqual(self.app.vpx_executable(vr=True), gl)
             install.assert_not_called()
             self.app.choose_vpx(bgfx)
             self.assertTrue(self.app.vr_wanted())
@@ -473,6 +508,7 @@ class StandaloneSetupTest(unittest.TestCase):
         checks = {"controller": setup.Check("Needs attention", "", "switch_controller", old)}
         self.assertIsNone(player.next_step(checks))
         window = Mock(checks=checks, setup=self.app)
+        window.with_library_snapshot.side_effect = lambda work: work
         with patch.object(desktop["messagebox"], "askyesno", side_effect=[False, True]) as confirm, \
                 patch.object(self.app, "repair") as repair:
             player.fix_setup_item(window, "controller")
@@ -613,6 +649,58 @@ class UnsavedChangesTest(unittest.TestCase):
         window.player.layout.assert_called_once_with(window.screens)
         window.set_screen_choices.assert_called_once_with(window.player.layout.return_value)
 
+    def test_vpmu_preview_tracks_window_and_mouse_edits(self):
+        from types import SimpleNamespace
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        screen = {"n": 1, "x": 0, "y": 0, "w": 3440, "h": 1440, "primary": True}
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"), \
+                patch.object(self.desktop["padisplay"], "monitors", return_value=[screen]):
+            app = setup.Setup(folder, log_to_file=False)
+            with patch.object(app, "vpx_executable", return_value=None):
+                window = self.player(root, app)
+                self.addCleanup(window.preview_executor.shutdown, wait=False)
+                window.set_screen_choices({"lcd": "windowed"})
+                self.assertEqual(window.vpmu_geometry[:2], (3440, 1440))
+                self.assertIn("3440 × 1440", window.vpmu_preview_note.cget("text"))
+                _, _, scale, x, y, right, bottom = window.vpmu_geometry
+                window.vpmu_preview_press(SimpleNamespace(x=x + 5, y=y + 5))
+                window.vpmu_preview_drag(SimpleNamespace(x=x + 5 + 400 * scale, y=y + 5 + 200 * scale))
+                self.assertEqual(int(window.embedded_pixels["rx"].get()), 400)
+                self.assertEqual(int(window.embedded_pixels["ry"].get()), 200)
+                _, _, scale, _, _, right, bottom = window.vpmu_geometry
+                window.vpmu_preview_press(SimpleNamespace(x=right, y=bottom))
+                window.vpmu_preview_drag(SimpleNamespace(x=right + 200 * scale, y=bottom + 100 * scale))
+                width = int(window.embedded_pixels["w"].get())
+                height = int(window.embedded_pixels["h"].get())
+                self.assertGreater(width, 640)
+                self.assertAlmostEqual(height, width * 768 / 1360, delta=0.5)
+                window.vpmu_aspect.set("800 × 480")
+                window.resize_vpmu_aspect()
+                self.assertAlmostEqual(int(window.embedded_pixels["h"].get()), width * 480 / 800, delta=0.5)
+                self.assertTrue(window.layout_unsaved())
+
+    def test_vpmu_preview_reads_configured_vpx_display_and_window(self):
+        primary = {"n": 1, "x": 0, "y": 0, "w": 3440, "h": 1440, "primary": True}
+        second = {"n": 2, "x": -1920, "y": 0, "w": 1920, "h": 1080, "primary": False}
+        with TemporaryDirectory() as folder:
+            ini = Path(folder) / "VPinballX.ini"
+            ini.write_text("[Player]\nPlayfieldDisplay = Second [-1920, 0]\n"
+                           "PlayfieldFullScreen = 0\nPlayfieldWidth = 1280\nPlayfieldHeight = 720\n")
+            window = Mock(screens=[primary, second], vpmu_display_cache={})
+            window.setup.vpx_executable.return_value = Path(folder) / "VPX.exe"
+            with patch.object(self.desktop["standalone"], "source_ini", return_value=ini), \
+                    patch.object(self.desktop["vpmu_display"], "vpx_display",
+                                 side_effect=lambda exe, m: "Main [0, 0]" if m is primary
+                                 else "Second [-1920, 0]"):
+                self.assertEqual(self.player.vpmu_playfield_size(window),
+                                 ((1280, 720), "VPX launch profile"))
+                ini.write_text("[Player]\nPlayfieldDisplay = Second [-1920, 0]\nPlayfieldFullScreen = 1\n")
+                self.assertEqual(self.player.vpmu_playfield_size(window),
+                                 ((1920, 1080), "VPX launch profile"))
+
     def test_supported_tables_map_button_imports_without_a_selected_game(self):
         root = self.desktop["tk"].Tk()
         root.withdraw()
@@ -637,8 +725,181 @@ class UnsavedChangesTest(unittest.TestCase):
             choose.assert_called_once()
             self.assertEqual(choose.call_args.kwargs["filetypes"], [("Table map", "*.json")])
             rows = [window.catalog.item(row, "values") for row in window.catalog.get_children()]
-            self.assertIn(("Mando LE", "Custom Table 1.0", "Untested", "Untested", "Untested"), rows)
+            self.assertIn(("Mando LE", "Custom Table 1.0", "Untested", "Untested", "Untested",
+                           "Stern SPIKE 2", "Mando LE", "Imported map"), rows)
             self.assertEqual(window.summary.cget("text"), "Map imported into Supported Tables.")
+
+    def test_desktop_cabinet_and_credits_show_release_version(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        expected = "SPIKE 2 VPX " + (setup.APP / "VERSION").read_text(encoding="ascii").strip()
+
+        def headings(parent):
+            for child in parent.winfo_children():
+                if child.winfo_class() == "TLabel" and child.cget("style") == "Heading.TLabel":
+                    yield child.cget("text")
+                yield from headings(child)
+
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            self.assertEqual(root.title(), expected)
+            self.assertIn(expected, headings(window.cockpit))
+            self.assertGreaterEqual(list(headings(root)).count(expected), 2)
+            window.show_credits()
+            credits = next(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")
+            self.assertIn(expected, headings(credits))
+
+    def test_guided_add_table_review_back_cancel_and_save(self):
+        from spike2_vpx import add_table, add_table_ui
+        from spike2_vpx.player import Game
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            table = Path(folder) / "sample.vpx"
+            game = Game("deadpool_le", str(Path(folder) / "card.raw"), preferred_engine="vpmu",
+                        vpmu_table=str(table))
+            plan = add_table.Review(game, table, add_table.READY, "dpool_116h", "Checked", (), None)
+            window.open_tab(window.games_page)
+            with patch.object(add_table_ui, "Wizard") as launch:
+                window.add_button.invoke()
+                launch.assert_called_once_with(window)
+            with patch.object(window, "start", side_effect=lambda work, done, *_: done(work())), \
+                    patch.object(add_table, "review", return_value=plan), \
+                    patch.object(add_table, "finish", return_value=game) as finish, \
+                    patch.object(window, "reload_library") as reload, patch.object(window, "next_game_step") as play:
+                wizard = add_table_ui.Wizard(window)
+                wizard.check()
+                self.assertIn("Choose both", wizard.error.cget("text"))
+                wizard.image.set(game.image)
+                wizard.table.set(str(table))
+                with patch("spike2_vpx.dif_page.webbrowser.open") as browser:
+                    wizard.discord.invoke()
+                    window.dif.discord.invoke()
+                    self.assertEqual(browser.call_count, 2)
+                    browser.assert_called_with("https://discord.gg/7p3n6wugn")
+                suggestion = (Path(folder) / "test.shadow.json", "Demo")
+                def offer(work, done, heading, failed):
+                    failed(add_table.MapAvailable(suggestion))
+                with patch.object(window, "start", side_effect=offer), \
+                        patch.object(add_table_ui.messagebox, "askokcancel", side_effect=[False, True]), \
+                        patch.object(wizard, "check") as retry:
+                    wizard.run(None, None, "")
+                    retry.assert_not_called()
+                    wizard.run(None, None, "")
+                    retry.assert_called_once_with(bundled=suggestion)
+                wizard.check()
+                self.assertIn("dpool_116h", wizard.review.get("1.0", "end"))
+                wizard.edit()
+                self.assertEqual(wizard.table.get(), str(table))
+                wizard.win.destroy()
+                finish.assert_not_called()
+                wizard = add_table_ui.Wizard(window)
+                wizard.show_review(plan)
+                wizard.save(plan, True)
+                finish.assert_called_once()
+                reload.assert_called_once_with(game)
+                play.assert_called_once()
+
+    def test_test_play_confirms_switch_only_on_success_and_can_switch_back(self):
+        from dataclasses import replace
+        from spike2_vpx.player import Game
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            image, old, new = [Path(folder) / name for name in ("game.raw", "old.vpx", "new.vpx")]
+            for path in (image, old, new):
+                path.touch()
+            game = Game("deadpool_le", str(image), table=str(old))
+            trial = replace(game, preferred_engine="vpmu", vpmu_table=str(new))
+            window.player.save(game)
+            window.reload_library(game)
+            with patch.object(window, "start", side_effect=lambda work, done, *_: done(work())), \
+                    patch.object(window.player, "preflight", return_value=[]), \
+                    patch.object(window.player, "vpmu_display_plan", return_value=()), \
+                    patch.object(window.player, "play", side_effect=[1, 0, 0]), \
+                    patch.object(window, "_recent_log_attention", return_value=""), \
+                    patch.object(self.desktop["messagebox"], "askyesno", side_effect=[False, True]) as confirm:
+                window.play(trial=trial)
+                confirm.assert_not_called()
+                window.play(trial=trial)
+                self.assertEqual(window.player.library(), [game])
+                window.play(trial=trial)
+                self.assertEqual(window.player.library(), [trial])
+                window.switch_back.invoke()
+                self.assertEqual(window.game.active_table, str(old))
+                self.assertEqual(window.game.vpmu_table, str(new))
+
+    def test_vpmu_launch_confirms_replacing_display_files(self):
+        from spike2_vpx.player import Game
+        from spike2_vpx.vpmu_display import Change
+
+        game = Game("deadpool_le", "card.zip", preferred_engine="vpmu", vpmu_table="table.vpx")
+        window = Mock(game=game)
+        window.player.preflight.return_value = []
+        window.player.vpmu_display_plan.return_value = (Change(Path("table.ini"), b"custom", b"new"),)
+        with patch.object(self.desktop["messagebox"], "askokcancel", return_value=False) as confirm:
+            self.player.play(window)
+        self.assertIn("table.ini", confirm.call_args.args[1])
+        self.assertIn("not be retained", confirm.call_args.args[1])
+        window.start.assert_not_called()
+
+    def test_supported_tables_filters_platforms_and_separates_roms_from_maps(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            window.filter_supported_tables()
+            tree = window.catalog
+            self.assertEqual({tree.set(i, "platform") for i in tree.get_children()},
+                             set(window.table_platform["values"][1:]))
+            window.table_platform.set("Chicago Gaming")
+            window.table_filter.set("pulpf_102")
+            rom = next(i for i in tree.get_children() if tree.set(i, "identifier") == "pulpf_102")
+            self.assertEqual(tree.set(rom, "support"), "VPMU plugin")
+            tree.selection_set(rom)
+            window.show_supported_table()
+            self.assertIn("Pulp Fiction", window.catalog_detail.cget("text"))
+            window.table_support.set("Paired VPMU sets")
+            window.filter_supported_tables()
+            self.assertFalse(tree.get_children())
+            window.table_support.set("Missing requirements")
+            window.filter_supported_tables()
+            self.assertEqual(tree.get_children(), (rom,))
+            tree.selection_set(rom)
+            window.show_supported_table()
+            with patch.object(self.desktop["add_table_ui"], "Wizard") as launch:
+                window.catalog_add.invoke()
+                launch.assert_called_once_with(window, expected="pulpf_102", convert=False)
+            self.assertTrue(window.table_test_buttons["working"].instate(["disabled"]))
+            window.table_platform.set("Stern SPIKE 1")
+            window.table_filter.set("gbust_117h")
+            self.assertFalse(tree.get_children())
+            window.table_support.set("ROM builder only")
+            window.filter_supported_tables()
+            self.assertIn("ROM builder only", [tree.set(i, "support") for i in tree.get_children()])
+            tree.selection_set(next(i for i in tree.get_children() if tree.set(i, "identifier") == "gbust_117h"))
+            window.show_supported_table()
+            self.assertTrue(window.catalog_add.instate(["disabled"]))
+            window.compat_view.set(True)
+            window.table_filter.set("")
+            self.assertEqual(set(tree.get_children()), {row.map_key for row in window.table_rows})
+            self.assertTrue(window.table_support.instate(["disabled"]))
+            window.compat_view.set(False)
+            window.filter_supported_tables()
+            self.assertEqual(window.table_support.get(), "ROM builder only")
+            self.assertTrue(window.table_support.instate(["readonly"]))
 
     def test_supported_tables_records_replaces_and_clears_a_local_result(self):
         root = self.desktop["tk"].Tk()
@@ -677,6 +938,104 @@ class UnsavedChangesTest(unittest.TestCase):
                 window.table_test_buttons[None].invoke()
                 self.assertEqual(window.catalog.set(row.map_key, "10.8-dx9"), "Untested")
                 self.assertNotIn("table_test_results", app.settings)
+
+    def test_library_reload_reuses_cards_and_the_worker_file_snapshot(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            app = setup.Setup(folder, log_to_file=False)
+            image = Path(folder) / "godzilla_le-1_00_0.raw"
+            image.write_bytes(b"card")
+            app.settings["games"] = [{"title": "godzilla_le", "image": str(image)},
+                                     {"title": "foo_fighters_le", "image": str(Path(folder) / "missing.raw")}]
+            with patch.object(self.desktop["Player"], "prune_table_cache") as prune:
+                window = self.player(root, app)
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            prune.assert_not_called()  # the first setup check prunes, off the UI thread
+            cards = [card for _, card in window.card_buttons]
+            self.assertEqual(len(cards), 2)
+            self.assertIn("Needs table", cards[1].cget("text"))
+
+            # A worker's snapshot answers the reload without reading the files again.
+            window.file_snapshot = {str(image): False, str(Path(folder) / "missing.raw"): False}
+            exists = Mock(side_effect=AssertionError("checked a file on the UI thread"))
+            with patch.dict(window.reload_library.__func__.__globals__, file_exists=exists):
+                window.reload_library()
+            self.assertIsNone(window.file_snapshot)
+            self.assertEqual([card for _, card in window.card_buttons], cards)
+            self.assertTrue(all("Needs attention" in card.cget("text") for card in cards))
+
+            window.library_filter.set("Favorites")
+            window.reload_library()
+            self.assertEqual(window.card_buttons, [])
+            self.assertFalse(any(card.winfo_exists() for card in cards))
+
+            app.settings["games"][0]["table"] = str(Path(folder) / "pad.vpx")
+            window.library_filter.set("Review UnSpike conversions")
+            window.reload_library()
+            self.assertEqual(len(window.card_buttons), 1)
+            self.assertEqual(window.game.title, "godzilla_le")
+            self.assertIn("Locate the original VPX", window.card_buttons[0][1].cget("text"))
+            self.assertIn("Convert to VPMU", window.patch_button.cget("text"))
+
+    def test_game_card_status_names_selected_ready_engine(self):
+        from dataclasses import replace
+        from spike2_vpx.player import Game
+
+        native = Game("deadpool_le", "card.raw", table="native.vpx", vpmu_table="vpmu.vpx")
+        vpmu = replace(native, preferred_engine="vpmu")
+        window = Mock(busy=False, vpmu_player_ready=True)
+        window.file_present.return_value = True
+        window.engine_ready.return_value = True
+        window.ready.return_value = True
+        window.availability.issues = {}
+        self.assertEqual(self.player.library_status(window, native), "Ready with UnSpike")
+        self.assertEqual(self.player.library_status(window, vpmu), "Ready with VPMU")
+        window.availability.issues[vpmu] = "Missing script"
+        self.assertEqual(self.player.library_status(window, vpmu), "Check VPMU setup")
+        window.file_present.side_effect = lambda path: path != "vpmu.vpx"
+        self.assertEqual(self.player.library_status(window, vpmu), "Needs table")
+
+    def test_first_check_offers_raw_upgrade_once_and_allows_deferral(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            app = setup.Setup(folder, log_to_file=False)
+            image = Path(folder) / "old.raw"
+            image.write_bytes(b"original")
+            app.settings["games"] = [{"title": "godzilla_le", "image": str(image)}]
+            app.save()
+            window = self.player(root, app)
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            checks = {"vpx": setup.Check("Ready", "")}
+            with patch.object(self.desktop["batch_ui"], "Dialog") as wizard:
+                for _ in range(2):
+                    window.show_checks(window.with_library_snapshot(lambda: checks)())
+                    root.update_idletasks()
+                wizard.assert_called_once()
+                entries = wizard.call_args.kwargs["upgrade"]
+                self.assertEqual([r.source for r in entries], [image])
+            dialog = self.desktop["batch_ui"].Dialog(window, upgrade=entries)
+            self.assertEqual(dialog.buttons["Close"].cget("text"), "Ask later")
+            with patch.object(window.player, "import_home", side_effect=ValueError("Configure VPX 10.9")), \
+                    patch.object(self.desktop["messagebox"], "showerror") as error:
+                dialog.buttons["Share ROMs"].invoke()
+                error.assert_called_once()
+            dialog.buttons["Close"].invoke()
+            self.assertEqual(app._read_settings()["games"][0]["image"], str(image))
+            self.assertNotIn("keep_raw_cards", app.settings)
+            self.assertEqual(image.read_bytes(), b"original")
+
+    def test_first_check_prunes_the_table_cache_once_in_its_worker(self):
+        window = Mock(prune_pending=True)
+        window.player.library.return_value = []
+        work = self.player.with_library_snapshot(window, lambda: "checked")
+        self.assertEqual(work(), "checked")
+        self.assertEqual(work(), "checked")
+        window.player.prune_table_cache.assert_called_once_with()
+        self.assertFalse(window.prune_pending)
 
     def test_native_ui_omits_wsl_controls_and_uses_in_table_lcd_mode(self):
         tk = self.desktop["tk"]
@@ -727,11 +1086,13 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertFalse(app.hardware_video_enabled())
             self.assertTrue(app.perf_log_enabled())
 
-            # Glider row shows builds_on guidance in Supported Tables.
+            # Glider row shows builds_on guidance in Supported Tables. The catalog fills
+            # from the event loop after a background load; no mainloop runs here.
+            window.filter_supported_tables()
             glider = next(row for row in window.table_rows if row.map_id == "turtles_le_glider")
             window.catalog.selection_set(glider.map_key)
             window.show_supported_table()
-            self.assertIn("Teenage Mutant Ninja Turtles with Glider (PAD).vpx",
+            self.assertIn("Teenage Mutant Ninja Turtles LE with Glider (PAD).vpx",
                           window.catalog_detail.cget("text"))
 
             # Cache summary and Clear table cache action.

@@ -15,6 +15,19 @@ import padvpx  # noqa: E402
 import play_spike2 as play  # noqa: E402
 
 
+def test_vr_capture_fits_on_assigned_monitor_left_of_primary(tmp_path, monkeypatch):
+    display = play.vpx_lcd.padisplay
+    monkeypatch.setattr(display, "load", lambda _: {"mode": "region", "monitor": 2})
+    monkeypatch.setattr(display, "monitors", lambda: [
+        dict(n=1, x=0, y=0, w=1920, h=1080, primary=True),
+        dict(n=2, x=-800, y=-100, w=800, h=480),
+    ])
+    x, y, right, bottom = play.vpx_lcd.vr_target(tmp_path)
+    assert -800 < x < right < 0
+    assert -100 < y < bottom < 380
+    assert x + right == -800 and y + bottom == 280
+
+
 def test_staged_beatles_script_passes_the_player_handle_with_legacy_dof(tmp_path, monkeypatch):
     original = tmp_path / "The Beatles.vbs"
     script = ("Sub Table1_Init\r\n"
@@ -171,6 +184,12 @@ class PrepareInPlaceTest(unittest.TestCase):
                         self.assertNotEqual(staged, table)
                         self.assertEqual(staged.read_bytes(), expected)
                 configure.assert_called_once()
+                with ExitStack() as cleanup:
+                    staged, _ = play.prepare_launch_table(
+                        cleanup, table, "script", "godzilla_le", True, False, cache_dir=cache, stage_table=True)
+                    self.assertEqual(configure.call_count, 2)
+                    self.assertEqual(configure.call_args.args[0], str(staged))
+                    self.assertEqual(configure.call_args.kwargs, {"native": False, "vr": True})
             self.assertEqual(table.read_bytes(), b"original")
 
     def test_native_lcd_reuses_prepared_table_and_original_media(self):
@@ -224,6 +243,8 @@ class PrepareInPlaceTest(unittest.TestCase):
             (root / "PADSPIKE2.vbs").write_bytes(b"helper")
             (root / (root.name + ".directb2s")).write_bytes(b"backglass")
             (root / "Table.ini").write_bytes(b"preferences")
+            b2s_settings = root / "B2STableSettings.xml"
+            b2s_settings.write_bytes(b"<B2STableSettings><ArePluginsOn>1</ArePluginsOn></B2STableSettings>")
             (root / "music").mkdir()
             (root / "music" / "theme.ogg").write_bytes(b"music")
             with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \
@@ -233,12 +254,15 @@ class PrepareInPlaceTest(unittest.TestCase):
                 self.assertEqual(staged.with_name("PADSPIKE2.vbs").read_bytes(), b"helper")
                 self.assertEqual(staged.with_suffix(".directb2s").read_bytes(), b"backglass")
                 self.assertEqual(staged.with_suffix(".ini").read_bytes(), b"preferences")
+                self.assertEqual((staged.parent / "B2STableSettings.xml").read_bytes(),
+                                 b2s_settings.read_bytes())
                 self.assertEqual((staged.parent / "music" / "theme.ogg").read_bytes(), b"music")
                 self.assertEqual(configure.call_args.args[0], str(staged))
                 self.assertEqual(configure.call_args.kwargs, {"native": True, "vr": True})
                 staged.write_bytes(b"changed")
             self.assertFalse(staged.exists())
             self.assertEqual(table.read_bytes(), b"original")
+            self.assertIn(b"<ArePluginsOn>1</ArePluginsOn>", b2s_settings.read_bytes())
 
     def stage_and_play(self, table, vpx_saves):
         with ExitStack() as cleanup, patch.object(play, "prepare_in_place", return_value=[]), \
@@ -361,17 +385,29 @@ class PrepareInPlaceTest(unittest.TestCase):
                 scope_dir = cache / play.table_cache_scope(table)
                 vr_files = list(scope_dir.glob("*.vpx"))
                 self.assertEqual(len(vr_files), 1)
-                self.assertTrue(vr_files[0].name.startswith("vr-"))
+                self.assertTrue(vr_files[0].name.startswith("godzilla_le-table-vr-"))
                 (scope_dir / "leftover.tmp").write_bytes(b"junk")
 
                 with ExitStack() as cleanup:
                     play.prepare_launch_table(cleanup, table, "script", "godzilla_le", False, True, cache_dir=cache)
                 desktop_files = list(scope_dir.glob("*.vpx"))
                 self.assertEqual(len(desktop_files), 1)
-                self.assertTrue(desktop_files[0].name.startswith("desktop-"))
+                self.assertTrue(desktop_files[0].name.startswith("godzilla_le-table-desktop-"))
                 self.assertFalse(vr_files[0].exists())
                 self.assertFalse((scope_dir / "leftover.tmp").exists())
                 self.assertTrue((scope_dir / play._SCOPE_META).is_file())
+
+    def test_prepared_table_cache_name_stays_short_for_long_names(self):
+        # The cache lives under the user's profile; a long title and table
+        # name must not push the file name toward MAX_PATH.
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            table = root / ("Teenage Mutant Ninja Turtles LE with Glider and a very long name" + " x" * 40 + ".vpx")
+            table.write_bytes(b"v1")
+            path = play._prepared_table_path(root / "cache", table, "script", {}, "turtles_le_glider_" * 5,
+                                             False, True)
+            self.assertLessEqual(len(path.name), 24 + 1 + 24 + 1 + len("desktop") + 1 + 32 + len(".vpx"))
+            self.assertTrue(path.name.startswith("turtles_le_glider_turtle-teenage-mutant-ninja-tur-desktop-"))
 
     def test_prune_table_cache_removes_legacy_stale_and_superseded_cli_scopes(self):
         with TemporaryDirectory() as folder:
@@ -581,6 +617,23 @@ class BgfxLaunchTest(unittest.TestCase):
                     padvpx.vpx_ini_get(("AskToTurnOn",), section="PlayerVR", path=str(launch_ini))["AskToTurnOn"],
                     "0",
                 )
+
+    def test_legacy_vr_runtime_selects_loader_beside_player(self):
+        import json
+        import os
+        import vpxsetup
+
+        with TemporaryDirectory() as folder, patch.dict(os.environ, LOCALAPPDATA=folder):
+            paths = Path(folder) / "openvr" / "openvrpaths.vrpath"
+            paths.parent.mkdir()
+            self.assertFalse(vpxsetup.legacy_vr_runtime(folder)[0])
+            paths.write_text(json.dumps({"runtime": [folder]}))
+            self.assertEqual(vpxsetup.legacy_vr_runtime(folder), ("SteamVR", ""))
+            (Path(folder) / "openvr_api64.dll").write_bytes(b"OpenComposite")
+            with patch.object(vpxsetup, "openxr_runtime", return_value=""):
+                self.assertIn("OpenXR", vpxsetup.legacy_vr_runtime(folder)[1])
+            with patch.object(vpxsetup, "openxr_runtime", return_value="VDXR"):
+                self.assertEqual(vpxsetup.legacy_vr_runtime(folder), ("VDXR through OpenComposite", ""))
 
     def test_openxr_runtime_honors_xr_runtime_json_env(self):
         import vpxsetup

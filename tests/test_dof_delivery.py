@@ -99,6 +99,67 @@ def test_native_shadow_routes_dof_through_one_host(legacy_player, use_b2s, tmp_p
         send.assert_called_once_with("E", 126, 1)
 
 
+def test_managed_10_8_session_owns_dof_even_with_classic_b2s_plugin(tmp_path, monkeypatch):
+    bridge = pc.Bridge()
+    bridge.title = "cabinet_rom"
+    bridge.b2s = Mock(up=True)
+    init = Mock(return_value=True)
+    monkeypatch.setattr(bridge, "dof_init", init)
+    monkeypatch.setattr(pc, "_dof_backend_preference", lambda: "native")
+    monkeypatch.setattr(pc, "_dof_dirs", lambda **_: [tmp_path])
+    (tmp_path / "DirectOutput.dll").touch()
+    import native_session
+    monkeypatch.setattr(native_session, "dof_context",
+                        lambda _session: ("cabinet_rom", "base", "native", "vpx109"))
+    monkeypatch.setattr(native_session, "b2s_plugins_off", lambda _session: True)
+
+    assert bridge.shadow_dof_init("managed-session", legacy_player=True)
+    init.assert_called_once_with("cabinet_rom", "", native_run="managed-session")
+
+
+def test_managed_10_8_session_leaves_dof_to_b2s_when_its_plugins_stayed_on(tmp_path, monkeypatch):
+    # B2STableSettings.xml could not be changed (malformed, not staged): the
+    # classic B2S still loads DirectOutput, so a second host must not start.
+    bridge = pc.Bridge()
+    bridge.title = "cabinet_rom"
+    bridge.b2s = Mock(up=True)
+    init = Mock(return_value=True)
+    monkeypatch.setattr(bridge, "dof_init", init)
+    monkeypatch.setattr(pc, "_dof_backend_preference", lambda: "native")
+    monkeypatch.setattr(pc, "_dof_dirs", lambda **_: [tmp_path])
+    (tmp_path / "DirectOutput.dll").touch()
+    import native_session
+    monkeypatch.setattr(native_session, "dof_context",
+                        lambda _session: ("cabinet_rom", "base", "native", "vpx109"))
+    monkeypatch.setattr(native_session, "b2s_plugins_off", lambda _session: False)
+
+    assert not bridge.shadow_dof_init("managed-session", legacy_player=True)
+    init.assert_not_called()
+
+
+def test_session_record_says_whether_b2s_plugins_were_turned_off(tmp_path):
+    import native_session
+    import padcabinet
+
+    session = tmp_path / "session"
+    session.mkdir()
+    record = session / native_session.SESSION_RECORD
+    record.write_text(json.dumps({"session": str(session), "b2s_plugins_off": True}), encoding="utf-8")
+    assert native_session.b2s_plugins_off(str(session))
+    record.write_text(json.dumps({"session": str(session)}), encoding="utf-8")
+    assert not native_session.b2s_plugins_off(str(session))
+    assert not native_session.b2s_plugins_off("")
+
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    assert padcabinet.b2s_plugins_on(str(tables)) is None
+    assert padcabinet.set_b2s_plugins(str(tables), False)
+    assert padcabinet.b2s_plugins_on(str(tables)) is False
+    (tables / "B2STableSettings.xml").write_text("<not xml", encoding="utf-8")
+    assert not padcabinet.set_b2s_plugins(str(tables), False)
+    assert padcabinet.b2s_plugins_on(str(tables)) is None
+
+
 @pytest.mark.parametrize("native", [False, True])
 def test_failed_cabinet_off_retries_without_a_new_poll(native):
     released, rejected = Event(), Event()
@@ -408,6 +469,41 @@ def test_between_poll_coil_pulse_reaches_dof():
     finally:
         bridge.dof_finish()
     assert sink.values("S", number) == [0, 1, 0]
+
+
+def test_light_sharing_a_coils_number_leaves_the_coils_dof_event_alone(wait_for_output):
+    coil, shared, free = (9, 3), (8, 71), (8, 72)
+    sink, bridge = Sink(), pc.Bridge()
+    # the coil's DOF number is its `dof`, not its key
+    bridge.map.load_mapping({"solenoids": {"12": {"coil": list(coil), "dof": 5}},
+                             "lamps": {"f5": {"leds": [list(shared)]}, "f6": {"leds": [list(free)]}}})
+    assert bridge.map.leds(pc.lamp_number(*shared)) == [shared]     # the table still finds its light
+    lit = bytearray(frame())
+    for node, index in (shared, free):
+        lit[20 + 96 * node + index] = 200
+    assert bridge.dof_init("test", "test.vpx", lambda: sink)
+    try:
+        bridge._poll_dof(frame())
+        bridge._poll_dof(bytes(lit))
+        bridge._coil_set(coil, 1)
+        bridge._coil_set(coil, 0)
+        bridge._poll_dof(frame())
+        wait_for_output(lambda: len(sink.values("S", 6)) >= 3)
+    finally:
+        bridge.dof_finish()
+    assert sink.values("S", 5) == [0, 1, 0]
+    assert sink.values("S", 6) == [0, 200, 0]
+
+
+def test_no_bundled_map_sends_a_coil_and_a_light_as_one_dof_event():
+    paths = [path for pattern in ("*.shadow.json", "*.vpxmap.json") for path in VPX.glob(pattern)]
+    maps = {path.name: pc.padlaunch.read_table_map(str(path)) for path in paths}
+    maps.update(pc._stern_dof_maps())
+    assert paths
+    for name, table_map in maps.items():
+        mapping = pc.VpxMap()
+        mapping._load_dof(table_map)
+        assert not mapping.dof_sols.keys() & mapping.dof_flashers.keys(), name
 
 
 def test_engine_loss_turns_off_scripted_shaker_and_rejects_late_on(wait_for_output):

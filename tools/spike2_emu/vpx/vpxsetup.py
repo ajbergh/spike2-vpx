@@ -184,6 +184,37 @@ def legacy_native_player_supported(exe):
     return bool(version and version[:2] == VPX_MIN[:2] and _is_amd64_pe(exe))
 
 
+def legacy_vr_exe(exe):
+    """Resolve a 10.8 selection to the x64 OpenGL player in the same folder."""
+    if not legacy_native_player_supported(exe):
+        return None
+    if vpx_player(exe)["vr"]:
+        return Path(exe)
+    gl = Path(exe).with_name(next(p["name"] for p in VPX_EXES if p["vr"]))
+    return gl if gl.is_file() and legacy_native_player_supported(gl) else None
+
+
+def legacy_vr_runtime(folder):
+    """OpenComposite translates OpenVR to OpenXR. Valve's loader uses SteamVR."""
+    try:
+        composite = b"OpenComposite" in (Path(folder) / "openvr_api64.dll").read_bytes()
+    except OSError:
+        composite = False
+    if composite:
+        runtime = openxr_runtime()
+        if runtime:
+            return f"{runtime} through OpenComposite", ""
+        return "", "Select an active OpenXR runtime for OpenComposite."
+    paths = Path(os.environ.get("LOCALAPPDATA", "")) / "openvr" / "openvrpaths.vrpath"
+    try:
+        runtimes = json.loads(paths.read_text(encoding="utf-8")).get("runtime")
+        if isinstance(runtimes, list) and any(isinstance(r, str) and r and Path(r).is_dir() for r in runtimes):
+            return "SteamVR", ""
+    except (OSError, ValueError, AttributeError):
+        pass
+    return "", "Install SteamVR or configure OpenComposite with an active OpenXR runtime."
+
+
 def renderer_advice(exe):
     """A non-blocking hint when the OpenGL player is chosen for flat play and
     a DirectX 9 player sits beside it, else ""."""
@@ -193,8 +224,8 @@ def renderer_advice(exe):
     sibling = next(p for p in VPX_EXES if p["id"] == "10.8-dx9")
     candidate = Path(exe).with_name(sibling["name"])
     if candidate.is_file() and legacy_native_player_supported(candidate):
-        return ("VPX 10.8 OpenGL is selected. Native VR is not available on VPX 10.8, so "
-                "choose the DirectX 9 player (VPinballX64.exe) in the VPX version list for flat play.")
+        return ("VPX 10.8 OpenGL supports VR. For flat play, "
+                "choose the DirectX 9 player (VPinballX64.exe) in the VPX version list.")
     return ""
 
 
@@ -403,11 +434,13 @@ def known_tables(tables_dir=None):
         out_name = info["output"] or ""
         row = rows.get(out_name or title)
         if row is None:
+            # a table patched under a name an earlier release of the map used
+            # is still this row's patched table (padvpx.existing_output)
+            present = padvpx.existing_output(info, tables_dir) if out_name and tables_dir else ""
             row = rows[out_name or title] = {
                 "name": t.get("name") or title, "by": t.get("by") or "",
                 "where": t.get("where") or "", "url": t.get("url") or "", "output": out_name,
-                "patched": bool(out_name and tables_dir
-                                and os.path.isfile(os.path.join(tables_dir, out_name))),
+                "patched": bool(present), "present": present,
                 "titles": [], "models": {}, "fits": []}
         row["titles"].append(title)
         row["url"] = row["url"] or t.get("url") or cat_urls.get(title, "")
@@ -422,11 +455,12 @@ def known_tables(tables_dir=None):
     for row in rows.values():
         title, _ = padvpx.choose(row.pop("fits"))
         marks = row.pop("marks")
+        present = row.pop("present")
         row.update(title=title, platform=padvpx.platform_of(title),
                    card=padlaunch.card_for(title, padvpx.platform_of(title)) or "",
-                   patched_title=patched_title(tables_dir, row["output"]) if row["patched"] else "",
-                   repatch=missed_fixes(tables_dir, row["output"], marks) if row["patched"] else [],
-                   source=patched_from(tables_dir, row["output"]) if row["patched"] else "")
+                   patched_title=patched_title(tables_dir, present) if row["patched"] else "",
+                   repatch=missed_fixes(tables_dir, present, marks) if row["patched"] else [],
+                   source=patched_from(tables_dir, present) if row["patched"] else "")
         out.append(row)
     return out
 

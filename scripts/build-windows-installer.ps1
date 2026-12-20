@@ -10,7 +10,7 @@ to an existing staged runtime. Engine build files are kept under installer\build
 .\scripts\build-windows-installer.ps1
 
 .EXAMPLE
-.\scripts\build-windows-installer.ps1 -AppVersion 0.8.4 -NativeEngineDir C:\work\spike2-native
+.\scripts\build-windows-installer.ps1 -AppVersion 0.9.0-beta2 -NativeEngineDir C:\work\spike2-native
 #>
 [CmdletBinding()]
 param(
@@ -27,8 +27,8 @@ $installer = Join-Path $project "installer"
 if (-not $AppVersion) {
     $AppVersion = (Get-Content -LiteralPath (Join-Path $project "VERSION") -Raw).Trim()
 }
-if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?\z') {
-    throw "Use a version in the form MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta."
+if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta([1-9][0-9]*)?)?\z') {
+    throw "Use MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN."
 }
 
 if (-not $NativeEngineDir -and [version]($AppVersion.Split('-')[0]) -ge [version]'0.8.0') {

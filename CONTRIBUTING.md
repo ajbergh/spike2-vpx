@@ -3,7 +3,7 @@
 **From your first GitHub account to your first pull request.**  
 Windows x64 • Beginner friendly • AI-assisted or traditional development
 
-Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide targets the 0.8.x series (current VERSION 0.8.4); use the current branch's development docs and VERSION if they change.
+Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide targets SPIKE 2 VPX 0.9.0-beta2. Use the current branch's development docs and VERSION if they change.
 
 ![The contribution lifecycle: account, tools, fork, clone, branch, code, test, commit, push and PR](assets/contributing/workflow.svg)
 
@@ -255,13 +255,13 @@ explorer .\installer\Output
 
 Output: **installer\Output\SPIKE2-VPX-Setup.exe**. Copy it to a test system. It bundles Python and the native plugin; gameplay still requires first-run setup, runtime and VPX.
 
-For a locally distinguishable build without editing VERSION:
+To specify the beta version explicitly without editing VERSION, run
 
 ```powershell
-.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 0.8.4-beta
+.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 0.9.0-beta2
 ```
 
-Valid versions: MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta. Do not change VERSION or create release tags without maintainer agreement. Local output is unsigned; only run trusted builds. Do not disable security features. Back up configuration, saves and game data (and any legacy WSL setup if migrating from 0.7.x). Separate install directories alone do not isolate shared state.
+Valid versions: MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN (for example, 0.9.0-beta2). Do not change VERSION or create release tags without maintainer agreement. Local output is unsigned; only run trusted builds. Do not disable security features. Back up configuration, saves and game data (and any legacy WSL setup if migrating from 0.7.x). Separate install directories alone do not isolate shared state.
 
 ### Build troubleshooting
 

@@ -459,9 +459,9 @@ class DofPage:
                 and any("b2s" in src.origin.casefold() for src in assessment.legacy_sources)
                 and not padlaunch.kit_load().get(DISABLE_B2S_SETTING)):
             warn_lines.append(
-                "Classic B2S Server has a DirectOutput plugin configured. Enable "
-                "'Disable B2S backglass during Native DOF play' (or disable B2S DOF) "
-                "to avoid hardware contention with libdof."
+                "Classic B2S Server has a DirectOutput plugin configured. SPIKE 2 VPX "
+                "disables B2S plugins in the staged table settings while keeping the "
+                "backglass visible."
             )
         self.runtime_warnings.set("\n".join(dict.fromkeys(warn_lines)))
         self._update_runtime_buttons()
@@ -469,7 +469,7 @@ class DofPage:
     def _sync_native_options(self, kit=None):
         if kit is None:
             kit = padlaunch.kit_load()
-        self.stern_dof_var.set(bool(kit.get(PORTABLE_SETTING, False)))
+        self.stern_dof_var.set(bool(kit.get(PORTABLE_SETTING, True)))
         self.stern_captions_var.set(bool(kit.get(CAPTIONS_SETTING, False)))
         self.preserve_speaker_var.set(bool(kit.get(PRESERVE_SPEAKERS_SETTING, False)))
         self.disable_b2s_native_var.set(bool(kit.get(DISABLE_B2S_SETTING, False)))
@@ -533,8 +533,8 @@ class DofPage:
         if is_native_active:
             self._sync_native_options()
             self.native_b2s_hint_var.set(
-                "VPX 10.8: enable this if classic B2S Server loads DirectOutput.dll "
-                "(prevents hardware contention with libdof)."
+                "VPX 10.8: B2S stays visible while SPIKE 2 disables B2S plugins for the session. "
+                "Use this fallback only if that B2S installation ignores the session setting."
                 if self.assessment.legacy_player else
                 "VPX 10.9: B2S backglasses normally work alongside Native DOF; enable only if "
                 "your B2S setup also drives DOF."
@@ -1170,7 +1170,7 @@ class DofPage:
             )
             status_text = plan.status
             if (self.assessment is not None and self.assessment.runtime.effective_backend == "native_libdof"
-                    and plan.mode != "off" and kit.get(PORTABLE_SETTING)):
+                    and plan.mode != "off" and kit.get(PORTABLE_SETTING, True)):
                 status_text += " · Stern ROM mappings enabled (use Apply to Native DOF INIs… to update INIs)."
             if needs_legacy_approval and plan.columns and plan.mode != "off":
                 status_text += " (Shared legacy VPX 10.8 INI left unmodified; import to VPX 10.9 or approve legacy sync.)"

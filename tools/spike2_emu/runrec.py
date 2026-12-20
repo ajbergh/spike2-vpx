@@ -82,7 +82,11 @@ def nvram_items(root, game):
     """(relative path under data/, absolute path) of everything of /data the
     boot of <game> reads, that exists."""
     data = os.path.join(root, "data")
-    rels = ["nv/" + game, "nvram-%s.bin" % game, "codeselect.last", "codeselect.color"]
+    # nvram-<game>.bin.prev too: hwshim's nv_load falls back to it when the
+    # current generation is missing or short, so a restore that left it behind
+    # would boot the rig's old settings instead of the recording's.
+    rels = ["nv/" + game, "nvram-%s.bin" % game, "nvram-%s.bin.prev" % game,
+            "codeselect.last", "codeselect.color"]
     rels += sorted(os.path.relpath(p, data).replace(os.sep, "/") for p in glob.glob(os.path.join(data, "nv.own", "*", game)))
     return [(r, os.path.join(data, r)) for r in rels if os.path.lexists(os.path.join(data, r))]
 
