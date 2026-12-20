@@ -45,6 +45,10 @@ jobs:
                   throw 'Use a release tag in vMAJOR.MINOR.PATCH, vMAJOR.MINOR.PATCH-beta, or vMAJOR.MINOR.PATCH-betaN form.'
               }
               $version = $env:GITHUB_REF_NAME.Substring(1)
+              $repositoryVersion = (Get-Content -LiteralPath VERSION -Raw).Trim()
+              if ($version -cne $repositoryVersion) {
+                  throw "Release tag $env:GITHUB_REF_NAME does not match repository VERSION $repositoryVersion."
+              }
           } else {
               $version = $env:MANUAL_VERSION
               if (!$version) { $version = (Get-Content -LiteralPath VERSION -Raw).Trim() }
@@ -163,6 +167,11 @@ jobs:
               exit 1
             fi
             version=${GITHUB_REF_NAME#v}
+            repository_version=$(tr -d '[:space:]' < VERSION)
+            if [[ $version != "$repository_version" ]]; then
+              echo "::error::Release tag $GITHUB_REF_NAME does not match repository VERSION $repository_version."
+              exit 1
+            fi
           else
             version=${MANUAL_VERSION:-$(tr -d '[:space:]' < VERSION)}
             if ! [[ $version =~ $pattern ]]; then
@@ -260,6 +269,8 @@ jobs:
           else
             if [[ "$GITHUB_REF_NAME" == *-beta* ]]; then
               args+=(--prerelease)
+            else
+              args+=(--latest)
             fi
             notes="../Docs/Release-Notes-${GITHUB_REF_NAME#v}.md"
             if [[ -f "$notes" ]]; then

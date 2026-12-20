@@ -2,7 +2,7 @@
 # build-linux-release.sh [version] [output folder] - the Linux release archive.
 #
 #   scripts/build-linux-release.sh              # VERSION, into dist/
-#   scripts/build-linux-release.sh 0.9.0-beta2 dist
+#   scripts/build-linux-release.sh 0.9.1 dist
 #
 # Makes SPIKE2-VPX-<version>-Linux-x64.tar.gz and its .sha256, the Linux
 # counterpart of the Windows installer:

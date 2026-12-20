@@ -1,4 +1,4 @@
-# SPIKE 2 VPX 0.9.0-beta2 · VPMU for VPX 10.9
+# SPIKE 2 VPX 0.9.1 · VPMU for VPX 10.9
 
 Working plan for `pr-70-dual-engine-1c64a99`, started 2026-12-13.
 Update this file with each implementation pass. A checked item means implemented

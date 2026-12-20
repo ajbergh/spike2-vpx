@@ -2,7 +2,7 @@
 
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet, or VR play. This guide covers the current source. See the
-[0.9.0-beta2 release notes](Release-Notes-0.9.0-beta2.md) for installation and upgrade details.
+[0.9.1 release notes](Release-Notes-0.9.1.md) for installation and upgrade details.
 
 - [Set up](#set-up)
 - [Prepare and play](#prepare-and-play)
@@ -15,15 +15,15 @@ desktop, cabinet, or VR play. This guide covers the current source. See the
 - [Export a front-end launch script](#export-a-front-end-launch-script)
 - [Uninstall](#uninstall)
 
-## Windows-native development preview
+## Windows-native public release
 
-On Windows x64, SPIKE 2 VPX 0.9.0-beta2 supports **VPX 10.8 DirectX 9 or OpenGL x64**
+On Windows x64, SPIKE 2 VPX 0.9.1 supports **VPX 10.8 DirectX 9 or OpenGL x64**
 for desktop and cabinet play, and **VPX 10.9 BGFX x64** from build **7092**
 onward in the 10.9 family. For [VR](#play-in-vr), use 10.8 OpenGL with
 OpenVR or 10.9 BGFX with OpenXR.
 
 **Upgrading from 0.8.x?** Back up your library, saves and original cards.
-Close VPX and run the 0.9.0-beta2 installer over your native installation.
+Close VPX and run the 0.9.1 installer over your native installation.
 Existing games keep their selected engine. On VPX 10.9, open **Setup → VPX
 & plugins** to check VPMU before trying a conversion. On VPX 10.8, keep
 using UnSpike. [Shared ROM storage](#share-a-rom-between-vpx-108-and-109)
@@ -33,10 +33,10 @@ is automatic for new supported cards. Migration of existing cards is optional.
 the app's storage. Uninstall the old release with WSL enabled.
 The old uninstaller removes its private `SPIKE2-VPX` distro, the saves and cards
 stored inside it, and the app's library and settings. Import the local cards,
-select VPX, and prepare the tables again after installing the native preview.
+select VPX, and prepare the tables again after installing the public native release.
 When Setup detects an older release, it offers to run the old uninstaller.
 
-A native package is unsigned during the preview. Compare the installer hash
+A native package is unsigned. Compare the installer hash
 against the accompanying SHA-256 file. If Windows SmartScreen displays a warning
 for that verified installer, choose **More info**, then **Run anyway**. Keep Defender
 enabled during installation and play. During installation, select **Create a
@@ -59,7 +59,7 @@ menu shortcut is always created.
    Re-export commands from an older installation to capture the new paths and
    settings. [Supported tables](Supported-Tables.md)
 
-To remove the preview, close VPX and SPIKE 2 VPX, then uninstall
+To remove the public release, close VPX and SPIKE 2 VPX, then uninstall
 **SPIKE 2 VPX** from **Installed apps** in Windows Settings. This removes the
 controller registration, app-owned storage, and native saves. Source cards
 outside app-managed storage, VPX, and B2S and DOF installations are kept.
