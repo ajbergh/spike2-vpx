@@ -796,6 +796,10 @@ backglass, while a temporary per-session
 `DirectOutput.dll` cannot compete for the same hardware. The permanent B2S
 settings are unchanged.
 
+On the **DOF** tab, **Open VPX 10.9 config** opens the configured `directoutputconfig`
+folder, even while the legacy backend is active. **Open legacy config** opens
+the detected or selected legacy DirectOutput configuration folder.
+
 Use the **DOF** tab to switch backends (**Automatic**, **Native libdof**,
 **Legacy DirectOutput**, or **Disabled**), **Repair / Refresh…** after updating
 legacy DOF Config Tool files (preserving SPIKE 2 Expression Lighting rows),

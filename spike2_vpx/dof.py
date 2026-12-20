@@ -170,9 +170,13 @@ class DofPage:
         )
         self.rollback_button.pack(side="left")
         self.open_folder_button = ttk.Button(
-            actions_row2, text="Open config folder", command=self.open_config_folder,
+            actions_row2, text="Open VPX 10.9 config", command=self.open_config_folder,
         )
         self.open_folder_button.pack(side="left", padx=(6, 0))
+        self.open_legacy_folder_button = ttk.Button(
+            actions_row2, text="Open legacy config", command=lambda: self.open_config_folder(legacy=True),
+        )
+        self.open_legacy_folder_button.pack(side="left", padx=(6, 0))
         self.diagnostics_button = ttk.Button(
             actions_row2, text="View diagnostics…", command=self.show_diagnostics,
         )
@@ -527,9 +531,8 @@ class DofPage:
             else:
                 self.runtime_actions_row.grid_remove()
 
-        self.open_folder_button.state(
-            ["!disabled"] if (ctx.effective_config_dir.is_dir() or has_legacy) else ["disabled"]
-        )
+        self.open_folder_button.state(["!disabled"] if ctx.effective_config_dir.is_dir() else ["disabled"])
+        self.open_legacy_folder_button.state(["!disabled"] if has_legacy else ["disabled"])
         if is_native_active:
             self._sync_native_options()
             self.native_b2s_hint_var.set(
@@ -576,11 +579,13 @@ class DofPage:
             self.on_changed()
         self.refresh_async(scan=True)
 
-    def open_config_folder(self):
+    def open_config_folder(self, *, legacy=False):
         if self.assessment is None:
             return
         target = self.assessment.vpx_context.effective_config_dir
-        if self.assessment.legacy_sources and (self.assessment.runtime.is_shared_legacy or not target.is_dir()):
+        if legacy:
+            if not self.assessment.legacy_sources:
+                return
             target = self.assessment.legacy_sources[0].config_dir
         if not target.is_dir():
             messagebox.showinfo("DOF configuration", f"Folder does not exist yet:\n{target}", parent=self.root)
