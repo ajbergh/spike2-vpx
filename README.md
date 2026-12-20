@@ -11,6 +11,13 @@ Pinball Asset Decryptor can be installed side by side.
 
 Look for the **0.9.1** public release when downloading this build.
 
+### Download
+
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-Setup-0.9.1-x64.exe)
+- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-Setup-0.9.1-x64.exe.sha256)
+- [Linux x64 archive](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-0.9.1-Linux-x64.tar.gz)
+- [Linux x64 archive SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-0.9.1-Linux-x64.tar.gz.sha256)
+
 ## Dual-engine release
 
 This Windows source branch adds [VPMU playback](Docs/User-Guide.md#play-a-spike-2-game-with-vpmu-on-windows)
