@@ -66,7 +66,8 @@ diff --git a/src/audio.cpp b/src/audio.cpp
 +    if (!std::regex_search(settings, match, gain)) return previous;
 +    return float(std::clamp(strtod(match[1].str().c_str(), nullptr), 0.0, 1.0));
 +}
-
+-
++
  void set_codec_volume(long val) {
      if (val <= 0) { g_makeup = 1.0f; return; }  // muted by the game already
 @@ -98,7 +124,20 @@
@@ -98,7 +99,8 @@ diff --git a/src/audio.cpp b/src/audio.cpp
 -    logf("[audio] playing %u Hz x %u ch on the default output\n", rate, ch);
 +    logf("[audio] playing %u Hz x %u ch on the %s output\n", rate, ch,
 +         selected ? "selected" : "default");
-
+-
++
      const u32 frame = ch * 2;
      const size_t keep = size_t(rate) * frame * 120 / 1000;   // most the queue may hold
      const size_t trim_to = size_t(rate) * frame * 60 / 1000;  // what is left after a trim
@@ -142,7 +144,8 @@ diff --git a/src/audio.cpp b/src/audio.cpp
 @@ -199,7 +242,51 @@
      }
  }
-
+-
++
 +int write_audio_outputs() {
 +    using Microsoft::WRL::ComPtr;
 +    ComPtr<IMMDeviceEnumerator> enumerator;
@@ -188,7 +191,8 @@ diff --git a/src/audio.cpp b/src/audio.cpp
 +    CoUninitialize();
 +    return result;
 +}
-
+-
++
  // Sees every write to the guest's stderr: picks out alsastub's line for the
  // played card's volume, "[alsa] game volume: "PCM" on card #0 = 126/192 ...".
 diff --git a/src/cpu.cpp b/src/cpu.cpp

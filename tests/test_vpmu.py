@@ -110,6 +110,28 @@ End With
         player.prepare_table(game, table, Mock())
 
 
+def test_direct_vpmu_controller_table_uses_game_name(player, tmp_path, monkeypatch):
+    known = vpmu.RomSet("aiq_112h", "avengers_infinity_le", "1.12.0", {})
+    monkeypatch.setattr(vpmu, "catalog", lambda: {known.name: known})
+    table = tmp_path / "avengers.vpx"
+    table.touch()
+    script = '''
+Const cGameName = "AvengersLE_0.0.5"
+Sub AvVpmuStart
+    Set AvVpmuReal = CreateObject("VPMU.Controller")
+    AvVpmuReal.GameName = "aiq_112h"
+End Sub
+'''
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    game = Game(known.title, "card.raw", preferred_engine="vpmu")
+    assert vpmu.script_set(script) == known.name
+    assert player.prepare_table(game, table, Mock()).vpmu_table == str(table)
+    with pytest.raises(ValueError, match="requests aiq_112h"):
+        vpmu.table_set(table, "deadpool_le")
+    assert vpmu.script_set(script.replace('GameName = "aiq_112h"', 'GameName = "other_set"')) == "other_set"
+    assert not vpmu.script_set(script.replace('CreateObject("VPMU.Controller")', 'CreateObject("other.Controller")'))
+
+
 def test_legacy_library_switches_without_losing_tables(player, tmp_path, rom):
     card = tmp_path / "card.raw"
     card.touch()
