@@ -630,10 +630,11 @@ choose the VPX file in **Games**, the app checks it against the imported map.
    matches the file (such as `turtles_le` and `turtles_le_glider`), a picker
    asks which variant to prepare; `builds_on` variants require the author's
    `(PAD)` table and the base download in the same folder. You can also select
-   an existing prepared table. Keep the prepared table and `PADSPIKE2.vbs`
-   together, and avoid leaving a separate `<table_name>.vbs` sidecar beside a
-   prepared table unless intended (VPX runs that sidecar script instead of the
-   script inside the `.vpx`).
+   an existing prepared table. When its `PADSPIKE2.vbs` companion is missing,
+   the app adds the bundled helper beside the table without replacing an
+   existing one. Keep them together, and avoid leaving a separate
+   `<table_name>.vbs` sidecar beside a prepared table unless intended (VPX
+   runs that sidecar script instead of the script inside the `.vpx`).
 4. Select the pairing in **Game library** and click **Play**. Closing VPX stops
    the run and returns you to the library.
 

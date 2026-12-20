@@ -10,6 +10,8 @@ file directories or use a direct VPMU controller assignment.
   limit, including when inspecting tables and running the VPMU patcher.
 - Recognize VPMU tables that create a controller and assign its game name
   from a `cGameName` constant on the same line.
+- Add the missing `PADSPIKE2.vbs` companion when pairing a prepared UnSpike
+  table, without replacing an existing companion.
 - Use Python-level pytest output capture to avoid intermittent Windows Tcl/Tk
   initialization errors in the test suite.
 

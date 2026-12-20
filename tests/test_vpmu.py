@@ -127,6 +127,7 @@ End Sub
     game = Game(known.title, "card.raw", preferred_engine="vpmu")
     assert vpmu.script_set(script) == known.name
     assert player.prepare_table(game, table, Mock()).vpmu_table == str(table)
+    assert not (tmp_path / "PADSPIKE2.vbs").exists()
     with pytest.raises(ValueError, match="requests aiq_112h"):
         vpmu.table_set(table, "deadpool_le")
     assert vpmu.script_set(script.replace('GameName = "aiq_112h"', 'GameName = "other_set"')) == "other_set"

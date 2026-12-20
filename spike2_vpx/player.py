@@ -134,6 +134,27 @@ def _install_helper(helper, destination):
         ) from exc
 
 
+def _add_missing_helper(destination):
+    if destination.is_file():
+        return
+    temporary = None
+    try:
+        content = (RIG / "vpx" / "PADSPIKE2.vbs").read_bytes()
+        with NamedTemporaryFile(prefix=".spike2-helper-", dir=destination.parent, delete=False) as file:
+            temporary = Path(file.name)
+            file.write(content)
+        try:
+            vpmu.publish(temporary, destination)
+        except FileExistsError:
+            if not destination.is_file():
+                raise
+    except OSError as exc:
+        raise ValueError(f"Could not add {destination}. Check access to the table folder: {exc}") from exc
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def artwork_paths(game):
     if game.artwork:
         yield game.artwork
@@ -833,13 +854,13 @@ class Player:
                 temporary.unlink(missing_ok=True)
         return warnings
 
-    def compatible(self, game, table, script, *, vpx_exe=None):
+    def compatible(self, game, table, script, *, vpx_exe=None, require_helper=True):
         title = play_spike2.read_title(table, script)
         mapping = padlaunch.table_map(title)
         if not mapping or padlaunch.game_for(title).casefold() != game.title:
             raise ValueError(f"This table is prepared for {title}. Choose a table for {game.name}.")
         padvpx.require_script_release(script, mapping)
-        if ("padspike2.vbs" in script.casefold()
+        if (require_helper and "padspike2.vbs" in script.casefold()
                 and not (table.parent / "PADSPIKE2.vbs").is_file()):
             raise ValueError("PADSPIKE2.vbs is missing beside this table. Choose the original VPX file to prepare a new copy.")
         return padvpx.require_table_player(mapping, vpx_exe) if vpx_exe else "untested"
@@ -1014,10 +1035,12 @@ class Player:
         script = play_spike2.embedded_script(table)
         exe = self._table_player()
         if play_spike2.patched_script(script):
-            self.compatible(game, table, script, vpx_exe=exe)
+            self.compatible(game, table, script, vpx_exe=exe, require_helper=False)
             pairing = replace(game, table=str(table), table_release="",
                               original_table=game.original_table if str(table) == game.table else "")
-            return replace(pairing, table_release=self.table_release(pairing))
+            pairing = replace(pairing, table_release=self.table_release(pairing))
+            _add_missing_helper(table.parent / "PADSPIKE2.vbs")
+            return pairing
         user_maps = self.setup.data / "maps"
         matches = [(title, info) for title, info in padvpx.fitting(str(table), script, user_maps=user_maps)
                    if info["game"].casefold() == game.title]

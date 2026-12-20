@@ -101,7 +101,8 @@ def test_incompatible_table_is_rejected_before_preparation(player, tmp_path, mon
     mapping = {"title": "godzilla_le", "game": "godzilla_le", "table": {"name": "Test v2",
                "vpx_compatibility": {"10.8-dx9": {"status": "incompatible"},
                                      "10.9-bgfx": {"status": "verified"}}}}
-    script = 'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'
+    script = ('Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")\n'
+              'ExecuteGlobal GetTextFile("PADSPIKE2.vbs")')
     monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX64.exe")
     monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 0, 2051))
     monkeypatch.setattr(play_spike2, "embedded_script", lambda _: script if prepared else "")
@@ -112,6 +113,7 @@ def test_incompatible_table_is_rejected_before_preparation(player, tmp_path, mon
     with pytest.raises(padvpx.IncompatibleTablePlayer, match=r"Test v2 .*VPX 10\.8 DirectX 9.*VPX 10\.9 BGFX"):
         player.prepare_table(Game("godzilla_le", ""), table, Mock())
     patcher.assert_not_called()
+    assert not (tmp_path / "PADSPIKE2.vbs").exists()
 
 
 def test_vr_preparation_and_catalog_use_opengl_with_dx9_selected(player, tmp_path, monkeypatch):
@@ -472,6 +474,81 @@ def test_rejects_prepared_table_for_another_edition(player, tmp_path, monkeypatc
     with pytest.raises(ValueError, match="prepared for jaws_le"):
         player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock())
     assert not player.library()
+
+
+@pytest.mark.parametrize("uses_helper", [True, False])
+def test_pairing_prepared_table_adds_missing_helper(player, tmp_path, monkeypatch, uses_helper):
+    from spike2_vpx.player import RIG
+
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.write_bytes(b"prepared table")
+    script = 'Controller.GameName = "godzilla_le"\n' + (
+        'ExecuteGlobal GetTextFile("PADSPIKE2.vbs")' if uses_helper
+        else 'CreateObject("Spike2Vpx.Controller")')
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+    progress = Mock()
+
+    assert player.prepare_table(Game("godzilla_le", "card.raw"), table, progress).table == str(table)
+    assert table.read_bytes() == b"prepared table"
+    assert (tmp_path / "PADSPIKE2.vbs").read_bytes() == (RIG / "vpx" / "PADSPIKE2.vbs").read_bytes()
+    progress.assert_not_called()
+
+
+def test_pairing_prepared_table_keeps_existing_helper_and_rejects_wrong_game(player, tmp_path, monkeypatch):
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.touch()
+    helper = tmp_path / "PADSPIKE2.vbs"
+    helper.write_bytes(b"user helper")
+    script = 'Controller.GameName = "godzilla_le"\nExecuteGlobal GetTextFile("PADSPIKE2.vbs")'
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+
+    assert player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock()).table == str(table)
+    assert helper.read_bytes() == b"user helper"
+    helper.unlink()
+    with pytest.raises(ValueError, match="prepared for godzilla_le"):
+        player.prepare_table(Game("jaws_le", "card.raw"), table, Mock())
+    assert not helper.exists()
+
+
+def test_pairing_prepared_table_preserves_concurrent_helper_and_reports_write_failure(player, tmp_path, monkeypatch):
+    from spike2_vpx import vpmu
+
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.touch()
+    helper = tmp_path / "PADSPIKE2.vbs"
+    script = 'Controller.GameName = "godzilla_le"\nExecuteGlobal GetTextFile("PADSPIKE2.vbs")'
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+
+    def competing_publish(staged, destination):
+        destination.write_bytes(b"concurrent helper")
+        raise FileExistsError(destination)
+
+    monkeypatch.setattr(vpmu, "publish", competing_publish)
+    assert player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock()).table == str(table)
+    assert helper.read_bytes() == b"concurrent helper"
+    helper.unlink()
+    monkeypatch.setattr(vpmu, "publish", Mock(side_effect=PermissionError("access denied")))
+    with pytest.raises(ValueError, match="PADSPIKE2.vbs"):
+        player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock())
+    assert not helper.exists()
+    assert not list(tmp_path.glob(".spike2-helper-*"))
+
+
+def test_pairing_prepared_table_does_not_replace_helper_directory(player, tmp_path, monkeypatch):
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.touch()
+    helper = tmp_path / "PADSPIKE2.vbs"
+    helper.mkdir()
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: (
+        'Controller.GameName = "godzilla_le"\nExecuteGlobal GetTextFile("PADSPIKE2.vbs")'))
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+    with pytest.raises(ValueError, match="PADSPIKE2.vbs"):
+        player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock())
+    assert helper.is_dir()
+    assert not list(tmp_path.glob(".spike2-helper-*"))
 
 
 @pytest.mark.parametrize(("release", "expected"), [
