@@ -92,4 +92,4 @@ jobs:
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --check
       - if: matrix.source == 'upstream'
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --upstream
-      - run: python -m pytest tests/test_vpmu.py tests/test_collection.py tests/test_community_patching.py tests/test_multiplatform.py tests/test_standalone.py -q
+      - run: python -m pytest tests/test_vpmu.py tests/test_collection.py tests/test_community_patching.py tests/test_multiplatform.py tests/test_standalone.py tests/test_vpmu_conversion.py -q

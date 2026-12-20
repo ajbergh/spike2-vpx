@@ -264,22 +264,53 @@ def apply(changes, *, replace_existing=False):
                 raise ValueError(f"Display file changed since review: {change.path}")
             opened[change.path] = file
         backups = []
-        for change in changes:
-            if change.before is not None:
-                backup = change.path.with_name(change.path.name + ".spike2-backup-" + uuid4().hex)
-                with backup.open("xb") as file:
-                    file.write(change.before)
-                    file.flush()
-                    os.fsync(file.fileno())
-                backups.append(backup)
-        for change in changes:
-            if change.before is None:
-                file = stack.enter_context(change.path.open("xb"))
-            else:
-                file = opened[change.path]
-                file.seek(0)
-            file.write(change.after)
-            file.truncate()
-            file.flush()
-            os.fsync(file.fileno())
+        touched = []  # (change, open file) for every file this call may have modified
+        try:
+            for change in changes:
+                if change.before is not None:
+                    backup = change.path.with_name(change.path.name + ".spike2-backup-" + uuid4().hex)
+                    backups.append(backup)
+                    with backup.open("xb") as file:
+                        file.write(change.before)
+                        file.flush()
+                        os.fsync(file.fileno())
+            for change in changes:
+                if change.before is None:
+                    file = stack.enter_context(change.path.open("xb"))
+                    touched.append((change, file))
+                else:
+                    file = opened[change.path]
+                    touched.append((change, file))
+                    file.seek(0)
+                file.write(change.after)
+                file.truncate()
+                file.flush()
+                os.fsync(file.fileno())
+        except BaseException as error:
+            stuck = _roll_back(touched)
+            if stuck:
+                raise ValueError("Could not restore every display file after a failed update. "
+                                 f"Original contents are saved beside {', '.join(map(str, stuck))}. {error}") from error
+            for backup in backups:
+                backup.unlink(missing_ok=True)
+            raise
         return backups
+
+
+def _roll_back(touched):
+    """Return the paths that could not be restored. Created files are removed again."""
+    stuck = []
+    for change, file in reversed(touched):
+        try:
+            if change.before is None:
+                file.close()  # Windows cannot delete an open file.
+                change.path.unlink(missing_ok=True)
+            else:
+                file.seek(0)
+                file.write(change.before)
+                file.truncate()
+                file.flush()
+                os.fsync(file.fileno())
+        except (OSError, ValueError):
+            stuck.append(change.path)
+    return stuck

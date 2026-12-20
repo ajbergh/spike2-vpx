@@ -1,7 +1,6 @@
 """Migrate the native RAW cache during Windows Setup."""
 
 from contextlib import suppress
-from filecmp import cmp
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,20 @@ from uuid import uuid4
 from spike2_vpx.storage import (
     NATIVE_CACHE_SETTING, cached_raw_files, native_image_dir, plain_directory, set_sparse,
 )
+
+
+CHUNK = 1024 * 1024
+
+
+def same_bytes(first, second):
+    """Compare complete contents in large blocks. filecmp reads 8 KiB at a time."""
+    with first.open("rb") as one, second.open("rb") as two:
+        if os.fstat(one.fileno()).st_size != os.fstat(two.fileno()).st_size:
+            return False
+        while block := one.read(CHUNK):
+            if two.read(len(block)) != block:
+                return False
+        return not two.read(1)
 
 
 def stage_raw(source, staged):
@@ -32,6 +45,9 @@ def stage_raw(source, staged):
         Player.copy_card(original, copy, os.fstat(original.fileno()).st_size, "", None)
         copy.flush()
         os.fsync(copy.fileno())
+    # The original is deleted after the commit. Never trust a copy that was not read back.
+    if not same_bytes(source, staged):
+        raise OSError(f"The copy of {source.name} differs from the original. Nothing was removed.")
 
 
 def update_image_paths(settings, moved):
@@ -93,7 +109,7 @@ def migrate(setup, selection):
                 for image in files:
                     target = destination / image.name
                     if target.exists() or target.is_symlink():
-                        if not target.is_symlink() and target.is_file() and cmp(image, target, shallow=False):
+                        if not target.is_symlink() and target.is_file() and same_bytes(image, target):
                             moved[image] = target
                             continue
                         target = destination / (uuid4().hex + ".raw")

@@ -20,6 +20,8 @@ jobs:
         run: |
           $sdk = .\installer\vpx_plugin_sdk.ps1 -Path (Join-Path $env:RUNNER_TEMP 'vpx-plugin-sdk') -Download
           Add-Content -Path $env:GITHUB_ENV -Value "VPX_PLUGIN_SDK=$sdk" -Encoding utf8
+      - name: Stage the pinned vpmu-patcher (otherwise its conversion tests are skipped)
+        run: python tools/vpmu/stage_patcher.py
       - run: python -m pytest -q
 
   linux-runtime:

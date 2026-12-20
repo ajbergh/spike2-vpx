@@ -120,6 +120,9 @@ def download(payload: Payload, dest: Optional[str] = None,
                 block = resp.read(_CHUNK)
                 if not block:
                     break
+                if done + len(block) > payload.size:
+                    # The pinned size is exact. Stop before a wrong or hostile response fills the disk.
+                    raise ValueError("the server sent more than the expected %d bytes" % payload.size)
                 out.write(block)
                 done += len(block)
                 if progress:
