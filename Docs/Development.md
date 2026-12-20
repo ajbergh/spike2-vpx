@@ -30,6 +30,10 @@ uses the existing Windows requirements. Set
 to test a trusted checkout. For releases, review the upstream changes,
 update REVISION and DIGEST in tools/vpmu/stage_patcher.py and stage into
 a clean directory. Test automatic and explicit maps with local assets.
+The staging script refuses archive paths that leave its target folder.
+Without the staged package `tests/test_vpmu_conversion.py` skips its WPC
+conversion tests, so the Windows test job and the VPMU workflow stage it first.
+A run that reports those tests as skipped has not exercised the patcher.
 
 CMake pins VPMU v1.2.7 by commit. To exercise a sibling checkout add
 `"-DFETCHCONTENT_SOURCE_DIR_VPMU=$pwd/../vpmu"` to the configure command

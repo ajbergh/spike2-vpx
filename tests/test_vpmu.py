@@ -1,5 +1,6 @@
 """Synthetic ZIPs only. No game software or installed VPX is needed."""
 
+import errno
 from pathlib import Path
 import os
 import subprocess
@@ -520,6 +521,54 @@ def test_vpmu_display_rejects_hardlinked_companion(tmp_path):
     assert original.read_bytes() == b"shared settings"
 
 
+def fail_fsync_on(monkeypatch, call):
+    real, seen = os.fsync, []
+
+    def fsync(fd):
+        seen.append(fd)
+        if len(seen) == call:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+
+
+def test_vpmu_display_failed_write_removes_every_new_file(tmp_path, monkeypatch):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    changes = vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, [])
+    assert [c.before for c in changes] == [None, None]
+    fail_fsync_on(monkeypatch, 2)  # The .ini is complete. The .nix then fails.
+    with pytest.raises(OSError, match="No space"):
+        vpmu_display.apply(changes)
+    assert not table.with_suffix(".ini").exists() and not table.with_suffix(".nix").exists()
+    monkeypatch.undo()
+    vpmu_display.apply(changes)  # A retry after the failure succeeds.
+    assert table.with_suffix(".nix").read_bytes() == changes[1].after
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
+@pytest.mark.parametrize("failing_call", [2, 3])
+def test_vpmu_display_failed_write_restores_replaced_files(tmp_path, monkeypatch, failing_call):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    ini = table.with_suffix(".ini")
+    ini.write_bytes(b"\xef\xbb\xbf[Player]\r\nVolume = 7\r\n\x00\xff")  # Not valid text
+    changes = vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, [])
+    assert [c.before is None for c in changes] == [False, True]
+    before = ini.read_bytes()
+    # Call 1 saves the backup, 2 writes the .ini, 3 writes the new .nix.
+    fail_fsync_on(monkeypatch, failing_call)
+    with pytest.raises(OSError, match="No space"):
+        vpmu_display.apply(changes, replace_existing=True)
+    assert ini.read_bytes() == before
+    assert not table.with_suffix(".nix").exists()
+    assert list(tmp_path.glob("*.spike2-backup-*")) == []
+    monkeypatch.undo()
+    assert len(vpmu_display.apply(changes, replace_existing=True)) == 1
+    assert ini.read_bytes() == changes[0].after
+
+
 @pytest.mark.skipif(not vpmu.BUILDER.exists(), reason="Build the native VPMU helper first")
 def test_upstream_catalog_and_bad_card(tmp_path):
     assert vpmu.catalog()["dpool_116h"].title == "deadpool_le"
@@ -563,6 +612,26 @@ def test_patcher_staging_can_be_repeated(tmp_path, monkeypatch):
     stage_patcher.stage(tmp_path, archive_path)
 
     assert (tmp_path / "vpmu-patcher/vpmu_patcher/cli.py").read_bytes() == b"cli"
+
+
+@pytest.mark.parametrize("member", ["maps/../../escape.txt", "vpmu_patcher/a\\..\\..\\escape.txt",
+                                    "vpmu_patcher/C:evil.py", "maps//double.json"])
+def test_patcher_staging_refuses_paths_outside_the_target(tmp_path, monkeypatch, member):
+    import hashlib
+    from tools.vpmu import stage_patcher
+
+    monkeypatch.setattr(stage_patcher, "REVISION", "rev")
+    archive_path = tmp_path / "patcher.zip"
+    with ZipFile(archive_path, "w") as archive:
+        archive.writestr("vpmu-patcher-rev/LICENSE", b"license")
+        archive.writestr(f"vpmu-patcher-rev/{member}", b"escaped")
+    monkeypatch.setattr(stage_patcher, "DIGEST", hashlib.sha256(archive_path.read_bytes()).hexdigest())
+    parent = tmp_path / "work" / "inner"
+    parent.mkdir(parents=True)
+    with pytest.raises(ValueError, match="Unsafe path"):
+        stage_patcher.stage(parent, archive_path)
+    assert not any(path.name in ("escape.txt", "double.json", "C:evil.py")
+                   for path in tmp_path.rglob("*") if path != archive_path)
 
 
 def test_direct_download_and_zip64_cache(tmp_path, player, rom, monkeypatch):
