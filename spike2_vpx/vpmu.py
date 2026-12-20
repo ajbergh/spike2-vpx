@@ -121,6 +121,18 @@ def pad_vpmu_set(script):
 def script_set(script):
     if name := pad_vpmu_set(script):
         return name
+    # Some table authors create VPMU.Controller directly and assign its
+    # GameName instead of using PAD's wrapper or spike2.vbs.
+    controllers = re.findall(
+        r'(?im)^[ \t]*set[ \t]+(\w+)[ \t]*=[ \t]*createobject[ \t]*'
+        r'\([ \t]*"VPMU\.Controller"[ \t]*\)[ \t]*(?:\'[^\r\n]*)?\r?$', script)
+    direct_sets = re.findall(
+        r'(?im)^[ \t]*(\w+)[ \t]*\.[ \t]*gamename[ \t]*=[ \t]*"(\w+)"'
+        r'[ \t]*(?:\'[^\r\n]*)?\r?$', script)
+    direct = [name for variable, name in direct_sets
+              if len(controllers) == 1 and variable.casefold() == controllers[0].casefold()]
+    if len(direct) == 1:
+        return direct[0].lower()
     names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
     if len(names) != 1 or not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"spike2\.vbs"', script):
         return ""
@@ -145,8 +157,8 @@ def table_set(table, title, imported=""):
         return machine_rom(name)
     name = script_set(script)
     if not name:
-        raise ValueError("Choose a VPMU table using spike2.vbs and cGameName or a PAD-VPMU "
-                         "conversion using PadVpmuSet and VPMU.Controller. "
+        raise ValueError("Choose a VPMU table using spike2.vbs and cGameName, a PAD-VPMU "
+                         "conversion, or a direct VPMU.Controller GameName assignment. "
                          "Check for a .vbs override beside the table.")
     rom = catalog().get(name)
     if not rom or rom.title != title or (imported and rom.name != imported):

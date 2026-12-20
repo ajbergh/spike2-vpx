@@ -2,6 +2,7 @@
 
 import os
 from base64 import b64encode
+from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
@@ -21,6 +22,7 @@ from spike2_vpx.player import (STERN_IMAGES, TABLE_TEST_LABELS, Player, artwork_
                                supported_tables)
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
 from native_card import card_label, hash_image
+import native_session
 from spike2_vpx import (add_table, add_table_ui, backglass, batch, batch_ui, cabinet, collection, community, dif_page, dof,
                         library_page, log_health, platforms, readiness, standalone, standalone_ui, support, vpmu, vpmu_display,
                         vpmu_patch)
@@ -1263,8 +1265,10 @@ class PlayerWindow:
         ttk.Button(page, text="Cabinet display setup…",
                    command=lambda: self.tabs.select(self.cabinet_page)).grid(row=0, column=0, sticky="w", pady=10)
         ttk.Label(page, text="Game volume", style="Section.TLabel").grid(row=1, column=0, sticky="w", pady=10)
-        ttk.Spinbox(page, textvariable=self.volume, from_=0, to=100, width=6).grid(
-            row=1, column=1, sticky="w", padx=16)
+        audio = ttk.Frame(page)
+        audio.grid(row=1, column=1, sticky="w", padx=16)
+        ttk.Spinbox(audio, textvariable=self.volume, from_=0, to=100, width=6).pack(side="left")
+        ttk.Button(audio, text="UnSpike audio output…", command=self.choose_audio_output).pack(side="left", padx=8)
         ttk.Label(page, text="VPX launch arguments", style="Section.TLabel").grid(
             row=2, column=0, sticky="w", pady=10)
         ttk.Entry(page, textvariable=self.vpx_arguments).grid(row=2, column=1, sticky="ew", padx=16)
@@ -2617,6 +2621,55 @@ class PlayerWindow:
             self.summary.configure(text=f"{self.profile.get()} display profile saved and active.")
             self.check_layout()
         self.update_buttons()
+
+    def choose_audio_output(self):
+        self.start(native_session.audio_outputs, self._audio_output_dialog, "Reading Windows audio outputs…")
+
+    def _audio_output_dialog(self, outputs):
+        saved = native_session.audio_output_id(self.setup.settings)
+        choices = {"": "Windows default"}
+        choices.update(sorted(outputs.items(), key=lambda item: (item[1].casefold(), item[0])))
+        if saved not in choices:
+            choices[saved] = "Saved output (currently unavailable)"
+        names = Counter(choices.values())
+        labels = [f"{name} ({endpoint})" if names[name] > 1 else name for endpoint, name in choices.items()]
+        endpoints = list(choices)
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("UnSpike audio output")
+        dialog.transient(self.root)
+        body = ttk.Frame(dialog, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Use this output the next time an UnSpike game starts.").pack(anchor="w")
+        selection = ttk.Combobox(body, state="readonly", values=labels, width=56)
+        selection.pack(fill="x", pady=(8, 12))
+        selection.current(endpoints.index(saved))
+
+        def save():
+            endpoint = endpoints[selection.current()]
+
+            def change(settings):
+                if endpoint:
+                    settings[native_session.AUDIO_OUTPUT_SETTING] = endpoint
+                else:
+                    settings.pop(native_session.AUDIO_OUTPUT_SETTING, None)
+                return True
+
+            try:
+                self.setup.update_settings(change)
+            except OSError as exc:
+                messagebox.showerror("UnSpike audio output", str(exc), parent=dialog)
+                return
+            self.summary.configure(text="UnSpike audio output saved.")
+            dialog.destroy()
+
+        actions = ttk.Frame(body)
+        actions.pack(anchor="e")
+        ttk.Button(actions, text="Cancel", command=dialog.destroy).pack(side="left", padx=(0, 6))
+        ttk.Button(actions, text="Save output", command=save).pack(side="left")
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        dialog.grab_set()
+        selection.focus_set()
 
     def save_settings(self):
         try:

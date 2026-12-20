@@ -14,6 +14,8 @@ The build exports the pinned UnSpike commit into the build workspace and applies
 ANGLE DLLs, guest overlay, license notices and the x64 VC++ redistributable
 DLLs. The ARM hardware shim is cross-compiled from this checkout with Clang
 and LLD; the other guest libraries come from the verified upstream archive.
+The patch uses LF line endings; run `python -m pytest -q tests/test_native_perf.py`
+to check its format after editing it.
 The build downloads SHA-256-pinned Debian ARM libraries for linking only; it
 does not distribute them. The output `manifest.json` records the guest source
 hashes, pinned inputs and runtime file hashes. Packaging rejects a stale shim.

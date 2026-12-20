@@ -3,12 +3,26 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "tools" / "native-engine" / "unspike.patch"
 REPORT = ROOT / "tools" / "native-engine" / "perf-report.py"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="requires git")
+def test_unspike_patch_is_valid():
+    assert b"\r\n" not in PATCH.read_bytes()
+    result = subprocess.run(
+        ["git", "apply", "--numstat", str(PATCH)],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def _load_report():

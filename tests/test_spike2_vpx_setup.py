@@ -643,6 +643,33 @@ class UnsavedChangesTest(unittest.TestCase):
         window.volume.set.assert_called_once_with(80)
         window.vpx_arguments.set.assert_called_once_with("-c1 x")
 
+    def test_unspike_audio_output_saves_endpoint_and_can_restore_default(self):
+        from tkinter import ttk
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        setting = self.desktop["native_session"].AUDIO_OUTPUT_SETTING
+        outputs = {"device-1": "Speakers", "device-2": "Speakers"}
+        with TemporaryDirectory() as folder:
+            app = setup.Setup(folder, log_to_file=False)
+            window = Mock(root=root, setup=app)
+
+            def save_output(index):
+                self.player._audio_output_dialog(window, outputs)
+                dialog, = root.winfo_children()
+                body, = dialog.winfo_children()
+                selection = next(w for w in body.winfo_children() if isinstance(w, ttk.Combobox))
+                save = next(w for w in body.winfo_children()[-1].winfo_children()
+                            if isinstance(w, ttk.Button) and w.cget("text") == "Save output")
+                selection.current(index)
+                save.invoke()
+
+            save_output(2)
+            self.assertEqual(app._read_settings()[setting], "device-2")
+            save_output(0)
+            self.assertNotIn(setting, app._read_settings())
+
     def test_revert_shows_the_saved_layout_again(self):
         window = Mock()
         self.player.revert_layout(window)
