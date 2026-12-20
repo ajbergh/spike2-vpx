@@ -30,6 +30,7 @@ SESSION_PREFIX = "spike2-"
 CABINET_TABLES = "cabinet-tables"
 SESSION_RECORD = "session.json"
 FALLBACK_TABLES = "fallback-tables"
+AUDIO_OUTPUT_SETTING = "unspike_audio_output"
 DEFAULT_RUNTIME = Path(padlaunch.RIG).parents[1] / "native-engine"
 #: On Linux the engine is the rig itself, behind UnSpike's command line.
 LINUX_RUNTIME = Path(padlaunch.RIG) / "linux-engine"
@@ -47,6 +48,30 @@ def configured_runtime():
 
 def runtime_folder():
     return configured_runtime() or DEFAULT_RUNTIME
+
+
+def audio_output_id(settings):
+    endpoint = settings.get(AUDIO_OUTPUT_SETTING) if isinstance(settings, dict) else None
+    return endpoint if isinstance(endpoint, str) and "\0" not in endpoint else ""
+
+
+def audio_outputs():
+    engine = runtime_folder() / native_card.ENGINE_EXE
+    if not engine.is_file():
+        raise ValueError("Set up the UnSpike runtime before choosing an audio output.")
+    try:
+        result = subprocess.run([str(engine), "--list-audio-outputs"], capture_output=True,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=10)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("UnSpike timed out while reading Windows audio outputs.") from exc
+    if result.returncode:
+        raise ValueError("Could not list Windows audio outputs. Check that the UnSpike runtime is up to date.")
+    if not result.stdout:
+        return {}
+    fields = result.stdout.decode("utf-8").split("\0")
+    if fields[-1] or len(fields) % 2 == 0:
+        raise ValueError("UnSpike returned an invalid list of audio outputs.")
+    return dict(zip(fields[:-1:2], fields[1:-1:2], strict=True))
 
 
 def registered_card(title):
@@ -461,6 +486,12 @@ class NativeLaunch:
                                              fallback_table_dir=fallback_table_dir, **options)
         env = dict(os.environ, PAD_NATIVE_LCD=str(self.native_lcd),
                    PAD_AUDIO_CTL=str(self.data / "audio.json"))
+        if os.name == "nt":
+            try:
+                settings = json.loads((self.data / "setup.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                settings = None
+            env["PAD_AUDIO_OUTPUT_ID"] = audio_output_id(settings)
         if self.display_rect:
             env.pop("PAD_NATIVE_LCD_HIDE", None)
             env["PAD_NATIVE_LCD_NO_CAPTURE"] = "1"

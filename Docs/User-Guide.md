@@ -975,6 +975,10 @@ using the current volume and the Windows default output.
 ### Game volume
 
 Open **Settings** to change **Game volume** (0–100), then select **Save settings**.
+Choose **UnSpike audio output…** to send game audio to a particular Windows
+output on the next UnSpike launch. **Windows default** uses the system output.
+If the saved output is disconnected, UnSpike uses the Windows default.
+VPMU playback follows the audio routing of the VPX player that hosts it.
 
 ### VPX launch arguments
 

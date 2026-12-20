@@ -20,10 +20,9 @@ index 0b36d58..642cfb4 100644
  target_compile_definitions(unspike PRIVATE S2_JIT_NAME="${S2_JIT_NAME}")
  if(MSVC)
 diff --git a/src/audio.cpp b/src/audio.cpp
-index 92f7f99..90561c3 100644
 --- a/src/audio.cpp
 +++ b/src/audio.cpp
-@@ -17,12 +17,16 @@
+@@ -17,12 +17,18 @@
  // permanent lateness (alsastub.c's notes measured multi-second lag with a
  // 1 MB pipe). The player keeps at most ~120 ms queued and drops the oldest
  // sound beyond that.
@@ -32,7 +31,10 @@ index 92f7f99..90561c3 100644
  
  #include <audioclient.h>
  #include <mmdeviceapi.h>
- 
+-
++#include <functiondiscoverykeys_devpkey.h>
++#include <wrl/client.h>
++
 +#include <algorithm>
  #include <cmath>
 +#include <cstdio>
@@ -40,10 +42,11 @@ index 92f7f99..90561c3 100644
  #include <string_view>
  #include <thread>
  
-@@ -48,6 +52,26 @@ std::wstring g_fmt_path;
+@@ -47,6 +53,26 @@
+ // service menu's Volume +/- buttons. The codec value comes from alsastub's own
  // "[alsa] game volume" line on stderr (audio_note_stderr).
  std::atomic<float> g_makeup{1.0f};
- 
++
 +// Read the app's audio preference periodically on the WASAPI worker.
 +float app_gain(float previous) {
 +    const auto path = _wgetenv(L"PAD_AUDIO_CTL");
@@ -63,11 +66,41 @@ index 92f7f99..90561c3 100644
 +    if (!std::regex_search(settings, match, gain)) return previous;
 +    return float(std::clamp(strtod(match[1].str().c_str(), nullptr), 0.0, 1.0));
 +}
-+
+
  void set_codec_volume(long val) {
      if (val <= 0) { g_makeup = 1.0f; return; }  // muted by the game already
-     const double codec = pow(10.0, (val - 192) * 0.5 / 20.0);
-@@ -129,10 +153,12 @@ void play_session(u32 rate, u32 ch) {
+@@ -98,7 +124,20 @@
+     IAudioClient* ac = nullptr;
+     IAudioRenderClient* rc = nullptr;
+     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en));
+-    if (SUCCEEDED(hr)) hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
++    bool selected = false;
++    const wchar_t* endpoint = _wgetenv(L"PAD_AUDIO_OUTPUT_ID");
++    if (SUCCEEDED(hr) && endpoint && *endpoint) {
++        DWORD state = 0;
++        selected = SUCCEEDED(en->GetDevice(endpoint, &dev))
++            && SUCCEEDED(dev->GetState(&state)) && state == DEVICE_STATE_ACTIVE;
++        if (!selected) {
++            release(dev);
++            static bool warned = false;
++            if (!warned) logf("[audio] selected output unavailable; using the Windows default\n");
++            warned = true;
++        }
++    }
++    if (SUCCEEDED(hr) && !selected) hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
+     if (SUCCEEDED(hr)) hr = dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&ac));
+     WAVEFORMATEX wf{};
+     wf.wFormatTag = WAVE_FORMAT_PCM;
+@@ -122,17 +161,20 @@
+         sleep_ns(2000000000ULL);
+         return;
+     }
+-    logf("[audio] playing %u Hz x %u ch on the default output\n", rate, ch);
++    logf("[audio] playing %u Hz x %u ch on the %s output\n", rate, ch,
++         selected ? "selected" : "default");
+
+     const u32 frame = ch * 2;
+     const size_t keep = size_t(rate) * frame * 120 / 1000;   // most the queue may hold
      const size_t trim_to = size_t(rate) * frame * 60 / 1000;  // what is left after a trim
      const UINT32 target = std::min<UINT32>(cap, rate * 50 / 1000);  // ~50 ms in the device
      u64 next_fmt_check = mono_ns() + 500000000ULL;
@@ -80,7 +113,7 @@ index 92f7f99..90561c3 100644
              u32 r2, c2;
              if (read_fmt(r2, c2) && (r2 != rate || c2 != ch)) break;
          }
-@@ -158,7 +184,7 @@ void play_session(u32 rate, u32 ch) {
+@@ -158,7 +200,7 @@
              static u64 t_rep = mono_ns() + 8000000000ULL;
              static int peak;
              const short* s = reinterpret_cast<const short*>(out);
@@ -89,7 +122,7 @@ index 92f7f99..90561c3 100644
              for (size_t i = 0; i < got / 2; i++) peak = std::max(peak, int(std::min(32767.f, std::abs(s[i] * m))));
              if (reports < 2 && mono_ns() > t_rep) {
                  reports++;
-@@ -168,7 +194,7 @@ void play_session(u32 rate, u32 ch) {
+@@ -168,7 +210,7 @@
                  peak = 0;
              }
          }
@@ -98,7 +131,7 @@ index 92f7f99..90561c3 100644
              short* s = reinterpret_cast<short*>(out);
              for (size_t i = 0; i < got / 2; i++) {
                  const float v = s[i] * m;
-@@ -183,6 +209,7 @@ void play_session(u32 rate, u32 ch) {
+@@ -183,6 +225,7 @@
  }
  
  void player() {
@@ -106,6 +139,58 @@ index 92f7f99..90561c3 100644
      CoInitializeEx(nullptr, COINIT_MULTITHREADED);
      for (;;) {
          u32 rate = 0, ch = 0;
+@@ -199,7 +242,51 @@
+     }
+ }
+
++int write_audio_outputs() {
++    using Microsoft::WRL::ComPtr;
++    ComPtr<IMMDeviceEnumerator> enumerator;
++    ComPtr<IMMDeviceCollection> outputs;
++    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
++                                IID_PPV_ARGS(enumerator.GetAddressOf())))
++        || FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, outputs.GetAddressOf()))) {
++        return 1;
++    }
++    UINT count = 0;
++    if (FAILED(outputs->GetCount(&count))) return 1;
++    for (UINT i = 0; i < count; ++i) {
++        ComPtr<IMMDevice> device;
++        if (FAILED(outputs->Item(i, device.GetAddressOf()))) continue;
++        LPWSTR raw_id = nullptr;
++        if (FAILED(device->GetId(&raw_id))) continue;
++        const std::string id = narrow(raw_id);
++        CoTaskMemFree(raw_id);
++        if (id.empty()) continue;
++
++        ComPtr<IPropertyStore> props;
++        PROPVARIANT value{};
++        std::string name = id;
++        if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, props.GetAddressOf()))
++            && SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &value))
++            && value.vt == VT_LPWSTR && value.pwszVal && *value.pwszVal) {
++            name = narrow(value.pwszVal);
++        }
++        PropVariantClear(&value);
++        if (fwrite(id.c_str(), 1, id.size() + 1, stdout) != id.size() + 1
++            || fwrite(name.c_str(), 1, name.size() + 1, stdout) != name.size() + 1) {
++            return 1;
++        }
++    }
++    return fflush(stdout) == 0 ? 0 : 1;
++}
++
+ }  // namespace
++
++int list_audio_outputs() {
++    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
++    const int result = write_audio_outputs();
++    CoUninitialize();
++    return result;
++}
+
+ // Sees every write to the guest's stderr: picks out alsastub's line for the
+ // played card's volume, "[alsa] game volume: "PCM" on card #0 = 126/192 ...".
 diff --git a/src/cpu.cpp b/src/cpu.cpp
 index 3dbaffc..9f35143 100644
 --- a/src/cpu.cpp
@@ -635,7 +720,7 @@ index 9473b80..1ab8fa5 100644
  #include "unspike.h"
  #include "version.h"
  
-@@ -88,16 +97,205 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS* e) {
+@@ -88,16 +97,211 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS* e) {
  static void usage() {
      fprintf(stderr,
              UNSPIKE_NAME "\n"
@@ -833,7 +918,13 @@ index 9473b80..1ab8fa5 100644
 +    return fflush(stdout) == 0 ? 0 : 5;
 +}
 +
++namespace unspike { int list_audio_outputs(); }
++
 +int wmain(int argc, wchar_t** wide_argv) {
++    if (argc == 2 && std::wstring_view(wide_argv[1]) == L"--list-audio-outputs") {
++        if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
++        return unspike::list_audio_outputs();
++    }
 +    std::vector<std::string> args;
 +    for (int i = 0; i < argc; ++i) args.push_back(narrow(wide_argv[i]));
 +    if (argc > 1 && args[1] == "--inspect-card") return inspect_card(args);
@@ -844,7 +935,7 @@ index 9473b80..1ab8fa5 100644
      SetUnhandledExceptionFilter(on_crash);
      AddVectoredExceptionHandler(0, [](EXCEPTION_POINTERS* e) -> LONG {
          const DWORD c = e->ExceptionRecord->ExceptionCode;
-@@ -106,6 +304,8 @@ int main(int argc, char** argv) {
+@@ -106,6 +310,8 @@ int main(int argc, char** argv) {
          return EXCEPTION_CONTINUE_SEARCH;
      });
      std::string tar, upper, card, vol, switches, keys, cwd = "/";
@@ -853,7 +944,7 @@ index 9473b80..1ab8fa5 100644
      std::vector<std::string> parts, null_devs, overlays;
      int root_part = 0, boot_part = 0;
      std::vector<std::string> env = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/home/root", "TERM=dumb"};
-@@ -116,6 +316,11 @@ int main(int argc, char** argv) {
+@@ -116,6 +322,11 @@ int main(int argc, char** argv) {
          std::string a = argv[i];
          if (a == "--") { i++; break; }
          if (a == "--tar" && i + 1 < argc) tar = argv[++i];
@@ -865,7 +956,7 @@ index 9473b80..1ab8fa5 100644
          else if (a == "--card" && i + 1 < argc) card = argv[++i];
          else if (a == "--part" && i + 1 < argc) parts.push_back(argv[++i]);
          else if (a == "--upper" && i + 1 < argc) upper = argv[++i];
-@@ -125,7 +330,10 @@ int main(int argc, char** argv) {
+@@ -125,7 +336,10 @@ int main(int argc, char** argv) {
          else if (a == "--overlay" && i + 1 < argc) overlays.push_back(argv[++i]);
          else if (a == "--null-dev" && i + 1 < argc) null_devs.push_back(argv[++i]);
          else if (a == "--cwd" && i + 1 < argc) cwd = argv[++i];
@@ -877,7 +968,7 @@ index 9473b80..1ab8fa5 100644
          else if (a == "--clearenv") env.clear();
          else if (a == "--strace") strace = true;
          else if (a == "--display") display = true;
-@@ -146,10 +354,11 @@ int main(int argc, char** argv) {
+@@ -146,10 +360,11 @@ int main(int argc, char** argv) {
          }
          else if (a == "--switches" && i + 1 < argc) switches = argv[++i];
          else if (a == "--keys" && i + 1 < argc) keys = argv[++i];
@@ -890,7 +981,7 @@ index 9473b80..1ab8fa5 100644
 +    if ((!tar.empty() + !index_path.empty() + !!root_part != 1) || i >= argc) usage();  // exactly one root
      if ((root_part || boot_part) && card.empty()) usage();
      std::vector<std::string> gargv(argv + i, argv + argc);
-@@ -158,7 +367,11 @@ int main(int argc, char** argv) {
+@@ -158,7 +373,11 @@ int main(int argc, char** argv) {
      g_guest_base = p->mem.base();
      g_mem = &p->mem;
      p->strace = strace;
@@ -903,7 +994,7 @@ index 9473b80..1ab8fa5 100644
          auto root = open_tar_fs(tar);
          if (!root) fatal("cannot open %s", tar.c_str());
          p->vfs.mount("/", std::move(root));
-@@ -207,6 +420,14 @@ int main(int argc, char** argv) {
+@@ -207,6 +426,14 @@ int main(int argc, char** argv) {
              if (e.rfind(pre, 0) == 0) return e.substr(pre.size());
          return {};
      };
@@ -918,7 +1009,7 @@ index 9473b80..1ab8fa5 100644
      {
          // the outputs block (padled.h): the guest's shim publishes every LED level,
          // coil fire and coil rule into the file PAD_LED_SHM names, if it exists and
-@@ -228,7 +449,8 @@ int main(int argc, char** argv) {
+@@ -228,7 +455,8 @@ int main(int argc, char** argv) {
              }
          }
      }
@@ -928,7 +1019,7 @@ index 9473b80..1ab8fa5 100644
          // the keyboard's switch block, before the game starts: it carries the
          // machine at rest (48 V closed, trough full) from the first scan
          std::string sw = getenv_g("PAD_SW_SHM");
-@@ -236,6 +458,10 @@ int main(int argc, char** argv) {
+@@ -236,6 +464,10 @@ int main(int argc, char** argv) {
          if (!start_input(p->vfs.upper_path(path_normalize(sw)), switches, keys))
              logf("[unspike] continuing without the keyboard\n");
      }
@@ -939,7 +1030,7 @@ index 9473b80..1ab8fa5 100644
      if (display) {
          // the GL ring the guest's glbridge attaches to, at the game's own size
          std::string ring = getenv_g("PAD_GL_BRIDGE");
-@@ -283,6 +509,8 @@ int main(int argc, char** argv) {
+@@ -283,6 +515,8 @@ int main(int argc, char** argv) {
      LoadInfo li;
      if (int r = load_program(*p, prog, li); r < 0) fatal("cannot load %s (%d)", gargv[0].c_str(), r);
      map_vector_page(*p);
