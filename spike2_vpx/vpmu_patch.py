@@ -10,13 +10,21 @@ from tempfile import TemporaryDirectory
 from spike2_vpx import platforms, vpmu
 
 PATCHER = Path(__file__).resolve().parents[1] / "vpmu-patcher"
+VPX_MODULES = Path(__file__).resolve().parents[1] / "tools" / "spike2_emu" / "vpx"
 WPC = {"afmr_100": "afm_113b", "ccr_115": "cc_13", "mmr_300": "mm_109",
        "mbr_103": "mb_106", "fh2_11": "fh_905"}
 # Upstream changes sys.path and monkey-patches vpxshadow. Keep that out of the player.
 WORKER = r"""
 import re
 import sys
+patcher = sys.argv.pop(1)
 sys.path.insert(0, sys.argv.pop(1))
+from vpxole import VpxOleFile
+sys.path.pop(0)
+import olefile
+# Limit the adapter override to this isolated process.
+olefile.OleFileIO = VpxOleFile
+sys.path.insert(0, patcher)
 from vpmu_patcher import __version__, cli, convert
 
 # Map conversions load spike2.vbs, which declares VPMKeys constants itself.
@@ -41,7 +49,8 @@ def invoke(*args):
     folder = Path(os.environ.get("SPIKE2_VPMU_PATCHER", PATCHER)).resolve()
     if not (folder / "vpmu_patcher" / "cli.py").is_file():
         raise ValueError("Missing vpmu-patcher. Run python tools/vpmu/stage_patcher.py or reinstall.")
-    result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", WORKER, folder, *args],
+    result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", WORKER,
+                             folder, VPX_MODULES, *args],
                             capture_output=True, encoding="utf-8", errors="replace",
                             creationflags=vpmu.HIDDEN)
     if result.returncode:

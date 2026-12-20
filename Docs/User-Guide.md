@@ -580,6 +580,8 @@ loads the key definitions, and older conversions could load them twice.
 3. Choose a VPMU-compatible VPX table for the same edition and code version.
    The app checks the effective script, including a matching external .vbs file.
    Standard tables identify the set with cGameName and load spike2.vbs.
+   Direct VPMU controllers can also use a cGameName constant in a
+   same-line controller assignment.
    For PAD-VPMU conversions, the app checks the controller wrapper and
    matches PadVpmuSet to the ROM. Pair these tables directly without
    patching them again.

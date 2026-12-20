@@ -133,6 +133,46 @@ End Sub
     assert not vpmu.script_set(script.replace('CreateObject("VPMU.Controller")', 'CreateObject("other.Controller")'))
 
 
+def test_direct_vpmu_controller_uses_same_line_constant(player, tmp_path, monkeypatch):
+    from spike2_vpx import collection
+
+    known = vpmu.RomSet("test_123h", "test_game", "1.23.0", {})
+    monkeypatch.setattr(vpmu, "catalog", lambda: {known.name: known})
+    table = tmp_path / "table.vpx"
+    table.touch()
+    script = '''
+Const cGameName = "TEST_123H", B2ScGameName = "local"
+Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName ' comment
+'''.replace("\n", "\r\n")
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    game = Game(known.title, "card.raw", imported_set=known.name, preferred_engine="vpmu")
+    assert vpmu.script_set(script) == known.name
+    assert player.prepare_table(game, table, Mock()).vpmu_table == str(table)
+    assert collection.identify(table, vpmu.catalog(), []).rom == known.name
+    with pytest.raises(ValueError, match="requests test_123h"):
+        vpmu.table_set(table, known.title, "test_124h")
+
+
+@pytest.mark.parametrize("script", [
+    'Const cGameName = "test_123h"\n'
+    '\' Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName',
+    'Const cGameName = "test_123h"\n'
+    'Set Controller = CreateObject("VPMU.Controller") : Other.GameName = cGameName',
+    'Const cGameName = "test_123h"\nConst cGameName = "other"\n'
+    'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName',
+    'Const cGameName = "test_123h" & "_other"\n'
+    'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName',
+    'Const cGameName = "test_123h"\n'
+    'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName\n'
+    'Controller.GameName = "other"',
+    'Const cGameName = "test_123h"\n'
+    'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName\n'
+    'Set Other = CreateObject("VPMU.Controller")',
+])
+def test_same_line_constant_rejects_ambiguous_scripts(script):
+    assert not vpmu.script_set(script)
+
+
 def test_legacy_library_switches_without_losing_tables(player, tmp_path, rom):
     card = tmp_path / "card.raw"
     card.touch()

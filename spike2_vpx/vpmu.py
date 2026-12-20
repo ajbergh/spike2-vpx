@@ -134,6 +134,21 @@ def script_set(script):
     if len(direct) == 1:
         return direct[0].lower()
     names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
+    if len(names) == 1:
+        constants = re.findall(
+            r'(?im)^[ \t]*(?:(?:public|private)[ \t]+)?const[ \t]+cgamename[ \t]*=[ \t]*'
+            r'"(\w+)"[ \t]*(?=,|\'|\r?$)', script)
+        inline = re.findall(
+            r'(?im)^[ \t]*set[ \t]+(\w+)[ \t]*=[ \t]*createobject[ \t]*'
+            r'\([ \t]*"VPMU\.Controller"[ \t]*\)[ \t]*:[ \t]*'
+            r'\1[ \t]*\.[ \t]*gamename[ \t]*=[ \t]*cgamename[ \t]*(?:\'[^\r\n]*)?\r?$', script)
+        creations = re.findall(
+            r'(?im)^[ \t]*set[ \t]+\w+[ \t]*=[ \t]*createobject[ \t]*'
+            r'\([ \t]*"VPMU\.Controller"[ \t]*\)[ \t]*(?=:|\'|\r?$)', script)
+        assignments = re.findall(
+            r'(?im)(?:^[ \t]*|:[ \t]*)(?:\w+[ \t]*)?\.[ \t]*gamename[ \t]*=', script)
+        if len(constants) == len(inline) == len(creations) == len(assignments) == 1:
+            return constants[0].lower()
     if len(names) != 1 or not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"spike2\.vbs"', script):
         return ""
     return names[0].lower()

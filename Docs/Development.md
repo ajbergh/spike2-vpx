@@ -72,6 +72,14 @@ installation. Play through UnSpike, switch to VPMU, verify the first build,
 repeat to check reuse, then switch back and verify the previous table and
 save data. Check a mismatched set, a renamed ZIP and an exported launcher.
 
+VPX compound-file reading uses `vpxole.VpxOleFile` to traverse directory
+entries and list nested storages iteratively, including tables with very deep
+directory trees. It follows the defect checks of the pinned olefile 0.47;
+review that adapter when changing the olefile version.
+`tests/test_play_spike2.py` and `tests/test_cfbwrite.py` cover deep tables.
+The isolated VPMU patcher worker uses the same adapter without replacing the
+patcher's own VPX modules.
+
 ## Review upstream changes and stage catalogs
 
 Run `python tools/vpmu/sync.py --check` to compare GitHub HEAD with the three pins.
@@ -403,9 +411,11 @@ python -m pytest -q
 ```
 
 Windows CI stages Python's Tcl/Tk files in runner temporary storage and
-checks that a Tk window opens before running the UI tests. This avoids
-intermittent read failures from the hosted Python toolcache without skipping
-any tests.
+checks that a Tk window opens before running the UI tests. Pytest uses
+Python-level output capture because its default file-descriptor capture can
+invalidate Tcl's cached Windows standard handles and cause intermittent Tk
+initialization failures ([CPython issue 161620](https://github.com/python/cpython/issues/161620)).
+Output written directly to file descriptors is not captured by default.
 
 To run the DOF discovery, migration, ownership, and Expression Lighting suites
 directly:

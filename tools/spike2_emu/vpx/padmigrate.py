@@ -269,6 +269,7 @@ def _rejected_batch(path, updated, cache_dir):
     signature = sha256(repr((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
                             info.st_ctime_ns, updated)).encode("utf-8"))
     signature.update(Path(__file__).with_name("vpxfile.py").read_bytes())
+    signature.update(Path(__file__).with_name("vpxole.py").read_bytes())
     key = sha256(os.fsencode(source)).hexdigest()
     return Path(cache_dir) / "script-upgrades" / key, signature.hexdigest()
 
