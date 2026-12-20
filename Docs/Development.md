@@ -411,9 +411,11 @@ python -m pytest -q
 ```
 
 Windows CI stages Python's Tcl/Tk files in runner temporary storage and
-checks that a Tk window opens before running the UI tests. This avoids
-intermittent read failures from the hosted Python toolcache without skipping
-any tests.
+checks that a Tk window opens before running the UI tests. Pytest uses
+Python-level output capture because its default file-descriptor capture can
+invalidate Tcl's cached Windows standard handles and cause intermittent Tk
+initialization failures ([CPython issue 161620](https://github.com/python/cpython/issues/161620)).
+Output written directly to file descriptors is not captured by default.
 
 To run the DOF discovery, migration, ownership, and Expression Lighting suites
 directly:
