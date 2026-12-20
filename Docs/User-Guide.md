@@ -23,7 +23,7 @@ onward in the 10.9 family. For [VR](#play-in-vr), use 10.8 OpenGL with
 OpenVR or 10.9 BGFX with OpenXR.
 
 **Upgrading from 0.8.x?** Back up your library, saves and original cards.
-Close VPX and run the 0.9.2 installer over your native installation when available.
+Close VPX and run the 0.9.2 installer over your native installation.
 Existing games keep their selected engine. On VPX 10.9, open **Setup → VPX
 & plugins** to check VPMU before trying a conversion. On VPX 10.8, keep
 using UnSpike. [Shared ROM storage](#share-a-rom-between-vpx-108-and-109)

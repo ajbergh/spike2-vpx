@@ -20,10 +20,13 @@ set and recognized table script do not guarantee gameplay compatibility.
 
 ## Downloads
 
-Find Windows x64 and Linux x64 packages and their SHA-256 checksums on the
-[releases page](https://github.com/ajbergh/spike2-vpx/releases) when available.
-Verify the matching checksum before installing. The Windows installer is
-unsigned; game software, card images and tables are not included.
+Download each package and verify it with the matching SHA-256 file:
+
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe) ([SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe.sha256))
+- [Linux x64 archive](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-0.9.2-Linux-x64.tar.gz) ([SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-0.9.2-Linux-x64.tar.gz.sha256))
+
+The Windows installer is unsigned; game software, card images and tables are
+not included.
 
 ## Upgrading
 

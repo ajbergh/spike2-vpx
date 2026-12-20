@@ -9,15 +9,14 @@ Pinball Asset Decryptor can be installed side by side.
 
 [Release notes](Docs/Release-Notes-0.9.2.md) · [Windows and Linux packages and checksums](https://github.com/ajbergh/spike2-vpx/releases) · [Linux setup](Docs/Linux.md)
 
-This checkout prepares 0.9.2. Published packages and their checksums are on
-the [releases page](https://github.com/ajbergh/spike2-vpx/releases).
+Download the 0.9.2 public release and verify its matching checksum.
 
-### 0.9.1 downloads
+### Download
 
-- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-Setup-0.9.1-x64.exe)
-- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-Setup-0.9.1-x64.exe.sha256)
-- [Linux x64 archive](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-0.9.1-Linux-x64.tar.gz)
-- [Linux x64 archive SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.1/SPIKE2-VPX-0.9.1-Linux-x64.tar.gz.sha256)
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe)
+- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe.sha256)
+- [Linux x64 archive](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-0.9.2-Linux-x64.tar.gz)
+- [Linux x64 archive SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-0.9.2-Linux-x64.tar.gz.sha256)
 
 ## Dual-engine release
 
