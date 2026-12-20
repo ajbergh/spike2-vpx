@@ -38,3 +38,24 @@ class VpxOleFile(olefile.OleFileIO):
                 pending.append(("visit", parent, child.sid_right))
                 pending.append(("append", parent, child))
                 pending.append(("visit", parent, child.sid_left))
+
+    def _list(self, files, prefix, node, streams=True, storages=False):
+        path = prefix + [node.name]
+        pending = [iter(node.kids)]
+        while pending:
+            entry = next(pending[-1], None)
+            if entry is None:
+                pending.pop()
+                path.pop()
+            elif entry.entry_type == olefile.STGTY_STORAGE:
+                if storages:
+                    files.append(path[1:] + [entry.name])
+                path.append(entry.name)
+                pending.append(iter(entry.kids))
+            elif entry.entry_type == olefile.STGTY_STREAM:
+                if streams:
+                    files.append(path[1:] + [entry.name])
+            else:
+                self._raise_defect(
+                    olefile.DEFECT_INCORRECT,
+                    "The directory tree contains an entry which is not a stream nor a storage.")

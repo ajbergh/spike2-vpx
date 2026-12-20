@@ -31,6 +31,29 @@ def test_worker_avoids_duplicate_key_loader_only_for_matching_pair(tmp_path, mon
         assert repr(other) in vpmu_patch.invoke(other)
 
 
+def test_worker_uses_iterative_reader_without_changing_parent(tmp_path, monkeypatch):
+    olefile = pytest.importorskip("olefile")
+    package = tmp_path / "vpmu_patcher"
+    package.mkdir()
+    (package / "__init__.py").write_text('__version__ = "test"')
+    (package / "convert.py").write_text("def edit_table_part(head, set_name): return head")
+    (package / "cli.py").write_text(
+        "import olefile, sys\n"
+        "def main():\n"
+        "    with olefile.OleFileIO(sys.argv[1]) as table:\n"
+        "        print('streams:', len(table.listdir()))\n"
+        "    return 0\n")
+    source = tmp_path / "deep.vpx"
+    cfbwrite.write(str(source), {("Storage",) * 1100 + ("Leaf",): b"data"})
+    monkeypatch.setenv("SPIKE2_VPMU_PATCHER", str(tmp_path))
+    reader = olefile.OleFileIO
+    limit = sys.getrecursionlimit()
+
+    assert "streams: 1" in vpmu_patch.invoke(source)
+    assert olefile.OleFileIO is reader
+    assert sys.getrecursionlimit() == limit
+
+
 def table(path, name, loader="WPC.vbs"):
     def number(n):
         return struct.pack("<I", n)
@@ -41,6 +64,31 @@ def table(path, name, loader="WPC.vbs"):
     item = number(20) + record("NAME", vpxfile.wide("Screen")) + record("IDMD", number(1)) + end
     cfbwrite.write(str(path), {("GameStg", "Version"): number(1080), ("GameStg", "GameData"): data,
                                ("GameStg", "GameItem0"): item})
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not Path(os.getenv("SPIKE2_VPMU_PATCHER", vpmu_patch.PATCHER)).exists(),
+                    reason="requires staged Windows patcher")
+def test_staged_patcher_reads_deep_directory_in_isolated_worker(tmp_path):
+    source = tmp_path / "source.vpx"
+    table(source, "afm_113b")
+    with vpxfile.VpxTable(str(source)).ole as ole:
+        streams = {tuple(entry): ole.openstream(entry).read() for entry in ole.listdir()}
+    streams.update({("GameStg", f"Extra{i:05}"): b"" for i in range(20100)})
+    cfbwrite.write(str(source), streams)
+    content = bytearray(source.read_bytes())
+    directory = (struct.unpack_from("<I", content, 48)[0] + 1) * cfbwrite.SECTOR
+    count = len(streams)
+    struct.pack_into("<I", content, directory + 128 + 76, 2)
+    for sid in range(2, count + 2):
+        struct.pack_into("<II", content, directory + sid * 128 + 68, cfbwrite.NOSTREAM,
+                         sid + 1 if sid < count + 1 else cfbwrite.NOSTREAM)
+    source.write_bytes(content)
+    original = source.read_bytes()
+
+    report = vpmu_patch.invoke(source, "--dry-run")
+
+    assert "afm_113b" in report
+    assert source.read_bytes() == original
 
 
 @pytest.mark.skipif(sys.platform != "win32" or not Path(os.getenv("SPIKE2_VPMU_PATCHER", vpmu_patch.PATCHER)).exists(),

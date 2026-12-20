@@ -73,9 +73,12 @@ repeat to check reuse, then switch back and verify the previous table and
 save data. Check a mismatched set, a renamed ZIP and an exported launcher.
 
 VPX compound-file reading uses `vpxole.VpxOleFile` to traverse directory
-entries iteratively, including tables with very deep sibling trees. It follows
-the defect checks of the pinned olefile 0.47; review that adapter when changing
-the olefile version. `tests/test_play_spike2.py` covers a synthetic deep table.
+entries and list nested storages iteratively, including tables with very deep
+directory trees. It follows the defect checks of the pinned olefile 0.47;
+review that adapter when changing the olefile version.
+`tests/test_play_spike2.py` and `tests/test_cfbwrite.py` cover deep tables.
+The isolated VPMU patcher worker uses the same adapter without replacing the
+patcher's own VPX modules.
 
 ## Review upstream changes and stage catalogs
 

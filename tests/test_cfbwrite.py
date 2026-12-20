@@ -75,11 +75,25 @@ class CfbWriteTest(unittest.TestCase):
         path = self.path("nested.vpx")
         cfbwrite.write(path, streams, storages=[("Empty",)])
         expected, storages = read_all(path)
-        with VpxOleFile(path) as ole:
+        with VpxOleFile(path) as ole, olefile.OleFileIO(path) as reference:
             actual = {tuple(e): ole.openstream(e).read() for e in ole.listdir()}
             actual_storages = {tuple(e) for e in ole.listdir(streams=False, storages=True)}
+            for streams_flag, storages_flag in ((True, False), (False, True), (True, True), (False, False)):
+                self.assertEqual(ole.listdir(streams_flag, storages_flag),
+                                 reference.listdir(streams_flag, storages_flag))
         self.assertEqual(actual, expected)
         self.assertEqual(actual_storages, storages)
+
+    def test_iterative_reader_lists_deeply_nested_storages(self):
+        from vpxole import VpxOleFile
+
+        deep = ("Storage",) * 1100
+        path = self.path("deep.vpx")
+        cfbwrite.write(path, {deep + ("Leaf",): b"data", ("Other",): b"other"})
+        with VpxOleFile(path) as ole:
+            self.assertEqual(ole.listdir(), [["Other"], list(deep + ("Leaf",))])
+            self.assertEqual(len(ole.listdir(streams=False, storages=True)), len(deep))
+            self.assertEqual(ole.openstream(deep + ("Leaf",)).read(), b"data")
 
     def test_iterative_reader_preserves_directory_defect_checks(self):
         from vpxole import VpxOleFile
