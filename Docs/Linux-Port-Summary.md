@@ -1,7 +1,7 @@
 # The native Linux port: what changed from the Windows version
 
 This is an architectural note about the original Linux port and its Windows
-UnSpike counterpart. The current Windows 0.9.1 also supports VPMU on
+UnSpike counterpart. The Windows application also supports VPMU on
 VPX 10.9; see the [user guide](User-Guide.md#play-a-spike-2-game-with-vpmu-on-windows).
 The Linux route still runs the game in the emulator rig (`qemu-user`,
 `tools/spike2_emu`) and connects it to Linux VPX 10.9 through a small VPX

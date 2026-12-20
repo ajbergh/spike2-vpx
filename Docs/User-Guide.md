@@ -2,7 +2,7 @@
 
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet, or VR play. This guide covers the current source. See the
-[0.9.1 release notes](Release-Notes-0.9.1.md) for installation and upgrade details.
+[0.9.2 release notes](Release-Notes-0.9.2.md) for installation and upgrade details.
 
 - [Set up](#set-up)
 - [Prepare and play](#prepare-and-play)
@@ -17,13 +17,13 @@ desktop, cabinet, or VR play. This guide covers the current source. See the
 
 ## Windows-native public release
 
-On Windows x64, SPIKE 2 VPX 0.9.1 supports **VPX 10.8 DirectX 9 or OpenGL x64**
+On Windows x64, SPIKE 2 VPX 0.9.2 supports **VPX 10.8 DirectX 9 or OpenGL x64**
 for desktop and cabinet play, and **VPX 10.9 BGFX x64** from build **7092**
 onward in the 10.9 family. For [VR](#play-in-vr), use 10.8 OpenGL with
 OpenVR or 10.9 BGFX with OpenXR.
 
 **Upgrading from 0.8.x?** Back up your library, saves and original cards.
-Close VPX and run the 0.9.1 installer over your native installation.
+Close VPX and run the 0.9.2 installer over your native installation when available.
 Existing games keep their selected engine. On VPX 10.9, open **Setup → VPX
 & plugins** to check VPMU before trying a conversion. On VPX 10.8, keep
 using UnSpike. [Shared ROM storage](#share-a-rom-between-vpx-108-and-109)
