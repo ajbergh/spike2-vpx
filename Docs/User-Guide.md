@@ -915,6 +915,17 @@ primary monitor. VPX copies that area of the desktop into the headset.
 Keep it uncovered and close any competing Virtual DMD window before play.
 This path does not require the 10.9 plugin.
 
+### Aerosmith Pro in VPX 10.9 VR
+
+Prepare a fresh (PAD) copy from the original table to pick up this change.
+Check for a same-name external .vbs file if VPX still runs the older script.
+
+With a controller that supports batched updates, the table normally polls once
+per rendered frame. Pressing or releasing either flipper temporarily polls on
+every pass until its coil catches up, for up to 40 ms. If rendering stalls,
+the next timer pass after 16 ms still polls the controller. Desktop, cabinet,
+VPX 10.8 and older controllers keep the usual PinMAME timer.
+
 ### VPX 10.9 native LCD
 
 The launcher configures the LCD flasher (`ctrl://spike2lcd/display`) on a

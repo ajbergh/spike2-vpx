@@ -1311,9 +1311,19 @@ def gen(m, had, quiet=None, dof=None):
         lk = cab["launch_key"]
         for k in ([lk] if isinstance(lk, str) else lk):
             keymap.append((k, cab["launch"]))
+    # Only maps that add the VR polling timer need the two lower button
+    # edges and their matching coil callbacks. Leave the switch writes intact.
+    vr_poll = "PadVrPoll" in m.get("retrofit_timers", {})
+
+    def key_line(key, sw, state):
+        line = "\tIf KeyCode = %s Then Controller.Switch(%d) = %s" % (key, sw, state)
+        if vr_poll and sw in (cab["left_flipper"], cab["right_flipper"]):
+            line += " : PadVrButton %d, %s" % (int(sw == cab["right_flipper"]), state)
+        return line
+
     out += ["Sub Table1_KeyDown(ByVal KeyCode)"]
     for key, sw in keymap:
-        out.append("\tIf KeyCode = %s Then Controller.Switch(%d) = True" % (key, sw))
+        out.append(key_line(key, sw, True))
     if cab.get("coin"):
         out.append("\tIf KeyCode = AddCreditKey Then vpmTimer.PulseSw %d" % cab["coin"])
     if skip:
@@ -1328,7 +1338,7 @@ def gen(m, had, quiet=None, dof=None):
         out.append("\tTable1_KeyDown_orig KeyCode")
     out += ["End Sub", "Sub Table1_KeyUp(ByVal KeyCode)"]
     for key, sw in keymap:
-        out.append("\tIf KeyCode = %s Then Controller.Switch(%d) = False" % (key, sw))
+        out.append(key_line(key, sw, False))
     if skip:
         out.append("\tSelect Case KeyCode")
         out.append("\t\tCase %s" % ", ".join(skip))
@@ -1760,8 +1770,10 @@ def gen(m, had, quiet=None, dof=None):
         if const in fdof:
             # PAD-1094: the table's DOF event for this flipper (its own script
             # names it, but never fires it on a flip), from the machine's coil
-            out += ["Sub PadFlip_%s(e)" % const, "\t%s e" % sub,
-                    "\tOn Error Resume Next   ' a table without controller.vbs has no DOF",
+            out += ["Sub PadFlip_%s(e)" % const, "\t%s e" % sub]
+            if vr_poll and const in ("sLLFlipper", "sLRFlipper"):
+                out.append("\tPadVrCoil %d, e" % int(const == "sLRFlipper"))
+            out += ["\tOn Error Resume Next   ' a table without controller.vbs has no DOF",
                     "\tIf e Then PadDOF %d, 1, DOFFlippers Else PadDOF %d, 0, DOFFlippers"
                     % (fdof[const], fdof[const]),
                     "End Sub"]
@@ -1801,6 +1813,9 @@ def gen(m, had, quiet=None, dof=None):
             "\tf.Close",
             "\tfso.DeleteFile p",
             "End Sub", ""]
+    if vr_poll:
+        with open(os.path.join(HERE, "vr_poll.vbs"), encoding="ascii") as f:
+            out.append(f.read())
     out += [has_items(m.get("extra_vbs", ""), m.get("_names"))]
     return "\n".join(out) + "\n"
 
@@ -2433,7 +2448,7 @@ def retrofit_items(table, m):
             continue
         kind, src = source(v["clone"], "Timer")
         item = vpxfile.clone_item(src, name, 0, 0)
-        items.append(vpxfile.set_fields(item, {"TMON": struct.pack("<i", 1),
+        items.append(vpxfile.set_fields(item, {"TMON": struct.pack("<i", int(v.get("enabled", True))),
                                                "TMIN": struct.pack("<i", int(v["interval_ms"]))}))
     return items
 
