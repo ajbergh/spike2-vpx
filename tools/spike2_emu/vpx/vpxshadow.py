@@ -223,6 +223,54 @@ def _procs(lines):
     return out
 
 
+def batman_turntable(lines, rep):
+    """Connect the 1.1.0 animation to the physical lock. Reject a partial
+    match before writing a table whose post or guard could trap a ball."""
+    handlers = {}
+    for name, start, end in _procs(lines):
+        handlers.setdefault(name.lower(), []).append((start, end))
+    if not handlers:  # Generating the controller bridge alone, without table code.
+        return
+
+    def hook(name, pattern, replacement):
+        spans = handlers.get(name.lower(), [])
+        if len(spans) != 1:
+            raise ValueError("Batman 66: expected one %s handler" % name)
+        first, last = spans[0]
+        hits = [i for i in range(first, last) if re.fullmatch(pattern, lines[i].strip(), re.I)]
+        if len(hits) != 1:
+            raise ValueError("Batman 66: unexpected %s layout, check the original 1.1.0 script" % name)
+        i = hits[0]
+        lines[i] = replacement.replace("{line}", lines[i].rstrip())
+
+    # Keep the table's motor sound and DOF. With passengers the disk turns
+    # directly to its requested face, without stopping at the phone.
+    hook("tmrTurntable_Timer", r"Sub\s+tmrTurntable_Timer\s*(?:\(\))?", "{line}\n\tPadPickUp")
+    hook("tmrTurntable_Timer", r"If\s+tmrTurntable\.UserValue\s*>\s*CurMechPos\s+Then", (
+        "\tIf PadRiders > 0 Then\n"
+        "\t\tUpdateJokerMech tmrTurntable.UserValue, 100, 0\n"
+        "\t\ttmrTurntable.Enabled = False\n"
+        "\t\tbBallLockInit = False\n"
+        "\t\tExit Sub\n"
+        "\tEnd If\n{line}"))
+    hook("UpdateJokerMech", r"RotatingPFAGuard\.IsDropped\s*=\s*False",
+         "\tRotatingPFAGuard.IsDropped = PadGuardClear()")
+    hook("UpdatePFA_Timer", r"If\s+bGameInPlay\s*=\s*False\s+Then\s*(?:'.*)?", (
+        "\t\t\t\tIf PadRiders > 0 Or PadPostHeld Or PadLeaving > 0 Then\n"
+        "\t\t\t\t\tPadAlignPost\n"
+        "\t\t\t\tElseIf bGameInPlay = False Then"))
+    hook("UpdatePFA_Timer", r"UpdateObjects", "{line}\n\tPadMoveLocks")
+    hook("tmrFake_Timer", r"Sub\s+tmrFake_Timer\s*(?:\(\))?",
+         "{line}\n\tIf PadRiders > 0 And Not UpdatePFA.Enabled Then PadMoveLocks")
+    # The tribute's independent reset could otherwise close the post on a
+    # new release. PadMechTimer checks the deadline and the balls together.
+    hook("EmptyBallLock", r"Sub\s+EmptyBallLock\s*(?:\(\))?",
+         "{line}\n\tIf PadRiders > 0 Or PadLeaving > 0 Or PadPostHeld Then Exit Sub")
+    hook("EmptyBallLock", r'vpmTimer\.AddTimer\s+3000\s*,\s*"RPFA_BallLockPos1\.Collidable\s*=\s*True'
+         r'\s*:\s*RPFA_BallLockPost\.Visible\s*=\s*True\s*\'?"', "\t\tPadPostUntil = GameTime + 3000")
+    rep.append("Batman 66: follow locked balls through the turntable and release")
+
+
 def pulse_scripted_start(lines, m, rep):
     """Turn synthetic Start presses in named handlers into a complete switch pulse."""
     names = {name.casefold() for name in m.get("pulse_start_subs", ())}
@@ -1362,6 +1410,10 @@ def gen(m, had, quiet=None, dof=None):
                 "\tPadPassAt(sw) = GameTime",
                 "\tvpmTimer.PulseSw sw",
                 "End Sub"]
+    # Load the mechanical handlers before generating the lock triggers.
+    if m.get("batman_turntable"):
+        with open(os.path.join(HERE, "batman_mechs.vbs"), encoding="ascii") as f:
+            out.append(f.read())
     # PAD-974: balls the tribute makes for its own mechanics and never shows
     # are not the machine's (Batman 66's bat disc posts ride the turntable
     # over its lock triggers): a switch sub one of them runs does nothing. The
@@ -1427,7 +1479,11 @@ def gen(m, had, quiet=None, dof=None):
                 # its neighbours) from the balls it counts, called on Hit and
                 # UnHit instead. Sword of Rage's U/P LOCK 1/2 triggers sit 15 VP
                 # units apart: one ball made both and the game counted two locked
-                b1 = b0 = s["sync"]
+                # A moving lock also needs to distinguish entry from exit.
+                if isinstance(s["sync"], dict):
+                    b1, b0 = s["sync"]["hit"], s["sync"]["unhit"]
+                else:
+                    b1 = b0 = s["sync"]
             if had.get(name + "_Hit") and calls_orig(name):
                 b1 += " : %s_Hit_orig" % name
             else:
@@ -2314,6 +2370,8 @@ def patch(script, m):
         init = next((i for i, ln in enumerate(lines)
                      if re.match(r"\s*Sub\s+Table1_Init\b", ln, re.I)), len(lines))
         lines.insert(init, 'ExecuteGlobal GetTextFile("core.vbs")   \' PAD: the bridge needs core.vbs (vpxshadow.py)')
+    if m.get("batman_turntable"):
+        batman_turntable(lines, rep)
     text = "\n".join(lines) + gen(m, had, quiet, dof) + stub
     return padmigrate.batch_table_script(padmigrate.shadow_dof_script(text)), rep
 
@@ -2650,7 +2708,12 @@ def main(argv):
         print("WARNING: a sound is played at %s, which has no position (PlaySoundAt reads its .x)" % name)
     m["_lightseqs"] = sorted(n for k, n, _ in info if k == "LightSeq")
     m["_shapes"] = sorted(n for k, n, _ in info if k in SHAPELESS)
-    script, rep = patch(original_script, m)
+    try:
+        script, rep = patch(original_script, m)
+    except ValueError as exc:
+        table.ole.close()
+        print(exc, file=sys.stderr)
+        return 2
     if unlit:
         rep.insert(0, "left out light(s) this copy of the table does not have: %s"
                    % ", ".join(unlit))
