@@ -662,6 +662,13 @@ The VPX upper playfield stays stationary. The map reports its up and down
 switches from the Stern motor outputs. The VPX table lacks the real machine's
 up-posts and center ramp gate, so those mechanisms are absent from play.
 
+### Batman ’66 backboard lights
+
+Prepare a fresh copy of Batman 66 1.1.0 to pick up the backboard lights.
+Watch the three small Bat-Signals above the top lanes. Each follows its own
+lane. The larger signal responds to the panel flash and the optional beacon.
+The C, A and T bulbs on each Catwoman sign can light separately.
+
 ### Image imports
 
 When you select a `.raw` file directly (or pick one with **Choose folder…**),

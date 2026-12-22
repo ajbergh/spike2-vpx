@@ -218,20 +218,26 @@
     "lPFBSpinner": {"leds": [[10, 0], [10, 1], [10, 2], [10, 3], [10, 4]], "name": "BAT SPINNER 1-5"},
     "lPFBSpinner2": {"leds": [[10, 0], [10, 1], [10, 2], [10, 3], [10, 4]], "name": "BAT SPINNER 1-5"}
   },
+  "batman_lights": true,
   "lamp_calls": {
-    "_": "inserts the tribute shows with something other than a Light: `call` is a sub of extra_vbs, called (arg, value) when the machine's LED changes; `show` names the objects that show it (PAD-859)",
-    "PadCatLeftBillboard": {"leds": [[9, 37], [9, 38], [9, 39]], "rgb": true, "call": "PadCatBulbs", "arg": 1, "name": "CATWOMAN LEFT BILLBOARD (the tribute's left C-A-T bulbs, Lampz 1-3)", "show": ["l80", "l81", "l82"]},
-    "PadCatRightBillboard": {"leds": [[9, 42], [9, 43], [9, 44]], "rgb": true, "call": "PadCatBulbs", "arg": 4, "name": "CATWOMAN RIGHT BILLBOARD (the right C-A-T bulbs, Lampz 4-6)", "show": ["l83", "l84", "l85"]},
-    "PadBatComputer1": {"leds": [[10, 5]], "call": "PadBulb", "arg": 7, "name": "BAT COMPUTER 1 (bulb l7)", "show": ["l7"]},
-    "PadBatComputer2": {"leds": [[10, 6]], "call": "PadBulb", "arg": 8, "name": "BAT COMPUTER 2 (bulb l8)", "show": ["l8"]},
-    "PadBatComputer3": {"leds": [[10, 7]], "call": "PadBulb", "arg": 9, "name": "BAT COMPUTER 3 (bulb l9)", "show": ["l9"]},
-    "PadCrimeAnalyzer1": {"leds": [[10, 8]], "call": "PadBulb", "arg": 10, "name": "CRIME ANALYZER 1 (bulb l10)", "show": ["l10"]},
-    "PadCrimeAnalyzer2": {"leds": [[10, 9]], "call": "PadBulb", "arg": 11, "name": "CRIME ANALYZER 2 (bulb l11)", "show": ["l11"]},
-    "PadCrimeAnalyzer3": {"leds": [[10, 10]], "call": "PadBulb", "arg": 12, "name": "CRIME ANALYZER 3 (bulb l12)", "show": ["l12"]},
+    "_": "inserts the tribute shows with something other than a Light: `call` is the table callback, called (arg, value) when the machine's LED changes; `show` names the objects that show it (PAD-859)",
+    "PadCatLeftBillboard": {"leds": [[9, 37], [9, 38], [9, 39]], "rgb": true, "call": "PadBillboard", "arg": 1, "name": "CATWOMAN LEFT BILLBOARD (the tribute's left C-A-T bulbs, Lampz 1-3)", "show": ["l80", "l81", "l82"]},
+    "PadCatRightBillboard": {"leds": [[9, 42], [9, 43], [9, 44]], "rgb": true, "call": "PadBillboard", "arg": 4, "name": "CATWOMAN RIGHT BILLBOARD (the right C-A-T bulbs, Lampz 4-6)", "show": ["l83", "l84", "l85"]},
+    "PadBatComputer1": {"leds": [[10, 5]], "call": "PadLightBulb", "arg": 7, "name": "BAT COMPUTER 1 (bulb l7)", "show": ["l7"]},
+    "PadBatComputer2": {"leds": [[10, 6]], "call": "PadLightBulb", "arg": 8, "name": "BAT COMPUTER 2 (bulb l8)", "show": ["l8"]},
+    "PadBatComputer3": {"leds": [[10, 7]], "call": "PadLightBulb", "arg": 9, "name": "BAT COMPUTER 3 (bulb l9)", "show": ["l9"]},
+    "PadCrimeAnalyzer1": {"leds": [[10, 8]], "call": "PadLightBulb", "arg": 10, "name": "CRIME ANALYZER 1 (bulb l10)", "show": ["l10"]},
+    "PadCrimeAnalyzer2": {"leds": [[10, 9]], "call": "PadLightBulb", "arg": 11, "name": "CRIME ANALYZER 2 (bulb l11)", "show": ["l11"]},
+    "PadCrimeAnalyzer3": {"leds": [[10, 10]], "call": "PadLightBulb", "arg": 12, "name": "CRIME ANALYZER 3 (bulb l12)", "show": ["l12"]},
     "PadLeftPop": {"leds": [[8, 55]], "call": "PadPop", "arg": 1, "name": "LEFT POP BUMPER (Bumper003's plastic)", "show": ["Bumper003"]},
     "PadRightPop": {"leds": [[8, 56]], "call": "PadPop", "arg": 2, "name": "RIGHT POP BUMPER (Bumper001's plastic)", "show": ["Bumper001"]},
     "PadBottomPop": {"leds": [[8, 57]], "call": "PadPop", "arg": 3, "name": "BOTTOM POP BUMPER (Bumper002's plastic)", "show": ["Bumper002"]},
-    "PadBatSignal": {"leds": [[8, 59]], "call": "PadBatSignal", "arg": 0, "name": "BAT SIGNAL (flshBatSignal)", "show": ["flshBatSignal"]}
+    "PadBeacon": {"leds": [[8, 59]], "call": "PadPanel", "arg": 5, "name": "BEACON", "show": ["flshBatSignal"]},
+    "PadBackwall": {"leds": [[9, 0]], "call": "PadPanel", "arg": 0, "name": "BACKWALL GI", "show": ["BackwallArt"]},
+    "PadBatSignal": {"leds": [[9, 2]], "call": "PadPanel", "arg": 4, "name": "BAT SIGNAL", "show": ["flshBatSignal"]},
+    "PadBatLeft": {"leds": [[9, 3]], "call": "PadPanel", "arg": 1, "name": "LEFT SIGNAL", "show": ["flshBat1"]},
+    "PadBatCenter": {"leds": [[9, 4]], "call": "PadPanel", "arg": 2, "name": "CENTER SIGNAL", "show": ["flshBat2"]},
+    "PadBatRight": {"leds": [[9, 5]], "call": "PadPanel", "arg": 3, "name": "RIGHT SIGNAL", "show": ["flshBat3"]}
   },
   "retrofit_lights": {
     "_": "LE inserts with no table object: a new Light cloned from `clone`, at [x, y] (the led_io position through the fit of the mapped lights, PAD-859)",
@@ -240,6 +246,8 @@
     }
   },
   "quiet_subs": [
+    "RotateLaneLightsLeft",
+    "RotateLaneLightsRight",
     "StartLightSeq",
     "tmrMyLightSeq_Timer",
     "swPenguinBumpEntry_Hit",
@@ -259,6 +267,7 @@
   "repatch": [
     {"old": "If Err Then Err.Clear : Set PuPlayer = New PadNoPuP : End If", "why": "with PinUP Player installed, the table's own music and callouts play over the machine's sound", "since": "PAD-1164: PinUP Player always stays silent on this table"},
     {"old": "If o.ColorFull <> v Then o.ColorFull = v", "why": "its colour inserts (the shot arrows and the like) never light", "since": "PAD-1113: a light's colour is read the way Visual Pinball hands it over"},
+    {"absent": "Sub PadRefreshPanel", "why": "the three rear Bat-Signals stay dark and the billboard bulbs light in groups", "since": "Batman 66 backboard lights"},
     {"old": "o = PadGateA Or PadGateB", "why": "a ball going round the right orbit can fall behind the Bat Phone and stay there", "since": "PAD-1120: the left control gate and the turntable diverter are two parts"},
     {"absent": "Sub PadNote(what)", "why": "when its crane or turntable does not follow the game, the log does not say why", "since": "PAD-1251: the table's own mech calls report their errors"}
   ]
