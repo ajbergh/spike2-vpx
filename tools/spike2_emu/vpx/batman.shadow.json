@@ -42,6 +42,7 @@
   "game_on": {"number": 40, "coils": [[8, 5], [8, 0]]},
   "cabinet": {"start": 1036, "launch": 1034, "launch_key": "LockBarKey", "tilt": 1038, "slam": 1045, "left_flipper": 1061, "right_flipper": 1060, "coin": 1039, "coin_door_interlock": 1033},
   "pulse_start_subs": ["SceneMPSelect", "tmrVPXMP_Timer"],
+  "after_init": "If BSize = 24.5 And Abs(BMass - 1.3) < 0.0001 Then BSize = 25 : BMass = 1",
   "keys_skip_orig": [
     "StartGameKey",
     "AddCreditKey",
@@ -260,6 +261,7 @@
     {"old": "If Err Then Err.Clear : Set PuPlayer = New PadNoPuP : End If", "why": "with PinUP Player installed, the table's own music and callouts play over the machine's sound", "since": "PAD-1164: PinUP Player always stays silent on this table"},
     {"old": "If o.ColorFull <> v Then o.ColorFull = v", "why": "its colour inserts (the shot arrows and the like) never light", "since": "PAD-1113: a light's colour is read the way Visual Pinball hands it over"},
     {"old": "o = PadGateA Or PadGateB", "why": "a ball going round the right orbit can fall behind the Bat Phone and stay there", "since": "PAD-1120: the left control gate and the turntable diverter are two parts"},
+    {"absent": "Then BSize = 25 : BMass = 1", "why": "the trough creates an undersized, heavy ball and full plunges travel slowly", "since": "Batman 66 standard ball"},
     {"absent": "Sub PadNote(what)", "why": "when its crane or turntable does not follow the game, the log does not say why", "since": "PAD-1251: the table's own mech calls report their errors"}
   ]
 }

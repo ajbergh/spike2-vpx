@@ -700,6 +700,15 @@ edition, source table name, and play mode. See
 [PowerShell launches](Development.md#launch-from-powershell) for command-line
 use.
 
+### Batman ’66 ball size and plunge
+
+Batman 66 1.1.0 uses a heavier mass to model the Batmobile spinner. The
+prepared table uses standard 1-1/16 inch balls for play, as specified in
+[Stern’s manual, page 32](https://www.sternpinball.com/wp-content/uploads/2023/01/Batman_SLE_web.pdf#page=32).
+This corrects the slow plunge and keeps the spinner, crane and plunger
+settings intact. Custom ball sizes and masses are preserved.
+Use **Choose table…** on the original file to update an older copy.
+
 ## Cabinet displays
 
 Open **Cabinet** and select **Identify screens**. Assign the VPX playfield,
