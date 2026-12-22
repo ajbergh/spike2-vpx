@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import io
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -20,15 +21,24 @@ BACKUP_FORMAT = "spike2-vpx-library"
 
 
 def atomic_write(path, content):
+    """Replace ``path`` with ``content`` or leave it untouched.
+
+    The bytes reach the disk before the rename, so a crash cannot leave a
+    zero-length file under the final name. A failure keeps its own error and
+    removes the temporary file, which Windows can only delete once it is closed.
+    """
     path = Path(path)
-    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        temporary = Path(file.name)
-        try:
+    file = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
             file.write(content)
-            file.close()
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def backup(settings, cache=None):
@@ -65,7 +75,17 @@ def read_backup(path):
     for row in games:
         if not re.fullmatch(r"[a-z0-9_-]+", row["title"]):
             raise ValueError("The backup contains an invalid game title.")
-        for key, suffixes in (("image", {".raw"}), ("table", {".vpx"}), ("artwork", {".png", ".gif"})):
+        imported = row.get("imported_set", "")
+        if not isinstance(imported, str) or (imported and not re.fullmatch(r"[a-z0-9_]+", imported)):
+            raise ValueError("The backup contains an invalid ROM set name.")
+        pack = row.get("native_pack", "")
+        if (not isinstance(pack, str) or bool(pack) != bool(row.get("source_card"))
+                or (pack and (not imported or not re.fullmatch("[0-9a-f]{64}", pack)))):
+            raise ValueError("The backup contains an invalid shared ROM reference.")
+        for key, suffixes in (("image", {".zip"} if imported else {".raw"}), ("table", {".vpx"}),
+                              ("source_card", {".raw", ".zip"}),
+                              ("vpmu_table", {".vpx"}), ("original_table", {".vpx"}),
+                              ("vpmu_original", {".vpx"}), ("artwork", {".png", ".gif"})):
             path = row.get(key, "")
             if not isinstance(path, str) or (path and (not Path(path).is_absolute()
                     or Path(path).suffix.casefold() not in suffixes or any(c in path for c in "\x00\r\n"))):
@@ -75,12 +95,15 @@ def read_backup(path):
         raise ValueError("The backup contains an invalid display profile.")
     for layout in [preferences.get("cabinet_layout", {}), *profiles.values()]:
         if not isinstance(layout, dict) or any(role not in cabinet.ROLES or not isinstance(key, str)
-                                                for role, key in layout.items() if role != cabinet.LCD_RECT):
+                                                for role, key in layout.items()
+                                                if role not in (cabinet.LCD_RECT, cabinet.EMBED_RECT)):
             raise ValueError("The backup contains an invalid display assignment.")
         if cabinet.LCD_RECT in layout:
             cabinet.lcd_rectangle(layout[cabinet.LCD_RECT])
             if layout.get("lcd") == cabinet.WINDOWED_LCD:
                 raise ValueError("The backup assigns a Stern LCD region in windowed mode.")
+        if cabinet.EMBED_RECT in layout:
+            cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])
     volume = preferences.get("volume", 100)
     if type(volume) is not int or not 0 <= volume <= 100:
         raise ValueError("The backup contains an invalid volume.")

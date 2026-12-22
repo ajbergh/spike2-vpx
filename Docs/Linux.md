@@ -1,6 +1,6 @@
 # SPIKE 2 VPX on Linux (native VPX 10.9)
 
-[Download the 0.8.5 Linux x64 archive and checksum](Release-Notes-0.8.5.md#downloads).
+[Linux x64 archive and checksum](Release-Notes-0.9.2.md#downloads).
 The VPX 10.8 OpenGL VR instructions apply only to Windows.
 
 This guide runs SPIKE 2 games in the Linux build of Visual Pinball X 10.9,
@@ -28,7 +28,7 @@ distribution release or a VPX built for yours.
   (`padcontroller.Bridge`): the table maps, switch delivery, coil and lamp
   decoding, and starting and stopping the game.
 - **The game** runs in the emulator on this machine (qemu-user, the rig in
-  `tools/spike2_emu`). On Windows, `0.8.x` runs it in the UnSpike engine; on
+  `tools/spike2_emu`). On Windows, the UnSpike path uses the native engine. On
   Linux, `tools/spike2_emu/linux-engine/s2v-engine` takes UnSpike's command
   line and runs the rig, so the session code (`native_session.py`) is the
   same on both. Its window stays hidden. Each LCD frame goes to the plugin

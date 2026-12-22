@@ -115,6 +115,8 @@ def test_native_attempt_carries_original_dof_settings_and_skips_unused_lcd_captu
 
     def start_engine(_command, _log, env):
         assert env["PAD_NATIVE_LCD"] == str(launch.native_lcd)
+        if os.name == "nt":
+            assert env["PAD_AUDIO_OUTPUT_ID"] == ""
         assert (env.get("PAD_NATIVE_LCD_NO_CAPTURE") == "1") is external_lcd
         assert (env.get("PAD_NATIVE_LCD_HIDE") == "1") is not external_lcd
         return None, None, 123
@@ -125,6 +127,40 @@ def test_native_attempt_carries_original_dof_settings_and_skips_unused_lcd_captu
     with launch._attempt:
         launch._start_attempt(profile)
         assert native_session.dof_settings(launch.session) == (launch.original_table, launch.dof_strips)
+
+
+def test_native_audio_outputs_preserve_ids_for_devices_with_the_same_name(tmp_path, monkeypatch):
+    engine = tmp_path / native_card.ENGINE_EXE
+    engine.touch()
+    monkeypatch.setattr(native_session, "runtime_folder", lambda: tmp_path)
+
+    def run(command, **kwargs):
+        assert command == [str(engine), "--list-audio-outputs"]
+        assert kwargs["capture_output"]
+        return SimpleNamespace(returncode=0, stdout="left\0Casque stéréo\0right\0Casque stéréo\0".encode())
+
+    monkeypatch.setattr(native_session.subprocess, "run", run)
+    assert native_session.audio_outputs() == {"left": "Casque stéréo", "right": "Casque stéréo"}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native audio output")
+def test_native_attempt_uses_the_saved_audio_output(tmp_path, monkeypatch):
+    launch = native_session.NativeLaunch("godzilla_le", tmp_path / "card.raw", runtime=tmp_path, data=tmp_path)
+    launch.upper = tmp_path / "upper"
+    profile = native_card.CardProfile("godzilla_le", 2, 1, 3, "/godzilla_le", "hash", {}, "", False)
+    endpoint = "{0.0.0.00000000}.{example-render-endpoint}"
+    (tmp_path / "setup.json").write_text(json.dumps({native_session.AUDIO_OUTPUT_SETTING: endpoint}), encoding="utf-8")
+
+    def start_engine(_command, _log, env):
+        assert env["PAD_AUDIO_OUTPUT_ID"] == endpoint
+        assert env["PAD_AUDIO_CTL"] == str(tmp_path / "audio.json")
+        return None, None, 123
+
+    monkeypatch.setattr(native_session, "start_engine", start_engine)
+    monkeypatch.setattr(native_session, "process_stamp", lambda _: "stamp")
+    monkeypatch.setattr(launch, "_close_engine", lambda *_: None)
+    with launch._attempt:
+        launch._start_attempt(profile)
 
 
 @pytest.mark.parametrize("scenario", ["retry", "retry-crashes", "timeout", "unrelated-crash",

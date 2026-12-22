@@ -101,7 +101,8 @@ def test_incompatible_table_is_rejected_before_preparation(player, tmp_path, mon
     mapping = {"title": "godzilla_le", "game": "godzilla_le", "table": {"name": "Test v2",
                "vpx_compatibility": {"10.8-dx9": {"status": "incompatible"},
                                      "10.9-bgfx": {"status": "verified"}}}}
-    script = 'Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")'
+    script = ('Controller.GameName = "godzilla_le"\nCreateObject("Spike2Vpx.Controller")\n'
+              'ExecuteGlobal GetTextFile("PADSPIKE2.vbs")')
     monkeypatch.setattr(player.setup, "vpx_executable", lambda: tmp_path / "VPinballX64.exe")
     monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 8, 0, 2051))
     monkeypatch.setattr(play_spike2, "embedded_script", lambda _: script if prepared else "")
@@ -112,6 +113,7 @@ def test_incompatible_table_is_rejected_before_preparation(player, tmp_path, mon
     with pytest.raises(padvpx.IncompatibleTablePlayer, match=r"Test v2 .*VPX 10\.8 DirectX 9.*VPX 10\.9 BGFX"):
         player.prepare_table(Game("godzilla_le", ""), table, Mock())
     patcher.assert_not_called()
+    assert not (tmp_path / "PADSPIKE2.vbs").exists()
 
 
 def test_vr_preparation_and_catalog_use_opengl_with_dx9_selected(player, tmp_path, monkeypatch):
@@ -346,6 +348,8 @@ def test_imported_map_allows_sd_card_import_for_its_game(player, tmp_path, monke
     import native_card
     import native_session
 
+    # Exercise the UnSpike-only workflow even when a local VPMU helper is built.
+    monkeypatch.setattr("spike2_vpx.vpmu.BUILDER", tmp_path / "absent.exe")
     game = "avengers_infinity_le"
     source = tmp_path / "map.json"
     source.write_text(json.dumps({"title": map_title, "game": game,
@@ -355,16 +359,16 @@ def test_imported_map_allows_sd_card_import_for_its_game(player, tmp_path, monke
     monkeypatch.setattr(native_session, "configured_runtime", lambda: tmp_path / "native-engine")
     monkeypatch.setattr(native_card, "identify_game", lambda runtime, card, expected: game)
     with pytest.raises(ValueError, match="No SPIKE 2 VPX table map"):
-        player.prepare_image(image)
+        player.read_source(image)
 
     player.import_table_map(source)
-    direct, _ = player.prepare_image(image)
+    direct, _ = player.read_source(image)
     assert (direct.title, direct.image) == (game, str(image))
 
     archive = tmp_path / "avengers.zip"
     with ZipFile(archive, "w") as zip:
         zip.writestr(image.name, b"RAW fixture")
-    cached, _ = player.prepare_image(archive)
+    cached, _ = player.read_source(archive)
     assert cached.title == game
     assert Path(cached.image).read_bytes() == b"RAW fixture"
 
@@ -470,6 +474,81 @@ def test_rejects_prepared_table_for_another_edition(player, tmp_path, monkeypatc
     with pytest.raises(ValueError, match="prepared for jaws_le"):
         player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock())
     assert not player.library()
+
+
+@pytest.mark.parametrize("uses_helper", [True, False])
+def test_pairing_prepared_table_adds_missing_helper(player, tmp_path, monkeypatch, uses_helper):
+    from spike2_vpx.player import RIG
+
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.write_bytes(b"prepared table")
+    script = 'Controller.GameName = "godzilla_le"\n' + (
+        'ExecuteGlobal GetTextFile("PADSPIKE2.vbs")' if uses_helper
+        else 'CreateObject("Spike2Vpx.Controller")')
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+    progress = Mock()
+
+    assert player.prepare_table(Game("godzilla_le", "card.raw"), table, progress).table == str(table)
+    assert table.read_bytes() == b"prepared table"
+    assert (tmp_path / "PADSPIKE2.vbs").read_bytes() == (RIG / "vpx" / "PADSPIKE2.vbs").read_bytes()
+    progress.assert_not_called()
+
+
+def test_pairing_prepared_table_keeps_existing_helper_and_rejects_wrong_game(player, tmp_path, monkeypatch):
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.touch()
+    helper = tmp_path / "PADSPIKE2.vbs"
+    helper.write_bytes(b"user helper")
+    script = 'Controller.GameName = "godzilla_le"\nExecuteGlobal GetTextFile("PADSPIKE2.vbs")'
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+
+    assert player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock()).table == str(table)
+    assert helper.read_bytes() == b"user helper"
+    helper.unlink()
+    with pytest.raises(ValueError, match="prepared for godzilla_le"):
+        player.prepare_table(Game("jaws_le", "card.raw"), table, Mock())
+    assert not helper.exists()
+
+
+def test_pairing_prepared_table_preserves_concurrent_helper_and_reports_write_failure(player, tmp_path, monkeypatch):
+    from spike2_vpx import vpmu
+
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.touch()
+    helper = tmp_path / "PADSPIKE2.vbs"
+    script = 'Controller.GameName = "godzilla_le"\nExecuteGlobal GetTextFile("PADSPIKE2.vbs")'
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: script)
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+
+    def competing_publish(staged, destination):
+        destination.write_bytes(b"concurrent helper")
+        raise FileExistsError(destination)
+
+    monkeypatch.setattr(vpmu, "publish", competing_publish)
+    assert player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock()).table == str(table)
+    assert helper.read_bytes() == b"concurrent helper"
+    helper.unlink()
+    monkeypatch.setattr(vpmu, "publish", Mock(side_effect=PermissionError("access denied")))
+    with pytest.raises(ValueError, match="PADSPIKE2.vbs"):
+        player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock())
+    assert not helper.exists()
+    assert not list(tmp_path.glob(".spike2-helper-*"))
+
+
+def test_pairing_prepared_table_does_not_replace_helper_directory(player, tmp_path, monkeypatch):
+    table = tmp_path / "Godzilla (PAD).vpx"
+    table.touch()
+    helper = tmp_path / "PADSPIKE2.vbs"
+    helper.mkdir()
+    monkeypatch.setattr("play_spike2.embedded_script", lambda _: (
+        'Controller.GameName = "godzilla_le"\nExecuteGlobal GetTextFile("PADSPIKE2.vbs")'))
+    monkeypatch.setattr(player, "_table_player", lambda: None)
+    with pytest.raises(ValueError, match="PADSPIKE2.vbs"):
+        player.prepare_table(Game("godzilla_le", "card.raw"), table, Mock())
+    assert helper.is_dir()
+    assert not list(tmp_path.glob(".spike2-helper-*"))
 
 
 @pytest.mark.parametrize(("release", "expected"), [
@@ -761,13 +840,13 @@ def test_zip_import_extracts_one_verified_card_without_using_archive_paths(playe
         archive.writestr("readme.txt", b"instructions")
     original = source.read_bytes()
 
-    def inspect(path, expected=None):
+    def inspect(path, expected=None, *, progress=None):
         assert path.read_bytes() == b"card"
         return Game("godzilla_le", str(path))
 
     player.inspect_image = inspect
     events = Mock()
-    game, _ = player.prepare_image(source, progress=events)
+    game, _ = player.read_source(source, progress=events)
     assert game.title == "godzilla_le"
     assert Path(game.image).name.startswith("godzilla_le-1.12.0-")
     assert Path(game.image).parent == cache
@@ -797,7 +876,7 @@ def test_zip_import_checks_full_size_when_sparse_is_unavailable(player, tmp_path
     monkeypatch.setattr("spike2_vpx.storage.set_sparse", Mock(side_effect=OSError("unsupported filesystem")))
     monkeypatch.setattr("spike2_vpx.player.shutil.disk_usage", lambda _: SimpleNamespace(free=2))
     with pytest.raises(ValueError, match="Free up space"):
-        player.prepare_image(source)
+        player.read_source(source)
     assert not list((tmp_path / "images").iterdir())
 
 
@@ -827,14 +906,14 @@ def test_zip_import_with_progress_stays_sparse_before_verification(player, tmp_p
     get_allocated_size.restype = wintypes.DWORD
     monkeypatch.setattr("spike2_vpx.player.shutil.disk_usage", lambda _: SimpleNamespace(free=4 * mib))
 
-    def inspect(path, expected=None):
+    def inspect(path, expected=None, *, progress=None):
         assert path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_SPARSE_FILE
         assert 0 < get_allocated_size(str(path), None) < 4 * mib
         return Game("godzilla_le", str(path))
 
     player.inspect_image = inspect
     progress = Mock()
-    game, _ = player.prepare_image(source, progress=progress)
+    game, _ = player.read_source(source, progress=progress)
     assert Path(game.image).read_bytes() == payload
     assert progress.call_args_list[0].args[1:] == (0, len(payload))
     assert progress.call_args_list[-2].args[1:] == (len(payload), len(payload))
@@ -848,7 +927,7 @@ def test_zip_import_cleans_up_after_disk_full_during_write(player, tmp_path, mon
         archive.writestr("card.raw", b"card")
     monkeypatch.setattr(player, "copy_card", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
     with pytest.raises(ValueError, match="Free up space"):
-        player.prepare_image(source)
+        player.read_source(source)
     assert not list((tmp_path / "images").iterdir())
 
 
@@ -871,14 +950,14 @@ def test_reimport_reuses_verified_image_and_reimports_if_missing_or_changed(play
     source = tmp_path / "Stern image.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("godzilla_1_12_0.raw", b"first version")
-    identify = Mock(side_effect=lambda path, expected=None: Game("godzilla_le", str(path)))
+    identify = Mock(side_effect=lambda path, expected=None, **kwargs: Game("godzilla_le", str(path)))
     monkeypatch.setattr(player, "inspect_image", identify)
-    first, _ = player.prepare_image(source)
+    first, _ = player.read_source(source)
     player.save(first)
 
     # A fresh player uses the saved import record without extracting or inspecting again.
     player.setup.settings = json.loads(player.setup.settings_path.read_text(encoding="utf-8"))
-    second, _ = player.prepare_image(source)
+    second, _ = player.read_source(source)
     player.save(second)
     assert second == first
     assert player.library() == [first]
@@ -886,11 +965,11 @@ def test_reimport_reuses_verified_image_and_reimports_if_missing_or_changed(play
     identify.assert_called_once()
 
     Path(first.image).unlink()
-    recovered, _ = player.prepare_image(source)
+    recovered, _ = player.read_source(source)
     assert Path(recovered.image).read_bytes() == b"first version"
     with ZipFile(source, "w") as archive:
         archive.writestr("godzilla_1_13_0.raw", b"new version")
-    updated, _ = player.prepare_image(source)
+    updated, _ = player.read_source(source)
     assert updated.image_version == "1.13.0"
     assert Path(updated.image).read_bytes() == b"new version"
     assert identify.call_count == 3
@@ -1592,6 +1671,75 @@ def test_prepare_table_preserves_matching_readonly_helper_and_updates_stale_read
                 path.chmod(stat.S_IWRITE)
 
 
+
+
+@pytest.fixture
+def linked_game(tmp_path):
+    target = tmp_path / "Shared files"
+    target.mkdir()
+    alias = tmp_path / "VPX B"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(alias))
+    else:
+        alias.symlink_to(target, target_is_directory=True)
+    for name in ("demo.zip", "backup.raw", "Native.vpx", "VPMU.vpx"):
+        (target / name).touch()
+    return Game("demo", str(alias / "demo.zip"), str(alias / "Native.vpx"),
+                imported_set="demo", native_pack="pack", source_card=str(alias / "backup.raw"),
+                vpmu_table=str(alias / "VPMU.vpx"))
+
+
+def test_linked_pairing_recheck_and_legacy_redirect(player, linked_game, tmp_path, monkeypatch):
+    import padlaunch
+
+    player.save(linked_game)
+    monkeypatch.setattr(padlaunch, "DATA_ROOT", str(tmp_path))
+    target = tmp_path / "Shared files"
+    assert padlaunch.shared_card("demo", target / "backup.raw") == linked_game.image
+    read = Mock(return_value=(linked_game, "verified"))
+    monkeypatch.setattr(player, "read_source", read)
+    assert player.prepare_image(target / "demo.zip", linked_game) == (linked_game, "verified")
+    read.assert_called_once_with(target / "demo.zip", linked_game, progress=None)
+
+
+def test_export_linked_shared_rom(player, linked_game, tmp_path, monkeypatch):
+    import play_spike2
+    from spike2_vpx import shared_rom
+
+    guest = Mock()
+    monkeypatch.setattr(shared_rom, "guest", guest)
+    monkeypatch.setattr(player, "preflight", lambda game: [])
+    monkeypatch.setattr(player, "compatible", Mock())
+    monkeypatch.setattr(play_spike2, "embedded_script", Mock())
+    script = tmp_path / "Launch.bat"
+    player.export(linked_game, script)
+    guest.assert_called_once_with(player.setup.data, linked_game)
+    assert script.is_file()
+    other = tmp_path / "demo.zip"
+    other.touch()
+    with pytest.raises(ValueError, match="existing .raw"):
+        player.inspect_image(other, linked_game)
+
+
+def test_exported_launch_matches_linked_pairing(player, linked_game, tmp_path, monkeypatch):
+    import play_spike2
+    import spike2_vpx_setup
+
+    player.save(linked_game)
+    monkeypatch.setattr(spike2_vpx_setup, "Setup", lambda: player.setup)
+    monkeypatch.setattr(Player, "preflight", lambda *_: [])
+    play = Mock(return_value=0)
+    monkeypatch.setattr(Player, "play", play)
+    target = tmp_path / "Shared files"
+    for card, table in (("demo.zip", "Native.vpx"), ("backup.raw", "VPMU.vpx")):
+        play_spike2.play_app_game("demo", target / card, target / table, 10)
+        assert play.call_args.args[0] == linked_game
+    for card, table in ((tmp_path / "demo.zip", target / "Native.vpx"),
+                        (target / "demo.zip", tmp_path / "Native.vpx")):
+        with pytest.raises(ValueError, match="Restore"):
+            play_spike2.play_app_game("demo", card, table, 10)
+    assert play.call_count == 2
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows batch launcher")

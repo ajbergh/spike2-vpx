@@ -21,6 +21,7 @@ DEFAULTS = {
 }
 WINDOWED_LCD = "windowed"
 LCD_RECT = "lcd_rect"
+EMBED_RECT = "vpmu_embedded_rect"
 LCD_RECT_FIELDS = {"rx": "X offset", "ry": "Y offset", "w": "Width", "h": "Height"}
 DISABLED_B2S = "disabled"
 
@@ -162,7 +163,7 @@ def saved_layout(settings, monitors):
     if isinstance(layout, dict):
         return {role: value for role, value in layout.items()
                 if (role in ROLES and isinstance(value, str))
-                or (role == LCD_RECT and isinstance(value, dict))}
+                or (role in (LCD_RECT, EMBED_RECT) and isinstance(value, dict))}
     # Preserve the LCD-only setting from previous app versions.
     legacy = settings.get("lcd_monitor")
     if legacy:

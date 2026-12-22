@@ -1030,6 +1030,8 @@ def test_dof_page_exposes_only_active_vpx_version_controls(tmp_path, monkeypatch
     data = tmp_path / "Spike2Data"
     legacy_root = tmp_path / "Legacy108"
     _write_legacy_dof(legacy_root)
+    opened_folders = []
+    monkeypatch.setattr(dof.os, "startfile", opened_folders.append, raising=False)
 
     monkeypatch.setenv("APPDATA", str(appdata))
     monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
@@ -1087,6 +1089,12 @@ def test_dof_page_exposes_only_active_vpx_version_controls(tmp_path, monkeypatch
         assert page.import_button.winfo_manager() != ""
         assert page.browse_source_button.winfo_manager() != ""
         assert "VPX 10.9 DOF preferences:" in page.runtime_details.get()
+        assert page.open_folder_button.instate(["disabled"])
+        page.open_folder_button.invoke()
+        assert opened_folders == []
+        assert page.open_legacy_folder_button.instate(["!disabled"])
+        page.open_legacy_folder_button.invoke()
+        assert opened_folders == [page.assessment.legacy_sources[0].config_dir]
 
         # Import legacy config so native_libdof becomes active on VPX 10.9.
         ctx = dof_migration.resolve_vpx_10_9_context(exe109, appdata=appdata)
@@ -1097,6 +1105,17 @@ def test_dof_page_exposes_only_active_vpx_version_controls(tmp_path, monkeypatch
         assert page.native_options_frame.winfo_manager() != ""
         assert page.replace_button.cget("text") == "Apply to Native DOF INIs…"
         assert page.approve_legacy_button.winfo_manager() == ""
+
+        app.set_dof_backend("legacy")
+        page.refresh(scan=True)
+        assert page.assessment.runtime.effective_backend == "legacy_directoutput"
+        assert page.open_folder_button.instate(["!disabled"])
+        page.open_folder_button.invoke()
+        assert page.open_legacy_folder_button.instate(["!disabled"])
+        page.open_legacy_folder_button.invoke()
+        assert opened_folders == [src.config_dir, ctx.effective_config_dir, src.config_dir]
+        app.set_dof_backend("auto")
+        page.refresh(scan=True)
 
         page.stern_dof_var.set(True)
         page.disable_b2s_native_var.set(True)

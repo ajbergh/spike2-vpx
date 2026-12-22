@@ -125,10 +125,10 @@ class VpxTable:
     """Everything the digest needs, plus the items, read once with olefile."""
 
     def __init__(self, path):
-        import olefile
+        from vpxole import VpxOleFile
 
         self.path = path
-        ole = olefile.OleFileIO(path)
+        ole = VpxOleFile(path)
         self.ole = ole
         self.version = struct.unpack("<i", ole.openstream("GameStg/Version").read())[0]
         self.gamedata = ole.openstream("GameStg/GameData").read()

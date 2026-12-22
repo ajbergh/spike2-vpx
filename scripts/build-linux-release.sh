@@ -2,7 +2,7 @@
 # build-linux-release.sh [version] [output folder] - the Linux release archive.
 #
 #   scripts/build-linux-release.sh              # VERSION, into dist/
-#   scripts/build-linux-release.sh 0.8.3-beta dist
+#   scripts/build-linux-release.sh 0.9.2 dist
 #
 # Makes SPIKE2-VPX-<version>-Linux-x64.tar.gz and its .sha256, the Linux
 # counterpart of the Windows installer:
@@ -23,8 +23,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=${1:-$(tr -d '[:space:]' < "$root/VERSION")}
 out=${2:-$root/dist}
-if ! [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta)?$ ]]; then
-    echo "build-linux-release: version '$version' is not MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta" >&2
+if ! [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta([1-9][0-9]*)?)?$ ]]; then
+    echo "build-linux-release: version '$version' is not MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta or MAJOR.MINOR.PATCH-betaN" >&2
     exit 1
 fi
 if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then

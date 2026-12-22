@@ -25,11 +25,11 @@ import vpx_lcd  # noqa: E402
 
 
 def embedded_script(table):
-    import olefile
     from vpxfile import biff_records
+    from vpxole import VpxOleFile
 
     # Only the embedded script is needed. Skip the table's other streams.
-    with olefile.OleFileIO(str(table)) as ole:
+    with VpxOleFile(str(table)) as ole:
         data = ole.openstream("GameStg/GameData").read()
     return next((body[4:].decode("utf-8", "replace")
                  for tag, body, _ in biff_records(data) if tag == "CODE"), "")
@@ -77,7 +77,7 @@ def prepare_in_place(table, script, title, vr, *, cache_dir=None):
     return lines
 
 
-_CACHE_MODULES = ("play_spike2", "padmigrate", "vrfit", "scoredisplay", "vpxfile")
+_CACHE_MODULES = ("play_spike2", "padmigrate", "vrfit", "scoredisplay", "vpxfile", "vpxole")
 _SCOPE_RE = re.compile(r"^[0-9a-f]{24}$")
 _SCOPE_META = "source.json"
 
@@ -1011,7 +1011,15 @@ def play_app_game(title, card, table, timeout, vpx_arguments=None, *, vr=None,
     setup = Setup()
     try:
         player = Player(setup)
-        game = Game(title, str(card), str(table))
+        # Exported pairings follow the saved engine, including later switches.
+        game = next((row for row in player.library()
+                     if row.title == title
+                     and padlaunch.matches_saved_path(card, row.image, row.source_card)
+                     and padlaunch.matches_saved_path(table, row.table, row.vpmu_table)), None)
+        if game is None:
+            if Path(card).suffix.lower() == ".zip":
+                raise ValueError("Restore the VPMU game in the library and export it again.")
+            game = Game(title, str(card), str(table))
         for warning in player.preflight(game):
             print(warning, file=sys.stderr, flush=True)
         return player.play(game, lambda message, _: print(message, flush=True), timeout,
