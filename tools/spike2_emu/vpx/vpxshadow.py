@@ -1537,6 +1537,9 @@ def gen(m, had, quiet=None, dof=None):
         out.append("Sub %s(e) : If e Then %s : End If : End Sub" % (sub_name, " : ".join(sets)))
     # ---- lamps
     if lamps:
+        if m.get("batman_lights"):
+            with open(os.path.join(HERE, "batman_lights.vbs"), encoding="ascii") as f:
+                out.append(f.read())
         out += ["", "'---- the machine's lamps: number 1000 + node * 100 + LED index, one",
                 "'     table light (or several) per insert; core.vbs calls LampCallback",
                 "'     every tick with UseLamps = 0, and this reads ChangedLamps itself",
@@ -1549,6 +1552,8 @@ def gen(m, had, quiet=None, dof=None):
                 "\tSet PadLampState = CreateObject(\"Scripting.Dictionary\")",
                 "\tSet PadLampHome = CreateObject(\"Scripting.Dictionary\")",
                 "\tPadTick = 0"]
+        if m.get("batman_lights"):
+            out.append("\tPadInitBulbs")
         for num, names in sorted(lamp_groups(m).items()):
             out.append("\tPadLamps.Add \"%d\", Array(%s)" % (num, ", ".join(names)))
         # an insert the table shows some other way (a fader's bulb, a plastic's
@@ -1613,8 +1618,10 @@ def gen(m, had, quiet=None, dof=None):
                 "\t\tIf PadLamps.Exists(k) Then",
                 "\t\t\tFor Each o In PadLamps(k) : PadLampSet o, PadLampState(k) : Next",
                 "\t\tEnd If",
-                "\tNext",
-                "\tFor Each o In PadDark",
+                "\tNext"]
+        if m.get("batman_lights"):
+            out.append("\tPadRefreshPanel")
+        out += ["\tFor Each o In PadDark",
                 "\t\tIf o.State <> 0 Then o.State = 0",
                 "\tNext",
                 "End Sub",
