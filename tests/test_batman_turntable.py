@@ -98,7 +98,7 @@ Dim GameTime, InPos, ball(3), i, stepNo, loose, balls, dx, dy
 Set Controller = New Switches
 Set RotatingPFA = New Part : RotatingPFA.X = 309.7 : RotatingPFA.Y = 295.3
 Set UpdatePFA = New Part
-Set RPFA_BallLockPos1 = New Part : Set RPFA_BallLockPost = New Part
+Set RPFA_BallLockPos1 = New Part : RPFA_BallLockPos1.X = 190.8 : RPFA_BallLockPos1.Y = 401.1 : Set RPFA_BallLockPost = New Part
 Function GetBalls()
     GetBalls = balls
 End Function
@@ -161,6 +161,20 @@ PadLockRelease True : PadMoveLocks : PadLockRelease False : PadCheckExit
 Check Controller.state(1100), "switch opened before the ball left"
 ball(1).Y = 600 : PadCheckExit
 Check PadLeaving = 0 And Not Controller.state(1100), "hidden ball held the lock switch"
+' The release was asked for during the turn and its two seconds ran out before arrival.
+GameTime = 10000 : PadLockPostUp
+ActiveBall.X = 471 : ActiveBall.Y = 311 : PadLockEdge 1, True
+InPos = kTT_Batcave : UpdatePFA.Enabled = True : PadPickUp
+PadLockRelease True : PadLockRelease False
+GameTime = 12100 : PadLockPostUp
+InPos = kTT_TV : UpdatePFA.Enabled = False : PadAlignPost : PadMoveLocks
+Check PadLeaving = 1, "late release"
+ball(1).Y = ball(1).Y + 30 : PadCheckExit : PadLockPostUp
+Check PadLeaving = 0 And Not RPFA_BallLockPos1.Collidable, "post closed above a leaving ball"
+GameTime = 14200 : ball(1).Y = 401 : PadLockPostUp
+Check Not RPFA_BallLockPos1.Collidable, "post closed through a slow ball"
+ball(1).Y = 460 : PadLockPostUp
+Check RPFA_BallLockPos1.Collidable, "post did not reset after the slow ball"
 WScript.Echo "ok"
 """
 

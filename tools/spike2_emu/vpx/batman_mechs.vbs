@@ -155,12 +155,32 @@ End Sub
 Sub PadLockPostUp
 	If PadPostUntil = 0 Or PadPostHeld Or PadLeaving > 0 Or PadRiders > 0 Then Exit Sub
 	If GameTime < PadPostUntil Then Exit Sub
+	If Not PadExitClear() Then Exit Sub
+	Dim i
+	For i = 1 To 3
+		PadExitId(i) = 0
+	Next
 	PadPostUntil = 0
 	If InPos = kTT_TV And Not UpdatePFA.Enabled Then
 		RPFA_BallLockPos1.Collidable = True
 		RPFA_BallLockPost.Visible = True
 	End If
 End Sub
+
+' A ball opens its lock switch well before it reaches the post. The post
+' waits until every released ball has rolled past it or left the lane.
+Function PadExitClear()
+	Dim b, i
+	PadExitClear = False
+	For Each b In GetBalls
+		If b.Radius > 23 And b.X > 100 And b.X < 280 And b.Y > 215 And b.Y < RPFA_BallLockPos1.Y + b.Radius + 20 Then
+			For i = 1 To 3
+				If PadExitId(i) = b.ID Then Exit Function
+			Next
+		End If
+	Next
+	PadExitClear = True
+End Function
 
 Function PadRiding(ByVal id)
 	Dim i
@@ -243,6 +263,8 @@ Sub PadMoveLocks
 			PadExitId(i) = PadTransport(i).ID
 			PadSlotId(i) = 0
 			PadLeaving = PadLeaving + 1
+			' The turn can outlast the command. Time the post from here.
+			PadPostUntil = GameTime + 2000
 		End If
 		PadInTransit(i) = False
 		Set PadTransport(i) = Nothing
@@ -270,11 +292,6 @@ Sub PadCheckExit
 			Controller.Switch(1099 + i) = False
 			PadExitY(i) = 0
 			PadLeaving = PadLeaving - 1
-			If PadLeaving = 0 Then
-				For j = 1 To 3
-					PadExitId(j) = 0
-				Next
-			End If
 		End If
 	Next
 End Sub
