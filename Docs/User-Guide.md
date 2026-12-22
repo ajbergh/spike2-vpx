@@ -646,6 +646,14 @@ prepare a fresh copy. Do this for the beta's Deadpool Hell House or Foo Fighters
 Pro shaker changes. Re-export any front-end launch script that points to the
 previous copy.
 
+### Batman ’66 multiball
+
+Use **Choose table…** on the original 1.1.0 table to rebuild an older copy.
+Shoot the Batphone, then the Bat Computer with the Batcave facing you.
+Shoot the right loop each time Lock lights. On the third lock the turntable
+should carry all three balls around to the TV. They should roll clear before
+the post comes back up. Check that you can lock a ball again afterward.
+
 ### Prepare The Mandalorian LE
 
 1. In **Games**, import your Stern **The Mandalorian LE** SD-card image.
