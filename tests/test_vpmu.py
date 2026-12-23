@@ -703,3 +703,22 @@ def test_card_zip_with_raw_image_is_extracted_without_the_catalog(player, tmp_pa
     monkeypatch.setattr(player, "import_archive", Mock(return_value=game))
     monkeypatch.setattr(vpmu, "catalog", Mock(side_effect=AssertionError))
     assert player.read_source(path)[0] == game
+
+
+def test_table_that_wraps_its_own_vpmu_controller_names_the_set_from_a_constant():
+    script = """Const cGameName = "aiq_112h"            ' the VPMU set
+Const B2ScGameName = "aiq_112h"
+Class Translator
+    Public R
+    Public Property Let GameName(v) : R.GameName = v : End Property
+End Class
+Sub Start
+    Set Real = CreateObject("VPMU.Controller")
+    Real.GameName = cGameName
+    Set b = CreateObject("B2S.Server")
+End Sub
+"""
+    assert vpmu.script_set(script) == "aiq_112h"
+    assert not vpmu.script_set(script.replace("Real.GameName = cGameName", "Real.GameName = PickSet()"))
+    assert not vpmu.script_set(script.replace("Real.GameName = cGameName", "' Real.GameName = cGameName"))
+    assert not vpmu.script_set(script + "Real.GameName = B2ScGameName\n")
