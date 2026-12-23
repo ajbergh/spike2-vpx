@@ -412,16 +412,22 @@ temporary copy of your DirectOutput configuration with a row for the game. Your
 tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
 `directoutputconfig*.ini` files in the DOF folder.
 
-- **Side strips** follow the game's Expression Lighting blades. A game without
-  blades uses its speaker lights, then its colored playfield lamps, then its
-  general illumination. The speaker ring follows the speaker lights.
-- **Colors** are limited to red, green, blue, yellow, cyan, magenta and white,
-  with no dimming.
+- **Side strips** follow the game's Expression Lighting blades, in up to 24
+  parts a side. A game without blades uses its speaker lights. A game with
+  neither keeps your own strip rules. The speaker ring follows the speaker
+  lights, at a quarter of their brightness.
+- **Colors** are red, orange, yellow, green, cyan, blue, purple and white, at
+  the brightness the game gives them, so fades show as fades.
 - **Flippers, slingshots, pop bumpers, shaker, knocker, gear, fan and cabinet
   buttons** follow the game's own coils and button lamps, for outputs named that
   way in your configuration. Power and timing come from your existing rule.
 - Rules in your files for those outputs and strips are replaced in the copy only.
   All other rules are kept.
+
+The strips are colored by a small VPX plugin, **SPIKE 2 VPX cabinet strips**.
+The app copies it into `plugins\\spike2lights` in your VPX preference folder
+when a game first needs it, and enables it only for games started through the
+app. Uninstalling the app removes it.
 
 Blade lighting needs VPMU 1.2.13 or later; with an older VPMU the side strips follow
 the next source in that list. The log in **Settings** records what
@@ -503,7 +509,8 @@ as resolved paths.
 
 Uninstall from Windows **Installed apps** under the account that installed the
 app. It closes the app's own processes, removes any `Spike2Vpx.Controller`
-registration and UnSpike files left by earlier releases, and removes the app's
+registration and UnSpike files left by earlier releases, removes its cabinet
+strip plugin from your VPX preference folders, and removes the app's
 settings and library, logs, cached card images and native saves
 (`%LOCALAPPDATA%\Spike2Vpx\native`). Back up anything you want to keep.
 

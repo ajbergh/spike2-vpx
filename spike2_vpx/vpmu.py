@@ -230,6 +230,7 @@ def launch_args(exe, args, ini, temporary, home, vr):
     shutil.copyfile(ini, target)
     vpx.vpx_ini_set({"PinMAMEPath": str(home)}, section="Plugin.VPMU", path=target)
     vpx.vpx_ini_set({"Enable": 0}, section="Plugin.Spike2LCD", path=target)
+    vpx.vpx_ini_set({"Enable": 0}, section="Plugin.Spike2Lights", path=target)  # enabled with its zones
     vpx.vpx_ini_set({"AskToTurnOn": 0 if vr else 2}, section="PlayerVR", path=target)
     return [str(exe), *vpx.strip_ini_args(args), "-Ini", str(target)]
 

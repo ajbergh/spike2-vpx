@@ -51,8 +51,7 @@ exported again. See
 
 - DOF lighting and toys have been checked against Metallica game data and
   simulated outputs, not during gameplay or on a real cabinet.
-- DOF colors are limited to red, green, blue, yellow, cyan, magenta and white,
-  with no dimming.
+- The cabinet strip plugin has not been checked on a cabinet.
 - Blade lighting needs VPMU 1.2.13 or later.
 - An upgrade from an installed 0.9.2 has not been tested.
 - A locally built installer is unsigned. Only run a build you trust.

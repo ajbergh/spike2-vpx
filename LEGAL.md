@@ -25,6 +25,13 @@ the upstream license and third-party notices under licenses/vpmu.
 The VPMU emulator and VPX plugin are not part of the installer. Users install
 them separately or download them from VPMU's releases through the app.
 
+The installer includes the cabinet strip plugin (`tools/vpmu/lights`). Its
+color math follows
+[Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor)
+(MIT, Copyright (c) 2026 David Vanderburgh). It builds against the Visual
+Pinball X plugin headers carried in the pinned VPMU source, which are licensed
+GPLv3 or later, so the built plugin is distributed under those terms.
+
 The installer also bundles Python with Tcl/Tk (with its license file), pywin32
 and olefile, each under its own license terms.
 

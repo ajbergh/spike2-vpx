@@ -39,3 +39,19 @@ install(TARGETS vpmu-rombuilder DESTINATION .)
 
 install(FILES "${vpmu_SOURCE_DIR}/LICENSE" "${vpmu_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
         DESTINATION licenses/vpmu)
+
+# The cabinet strip plugin. It builds against the VPX plugin headers of the pinned VPMU source.
+if(WIN32)
+  add_library(spike2lights MODULE lights/lights.cpp)
+  target_include_directories(spike2lights PRIVATE
+    "${vpmu_SOURCE_DIR}/src/vpx-plugin/third-party" "${vpmu_SOURCE_DIR}/src/libpinmame")
+  target_compile_features(spike2lights PRIVATE cxx_std_20)
+  target_compile_definitions(spike2lights PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  set_target_properties(spike2lights PROPERTIES PREFIX "" OUTPUT_NAME plugin-spike2lights64
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  if(MINGW)
+    target_link_options(spike2lights PRIVATE -static)
+  endif()
+  install(TARGETS spike2lights DESTINATION plugins/spike2lights)
+  install(FILES lights/plugin.cfg DESTINATION plugins/spike2lights)
+endif()

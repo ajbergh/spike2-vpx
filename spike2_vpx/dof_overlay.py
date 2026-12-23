@@ -6,7 +6,7 @@ only the private launch profile points at it. Tables, VPX settings and DOF files
 """
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 import shutil
@@ -15,10 +15,13 @@ from xml.etree import ElementTree
 from spike2_vpx import dof_config
 from spike2_vpx.spike2_devices import COIL, LED
 
-# Conditions cannot show blends, so a zone shows one of the colors its red, green and blue lamps make.
-COLORS = (("#FF0000", (1, 0, 0)), ("#00FF00", (0, 1, 0)), ("#0000FF", (0, 0, 1)), ("#FFFF00", (1, 1, 0)),
-          ("#00FFFF", (0, 1, 1)), ("#FF00FF", (1, 0, 1)), ("#FFFFFF", (1, 1, 1)))
-SIDE_ZONES = 12
+# The colors the cabinet strip plugin picks between, in the order of a zone's E numbers.
+COLORS = ("#FF0000", "#FF8000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FFFFFF")
+FIRST_EVENT = 30000  # above the E numbers of backglasses, PuP packs and DOF files
+SIDE_ZONES = 24  # parts of a side strip: the blades' 48 pixels in pairs
+SPEAKER_PERCENT = 25  # the speaker ring at full level is far brighter than the strips
+# A button lamp below this is dark: VPMU gives each lamp a level from 0 to 255.
+DARK = 48
 _CHANNEL = re.compile(r"^(.*?)(?:\s*-\s*|\s+)(R|G|B|RED|GRN|GREEN|BLU|BLUE)$", re.I)
 
 # Cabinet output name -> the game's coil, or the lamps of its button.
@@ -88,16 +91,24 @@ class Lighting:
     speaker: tuple = ()
 
 
-def lighting(devices, *, blades_fitted=True):
-    """The pixels each strip follows: the side blades, else the speaker lights, else playfield colors.
+def lamp_numbers(rom, devices):
+    """VPMU moves Foo Fighters' speaker lights (node 7), whose own numbers are other lamps' too."""
+    if rom != "ff" and not rom.startswith("ff_"):
+        return devices
+    return [replace(d, number=d.number + 600) if d.kind == LED and d.node == 7 and d.number else d
+            for d in devices]
 
-    VPMU before 1.2.13 never lights the blade boards (*blades_fitted* false).
+
+def lighting(devices, *, blades_fitted=True):
+    """The pixels each strip follows: the side blades, else the speaker lights.
+
+    A game with neither leaves the user's own strip rules in place. VPMU before 1.2.13 never
+    lights the blade boards (*blades_fitted* false).
     """
     lamps = [d for d in devices if d.kind == LED and d.number]
-    colored = pixels(lamps)
     blades = {"L": [], "R": []}
     speaker = []
-    for name, channels in colored:
+    for name, channels in pixels(lamps):
         if match := re.match(r"(?i)express\w* lighting\s+([LR])\s*(\d+)", name):
             blades[match[1].upper()].append((int(match[2]), channels))
         elif re.match(r"(?i)speaker\b", name):
@@ -109,33 +120,33 @@ def lighting(devices, *, blades_fitted=True):
         return Lighting("expression lighting", left, right, speaker)
     if speaker:
         return Lighting("speaker lights", speaker, speaker, speaker)
-    playfield = [(name, channels) for name, channels in colored if "topper" not in name.casefold()]
-    every = tuple(channels for _, channels in playfield)
-    left, right = (tuple(c for name, c in playfield if re.search(rf"(?i)\b{side}\b", name))
-                   for side in ("left", "right"))
-    if every:
-        return Lighting("playfield color lamps", left or every, right or every)
-    white = tuple({"R": d.number, "G": d.number, "B": d.number} for d in lamps
-                  if re.search(r"(?i)\bGI\b", d.name))
-    return Lighting("general illumination" if white else "", white, white)
+    return Lighting("")
 
 
-def zone_rules(strip, zones, *, area):
-    """DOF settings for one strip column. Zone 0 is the bottom. No commas: DOF splits rows on them."""
-    zones = min(zones, len(strip))
-    rules = []
-    for zone in range(zones):
-        first, last = len(strip) * zone // zones, len(strip) * (zone + 1) // zones
-        lit = ["+".join(f"L{number}" for number in sorted({pixel[channel] for pixel in strip[first:last]}))
-               for channel in "RGB"]
-        top, bottom = 100 - 100 * (zone + 1) // zones, 100 - 100 * zone // zones
-        where = f" AT{top} AH{bottom - top} AW100" if area else ""
-        # White lamps drive all three channels, so only the white rule can ever match them.
-        colors = COLORS if len(set(lit)) > 1 else COLORS[-1:]
-        for color, wanted in colors:
-            parts = dict.fromkeys(f"(({sum_}){'>' if on else '='}0)" for sum_, on in zip(lit, wanted))
-            rules.append(f"({' and '.join(parts)}) {color}{where}")
-    return "/".join(rules)
+class Zones:
+    """The parts of strips that the plugin colors. Strips that show the same pixels share them."""
+
+    def __init__(self):
+        self.found = {}
+
+    def rules(self, strip, parts, *, area, percent=100):
+        """DOF settings for one strip column. Zone 0 is the bottom. No commas: DOF splits rows on them."""
+        parts = min(parts, len(strip))
+        rules = []
+        for part in range(parts):
+            first, last = len(strip) * part // parts, len(strip) * (part + 1) // parts
+            lit = tuple((pixel["R"], pixel["G"], pixel["B"]) for pixel in strip[first:last])
+            event = self.found.setdefault((lit, percent), FIRST_EVENT + len(self.found) * len(COLORS))
+            top, bottom = 100 - 100 * (part + 1) // parts, 100 - 100 * part // parts
+            where = f" AT{top} AH{bottom - top} AW100" if area else ""
+            # NOBOOL: the event's value is the color's brightness.
+            rules += [f"E{event + index} {color}{where} NOBOOL" for index, color in enumerate(COLORS)]
+        return "/".join(rules)
+
+    def text(self):
+        lines = [" ".join(["zone", str(event), str(percent), *(",".join(map(str, pixel)) for pixel in lit)])
+                 for (lit, percent), event in self.found.items()]
+        return "\n".join(lines) + "\n"
 
 
 @dataclass
@@ -225,7 +236,8 @@ def _toy_cell(role, cell, devices, numbers, rgb):
                  and re.match(rf"(?i){BUTTONS[role]}", d.name)]
         if not lamps:
             return None
-        return _retrigger(cell, "|".join(f"L{n}" for n in sorted(lamps)), " #FFFFFF" if rgb else "")
+        lit = "(" + " or ".join(f"(L{n}>{DARK})" for n in sorted(lamps)) + ")"
+        return _retrigger(cell, lit, " #FFFFFF" if rgb else "")
     number = next((n for name, n in numbers.items() if re.match(rf"(?i)(?:{COILS[role]})", name)), None)
     if number is not None:
         return _retrigger(cell, f"S{number}", " M70 MAX600" if role == "shaker" else "")
@@ -241,13 +253,14 @@ def _rows_for(ini, names):
     return None
 
 
-def build(destination, base, rom, title, read_devices, *, blades_fitted=True, log=None):
+def build(destination, base, rom, title, read_devices, *, blades_fitted=True, strip_plugin=True, log=None):
     """Write *destination*/directoutputconfig for one launch of set *rom*.
 
     *base* is the folder holding the user's directoutputconfig folder. Returns a summary, or an
     empty string when there is nothing to drive. *read_devices* returns the game's lights and
     coils, and is only called when there is a cabinet to drive. DirectOutput writes its own log to *log*,
-    which should outlive the launch.
+    which should outlive the launch. Strips are only driven when the *strip_plugin* that colors them
+    is in place; their zones are written to *destination*/lights.txt.
     """
     source = Path(base) / "directoutputconfig"
     files = dof_config.find_ini_files([source])
@@ -257,7 +270,7 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, lo
     cabinet = dof_config.xml_root(cabinet_path)
     toys = {(toy.findtext("Name") or "").strip().casefold(): toy.tag.casefold()
             for toy in cabinet.findall("./Toys/*")}
-    devices = read_devices()
+    devices = lamp_numbers(rom, read_devices())
     numbers = solenoids(devices)
     lights = lighting(devices, blades_fitted=blades_fitted)
     # The set's own row, else the user's row for this game, whose other effects are kept.
@@ -269,6 +282,7 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, lo
         if extra.is_file() and (extra.name.casefold().startswith(("tablemappings.", "directoutputshapes."))):
             shutil.copyfile(extra, target / extra.name)
     strips = mechanical = 0
+    zones = Zones()
     for number, path in files.items():
         copy = Path(shutil.copyfile(path, target / path.name))
         ini = _read_ini(copy)
@@ -289,11 +303,13 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, lo
                 if value is not None:
                     mechanical += value != "0"
                     cells[column] = value
-            elif rgb and (side := strip_role(name)):
+            elif strip_plugin and rgb and (side := strip_role(name)):
                 strip = getattr(lights, side)
                 if strip:
                     area = kind in ("ledstrip", "ws2811strip")
-                    cells[column] = zone_rules(strip, SIDE_ZONES if area and side != "speaker" else 1, area=area)
+                    ring = side == "speaker"
+                    cells[column] = zones.rules(strip, SIDE_ZONES if area and not ring else 1, area=area,
+                                                percent=SPEAKER_PERCENT if ring else 100)
                     strips += 1
         row = ",".join([rom, *cells])
         own = [index for index, name, _ in ini.rows if name.casefold() == rom.casefold()]
@@ -304,6 +320,8 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, lo
         copy.write_bytes(("\r\n".join(ini.lines) + "\r\n").encode(ini.encoding, errors="surrogateescape"))
     if not strips and not mechanical:
         return ""
+    if zones.found:
+        (Path(destination) / "lights.txt").write_text(zones.text(), encoding="ascii")
 
     settings = source / "GlobalConfig_B2SServer.xml"
     if log:

@@ -18,8 +18,8 @@ from xml.etree.ElementTree import ParseError, iterparse
 from zipfile import BadZipFile, ZipFile
 
 from spike2_vpx_setup import APP
-from spike2_vpx import (cabinet, dof_migration, dof_overlay, platforms, spike2_devices, standalone, storage, support,
-                         versions, vpmu, vpmu_display, vpmu_install, vpx)
+from spike2_vpx import (cabinet, dof_migration, dof_overlay, lights_plugin, platforms, spike2_devices, standalone,
+                        storage, support, versions, vpmu, vpmu_display, vpmu_install, vpx)
 
 LAUNCH, BEGINS = "Launch", "begins"
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
@@ -420,18 +420,43 @@ class Player:
             folder = standalone.vpmu_paths(exe, vpx.split_vpx_arguments(arguments))[0]
             plugin = standalone.read_plugin(folder / "plugin.cfg")
             blades = not plugin or standalone.version_number(plugin.version) >= (1, 2, 13)
+            strip_plugin = self.install_lights(standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
             summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
                                         lambda: spike2_devices.read(
                                             archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
-                                        blades_fitted=blades, log=self.setup.data / "logs" / "DirectOutput.log")
+                                        blades_fitted=blades, strip_plugin=strip_plugin,
+                                        log=self.setup.data / "logs" / "DirectOutput.log")
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
+                if (zones := temporary / "dof" / "lights.txt").is_file():
+                    vpx.vpx_ini_set({"Enable": 1, "Zones": str(zones)}, section=lights_plugin.SECTION, path=ini)
             self.setup.log.info("DOF for %s: %s", rom.name, summary or "no matching cabinet outputs")
             if summary and not blades:
                 self.setup.log.warning("VPMU %s leaves the side lighting boards dark. Install VPMU 1.2.13 "
                                        "or later.", plugin.version)
         except (OSError, ValueError, RuntimeError, ElementTree.ParseError):
             self.setup.log.warning("Could not prepare DOF lighting for %s", rom.name, exc_info=True)
+
+    def install_lights(self, preferences):
+        """Put the strip plugin in place and remember where, for uninstall. False leaves strips alone."""
+        try:
+            if not lights_plugin.install(preferences):
+                return False
+            target = str(lights_plugin.folder(preferences))
+
+            def remember(settings):
+                known = settings.get("lights_plugins")
+                known = known if isinstance(known, list) else []
+                if target in known:
+                    return False
+                settings["lights_plugins"] = [*known, target]
+                return True
+
+            self.setup.update_settings(remember)
+            return True
+        except OSError:
+            self.setup.log.warning("Could not install the cabinet strip plugin in %s", preferences, exc_info=True)
+            return False
 
     def rom_home(self, game):
         image = Path(game.image)

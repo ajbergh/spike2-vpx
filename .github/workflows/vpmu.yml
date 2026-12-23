@@ -20,6 +20,10 @@ on:
       - 'catalogs/CommunityPatches-*.json'
       - 'catalogs/VRRooms-*.json'
       - 'spike2_vpx/vpmu.py'
+      - 'spike2_vpx/dof_overlay.py'
+      - 'spike2_vpx/lights_plugin.py'
+      - 'tests/test_dof_overlay.py'
+      - 'tests/test_lights_plugin.py'
       - 'spike2_vpx/player.py'
       - 'tests/test_vpmu.py'
       - '.github/workflows/vpmu.yml'
@@ -72,4 +76,4 @@ jobs:
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --check
       - if: matrix.source == 'upstream'
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --upstream
-      - run: python -m pytest tests/test_vpmu.py tests/test_collection.py tests/test_community_patching.py tests/test_multiplatform.py tests/test_standalone.py -q
+      - run: python -m pytest tests/test_vpmu.py tests/test_collection.py tests/test_community_patching.py tests/test_multiplatform.py tests/test_standalone.py tests/test_dof_overlay.py tests/test_lights_plugin.py -q

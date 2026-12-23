@@ -6,5 +6,6 @@ installer/build/
 installer/Output/
 
 /vpmu-rombuilder.exe
+/plugins/
 
 /vpmu-patcher/

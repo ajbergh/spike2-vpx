@@ -50,6 +50,8 @@ local VPMU checkout can replace the fetch with
 cmake -S tools/vpmu -B installer/build/vpmu -A x64
 cmake --build installer/build/vpmu --config Release
 cmake --install installer/build/vpmu --config Release --prefix installer/build/vpmu-stage
+# The cabinet strip plugin, which tests/test_lights_plugin.py and a source checkout use.
+Copy-Item installer/build/vpmu-stage/plugins . -Recurse -Force
 Copy-Item installer/build/vpmu-stage/vpmu-rombuilder.exe . -Force
 .\vpmu-rombuilder.exe --catalog | Select-String dpool_116h
 python -m pytest tests/test_vpmu.py -q
