@@ -121,6 +121,20 @@ def pad_vpmu_set(script):
     return ""
 
 
+def _constant_game_name(script, controller):
+    """The set when *controller* takes its GameName from one string constant.
+
+    Only that variable's assignments count: a translator class around it may set GameName too.
+    """
+    values = re.findall(r'(?im)(?:^|:)[ \t]*' + controller + r'[ \t]*\.[ \t]*gamename[ \t]*=[ \t]*([^\r\n:\']*)', script)
+    if len(values) != 1 or not re.fullmatch(r"\w+", values[0].strip()):
+        return ""
+    constants = re.findall(
+        r'(?im)^[ \t]*(?:(?:public|private)[ \t]+)?const[ \t]+' + values[0].strip()
+        + r'[ \t]*=[ \t]*"(\w+)"[ \t]*(?=,|\'|\r?$)', script)
+    return constants[0].lower() if len(constants) == 1 else ""
+
+
 def script_set(script):
     if name := pad_vpmu_set(script):
         return name
@@ -136,6 +150,8 @@ def script_set(script):
               if len(controllers) == 1 and variable.casefold() == controllers[0].casefold()]
     if len(direct) == 1:
         return direct[0].lower()
+    if len(controllers) == 1 and (name := _constant_game_name(script, controllers[0])):
+        return name
     names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
     if len(names) == 1:
         constants = re.findall(
