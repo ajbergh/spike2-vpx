@@ -23,10 +23,8 @@ from spike2_vpx import dof_config, support, vpx
 UPSTREAM_VPX_BUILD = "10.9.0.7092"
 UPSTREAM_VPX_COMMIT = "0001745d2f3338b8fd14be5b464b79e17d4edbce"
 UPSTREAM_LIBDOF_COMMIT = "f2a80bf4570ee4476eab36dff46607d92c1c1aa9"
-UPSTREAM_LIBDOF_HEAD_VERIFIED = "087c636eb8d3c97596757f3c2f3df56514263507"
 
 NATIVE_PLUGIN_DLL = "plugin-dof64.dll"
-NATIVE_PLUGIN_CFG = "plugin.cfg"
 LIBDOF_DLL = "dof64.dll"
 LIBDOF_DEPENDENCY_DLLS = (
     "hidapi64.dll",
@@ -108,17 +106,8 @@ class CabinetCompatibility:
         return any(e.status == "unsupported" for e in self.entries)
 
     @property
-    def has_unknown(self) -> bool:
-        return any(e.status == "unknown" for e in self.entries)
-
-    @property
     def has_needs_qualification(self) -> bool:
         return any(e.status == "needs_qualification" for e in self.entries)
-
-    @property
-    def native_compatible(self) -> bool:
-        return not self.parse_error and not self.has_unsupported
-
 
 @dataclass(frozen=True)
 class Vpx109Context:
@@ -226,7 +215,6 @@ class MigrationResult:
     manifest_path: Path | None
     already_up_to_date: bool = False
     warnings: tuple[str, ...] = ()
-    validation_errors: tuple[str, ...] = ()
     message: str = ""
 
 
@@ -244,7 +232,6 @@ class DofSetupAssessment:
     state: str
     detail: str
     action: str
-    action_label: str
     vpx_context: Vpx109Context
     legacy_sources: tuple[LegacyDofSource, ...]
     native_compatibility: CabinetCompatibility | None
@@ -334,17 +321,6 @@ def _file_sha256(path: Path) -> str:
         while chunk := stream.read(65536):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _read_text_preserving_format(path: Path) -> tuple[str, str, str]:
-    raw = path.read_bytes()
-    newline = "\r\n" if b"\r\n" in raw else "\n"
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return raw.decode("utf-8-sig"), "utf-8-sig", newline
-    try:
-        return raw.decode("utf-8"), "utf-8", newline
-    except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace"), "cp1252", newline
 
 
 def safe_xml_parse(path: Path) -> ElementTree.Element:
@@ -1904,16 +1880,10 @@ def assess_dof_setup(
     )))
 
     def result(state: str, detail: str, action: str = "configure_dof") -> DofSetupAssessment:
-        labels = {
-            "configure_dof": "Configure DOF…",
-            "import_dof": "Import existing configuration…",
-            "repair_dof": "Repair configuration…",
-        }
         return DofSetupAssessment(
             state=state,
             detail=detail,
             action=action,
-            action_label=labels[action],
             vpx_context=ctx,
             legacy_sources=legacy_sources,
             native_compatibility=native_compat,

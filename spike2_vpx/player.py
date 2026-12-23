@@ -102,7 +102,6 @@ def folder_images(folder):
 class Player:
     def __init__(self, setup):
         self.setup = setup
-        self.last_session_started = False
 
     def library(self):
         rows = self.setup.settings.get("games")
@@ -598,7 +597,6 @@ class Player:
 
         self.setup.log.info("%s %s: %s, table %s, SD card %s", LAUNCH, BEGINS, game.title,
                             Path(game.vpmu_table).name, game.image_version or "of unknown version")
-        self.last_session_started = False
         try:
             result = self._play(game, report, vpx_arguments, vr, display_changes)
         except BaseException as exc:
@@ -691,7 +689,6 @@ class Player:
             if not platforms.external(rom.name):
                 self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"))
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
-                self.last_session_started = True
                 progress("Playing in Visual Pinball X with VPMU", True)
                 result = process.wait()
         if not result:

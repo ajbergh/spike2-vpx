@@ -299,7 +299,7 @@ class PlayerWindow:
         self.game_title.pack(anchor="w")
         self.game_facts = ttk.Label(hero, style="Hint.TLabel", wraplength=380, justify="left")
         self.game_facts.pack(anchor="w", pady=(4, 0))
-        image = self.image_panel = ttk.LabelFrame(detail, text="Prepare image", padding=10)
+        image = ttk.LabelFrame(detail, text="Prepare image", padding=10)
         image.pack(fill="x", pady=(0, 8))
         images = ttk.Frame(image)
         images.pack(fill="x", pady=(8, 0))
@@ -309,7 +309,7 @@ class PlayerWindow:
         self.folder_button.pack(side="left", padx=(0, 8))
         ttk.Button(images, text="Get image from Stern", command=self.get_image).pack(side="left")
 
-        table = self.table_panel = ttk.LabelFrame(detail, text="Prepare table", padding=10)
+        table = ttk.LabelFrame(detail, text="Prepare table", padding=10)
         table.pack(fill="x", pady=(0, 8))
         pairing = ttk.Frame(table)
         pairing.pack(fill="x", pady=(8, 0))
@@ -1302,7 +1302,7 @@ class PlayerWindow:
         if self.tabs.select() == str(self.cabinet_page):
             self.refresh_screens()
         if self.tabs.select() == str(self.dof_page):
-            self.dof.refresh_async(scan=True)
+            self.dof.refresh_async()
         if self.tabs.select() == str(self.tables_page):
             self.filter_supported_tables()
         self.update_buttons()

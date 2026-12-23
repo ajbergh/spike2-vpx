@@ -15,7 +15,6 @@ from spike2_vpx import dof_migration, standalone, vpx
 
 APP = Path(__file__).resolve().parent
 VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinbal")
-VPX_NATIVE_RELEASES = "https://github.com/vpinball/vpinball/releases"
 MIN_WINDOWS_BUILD = 17763  # Windows 10 version 1809 (LTSC 2019)
 REQUIRED_ROWS = ("vpx",)
 ROWS = {
@@ -201,10 +200,6 @@ class Setup:
     def set_vr(self, on):
         self.settings["vr"] = bool(on)
         self.save()
-
-    def dof_legacy_source(self):
-        saved = self.settings.get("dof_legacy_source")
-        return saved.strip() if isinstance(saved, str) and saved.strip() else ""
 
     def set_dof_legacy_source(self, path):
         clean = str(path or "").strip()

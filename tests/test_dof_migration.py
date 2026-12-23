@@ -651,9 +651,9 @@ def test_dof_page_optional_setup_readiness_and_browsed_source(tmp_path, monkeypa
         assert app.dof_assessment is page.assessment
         assert page.import_button.instate(["disabled"])
         monkeypatch.setattr(dof.filedialog, "askdirectory", lambda **_kwargs: str(legacy_root))
-        monkeypatch.setattr(page, "refresh_async", lambda scan=True: page.refresh())
+        monkeypatch.setattr(page, "refresh_async", lambda: page.refresh())
         page.browse_legacy_source()
-        assert app.dof_legacy_source() == str(legacy_root)
+        assert app.settings["dof_legacy_source"] == str(legacy_root)
         assert changed == [True]
         assert page.assessment.state == "Legacy DOF detected"
         assert page.import_button.instate(["!disabled"])
