@@ -5,24 +5,25 @@ VPMU ROM set from your own game software, pairs it with a ready-made VPMU
 table and starts both in VPX. The [VPMU](https://github.com/VPMUnleashed/vpmu)
 plugin inside VPX runs the game, its display and its sound.
 
-> **This branch is VPMU-only and unreleased.** It differs from the published
-> 0.9.2 release described next. Run it [from source](Docs/Development.md#run-from-a-source-checkout)
-> or [build the installer yourself](Docs/Development.md#build-a-windows-installer).
+## SPIKE 2 VPX 1.0.0-beta
 
-## SPIKE 2 VPX 0.9.2
+[Release notes](Docs/Release-Notes-1.0.0-beta.md)
 
-[Release notes](Docs/Release-Notes-0.9.2.md) · [Packages and checksums](https://github.com/ajbergh/spike2-vpx/releases)
+1.0.0-beta is the VPMU-only build and is **not yet published**. Run it
+[from source](Docs/Development.md#run-from-a-source-checkout) or
+[build the installer yourself](Docs/Development.md#build-a-windows-installer).
+The rest of this README describes this build.
 
-The published 0.9.2 release is the dual-engine release (UnSpike and VPMU).
-The rest of this README describes the VPMU-only branch, so use the
-[release notes](Docs/Release-Notes-0.9.2.md) for 0.9.2.
+The latest published release is 0.9.2, the dual-engine release (UnSpike and
+VPMU). See its [release notes](Docs/Release-Notes-0.9.2.md) and
+[packages and checksums](https://github.com/ajbergh/spike2-vpx/releases).
 
 ### Download the published 0.9.2 release
 
 - [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe)
 - [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe.sha256)
 
-## What the VPMU-only branch does
+## What this build does
 
 - Imports a Stern SD-card image (`.raw` or ZIP) or a prepared VPMU ROM ZIP and
   saves a verified ROM set.

@@ -173,7 +173,7 @@ separately before release.
 
 Use **Actions → Windows installer → Run workflow** to build an installer. Leave
 the version field blank to build the version in the repository's `VERSION`
-file, currently `0.9.2`, or enter another version. The workflow runs the tests,
+file, currently `1.0.0-beta`, or enter another version. The workflow runs the tests,
 builds the installer and smoke-tests the per-user install. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section. To include an
 in-place upgrade, enter an earlier native release tag in
