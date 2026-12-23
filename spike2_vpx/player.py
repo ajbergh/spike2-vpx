@@ -386,6 +386,26 @@ class Player:
                              f"the import. Checked {ini}.")
         return home
 
+    def installed_games(self):
+        """Games for the playable VPMU sets in VPX's PinMAME folder. Nothing is saved or changed."""
+        try:
+            roms = self.import_home() / "roms"
+            archives = sorted(p for p in roms.iterdir() if p.suffix.casefold() == ".zip" and p.is_file())
+        except (OSError, ValueError):
+            return []
+        games = []
+        for path in archives:
+            try:
+                # Launch verifies the data. Reading every image here would take minutes.
+                rom = vpmu.inspect_set(path, allow_card=True, check_data=False)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                self.setup.log.debug("Not an installed VPMU set: %s. %s", path, exc)
+                continue
+            # VPX loads a set by its file name, so a renamed ZIP is not installed.
+            if rom and path.stem.casefold() == rom.name:
+                games.append(Game(rom.title, str(path), imported_set=rom.name, image_version=rom.version))
+        return games
+
     def rom_home(self, game):
         image = Path(game.image)
         if game.imported_set and image.parent.name.casefold() == "roms":

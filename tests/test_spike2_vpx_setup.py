@@ -446,6 +446,7 @@ class UnsavedChangesTest(unittest.TestCase):
         window = Mock(busy=False, vpmu_player_ready=True, checks={})
         window.file_present.return_value = True
         window.availability.issues = {}
+        window.availability.unpaired = []
         status = lambda: self.player.library_status(window, game)
         self.assertEqual(status(), "Ready")
         window.availability.issues[game] = "Missing script"

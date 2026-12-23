@@ -60,8 +60,11 @@ def machine_rom(key):
     return RomSet(key, key, "", {name: tuple(spec) for name, spec in row["files"].items()})
 
 
-def inspect_set(path, expected=None, *, allow_card=False, builder_only=False):
-    """Identify by the ROMs themselves, including renamed ZIPs. Never extract members."""
+def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, check_data=True):
+    """Identify by the ROMs themselves, including renamed ZIPs. Never extract members.
+
+    check_data=False reads only the ZIP directory, for listing sets without reading their data.
+    """
     try:
         with ZipFile(path) as archive:
             entries = [i for i in archive.infolist() if not i.is_dir()]
@@ -93,7 +96,7 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False):
                 raise ValueError("Unknown or incomplete SPIKE 2 ROM set. Check the VPMU version and CRCs.")
             if expected and matches[0].name != expected:
                 raise ValueError(f"This table requires {expected}, but the image contains {matches[0].name}.")
-            if bad := archive.testzip():
+            if check_data and (bad := archive.testzip()):
                 raise ValueError(f"VPMU CRC check failed for {bad}.")
             return matches[0]
     except BadZipFile as exc:
