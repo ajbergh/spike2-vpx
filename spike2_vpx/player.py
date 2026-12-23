@@ -569,6 +569,17 @@ class Player:
                 temporary.unlink(missing_ok=True)
         return warnings
 
+    def replacement_table(self, game):
+        """The one table beside a missing one that runs the same set, such as a newer version of it."""
+        found = []
+        for path in sorted(Path(game.vpmu_table).parent.glob("*.vpx")):
+            try:
+                self.prepare_table(game, path)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                continue
+            found.append(path)
+        return found[0] if len(found) == 1 else None
+
     def prepare_table(self, game, path):
         """Check that a table loads this game's ROM set and pair it."""
         table = file_of_type(path, ".vpx")

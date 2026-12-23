@@ -1826,11 +1826,30 @@ class PlayerWindow:
 
     def choose_table(self):
         game = self.game
-        path = filedialog.askopenfilename(parent=self.root, title=f"Choose a VPX table for {game.name}",
-                                          filetypes=[("Visual Pinball X table", "*.vpx")])
-        if not path:
+        old = Path(game.vpmu_table) if game.vpmu_table else None
+        if not old or old.is_file():
+            self.browse_table(game)
             return
 
+        def offer(found):
+            if found and messagebox.askyesno(
+                    "Table not found", f"{old.name} is no longer there.\n\nUse {found.name} from the same folder?",
+                    parent=self.root):
+                self.pair_table(game, found)
+            else:
+                self.browse_table(game)
+
+        self.start(lambda: self.player.replacement_table(game), offer, "Looking for the table…")
+
+    def browse_table(self, game):
+        folder = Path(game.vpmu_table).parent if game.vpmu_table else None
+        path = filedialog.askopenfilename(parent=self.root, title=f"Choose a VPX table for {game.name}",
+                                          filetypes=[("Visual Pinball X table", "*.vpx")],
+                                          **({"initialdir": str(folder)} if folder and folder.is_dir() else {}))
+        if path:
+            self.pair_table(game, path)
+
+    def pair_table(self, game, path):
         def work():
             prepared = self.player.prepare_table(game, path)
             self.player.save(prepared)

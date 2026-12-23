@@ -707,7 +707,7 @@ def test_card_zip_with_raw_image_is_extracted_without_the_catalog(player, tmp_pa
 
 def test_table_that_wraps_its_own_vpmu_controller_names_the_set_from_a_constant():
     script = """Const cGameName = "aiq_112h"            ' the VPMU set
-Const B2ScGameName = "aiq_112h"
+Const B2ScGameName = "local"
 Class Translator
     Public R
     Public Property Let GameName(v) : R.GameName = v : End Property
@@ -722,3 +722,31 @@ End Sub
     assert not vpmu.script_set(script.replace("Real.GameName = cGameName", "Real.GameName = PickSet()"))
     assert not vpmu.script_set(script.replace("Real.GameName = cGameName", "' Real.GameName = cGameName"))
     assert not vpmu.script_set(script + "Real.GameName = B2ScGameName\n")
+
+
+@pytest.mark.parametrize("use", [
+    'Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameName\nFlexDMD.GameName = cTableName',
+    'Set Controller = CreateObject("VPMU.Controller")\nController.GameName = cGameName\n'
+    'With Controller\n    .GameName = cGameName\nEnd With',
+    'Set Controller = CreateObject("VPMU.Controller")\nWith Controller\n    .GameName = "TEST_123H"\nEnd With\n'
+    'With FlexDMD\n    .GameName = "Table: it\'s here"\nEnd With',
+    'If VR Then\n  Set Controller = CreateObject("VPMU.Controller")\nElse\n'
+    '  Set Controller = CreateObject("VPMU.Controller")\nEnd If\nController.GameName = cGameName \' set',
+])
+def test_only_the_vpmu_controllers_own_game_name_counts(use):
+    assert vpmu.script_set('Const cGameName = "test_123h"\n' + use) == "test_123h"
+
+
+def test_a_renamed_table_beside_the_missing_one_is_offered(player, tmp_path, monkeypatch):
+    known = vpmu.RomSet("test_123h", "test_game", "1.23.0", {})
+    monkeypatch.setattr(vpmu, "catalog", lambda: {known.name: known})
+    newer = tmp_path / "table v1.32.vpx"
+    script = 'Set c = CreateObject("VPMU.Controller")\nc.GameName = "%s"'
+    monkeypatch.setattr("spike2_vpx.vpx.embedded_script",
+                        lambda path: script % (known.name if "v1.3" in path.name else "other"))
+    newer.touch()
+    (tmp_path / "another game.vpx").touch()
+    game = Game(known.title, "card.raw", vpmu_table=str(tmp_path / "table v1.22.vpx"), imported_set=known.name)
+    assert player.replacement_table(game) == newer
+    (tmp_path / "table v1.33.vpx").touch()
+    assert player.replacement_table(game) is None
