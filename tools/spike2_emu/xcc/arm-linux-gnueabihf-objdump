@@ -1,3 +1,0 @@
-#!/bin/bash
-# The Debian name for Fedora's ARM objdump (buildgl.sh); see arm-linux-gnueabihf-gcc.
-exec arm-linux-gnu-objdump "$@"
