@@ -147,6 +147,20 @@ has its own `pinmame/roms` directory, VPX uses it first, so the app verifies the
 set there or hard-links the imported ZIP into it. A hard link needs both on the
 same drive.
 
+## Installed ROMs
+
+The app looks for ROM sets VPMU can play in the `roms` folder under VPX's
+**PinMAME Folder** (PinMAME plugin settings, VPX 10.9). SPIKE 2, Chicago Gaming
+and Pedretti sets appear in **Games** as **Installed … · Needs table**, and
+**Supported Tables** marks them **Installed**; choose **Installed ROMs** there to
+show only those. Select the game and **Choose table…** to add it to your library.
+
+Detection reads ZIP directories only and changes nothing. A set must be stored
+(uncompressed), complete and named after the set, such as `dpool_116.zip`.
+SPIKE 1 and ordinary PinMAME ROMs are not listed. Select **Check again** in
+**Setup** after installing ROMs or changing the PinMAME Folder. An installed set
+stays listed after **Remove pairing…**.
+
 ## Add a table
 
 Choose **Add table…** in **Games** or **Supported Tables**. From a

@@ -153,6 +153,7 @@ class PlayerWindow:
         self.player = Player(setup)
         self.results = queue.Queue()
         self.saved = []
+        self.installed = []  # ROM sets found by the last setup check
         self.visible_games = []
         self.card_buttons = []
         self.file_snapshot = None
@@ -418,6 +419,8 @@ class PlayerWindow:
             description = f"{system} {title} {identifier} {label} {row.context} {row.detail} {row.rom}"
             if not all(term in description.replace("_", " ").casefold() for term in terms):
                 continue
+            if row.rom in self.availability.installed:
+                label += "  ·  Installed"
             self.catalog_rows[key] = row
             self.catalog.insert("", "end", iid=key, values=(system, title, identifier, label))
         if selected and selected[0] in self.catalog_rows:
@@ -1309,21 +1312,15 @@ class PlayerWindow:
 
     def reload_library(self, select=None):
         self.saved = self.player.library()
-        mode = self.library_filter.get()
-        if mode == "Favorites":
-            self.visible_games = [game for game in self.saved if game.favorite]
-        elif mode == "Recently played":
-            self.visible_games = sorted((game for game in self.saved if game.last_played),
-                                        key=lambda game: game.last_played, reverse=True)
-        else:
-            self.visible_games = sorted(self.saved, key=lambda game: (not game.favorite, game.name.casefold()))
         # A worker that just ran (a setup check or a game) already checked these files.
         snapshot, self.file_snapshot = self.file_snapshot, None
         cached_sets, self.set_snapshot = self.set_snapshot, None
         self.presence = dict(snapshot or {})
         try:
             self.availability = readiness.Library(self.saved, self.setup.settings,
-                                                  self.releases.profile, self.file_present, cached_sets)
+                                                  self.releases.profile, self.file_present, cached_sets,
+                                                  self.installed)
+            self.visible_games = self.games_in_view()
             self.update_cards()
             self.library_hint.configure(text="" if self.visible_games else "No games in this view.")
             self.show_game(select)
@@ -1334,6 +1331,16 @@ class PlayerWindow:
             self.collection.refresh()
         elif self.tabs.select() == str(self.tables_page):
             self.filter_supported_tables()
+
+    def games_in_view(self):
+        mode = self.library_filter.get()
+        if mode == "Favorites":
+            return [game for game in self.saved if game.favorite]
+        if mode == "Recently played":
+            return sorted((game for game in self.saved if game.last_played),
+                          key=lambda game: game.last_played, reverse=True)
+        return sorted([*self.saved, *self.availability.unpaired],
+                      key=lambda game: (not game.favorite, game.name.casefold()))
 
     def update_cards(self):
         """Reuse the existing card buttons. Tk widgets are slow to destroy and recreate."""
@@ -1368,6 +1375,8 @@ class PlayerWindow:
         if not self.file_present(game.image):
             return "Needs attention"
         if not game.vpmu_table or not self.file_present(game.vpmu_table):
+            if game in self.availability.unpaired:
+                return f"Installed {game.imported_set}  ·  Needs table"
             return "Needs table"
         if self.vpmu_player_ready and self.availability.issues.get(game):
             return "Check VPMU setup"
@@ -1625,12 +1634,14 @@ class PlayerWindow:
     def with_library_snapshot(self, work):
         """Wrap setup work for a worker thread.
 
-        After the work, it checks which saved images and tables exist, so the UI thread does not.
+        After the work, it looks for installed ROM sets and checks which saved images and tables
+        exist, so the UI thread does not.
         """
         def run():
             try:
                 return work()
             finally:
+                self.installed = self.player.installed_games()
                 self.file_snapshot = self.library_files()
         return run
 

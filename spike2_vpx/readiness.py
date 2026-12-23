@@ -6,7 +6,7 @@ from pathlib import Path
 from spike2_vpx import collection, platforms, standalone, vpmu, vpmu_install
 
 
-FILTERS = ("All listings", "VPMU playback", "ROM builder only", "Paired VPMU sets", "Missing requirements")
+FILTERS = ("All listings", "VPMU playback", "ROM builder only", "Installed ROMs", "Paired VPMU sets", "Missing requirements")
 
 
 @dataclass(frozen=True)
@@ -37,16 +37,22 @@ def inspect_profile(data, exe, args):
 class Library:
     """Snapshot once per library reload. Filtering never probes drives or runs a builder."""
 
-    def __init__(self, games, settings, profile, present, cached_sets=None):
+    def __init__(self, games, settings, profile, present, cached_sets=None, installed=()):
         self.profile = profile
         self.sets = {}
         self.issues = {}
         self.images = set()
         self.paired = set()
         self.playable = set()
-        for game in games:
-            key = (cached_sets[game] if cached_sets is not None and game in cached_sets
-                   else collection.cached(game, settings))
+        keys = {game: cached_sets[game] if cached_sets is not None and game in cached_sets
+                else collection.cached(game, settings) for game in games}
+        installed = [game for game in installed if present(game.image)]
+        self.installed = {game.imported_set for game in installed}
+        # Installed sets that no library entry covers yet.
+        paired_sets = set(keys.values())
+        self.unpaired = [game for game in installed if game.imported_set not in paired_sets]
+        keys.update((game, game.imported_set) for game in self.unpaired)
+        for game, key in keys.items():
             self.sets[game] = key
             self.issues[game] = profile.issue(key, game.vpmu_table, present)
             image = present(game.image)
@@ -76,5 +82,6 @@ class Library:
         if platforms.machine(row.rom).get("platform") == "spike1":
             return choice == "ROM builder only"
         return (choice == "VPMU playback"
+                or choice == "Installed ROMs" and row.rom in self.installed
                 or choice == "Paired VPMU sets" and row.rom in self.paired
                 or choice == "Missing requirements" and row.rom not in self.playable)
