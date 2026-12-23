@@ -121,18 +121,56 @@ def pad_vpmu_set(script):
     return ""
 
 
-def _constant_game_name(script, controller):
-    """The set when *controller* takes its GameName from one string constant.
+def _statements(script):
+    """The script's statements without comments. Quoted text is never split."""
+    for line in script.splitlines():
+        statement = ""
+        for token in re.findall(r'"(?:[^"]|"")*"?|\'.*|:|[^"\':]+', line):
+            if token.startswith("'"):
+                break
+            if token == ":":
+                yield statement.strip()
+                statement = ""
+            else:
+                statement += token
+        yield statement.strip()
 
-    Only that variable's assignments count: a translator class around it may set GameName too.
+
+def controller_set(script):
+    """The set that the script's own VPMU.Controller is given.
+
+    Only that variable's GameName counts, so FlexDMD, PuP or a wrapper class may set theirs.
+    Every value must be a string, or a constant holding one, and they must all agree.
     """
-    values = re.findall(r'(?im)(?:^|:)[ \t]*' + controller + r'[ \t]*\.[ \t]*gamename[ \t]*=[ \t]*([^\r\n:\']*)', script)
-    if len(values) != 1 or not re.fullmatch(r"\w+", values[0].strip()):
+    controllers, assignments, constants, blocks = set(), [], {}, []
+    for statement in _statements(script):
+        if match := re.match(r'(?i)set\s+(\w+)\s*=\s*createobject\s*\(\s*"VPMU\.Controller"\s*\)$', statement):
+            controllers.add(match[1].casefold())
+        elif match := re.match(r"(?i)with\s+(.+)$", statement):
+            blocks.append(match[1].strip().casefold())
+        elif re.match(r"(?i)end\s+with$", statement):
+            del blocks[-1:]
+        elif match := re.match(r"(?i)(\w*)\s*\.\s*gamename\s*=(.*)$", statement):
+            owner = match[1].casefold() or (blocks[-1] if blocks else "")
+            assignments.append((owner, match[2].strip()))
+        elif match := re.match(r"(?i)(?:(?:public|private)\s+)?const\s+(.*)$", statement):
+            for part in re.findall(r'(?:"(?:[^"]|"")*"|[^,"])+', match[1]):
+                name, _, value = part.partition("=")
+                constants.setdefault(name.strip().casefold(), []).append(value.strip())
+    if len(controllers) != 1:
         return ""
-    constants = re.findall(
-        r'(?im)^[ \t]*(?:(?:public|private)[ \t]+)?const[ \t]+' + values[0].strip()
-        + r'[ \t]*=[ \t]*"(\w+)"[ \t]*(?=,|\'|\r?$)', script)
-    return constants[0].lower() if len(constants) == 1 else ""
+    names = set()
+    for owner, value in assignments:
+        if owner not in controllers:
+            continue
+        if value.casefold() == "padvpmuset":
+            return ""  # PAD's wrapper is checked as a whole by pad_vpmu_set.
+        if re.fullmatch(r"\w+", value):
+            declared = constants.get(value.casefold(), [])
+            value = declared[0] if len(declared) == 1 else ""
+        literal = re.fullmatch(r'"(\w+)"', value)
+        names.add(literal[1].lower() if literal else "")
+    return names.pop() if len(names) == 1 else ""
 
 
 def script_set(script):
@@ -140,34 +178,9 @@ def script_set(script):
         return name
     # Some table authors create VPMU.Controller directly and assign its
     # GameName instead of using PAD's wrapper or spike2.vbs.
-    controllers = re.findall(
-        r'(?im)^[ \t]*set[ \t]+(\w+)[ \t]*=[ \t]*createobject[ \t]*'
-        r'\([ \t]*"VPMU\.Controller"[ \t]*\)[ \t]*(?:\'[^\r\n]*)?\r?$', script)
-    direct_sets = re.findall(
-        r'(?im)^[ \t]*(\w+)[ \t]*\.[ \t]*gamename[ \t]*=[ \t]*"(\w+)"'
-        r'[ \t]*(?:\'[^\r\n]*)?\r?$', script)
-    direct = [name for variable, name in direct_sets
-              if len(controllers) == 1 and variable.casefold() == controllers[0].casefold()]
-    if len(direct) == 1:
-        return direct[0].lower()
-    if len(controllers) == 1 and (name := _constant_game_name(script, controllers[0])):
+    if name := controller_set(script):
         return name
     names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
-    if len(names) == 1:
-        constants = re.findall(
-            r'(?im)^[ \t]*(?:(?:public|private)[ \t]+)?const[ \t]+cgamename[ \t]*=[ \t]*'
-            r'"(\w+)"[ \t]*(?=,|\'|\r?$)', script)
-        inline = re.findall(
-            r'(?im)^[ \t]*set[ \t]+(\w+)[ \t]*=[ \t]*createobject[ \t]*'
-            r'\([ \t]*"VPMU\.Controller"[ \t]*\)[ \t]*:[ \t]*'
-            r'\1[ \t]*\.[ \t]*gamename[ \t]*=[ \t]*cgamename[ \t]*(?:\'[^\r\n]*)?\r?$', script)
-        creations = re.findall(
-            r'(?im)^[ \t]*set[ \t]+\w+[ \t]*=[ \t]*createobject[ \t]*'
-            r'\([ \t]*"VPMU\.Controller"[ \t]*\)[ \t]*(?=:|\'|\r?$)', script)
-        assignments = re.findall(
-            r'(?im)(?:^[ \t]*|:[ \t]*)(?:\w+[ \t]*)?\.[ \t]*gamename[ \t]*=', script)
-        if len(constants) == len(inline) == len(creations) == len(assignments) == 1:
-            return constants[0].lower()
     if len(names) != 1 or not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"spike2\.vbs"', script):
         return ""
     return names[0].lower()
