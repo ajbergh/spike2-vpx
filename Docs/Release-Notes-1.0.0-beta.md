@@ -38,6 +38,13 @@ been published yet.
   through DOF for SPIKE 2 games, without changing your tables, VPX settings or
   DOF files.
 
+### Changed
+
+- Playing or applying a layout changes only the Stern LCD settings in a table's
+  `.ini`. Your point of view and other table settings are kept.
+- The **B2S backglass screen** choice in **Cabinet** writes the table's `.res`.
+  See [Backglass](User-Guide.md#backglass).
+
 ## Upgrading
 
 Back up your library, saves and original cards first, then run the installer

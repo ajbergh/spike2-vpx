@@ -640,7 +640,7 @@ class PlayerWindow:
         page.columnconfigure(1, weight=1)
         ttk.Label(page, text="Cabinet display setup", style="Section.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(page, text="Identify your screens, choose where the Stern LCD appears, then test and save.",
+        ttk.Label(page, text="Identify your screens, choose where the Stern LCD and backglass appear, then test and save.",
                   wraplength=620).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 14))
         self.screen_vars = {}
         self.reserved_screens = {}
@@ -653,7 +653,7 @@ class PlayerWindow:
         mode.grid(row=2, column=1, sticky="w", padx=16)
         mode.bind("<<ComboboxSelected>>", lambda _: self.check_layout())
         for row, role in enumerate(cabinet.ROLES, start=3):
-            ttk.Label(page, text="Stern LCD screen").grid(row=row, column=0, sticky="w", pady=7)
+            ttk.Label(page, text=f"{cabinet.ROLES[role]} screen").grid(row=row, column=0, sticky="w", pady=7)
             self.screen_vars[role] = tk.StringVar()
             box = ttk.Combobox(page, textvariable=self.screen_vars[role], state="readonly", width=42)
             box.grid(row=row, column=1, sticky="w", padx=16)
@@ -819,6 +819,9 @@ class PlayerWindow:
                 text = "VPX will render the Stern LCD inside the table."
             else:
                 text = "No spare screen is available. VPX will render the Stern LCD inside the table."
+            if "backglass" in roles:
+                text += (f" B2S Server will show each table's .directb2s on "
+                         f"{cabinet.screen_name(roles['backglass'])}.")
             self.cabinet_hint.configure(text=text)
 
     def vpmu_playfield_size(self):
@@ -925,7 +928,7 @@ class PlayerWindow:
             changes = []
             seen = set()
             for game in self.player.library():
-                if not game.vpmu_table or platforms.external(game.imported_set):
+                if not game.vpmu_table:
                     continue
                 for change in self.player.vpmu_display_plan(game, vr=False):
                     if change.path in seen:
@@ -938,18 +941,25 @@ class PlayerWindow:
                 messagebox.showinfo("Apply VPMU display", "Paired SPIKE 2 tables are already up to date.",
                                     parent=self.root)
                 return
-            listing = "\n".join(str(change.path) + (" (replace; backup created)" if change.before is not None
-                                                   else " (create)") for change in changes)
+            def action(change):
+                if change.replaces:
+                    return "replace; backup created"
+                if change.after is None:
+                    return "remove"
+                return "create" if change.before is None else "edit"
+
+            listing = "\n".join(f"{change.path} ({action(change)})" for change in changes)
             if not messagebox.askokcancel("Apply VPMU display",
-                                          "Apply the saved layout to these files? Replaced files may contain "
-                                          f"other table settings, which will not be retained.\n\n{listing}",
+                                          "Apply the saved layout to these files? Other settings in an .ini "
+                                          f"file are kept.\n\n{listing}",
                                           parent=self.root):
                 return
             backups = vpmu_display.apply(changes, replace_existing=True)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             messagebox.showerror("Apply VPMU display", str(exc), parent=self.root)
             return
-        self.summary.configure(text=f"Updated {len(changes)} VPMU display files; created {len(backups)} backups.")
+        saved = f" Backed up {len(backups)} replaced files." if backups else ""
+        self.summary.configure(text=f"Updated {len(changes)} display files.{saved}")
 
     def load_profile(self):
         profile = self.profile.get()
@@ -1002,6 +1012,8 @@ class PlayerWindow:
         else:
             primary = next((monitor for monitor in self.screens if monitor["primary"]), self.screens[0])
             preview = [(primary, f"{cabinet.ROLES['lcd']} · In-table (VPX)")]
+        if "backglass" in roles:
+            preview.insert(0, (roles["backglass"], cabinet.ROLES["backglass"]))
         self.show_screens(preview, full=True)
 
     def dismiss_screens(self, _event=None):
@@ -1960,9 +1972,9 @@ class PlayerWindow:
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             messagebox.showerror("VPMU display", str(exc), parent=self.root)
             return
-        existing = [change.path for change in display_changes if change.before is not None]
+        existing = [change.path for change in display_changes if change.replaces]
         if existing and not messagebox.askokcancel(
-                "VPMU display", "Replace these display files? Other settings in them will not be retained. "
+                "VPMU display", "Replace these display files? They were not written by this app. "
                 "Backups will be created first.\n\n" + "\n".join(map(str, existing)), parent=self.root):
             return
 

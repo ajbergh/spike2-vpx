@@ -1,4 +1,4 @@
-"""Prepare table-local ScoreView files for Stern SPIKE 2 VPMU games."""
+"""Prepare the table-local display files of VPMU games."""
 
 from dataclasses import dataclass
 from contextlib import ExitStack
@@ -14,6 +14,7 @@ from spike2_vpx import cabinet, platforms
 
 
 SMALL_LCD = {"jb60_111h", "jpark_105e", "swars_110e"}
+NIX_MARK = b"# SPIKE 2 VPX VPMU primary LCD"
 DEFAULT_EMBEDDED = {"rx": 0, "ry": 0, "w": 640, "h": 360}
 
 
@@ -151,7 +152,7 @@ def lcd_size(rom):
 
 def nix(rom):
     width, height = lcd_size(rom)
-    return (f"# SPIKE 2 VPX VPMU primary LCD\n"
+    return NIX_MARK + (f"\n"
             f"- ScoreView\n\tWidth: {width}\n\tHeight: {height}\n\tFit: Contain\n\n"
             f"\tVisuals:\n\t\t- Screen:\n\t\t\tSrc: ctrl://VPMU/display?id=0\n"
             f"\t\t\tRect: [0,0,{width},{height}]\n\t\t\tStyle: LCD\n"
@@ -162,7 +163,61 @@ def nix(rom):
 class Change:
     path: Path
     before: bytes | None
-    after: bytes
+    after: bytes | None  # None removes a file this app wrote
+
+    @property
+    def replaces(self):
+        """Whether this overwrites a file that is the player's own, which needs
+        confirmation and a backup. An .ini is only edited, and a .res is only
+        changed when this app wrote it."""
+        return (self.before is not None and self.path.suffix.lower() == ".nix"
+                and not self.before.startswith(NIX_MARK))
+
+
+def merge_ini(current, expected):
+    """Return current with the settings in expected set, everything else as it was."""
+    wanted, section = {}, None
+    for line in expected.decode("utf-8").splitlines():
+        if line.startswith("["):
+            section = wanted.setdefault(line[1:-1].casefold(), (line, {}))[1]
+        elif "=" in line:
+            key, value = line.split("=", 1)
+            section[key.strip().casefold()] = (key.strip(), f"{key.strip()} = {value.strip()}")
+    bom = b"\xef\xbb\xbf" if current.startswith(b"\xef\xbb\xbf") else b""
+    newline = "\r\n" if b"\r\n" in current else "\n"
+    lines = current[len(bom):].decode("utf-8", errors="surrogateescape").split("\n")
+    lines = [line.removesuffix("\r") for line in lines]
+    if lines[-1] == "":
+        lines.pop()
+    out, name, seen, found = [], None, set(), set()
+
+    def finish():
+        if name not in wanted:
+            return
+        missing = [text for key, (_, text) in wanted[name][1].items() if (name, key) not in seen]
+        end = len(out)
+        while end and not out[end - 1].strip():
+            end -= 1
+        out[end:end] = missing
+        seen.update((name, key) for key in wanted[name][1])
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            finish()
+            name = stripped[1:-1].casefold()
+            found.add(name)
+        elif name in wanted and "=" in stripped:
+            key = stripped.split("=", 1)[0].strip().casefold()
+            if key in wanted[name][1]:
+                seen.add((name, key))
+                line = wanted[name][1][key][1]
+        out.append(line)
+    finish()
+    for name, (header, keys) in wanted.items():
+        if name not in found:
+            out += [*([""] if out and out[-1].strip() else []), header, *(text for _, text in keys.values())]
+    return bom + (newline.join(out) + newline).encode("utf-8", errors="surrogateescape")
 
 
 def ini_matches(current, expected):
@@ -219,16 +274,40 @@ def plan(table, rom, layout, monitors, display_name=None):
            f"ScoreViewRotation = 0\nPriority.Nixie = 7\nPriority.B2S = 3\n").encode("utf-8")
     changes = []
     for path, content in ((table.with_suffix(".ini"), ini), (table.with_suffix(".nix"), nix(rom))):
-        if path.is_symlink() or (path.exists() and not path.is_file()):
-            raise ValueError(f"Refusing to replace non-regular display file: {path}")
-        old = path.read_bytes() if path.exists() else None
-        if old != content and not (old is not None and path.suffix == ".ini" and ini_matches(old, content)):
+        old = _read(path)
+        if old is not None and path.suffix == ".ini":
+            if ini_matches(old, content):
+                continue
+            content = merge_ini(old, content)
+        if old != content:
             changes.append(Change(path, old, content))
     return tuple(changes)
 
 
+def _read(path):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError(f"Refusing to replace non-regular display file: {path}")
+    return path.read_bytes() if path.exists() else None
+
+
+def backglass_plan(table, layout, monitors):
+    """Place the table's B2S backglass with a .res, or take back the one this app wrote."""
+    table = Path(table)
+    screen = cabinet.backglass_screen(layout, monitors)
+    path = table.with_suffix(".res")
+    old = _read(path)
+    if old is not None and not cabinet.own_res(old):
+        return ()
+    wanted = None
+    if screen and table.with_suffix(".directb2s").is_file():
+        wanted = cabinet.backglass_res(table, screen, monitors)
+    return () if old == wanted else (Change(path, old, wanted),)
+
+
 def apply(changes, *, replace_existing=False):
-    """Lock existing files, verify the reviewed bytes, then back up before writing."""
+    """Lock existing files, verify the reviewed bytes, then write them.
+
+    A replaced file of the player's own is backed up first. The backups are returned."""
     with ExitStack() as stack:
         opened = {}
         for change in changes:
@@ -236,7 +315,7 @@ def apply(changes, *, replace_existing=False):
                 if change.path.exists() or change.path.is_symlink():
                     raise ValueError(f"Display file changed since review: {change.path}")
                 continue
-            if not replace_existing:
+            if change.replaces and not replace_existing:
                 raise ValueError(f"Confirm replacement of the existing display file: {change.path}")
             if sys.platform != "win32":
                 raise ValueError("Replacing display files requires Windows to lock them safely.")
@@ -267,14 +346,19 @@ def apply(changes, *, replace_existing=False):
         touched = []  # (change, open file) for every file this call may have modified
         try:
             for change in changes:
-                if change.before is not None:
+                if change.replaces:
                     backup = change.path.with_name(change.path.name + ".spike2-backup-" + uuid4().hex)
                     backups.append(backup)
                     with backup.open("xb") as file:
                         file.write(change.before)
                         file.flush()
                         os.fsync(file.fileno())
-            for change in changes:
+            for change in sorted(changes, key=lambda change: change.after is None):
+                if change.after is None:
+                    touched.append((change, opened[change.path]))
+                    opened[change.path].close()  # Windows cannot delete an open file.
+                    change.path.unlink()
+                    continue
                 if change.before is None:
                     file = stack.enter_context(change.path.open("xb"))
                     touched.append((change, file))
@@ -289,8 +373,8 @@ def apply(changes, *, replace_existing=False):
         except BaseException as error:
             stuck = _roll_back(touched)
             if stuck:
-                raise ValueError("Could not restore every display file after a failed update. "
-                                 f"Original contents are saved beside {', '.join(map(str, stuck))}. {error}") from error
+                raise ValueError("Could not restore every display file after a failed update: "
+                                 f"{', '.join(map(str, stuck))}. {error}") from error
             for backup in backups:
                 backup.unlink(missing_ok=True)
             raise
@@ -305,6 +389,9 @@ def _roll_back(touched):
             if change.before is None:
                 file.close()  # Windows cannot delete an open file.
                 change.path.unlink(missing_ok=True)
+            elif change.after is None:
+                if not change.path.exists():
+                    change.path.write_bytes(change.before)
             else:
                 file.seek(0)
                 file.write(change.before)

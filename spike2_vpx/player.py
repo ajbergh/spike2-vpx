@@ -721,15 +721,21 @@ class Player:
 
     def vpmu_display_plan(self, game, *, vr=None, layout=None, monitors=None, exe=None):
         vr = self.setup.vr_wanted() if vr is None else vr
+        if vr or not game.vpmu_table:
+            return ()
         platform = platforms.machine(game.imported_set).get("platform") if game.imported_set else None
-        if vr or not game.vpmu_table or (platform and platform != "spike2"):
-            return ()
+        if platform and platform != "spike2" and not Path(game.vpmu_table).is_file():
+            return ()  # Nothing to place beside a table that is not there.
         table = file_of_type(game.vpmu_table, ".vpx")
-        rom = vpmu.table_set(table, game.title, game.imported_set)
-        if platforms.machine(rom.name).get("platform") != "spike2":
-            return ()
         monitors = vpx.monitors() if monitors is None else monitors
         layout = self.layout(monitors) if layout is None else layout
+        # Every platform's backglass is placed. Only SPIKE 2 has the Stern LCD files.
+        backglass = vpmu_display.backglass_plan(table, layout, monitors)
+        if platform and platform != "spike2":
+            return backglass
+        rom = vpmu.table_set(table, game.title, game.imported_set)
+        if platforms.machine(rom.name).get("platform") != "spike2":
+            return backglass
         lcd = cabinet.resolve(layout, monitors).get("lcd")
         if lcd:
             exe = exe or self.setup.vpx_executable()
@@ -738,7 +744,7 @@ class Player:
             display = vpmu_display.vpx_display(exe, lcd)
         else:
             display = None
-        return vpmu_display.plan(table, rom.name, layout, monitors, display)
+        return (*vpmu_display.plan(table, rom.name, layout, monitors, display), *backglass)
 
     def _play(self, game, progress, arguments, vr, display_changes=None):
         vr = self.setup.vr_wanted() if vr is None else vr
