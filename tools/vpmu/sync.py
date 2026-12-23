@@ -3,28 +3,20 @@
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
-from io import BytesIO
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
-from urllib.request import urlopen
-from zipfile import ZipFile
 
 import community_snapshot
-import pad_catalog
 import platform_catalog
-import stage_patcher
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools/vpmu"
-SOURCES = {"vpmu": "VPMUnleashed/vpmu", "patcher": "stenou/vpmu-patcher",
-           "pad": "davidvanderburgh/pinball-asset-decryptor"}
+SOURCES = {"vpmu": "VPMUnleashed/vpmu"}
 CMAKE = (TOOLS / "CMakeLists.txt").read_text()
-PINS = {"vpmu": re.search(r"GIT_TAG\s+([a-f0-9]{40})", CMAKE)[1],
-        "patcher": stage_patcher.REVISION, "pad": pad_catalog.PIN}
+PINS = {"vpmu": re.search(r"GIT_TAG\s+([a-f0-9]{40})", CMAKE)[1]}
 
 
 def upstream():
@@ -46,7 +38,7 @@ def write(path, data):
 
 
 def candidates(out, heads, args):
-    # Never run downloaded patcher code or alter the active checkout.
+    # Never alter the active checkout.
     dest = out / "tools/vpmu"
     write(dest / "CMakeLists.txt", CMAKE.replace(PINS["vpmu"], heads["vpmu"]))
     write(dest / "main.cpp", (TOOLS / "main.cpp").read_text(encoding="utf-8"))
@@ -59,42 +51,16 @@ def candidates(out, heads, args):
         write(out / "catalogs/vpmu.json", snapshot)
     else:
         print("Build staged tools/vpmu and regenerate catalogs/vpmu.json after reviewing the CMake pin.")
-    with TemporaryDirectory() as temp:
-        repo = args.pad_repo
-        if not repo:
-            repo = Path(temp) / "pad"
-            subprocess.run(["git", "clone", "--no-checkout", "--depth=1",
-                            f"https://github.com/{SOURCES['pad']}.git", repo], check=True, timeout=180)
-        pad = pad_catalog.export(repo, heads["pad"])
-    write(out / "catalogs/pad.json", pad)
-    write(dest / "pad_catalog.py", (TOOLS / "pad_catalog.py").read_text().replace(PINS["pad"], heads["pad"]))
-    pin = heads["patcher"]
-    if pin == stage_patcher.REVISION:
-        digest = stage_patcher.DIGEST
-    else:
-        with urlopen(stage_patcher.URL.replace(stage_patcher.REVISION, pin), timeout=90) as response:
-            content = response.read(64 * 1024 * 1024 + 1)
-        if len(content) > 64 * 1024 * 1024:
-            raise ValueError("Review unexpected patcher archive size")
-        with ZipFile(BytesIO(content)) as archive:
-            for name in ("LICENSE", "vpmu_patcher/upstream/LICENSE", "vpmu_patcher/cli.py"):
-                archive.getinfo(f"vpmu-patcher-{pin}/{name}")
-        digest = sha256(content).hexdigest()
-    patcher = (TOOLS / "stage_patcher.py").read_text().replace(stage_patcher.REVISION, pin)
-    write(dest / "stage_patcher.py", patcher.replace(stage_patcher.DIGEST, digest))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, help="New review directory, separate from the checkout files")
     parser.add_argument("--builder", type=Path, help="Validate the current pin against this built helper")
-    parser.add_argument("--pad-repo", type=Path)
     parser.add_argument("--workbook", type=Path)
     parser.add_argument("--vps", action="store_true")
     parser.add_argument("--rooms", type=Path, help="Complete VRRooms listing snapshot")
     parser.add_argument("--check", action="store_true", help="Exit nonzero on upstream drift")
     args = parser.parse_args()
-    if not args.stage and any((args.workbook, args.vps, args.rooms, args.builder, args.pad_repo)):
+    if not args.stage and any((args.workbook, args.vps, args.rooms, args.builder)):
         parser.error("Refresh options need --stage DIR")
     heads = upstream()
     for name, field in (("CommunityPatches", "captured_utc"), ("VRRooms", "finished_utc")):

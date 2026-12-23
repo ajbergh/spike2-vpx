@@ -10,16 +10,15 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from spike2_vpx import payloads, standalone as st, support
+from spike2_vpx import payloads, standalone as st, support, vpx
 
 
 @contextmanager
 def closed_player(exe):
     import win32api
     import win32file
-    import vpxsetup
 
-    if not vpxsetup.native_player_supported(exe):
+    if not vpx.native_player_supported(exe):
         raise ValueError("Select Windows x64 VPX 10.9 BGFX build 7092 or later.")
     # An exclusive handle also prevents launching this player during deployment.
     try:
@@ -64,8 +63,7 @@ def automatic_policy(settings, exe):
 
 def automatic_preview(data, exe, args, asset, progress):
     """Never automatically change shared roaming files or duplicate installations."""
-    import vpxsetup
-    if not vpxsetup.native_player_supported(exe):
+    if not vpx.native_player_supported(exe):
         raise ValueError("Choose a supported VPX 10.9 BGFX player.")
     require_complete(data, exe)
     preview = st.verify_vpmu(data, exe, args, asset, progress)

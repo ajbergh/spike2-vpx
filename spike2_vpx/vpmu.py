@@ -10,7 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile, ZIP_STORED
 
-from spike2_vpx import platforms, standalone
+from spike2_vpx import platforms, standalone, vpx
 
 BUILDER = Path(__file__).resolve().parents[1] / "vpmu-rombuilder.exe"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -155,11 +155,9 @@ def script_set(script):
 
 
 def table_set(table, title, imported=""):
-    import play_spike2
-
     sidecar = table.with_suffix(".vbs")
     script = (sidecar.read_text(encoding="utf-8-sig", errors="replace") if sidecar.is_file()
-              else play_spike2.embedded_script(table))
+              else vpx.embedded_script(table))
     if platforms.external(imported):
         name = platforms.identify_script(script)
         if name != imported or title != imported:
@@ -183,11 +181,7 @@ def table_set(table, title, imported=""):
 
 def installation(exe, arguments, *, data=None):
     """Check the common profile before resolving any machine-specific script."""
-    import padvpx
-    import play_spike2
-    import vpxsetup
-
-    if not exe or not vpxsetup.native_player_supported(exe):
+    if not exe or not vpx.native_player_supported(exe):
         raise ValueError("VPMU requires Windows x64 VPX 10.9 BGFX build 7092 or later. Select it in Setup.")
     plugin, prefs, _ = standalone.vpmu_paths(exe, arguments)
     required = [plugin / name for name in ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll",
@@ -198,7 +192,7 @@ def installation(exe, arguments, *, data=None):
     entry = standalone.read_plugin(plugin / "plugin.cfg")
     if not entry or entry.id.casefold() != "vpmu" or not entry.available:
         raise ValueError(f"Invalid Windows x64 VPMU plugin configuration in {plugin}. Check Setup > VPX & plugins.")
-    ini = play_spike2._effective_bgfx_ini(exe, arguments)
+    ini = vpx.effective_ini(exe, arguments)
     # Setup, table review and direct launches can repair only the app-owned
     # profile. Standalone package verification remains strictly read-only.
     if data is not None:
@@ -207,7 +201,7 @@ def installation(exe, arguments, *, data=None):
             ini = private
 
     def enabled(path):
-        return padvpx.vpx_ini_get(("Enable",), section="Plugin.VPMU", path=path)["Enable"] == "1"
+        return vpx.vpx_ini_get(("Enable",), section="Plugin.VPMU", path=path)["Enable"] == "1"
 
     if not enabled(ini):
         if data is None:
@@ -227,16 +221,13 @@ def runtime(exe, arguments, key="", table=None, *, data=None):
 
 
 def launch_args(exe, args, ini, temporary, home, vr):
-    import padvpx
-    import play_spike2
-
     # Avoid changing other tables' ROM lookup or disabling the user's VPX DOF plugin.
     target = temporary / "VPinballX.ini"
     shutil.copyfile(ini, target)
-    padvpx.vpx_ini_set({"PinMAMEPath": str(home)}, section="Plugin.VPMU", path=target)
-    padvpx.vpx_ini_set({"Enable": 0}, section="Plugin.Spike2LCD", path=target)
-    padvpx.vpx_ini_set({"AskToTurnOn": 0 if vr else 2}, section="PlayerVR", path=target)
-    return [str(exe), *play_spike2._strip_ini_args(args), "-Ini", str(target)]
+    vpx.vpx_ini_set({"PinMAMEPath": str(home)}, section="Plugin.VPMU", path=target)
+    vpx.vpx_ini_set({"Enable": 0}, section="Plugin.Spike2LCD", path=target)
+    vpx.vpx_ini_set({"AskToTurnOn": 0 if vr else 2}, section="PlayerVR", path=target)
+    return [str(exe), *vpx.strip_ini_args(args), "-Ini", str(target)]
 
 
 def build(image, work, progress):

@@ -1,10 +1,13 @@
+from contextlib import nullcontext
 import json
-from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
+
 import spike2_vpx_uninstall as uninstall
+from spike2_vpx import legacy_controller
 
 
 def test_uninstall_removes_local_data_and_keeps_user_files(tmp_path):
@@ -30,7 +33,7 @@ def test_uninstall_removes_local_data_and_keeps_user_files(tmp_path):
     assert list(data.iterdir()) == [backup]
 
 
-def test_uninstall_does_not_invoke_wsl(tmp_path):
+def test_uninstall_retires_the_old_controller_and_the_card_cache(tmp_path):
     parent = tmp_path / "Custom Cache"
     cache = parent / "SPIKE2-VPX-SD-Cache"
     cache.mkdir(parents=True)
@@ -41,18 +44,17 @@ def test_uninstall_does_not_invoke_wsl(tmp_path):
     data = tmp_path / "Spike2Vpx"
     data.mkdir()
     (data / "setup.json").write_text(json.dumps({"native_cache_parent": str(parent)}), encoding="utf-8")
-    controller = Mock()
     win32com_shell = SimpleNamespace(
         shell=SimpleNamespace(SHGetFolderPath=lambda *_: str(tmp_path)),
         shellcon=SimpleNamespace(CSIDL_LOCAL_APPDATA=0),
     )
     win32com = SimpleNamespace(shell=win32com_shell)
-    with patch.dict(sys.modules, {"standalone_controller": controller, "win32com": win32com,
-                                  "win32com.shell": win32com_shell}), \
+    with patch.dict(sys.modules, {"win32com": win32com, "win32com.shell": win32com_shell}), \
+            patch.object(uninstall.legacy_controller, "unregister") as unregister, \
             patch.object(uninstall, "stop_bundled_processes"), \
             patch.object(uninstall, "remove_bytecode"):
         uninstall.uninstall()
-    controller.change_user.assert_called_once_with("unregister")
+    unregister.assert_called_once_with(uninstall.APP)
     assert not cache.exists()
     assert user_file.exists()
 
@@ -91,3 +93,94 @@ def test_stop_bundled_processes_matches_unresolved_short_or_relative_paths(tmp_p
         uninstall.stop_bundled_processes()
     assert terminated == [(handle, 0)]
     handle.Close.assert_called_once()
+
+
+class FakeRegistry:
+    """The part of winreg that legacy_controller uses. Nothing reaches the real registry."""
+
+    HKEY_CURRENT_USER = "HKCU"
+    KEY_READ = 0x20019
+    KEY_WOW64_64KEY = 0x100
+    KEY_WOW64_32KEY = 0x200
+
+    def __init__(self):
+        self.nodes = {}  # (root, view, path) -> default value or None
+
+    def add(self, view, path, value=None, root="HKCU"):
+        parts = path.split("\\")
+        for index in range(1, len(parts)):
+            self.nodes.setdefault((root, view, "\\".join(parts[:index])), None)
+        self.nodes[root, view, path] = value
+
+    def OpenKey(self, root, path, _reserved, access):
+        key = root, access & (self.KEY_WOW64_64KEY | self.KEY_WOW64_32KEY), path
+        if key not in self.nodes:
+            raise FileNotFoundError(path)
+        return nullcontext(key)
+
+    def QueryValueEx(self, key, _name):
+        if self.nodes[key] is None:
+            raise FileNotFoundError(key[2])
+        return self.nodes[key], 1
+
+    def _children(self, key):
+        root, view, parent = key
+        return sorted(path[len(parent) + 1:] for r, v, path in self.nodes
+                      if (r, v) == (root, view) and path.startswith(parent + "\\")
+                      and "\\" not in path[len(parent) + 1:])
+
+    def QueryInfoKey(self, key):
+        return len(self._children(key)), 0, 0
+
+    def EnumKey(self, key, index):
+        return self._children(key)[index]
+
+    def DeleteKeyEx(self, root, path, view):
+        assert not self._children((root, view, path)), "Windows refuses to delete a key with subkeys"
+        del self.nodes[root, view, path]
+
+
+def register_controller(registry, view, app, *, com_path=None, server=None, root="HKCU"):
+    classes, clsid = legacy_controller.CLASSES, legacy_controller.CLSID
+    base = classes + rf"CLSID\{clsid}"
+    exe = app / "python" / "pythonw.exe"
+    registry.add(view, classes + rf"{legacy_controller.PROGID}\CLSID", clsid, root)
+    registry.add(view, base, "SPIKE 2 VPX controller", root)
+    registry.add(view, base + r"\PythonCOMPath", str(com_path or app / "tools" / "spike2_emu" / "vpx"), root)
+    registry.add(view, base + r"\LocalServer32", server or f'"{exe}" "localserver.py" {clsid}', root)
+    registry.add(view, base + r"\Debugging", None, root)
+    registry.add(view, classes + r"PAD.Controller\CLSID", "{unrelated}", root)
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_unregister_removes_only_this_installations_registration(tmp_path, quoted):
+    app = tmp_path / "SPIKE2 VPX"
+    registry = FakeRegistry()
+    server = None if quoted else f"{app / 'python' / 'pythonw.exe'} localserver.py"
+    views = registry.KEY_WOW64_64KEY, registry.KEY_WOW64_32KEY
+    for view in views:
+        register_controller(registry, view, app, server=server)
+    register_controller(registry, views[0], app, root="HKLM")
+    machine = {key: value for key, value in registry.nodes.items() if key[0] == "HKLM"}
+
+    assert legacy_controller.unregister(app, registry)
+
+    classes = legacy_controller.CLASSES
+    for view in views:
+        assert ("HKCU", view, classes + rf"CLSID\{legacy_controller.CLSID}") not in registry.nodes
+        assert ("HKCU", view, classes + legacy_controller.PROGID) not in registry.nodes
+        assert ("HKCU", view, classes + r"PAD.Controller\CLSID") in registry.nodes
+    assert {key: value for key, value in registry.nodes.items() if key[0] == "HKLM"} == machine
+    assert not legacy_controller.unregister(app, registry)
+
+
+@pytest.mark.parametrize("foreign", ["install", "com_path", "server"])
+def test_unregister_leaves_a_registration_it_does_not_own(tmp_path, foreign):
+    app, other = tmp_path / "SPIKE2 VPX", tmp_path / "Other Install"
+    registry = FakeRegistry()
+    changes = {"com_path": dict(com_path=other / "vpx"),
+               "server": dict(server=f'"{other / "python" / "pythonw.exe"}"')}.get(foreign, {})
+    register_controller(registry, registry.KEY_WOW64_64KEY, other if foreign == "install" else app, **changes)
+    before = dict(registry.nodes)
+    assert not legacy_controller.unregister(app, registry)
+    assert registry.nodes == before

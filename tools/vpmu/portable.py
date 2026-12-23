@@ -13,7 +13,6 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import platform_catalog
-import stage_patcher
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,49 +52,30 @@ def python_bundle(target):
 def stage(args, folder):
     for name in ("Spike2Vpx.pyw", "Play-Spike2Vpx.ps1", "spike2_vpx_setup.py", "spike2_vpx_uninstall.py",
                  "assets/spike2_vpx.ico", "VERSION", "LICENSE", "LEGAL.md", "Docs/User-Guide.md",
-                 "Docs/Supported-Tables.md", "catalogs/pad.json", "catalogs/vpmu.json"):
+                 "Docs/Supported-Tables.md", "catalogs/vpmu.json"):
         copy(ROOT / name, folder / name)
     for prefix in ("CommunityPatches", "VRRooms"):
         path = max((ROOT / "catalogs").glob(prefix + "-*.json"))
         copy(path, folder / "catalogs" / path.name)
     for path in [*(ROOT / "spike2_vpx").glob("*.py"), *(ROOT / "assets/backglasses").glob("*.png")]:
         copy(path, folder / path.relative_to(ROOT))
-    tracked = subprocess.check_output(["git", "ls-files", "tools/spike2_emu/vpx"], cwd=ROOT, text=True)
-    for path in tracked.splitlines():
-        if Path(path).suffix in (".py", ".vbs", ".md", ".json"):
-            copy(ROOT / path, folder / path)
-    for name in ("cablights coilmap devicexy gameinfo mechguard nbdir nbobjs nodecensus padisplay padpath "
-                 "padsw parts swelf swnames swstruct swtable valsite").split():
-        path = Path("tools/spike2_emu") / (name + ".py")
-        copy(ROOT / path, folder / path)
-    engine = args.engine.resolve()
-    manifest = json.loads((engine / "manifest.json").read_text(encoding="utf-8-sig"))
-    for filename, expected in manifest["files"].items():
-        source = (engine / filename).resolve()
-        if not source.is_relative_to(engine) or digest(source) != expected:
-            raise ValueError(f"Engine mismatch {filename}")
-        copy(source, folder / "native-engine" / source.relative_to(engine))
-    copy(engine / "manifest.json", folder / "native-engine/manifest.json")
-    for name in ("plugin.cfg", "plugin-spike2lcd64.dll"):
-        copy(args.lcd / name, folder / "plugins/spike2lcd" / name)
     builder = args.builder / "vpmu-rombuilder.exe"
     if platform_catalog.export(builder.resolve()) != json.loads((folder / "catalogs/vpmu.json").read_bytes()):
         raise ValueError("Builder and catalog disagree")
     copy(builder, folder / builder.name)
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         copy(args.builder / "licenses/vpmu" / name, folder / "licenses/vpmu" / name)
-    stage_patcher.stage(folder, args.patcher)
     python_bundle(folder / "python")
     (folder / "portable-profile.txt").write_text("Use Profile for exported launchers.\n", encoding="ascii")
     (folder / "Start SPIKE 2 VPX.cmd").write_text(
         '@echo off\nsetlocal DisableDelayedExpansion\ncd /d "%~dp0"\n'
-        'set "LOCALAPPDATA=%~dp0Profile"\nset "SPIKE2_VPMU_PATCHER="\n'
+        'set "LOCALAPPDATA=%~dp0Profile"\n'
         'start "" "%~dp0python\\pythonw.exe" -B "%~dp0Spike2Vpx.pyw"\n', encoding="ascii")
     (folder / "READ ME.txt").write_text(
         "SPIKE 2 VPX | Windows x64 community test build\n\n"
         "Extract the whole folder to a writable local directory. Run Start SPIKE 2 VPX.cmd.\n"
         "This launcher stores app settings and caches in Profile beside the launcher.\n"
-        "Your VPX installation, controller registration and cabinet settings are still shared.\n"
+        "Your VPX installation and cabinet settings are still shared.\n"
         "Review Setup before making changes. Use copies of your tables and trusted patches.\n"
         "In Setup > VPX & plugins, choose an existing player or get the standalone ZIPs.\n"
         "No tables, ROMs or card images are supplied.\n"
@@ -108,19 +88,16 @@ def stage(args, folder):
 
 
 def smoke(folder, profile):
-    env = dict(os.environ, LOCALAPPDATA=str(profile), APPDATA=str(profile), USERPROFILE=str(profile),
-               SPIKE2_VPMU_PATCHER=str(folder / "vpmu-patcher"))
+    env = dict(os.environ, LOCALAPPDATA=str(profile), APPDATA=str(profile), USERPROFILE=str(profile))
     subprocess.run([folder / "python/python.exe", "-B", "-c", """
-import runpy, tkinter as tk, win32com.client, sounddevice, olefile, pythoncom
-from Crypto.Hash import MD2
+import runpy, tkinter as tk, win32com.client, olefile, pythoncom
 from pathlib import Path
 from unittest.mock import patch
 app = runpy.run_path('Spike2Vpx.pyw')
-from spike2_vpx import vpmu, vpmu_patch
+from spike2_vpx import vpmu
 from spike2_vpx_setup import Setup
 setup = Setup()
-assert setup.check_native_runtime().state == 'Ready'
-assert vpmu.catalog() and 'vpmu-patcher' in vpmu_patch.invoke('--help')
+assert vpmu.catalog()
 root=tk.Tk()
 root.withdraw()
 Window=app['PlayerWindow']
@@ -164,6 +141,6 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    for name in ("engine", "lcd", "builder", "output", "patcher"):
-        parser.add_argument("--" + name, type=Path, required=name != "patcher")
+    for name in ("builder", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
     build(parser.parse_args())

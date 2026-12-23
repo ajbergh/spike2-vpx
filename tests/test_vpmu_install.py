@@ -10,8 +10,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from spike2_vpx import standalone as st, vpmu_install as install
-from spike2_vpx_setup import vpxsetup
+from spike2_vpx import standalone as st, vpmu_install as install, vpx
 
 
 @pytest.fixture
@@ -47,7 +46,7 @@ def restore(player):
 
 def test_automatic_requires_fresh_release_exact_player_and_unchanged_files(player, monkeypatch):
     data, exe, args, asset = player
-    monkeypatch.setattr(vpxsetup, "native_player_supported", lambda p: p == exe)
+    monkeypatch.setattr(vpx, "native_player_supported", lambda p: p == exe)
     policy = install.authorize(*player, Mock())
     assert not install.automatic_policy({"vpmu_automatic": policy}, exe.with_name("other.exe"))
     check = st.ReleaseCheck(asset.version, int(st.time()), asset=asset)
@@ -68,10 +67,10 @@ def test_automatic_requires_fresh_release_exact_player_and_unchanged_files(playe
 
 def test_automatic_excludes_shared_and_unsupported_players(player, monkeypatch):
     data, exe, _, _ = player
-    monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: False)
+    monkeypatch.setattr(vpx, "native_player_supported", lambda _: False)
     with pytest.raises(ValueError, match="10.9"):
         install.authorize(*player, Mock())
-    monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: True)
+    monkeypatch.setattr(vpx, "native_player_supported", lambda _: True)
     cfg = data / "profile/plugins/vpmu/plugin.cfg"
     cfg.parent.mkdir(parents=True)
     cfg.touch()
@@ -221,7 +220,7 @@ def test_reject_changed_backup_destination(player):
 def test_player_guard_fails_closed(tmp_path, monkeypatch, output):
     exe = tmp_path / st.EXE
     exe.touch()
-    monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: True)
+    monkeypatch.setattr(vpx, "native_player_supported", lambda _: True)
     monkeypatch.setattr(install.subprocess, "run", Mock(return_value=Mock(returncode=0, stdout=output)))
     with pytest.raises(ValueError, match="Close all|confirm"):
         with install.closed_player(exe):

@@ -3,22 +3,19 @@
 Builds installer\Output\SPIKE2-VPX-Setup.exe from the local checkout.
 
 .DESCRIPTION
-For native releases, builds the pinned engine unless -NativeEngineDir points
-to an existing staged runtime. Engine build files are kept under installer\build.
+Builds the VPMU ROM builder and packages the app with bundled Python.
 
 .EXAMPLE
 .\scripts\build-windows-installer.ps1
 
 .EXAMPLE
-.\\scripts\build-windows-installer.ps1 -AppVersion 0.9.2 -NativeEngineDir C:\work\spike2-native
+.\scripts\build-windows-installer.ps1 -AppVersion 0.9.2
 #>
 [CmdletBinding()]
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = "",
-    [string]$NativeEngineDir = "",
-    [string]$VpxPluginSdk = ""
+    [string]$AppVersion = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,23 +28,9 @@ if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-
     throw "Use MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN."
 }
 
-if (-not $NativeEngineDir -and [version]($AppVersion.Split('-')[0]) -ge [version]'0.8.0') {
-    $engineWork = Join-Path $installer ("build\native-engine-" + [guid]::NewGuid().ToString('N'))
-    Write-Host "Building the pinned native engine in $engineWork"
-    & (Join-Path $project "tools\native-engine\Build-ReleaseEngine.ps1") -WorkDirectory $engineWork
-    $NativeEngineDir = Join-Path $engineWork "runtime"
-}
-
 $options = @{ Python = $Python; AppVersion = $AppVersion }
 if ($InnoSetupPath) {
     $options.InnoSetupPath = $InnoSetupPath
-}
-
-if ($NativeEngineDir) {
-    $options.NativeEngineDir = $NativeEngineDir
-}
-if ($VpxPluginSdk) {
-    $options.VpxPluginSdk = $VpxPluginSdk
 }
 
 & (Join-Path $installer "build_spike2_vpx.ps1") @options

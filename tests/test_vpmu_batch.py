@@ -1,4 +1,3 @@
-from pathlib import Path
 import struct
 import sys
 from unittest.mock import Mock
@@ -18,14 +17,15 @@ def test_discovery_prepare_preserves_existing_pairings(tmp_path):
     download.touch()
     (folder / "original.vpx").touch()
     assert batch.sources([tmp_path, raw, folder]) == (sorted([raw, download]), [])
-    old = Game("demo", str(tmp_path / "demo_100.zip"), imported_set="demo_100", table="keep.vpx", favorite=True)
+    old = Game("demo", str(tmp_path / "demo_100.zip"), imported_set="demo_100", vpmu_table="keep.vpx",
+               favorite=True)
     player = Mock()
     player.setup.data = tmp_path
     player.library.return_value = [old]
     player.prepare_image.return_value = Game("demo", old.image, imported_set=old.imported_set), ""
     entry = batch.Entry(raw)
-    entry.perform(player, "Prepare", Mock())
-    assert entry.complete and "kept" in entry.detail
+    entry.perform(player, Mock())
+    assert entry.complete and entry.status == "Prepared" and "kept" in entry.detail
     player.save.assert_not_called()
     imported = Game("demo", str(folder / "demo_100.zip"), imported_set="demo_100")
     player.prepare_download.return_value = imported
@@ -34,37 +34,26 @@ def test_discovery_prepare_preserves_existing_pairings(tmp_path):
     player.install_image.assert_not_called()
 
 
-def test_independent_reviews_and_queue_boundaries(tmp_path, monkeypatch):
-    original = tmp_path / "original.vpx"
-    original.touch()
-    games = [Game(str(i), str(i) + ".raw", table="old.vpx", original_table=str(original)) for i in range(4)]
-    rows = [batch.Entry(Path(g.image), g) for g in games]
-    plans = [Mock(existing=g, report="(experimental)", rom="set") for g in games]
-    review = Mock(side_effect=[ValueError("This table requests the wrong set"), ValueError("unsupported table"),
-                               *plans[2:]])
-    monkeypatch.setattr(batch.add_table, "review", review)
+def test_independent_results_and_queue_boundaries(tmp_path, monkeypatch):
+    rows = [batch.Entry(tmp_path / f"{i}.raw") for i in range(4)]
+    prepare = Mock(side_effect=[ValueError("This table requests the wrong set"), ValueError("unsupported table"),
+                                OSError("locked"), "Verified"])
+    monkeypatch.setattr(batch, "prepare", prepare)
     queue = batch.Queue()
-    queue.start("Preview", rows)
-    while entry := queue.next():
-        try:
-            entry.perform(None, queue.operation, Mock())
-        except ValueError as exc:
-            entry.failed(exc)
-    assert [r.status for r in rows] == ["Mismatch", "Unsupported", "Experimental", "Experimental"]
-    queue.start("Convert", rows)
+    queue.start(rows)
+    with pytest.raises(ValueError, match="Resume or cancel"):
+        queue.start(rows)
     queue.paused = True
-    assert queue.next() is None and len(queue.pending) == 2
+    assert queue.next() is None and len(queue.pending) == 4
     queue.paused = False
-    finish = Mock(side_effect=[ValueError("changed file"), Mock(vpmu_table="copy.vpx")])
-    monkeypatch.setattr(batch.add_table, "finish", finish)
     while entry := queue.next():
         try:
-            entry.perform(None, queue.operation, Mock())
-        except ValueError as exc:
+            entry.perform(None, Mock())
+        except (OSError, ValueError) as exc:
             entry.failed(exc)
-    assert rows[2].plan is None and not rows[2].complete
-    assert rows[3].complete and "copy.vpx" in rows[3].detail
-    queue.start("Preview", rows)
+    assert [r.status for r in rows] == ["Mismatch", "Unsupported", "Needs attention", "Prepared"]
+    assert [r.complete for r in rows] == [False, False, False, True]
+    queue.start(rows)  # A retry leaves completed entries alone.
     assert len(queue.pending) == 3
     queue.cancel()
     assert not queue.next()
@@ -100,13 +89,9 @@ def test_explorer_drop_and_queue_controls(tmp_path):
         root.update()
         assert [row.source for row in dialog.rows.values()] == [path]
         assert dialog.buttons["Prepare"].instate(["!disabled"])
-        assert dialog.buttons["Convert"].instate(["disabled"])
-        app.player.library.return_value = [Game("demo", str(path), table="original.vpx")]
-        dialog.buttons["Load library cards"].invoke()
-        root.update()
-        assert dialog.buttons["Share ROMs"].instate(["!disabled"])
-        assert dialog.buttons["Clean up"].instate(["disabled"])
-        assert not hasattr(dialog, "auto_button")
+        assert dialog.buttons["Pause"].instate(["disabled"])
+        assert set(dialog.buttons) == {"Add folder…", "Add files…", "Select all", "Prepare", "Pause",
+                                       "Resume", "Cancel queue", "Close"}
         app.setup.update_settings.assert_not_called()
         dialog.close()
     finally:

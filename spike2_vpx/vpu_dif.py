@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
-from spike2_vpx import vpmu_patch
+from spike2_vpx import vpx
 
 BACK, COPY, DELETE, INSERT, MODIFY = range(0xA2, 0xA7)
 MARK = re.compile(rb"\xa7[\xa2-\xa7]")
@@ -92,14 +92,14 @@ def patch(base, delta, destination):
         raise ValueError("Choose a .vpx base, a .dif patch and a new .vpx destination.")
     if destination.exists() or destination.with_suffix(".vbs").exists():
         raise ValueError("Choose an unused name with no external .vbs override.")
-    vpmu_patch.verify(base)
+    vpx.verify_table(base)
     with TemporaryDirectory(dir=destination.parent, prefix=".vpu-") as folder:
         pending = Path(folder) / "patched.vpx"
         with base.open("rb") as source, delta.open("rb") as file, pending.open("xb") as output:
             with mmap(file.fileno(), 0, access=ACCESS_READ) as data:
                 apply(source, data, output)
         try:
-            vpmu_patch.verify(pending)
+            vpx.verify_table(pending)
         except (OSError, ValueError, KeyError, IndexError) as exc:
             raise ValueError("Patched VPX failed verification. Check the exact base table and DIF.") from exc
         _publish(pending, destination)
@@ -198,7 +198,7 @@ def create(base, edited, destination, progress=lambda message: None):
         raise ValueError("Choose a different edited table.")
     for path in (base, edited):
         progress(f"Checking {path.name}")
-        vpmu_patch.verify(path)
+        vpx.verify_table(path)
     with TemporaryDirectory(dir=destination.parent, prefix=".vpu-") as folder:
         pending = Path(folder) / "new.dif"
         with base.open("rb") as src, edited.open("rb") as target:

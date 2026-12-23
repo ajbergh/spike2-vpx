@@ -1,4 +1,4 @@
-name: PAD and VPMU compatibility
+name: VPMU compatibility
 on:
   workflow_dispatch:
   schedule:
@@ -6,7 +6,6 @@ on:
   pull_request:
     paths:
       - 'tools/vpmu/**'
-      - 'catalogs/pad.json'
       - 'catalogs/vpmu.json'
       - 'spike2_vpx/platforms.py'
       - 'spike2_vpx/collection.py'
@@ -21,7 +20,6 @@ on:
       - 'catalogs/CommunityPatches-*.json'
       - 'catalogs/VRRooms-*.json'
       - 'spike2_vpx/vpmu.py'
-      - 'spike2_vpx/vpmu_patch.py'
       - 'spike2_vpx/player.py'
       - 'tests/test_vpmu.py'
       - '.github/workflows/vpmu.yml'
@@ -30,23 +28,14 @@ permissions:
   contents: read
 
 jobs:
-  pad-data:
+  upstream-drift:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: davidvanderburgh/pinball-asset-decryptor
-          path: pad-source
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
-      - run: python3 tools/vpmu/pad_catalog.py pad-source --check
-      - run: python3 tools/vpmu/pad_catalog.py pad-source --revision HEAD --check
-      - if: github.event_name != 'pull_request'
-        run: python3 tools/vpmu/sync.py --check
+      - run: python3 tools/vpmu/sync.py --check
 
   builder:
     runs-on: windows-latest
@@ -69,15 +58,6 @@ jobs:
           ref: main
           path: upstream
           persist-credentials: false
-      - if: matrix.source == 'pinned'
-        run: python tools/vpmu/stage_patcher.py
-      - if: matrix.source == 'upstream'
-        uses: actions/checkout@v4
-        with:
-          repository: stenou/vpmu-patcher
-          ref: main
-          path: vpmu-patcher
-          persist-credentials: false
       - name: Configure builder
         run: |
           $options = @()
@@ -92,4 +72,4 @@ jobs:
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --check
       - if: matrix.source == 'upstream'
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --upstream
-      - run: python -m pytest tests/test_vpmu.py tests/test_collection.py tests/test_community_patching.py tests/test_multiplatform.py tests/test_standalone.py tests/test_vpmu_conversion.py -q
+      - run: python -m pytest tests/test_vpmu.py tests/test_collection.py tests/test_community_patching.py tests/test_multiplatform.py tests/test_standalone.py -q

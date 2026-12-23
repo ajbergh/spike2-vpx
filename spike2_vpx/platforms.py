@@ -10,25 +10,23 @@ ALL = "All platforms"
 SPIKE2 = "Stern SPIKE 2"
 
 
+NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "cgc": "Chicago Gaming", "pedretti": "Pedretti Gaming"}
+
+
 @lru_cache(maxsize=4)
 def data(folder=CATALOGS):
-    def read(name):
-        path = folder / name
-        return json.loads(path.read_bytes()) if path.is_file() else {}
-
-    pad, vpmu = read("pad.json"), read("vpmu.json")
-    names = {key: value.replace("Spike ", "SPIKE ") for key, value in pad.get("platforms", {}).items()}
-    names.update(spike1="Stern SPIKE 1", spike2=SPIKE2, cgc="Chicago Gaming", pedretti="Pedretti Gaming")
-    return names, pad, vpmu
+    """Return the platform display names and the VPMU set catalog."""
+    path = folder / "vpmu.json"
+    return NAMES, json.loads(path.read_bytes()) if path.is_file() else {}
 
 
 def options():
-    names, _, _ = data()
+    names, _ = data()
     return (ALL, *sorted(names.values()))
 
 
 def machine(key):
-    return data()[2].get("sets", {}).get(key, {}) if key else {}
+    return data()[1].get("sets", {}).get(key, {}) if key else {}
 
 
 def external(key):
@@ -43,7 +41,7 @@ def loader(key):
 
 def identify_zip(members):
     # Only the ZIP directory is inspected. Import checks remain independent.
-    _, _, vpmu = data()
+    _, vpmu = data()
     matches = []
     for key, row in vpmu.get("sets", {}).items():
         files = row["files"]
@@ -59,6 +57,6 @@ def identify_script(script):
     if len(ids) != 1:
         return ""
     key = ids[0].lower()
-    _, _, vpmu = data()
+    _, vpmu = data()
     row = vpmu.get("sets", {}).get(key)
     return key if row and row["platform"] != "spike2" else ""

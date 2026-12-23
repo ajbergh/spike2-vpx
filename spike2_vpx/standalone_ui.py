@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from spike2_vpx import standalone as st
-from spike2_vpx import readiness, vpmu_install
+from spike2_vpx import readiness, vpmu_install, vpx
 
 
 class ReleaseMonitor:
@@ -135,7 +135,6 @@ class ReleaseMonitor:
 
 class Manager:
     def __init__(self, app):
-        import vpxsetup
         self.app = app
         self.data = app.setup.data
         self.assets = st.VPX, app.releases.check.asset or st.VPMU
@@ -150,7 +149,7 @@ class Manager:
         pane.rowconfigure(4, weight=1)
         self.players = []
         active = app.setup.vpx_executable()
-        if active and vpxsetup.vpx_is_bgfx(active):
+        if active and vpx.vpx_is_bgfx(active):
             self.players.append(active)
         self.players.extend(item for item in st.builds(self.data) if item != active)
         self.exe = None
@@ -304,7 +303,6 @@ class Manager:
                                      f"\n{status}\n{check.summary()}")
 
     def select(self, exe):
-        import vpxsetup
         self.exe = exe
         if exe and exe not in self.players:
             self.players.insert(0, exe)
@@ -312,7 +310,7 @@ class Manager:
         authorized = vpmu_install.automatic_policy(self.app.setup.settings, exe)
         self.automatic.configure(text="Disable auto-install" if authorized else "Auto-install…",
                                  state="normal" if exe and (authorized or exe == active) else "disabled")
-        self.choice["values"] = [f"{'Active  |  ' if p == active else ''}VPX {vpxsetup.dotted(vpxsetup.vpx_file_version(p))}"
+        self.choice["values"] = [f"{'Active  |  ' if p == active else ''}VPX {vpx.dotted(vpx.vpx_file_version(p))}"
                                  f"  |  {p.parent.name}" for p in self.players]
         for button in (self.use, self.update, self.verify, self.repair, self.restore, self.load_ini, self.save_button):
             button.state(["!disabled" if exe else "disabled"])
@@ -329,23 +327,21 @@ class Manager:
         self.read(st.source_ini(self.data, exe, args))
 
     def refresh_plugins(self):
-        import padvpx
         self.tree.delete(*self.tree.get_children())
         for key, plug in sorted(self.inventory.items(), key=lambda pair: (pair[0] not in ("vpmu", "nixie"), pair[0])):
             section = "Plugin." + plug.id
-            saved = padvpx.vpx_ini_get(("Enable",), section=section, path=self.source)["Enable"]
+            saved = vpx.vpx_ini_get(("Enable",), section=section, path=self.source)["Enable"]
             enabled = self.changes.get(section, {}).get("Enable", saved)
             state = {"1": "On", "0": "Off"}.get(enabled, "Default") if plug.available else "Missing"
             origin = "Player" if plug.path.parent.parent == self.exe.parent else "Profile"
             self.tree.insert("", "end", iid=key, values=(plug.id, plug.version, state, origin))
 
     def read(self, source):
-        import padvpx
         self.source = source
         self.changes = {}
         self.refresh_plugins()
         def get(section, key):
-            return padvpx.vpx_ini_get((key,), section=section, path=source)[key] or ""
+            return vpx.vpx_ini_get((key,), section=section, path=source)[key] or ""
         for key, var in self.fields.items():
             var.set(get("Player" if key.startswith("Playfield") else "ScoreView", key))
         self.initial = {k: v.get() for k, v in self.fields.items()}
@@ -422,10 +418,9 @@ class Manager:
             self.read(Path(name))
 
     def browse(self):
-        import vpxsetup
         path = filedialog.askopenfilename(parent=self.win, title="Select VPX Standalone", filetypes=[("VPX BGFX", st.EXE)])
         if path:
-            if not vpxsetup.native_player_supported(Path(path)):
+            if not vpx.native_player_supported(Path(path)):
                 messagebox.showerror("VPX", "Choose Windows x64 VPX 10.9 BGFX build 7092 or later.", parent=self.win)
                 return
             self.select(Path(path))
@@ -552,17 +547,16 @@ class Manager:
         return False
 
     def download(self, keep):
-        import vpxsetup
         if self.needs_refresh():
             return
         player, plugin = self.assets
         source = self.exe if keep else player
-        version = vpxsetup.dotted(vpxsetup.vpx_file_version(self.exe)) if keep else player.version
+        version = vpx.dotted(vpx.vpx_file_version(self.exe)) if keep else player.version
         warning = ""
         if (keep and (installed := self.inventory.get("vpmu"))
                 and st.version_number(installed.version) > st.version_number(plugin.version)):
             warning = f"This copy would downgrade VPMU from {installed.version} to {plugin.version}.\n\n"
-        if not keep and self.exe and vpxsetup.vpx_file_version(self.exe) > tuple(map(int, version.split("."))):
+        if not keep and self.exe and vpx.vpx_file_version(self.exe) > tuple(map(int, version.split("."))):
             warning = "Your selected VPX is newer. Use Update VPMU in a copy to keep that build.\n\n"
         if not messagebox.askokcancel("Create a separate VPX folder",
                 f"VPX {version} and VPMU {plugin.version}\n\n{warning}"
