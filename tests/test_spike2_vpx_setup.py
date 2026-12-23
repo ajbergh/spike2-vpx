@@ -57,6 +57,11 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertEqual(set(checks), {"vpx", "dof"})
         self.assertEqual(checks["vpx"].state, "Missing")
 
+    def test_installer_can_be_cancelled_before_it_removes_unspike(self):
+        installer = (setup.APP / "installer" / "spike2_vpx.iss").read_text(encoding="utf-8")
+        before_files_change = installer.split("function PrepareToInstall")[1].split("procedure CurStepChanged")[0]
+        self.assertIn("else if ConfirmUnSpikeRemoval then", before_files_change)
+
     def test_windows_minimum_matches_installer(self):
         installer = (setup.APP / "installer" / "spike2_vpx.iss").read_text(encoding="utf-8")
         self.assertIn("MinVersion=10.0.17763", installer.splitlines())

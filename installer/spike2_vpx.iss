@@ -235,6 +235,24 @@ begin
       end;
 end;
 
+function HasUnSpike(const Folder: String): Boolean;
+begin
+  Result := (Folder <> '') and DirExists(AddBackslash(Folder) + 'tools\spike2_emu');
+end;
+
+// Releases up to 0.9.x included UnSpike. Say what an upgrade removes while it can still be cancelled.
+function ConfirmUnSpikeRemoval: Boolean;
+begin
+  Result := WizardSilent or not (HasUnSpike(PreviousNativeDir) or HasUnSpike(ExpandConstant('{app}'))) or
+    (SuppressibleMsgBox('This release plays games through VPMU only. Upgrading removes UnSpike.' + #13#10#13#10 +
+      '- Games without a VPMU table will not play until you pair one.' + #13#10 +
+      '- UnSpike saves do not carry over to VPMU.' + #13#10 +
+      '- VPX 10.8 is no longer supported. You need VPX 10.9 BGFX x64.' + #13#10 +
+      '- Export your launch scripts again.' + #13#10#13#10 +
+      'Back up your library, saves and original cards first. Select OK to upgrade, ' +
+      'or Cancel to keep your current version.', mbConfirmation, MB_OKCANCEL, IDOK) = IDOK);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Root, Code: Integer;
@@ -283,8 +301,10 @@ begin
   else if RegKeyExists(HKLM64, ControllerKey) or RegKeyExists(HKLM32, ControllerKey) or
     ((Root <> 0) and RegKeyExists(HKCU, ControllerKey)) then
     Result := 'Remove the previous Spike2Vpx.Controller registration and retry Setup.'
+  else if ConfirmUnSpikeRemoval then
+    Result := ''
   else
-    Result := '';
+    Result := 'Upgrade cancelled. Your current version was not changed.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
