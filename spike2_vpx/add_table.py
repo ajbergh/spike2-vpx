@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from spike2_vpx import standalone, vpmu, vpmu_install
+from spike2_vpx import standalone, versions, vpmu, vpmu_install
 from spike2_vpx.player import Game, file_of_type
 
 
@@ -50,6 +50,7 @@ def review(player, image, table, progress, expected="", expected_game=""):
             raise ValueError("The saved ROM ZIP now identifies a different set. Choose another file.")
         game = replace(old, image_version=game.image_version or old.image_version,
                        source_card=old.source_card or game.source_card)
+    versions.retire(table)  # Only an override that a table update left out of date.
     signatures = inputs(game, table)
     if expected and game.imported_set and expected != game.imported_set:
         raise ValueError(f"Selected set {expected} does not match {game.imported_set}.")
@@ -58,7 +59,11 @@ def review(player, image, table, progress, expected="", expected_game=""):
     def report(message, _playing):
         progress(message)
 
-    rom = vpmu.table_set(table, game.title, game.imported_set)
+    try:
+        rom = vpmu.table_set(table, game.title, game.imported_set)
+    except versions.VersionMismatch as mismatch:
+        mismatch.game = game  # The wizard offers the version choices for it.
+        raise
     if expected and expected != rom.name:
         raise ValueError(f"Selected set {expected} does not match the table's {rom.name}.")
     home = player.rom_home(game)

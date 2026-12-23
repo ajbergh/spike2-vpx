@@ -292,11 +292,11 @@ def effective_ini(exe, vpx_arguments=""):
     return preferences / "VPinballX.ini" if preferences is not None else bgfx_ini(exe)
 
 
-def embedded_script(table):
+def embedded_script(table, errors="replace"):
     # Only the embedded script is needed. Skip the table's other streams.
     with VpxOleFile(str(table)) as ole:
         data = ole.openstream("GameStg/GameData").read()
-    return next((body[4:].decode("utf-8", "replace")
+    return next((body[4:].decode("utf-8", errors)
                  for tag, body, _ in biff_records(data) if tag == "CODE"), "")
 
 

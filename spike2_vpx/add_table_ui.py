@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 import webbrowser
 
-from spike2_vpx import add_table, standalone_ui
+from spike2_vpx import add_table, standalone_ui, versions
 
 
 class Wizard:
@@ -97,6 +97,11 @@ class Wizard:
         self.win.grab_release()
         self.win.withdraw()
         def failed(error):
+            if isinstance(error, versions.VersionMismatch) and hasattr(error, "game"):
+                app, table = self.app, self.table.get().strip()
+                self.win.destroy()
+                app.offer_version(error.game, table, error, app.player.game_for_set(error.requested))
+                return
             self.edit()
             self.error.configure(text=str(error))
             self.app.summary.configure(text="Review the selected files and player.")

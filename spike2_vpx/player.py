@@ -18,8 +18,8 @@ from xml.etree.ElementTree import ParseError, iterparse
 from zipfile import BadZipFile, ZipFile
 
 from spike2_vpx_setup import APP
-from spike2_vpx import (cabinet, dof_migration, dof_overlay, platforms, spike2_devices, standalone, storage,
-                        support, vpmu, vpmu_display, vpmu_install, vpx)
+from spike2_vpx import (cabinet, dof_migration, dof_overlay, platforms, spike2_devices, standalone, storage, support,
+                         versions, vpmu, vpmu_display, vpmu_install, vpx)
 
 LAUNCH, BEGINS = "Launch", "begins"
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
@@ -580,10 +580,53 @@ class Player:
             found.append(path)
         return found[0] if len(found) == 1 else None
 
+    def known_set(self, game):
+        """The game's ROM set, including a card's set once it has been built."""
+        from spike2_vpx import collection  # collection imports this module
+        return collection.cached(game, self.setup.settings)
+
+    def game_for_set(self, key):
+        """The library or installed game that has this ROM set, or None."""
+        for game in (*self.library(), *self.installed_games()):
+            if self.known_set(game) == key and Path(game.image).is_file():
+                return game
+        return None
+
+    def version_offer(self, game, path):
+        """Why a table needs another version of this game, or None when it pairs as it is."""
+        table = file_of_type(path, ".vpx")
+        versions.retire(table, self.known_set(game))
+        try:
+            self.prepare_table(game, table)
+        except versions.VersionMismatch as mismatch:
+            return mismatch
+        return None
+
+    def switch_table(self, path, key):
+        """Pair the table with the installed set that it asks for."""
+        table = file_of_type(path, ".vpx")
+        game = self.game_for_set(key)
+        if not game:
+            raise ValueError(f"The {key} ROM set is no longer there.")
+        versions.retire(table, key)
+        prepared = self.prepare_table(game, table)
+        self.save(prepared)
+        return prepared
+
+    def run_anyway(self, game, path):
+        """Pair a table made for another version of this game, through a .vbs beside it."""
+        table = file_of_type(path, ".vpx")
+        key = self.known_set(game)
+        backup = versions.write_override(table, key, vpmu.requested_set,
+                                         lambda script: vpmu.check_script(script, game.title, key))
+        prepared = self.prepare_table(game, table)
+        self.save(prepared)
+        return prepared, backup
+
     def prepare_table(self, game, path):
         """Check that a table loads this game's ROM set and pair it."""
         table = file_of_type(path, ".vpx")
-        vpmu.table_set(table, game.title, game.imported_set)
+        vpmu.table_set(table, game.title, self.known_set(game))
         return replace(game, vpmu_table=str(table),
                        vpmu_original=game.vpmu_original if str(table) == game.vpmu_table else "")
 
