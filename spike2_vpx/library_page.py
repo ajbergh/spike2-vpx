@@ -138,7 +138,7 @@ class LibraryPage:
             return
         if self.scope.current() == 3:
             self.platform.pack(side="left", before=self.entry, padx=(6, 0))
-            self.overview.configure(text="Play SPIKE 2, Chicago Gaming and FunHouse 2.0 with VPX. SPIKE 1 is builder only.")
+            self.overview.configure(text="VPX plays every machine here through VPMU except SPIKE 1, which is builder only.")
             rows, _ = community.listings(app.setup.data, [])
             for row in community.matches(rows, "", platform=self.platform.get()):
                 if row.source in ("VPMU", *community.WORKSHEETS):

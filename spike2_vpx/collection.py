@@ -71,14 +71,14 @@ def identify(path, catalog, titles):
     override = path.with_suffix(".vbs")
     script = (override.read_text(encoding="utf-8-sig", errors="replace") if override.is_file()
               else vpx.embedded_script(path))
+    if key := platforms.identify_script(script):
+        return external_asset(path, key, "VBS override" if override.is_file() else "VPX script")
     if name := vpmu.script_set(script):
         rom = catalog.get(name)
         if rom:
             return Asset("VPMU", str(path), rom.title, "VBS override" if override.is_file() else "VPX script",
                          rom.version, rom.name)
         return Asset("VPMU", str(path), title, "Unknown set")
-    if key := platforms.identify_script(script):
-        return external_asset(path, key, "VBS override" if override.is_file() else "VPX script")
     return Asset("VPX", str(path), title, hint)
 
 

@@ -169,8 +169,9 @@ def platform_listings(folder=CATALOGS):
         dates.append("VPMU " + vpmu["commit"][:8])
         for rom, entry in vpmu["sets"].items():
             key = entry["platform"]
-            status = {"spike1": "ROM builder only", "spike2": "SPIKE 2 VPX"}.get(
-                key, f"VPX + VPMU  |  Requires {platforms.loader(rom)}")
+            status = {"spike1": "ROM builder only", "spike2": "SPIKE 2 VPX"}.get(key, "VPX + VPMU")
+            if platforms.external(rom) and platforms.loader(rom):
+                status += f"  |  Requires {platforms.loader(rom)}"
             base = f"https://github.com/VPMUnleashed/vpmu/tree/{vpmu['commit']}"
             link = base + ("/src/vpmu-app/rombuild" if key == "spike1" else "#supported-machines")
             rows.append(Listing("VPMU", entry["title"], names[key], f"{rom}  |  {status}", link, names[key], rom))

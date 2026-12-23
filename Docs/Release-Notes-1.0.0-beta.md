@@ -24,6 +24,11 @@ been published yet.
 
 ### Added
 
+- Every machine VPMU 1.3.0 supports, including Godzilla 1.17, Pulp Fiction 1.04,
+  Tales of the Arabian Nights, Whirlwind: Total Chaos, and Spooky Pinball's and
+  American Pinball's games. See [Supported tables](Supported-Tables.md).
+- More VPMU tables are recognized, and a renamed or updated table beside a
+  missing one is offered when you fix the pairing.
 - Installed VPMU ROM sets are detected automatically and marked in
   **Supported Tables**.
 - [Expression lighting and toys from the game](User-Guide.md#expression-lighting-and-toys-from-the-game)

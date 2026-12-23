@@ -11,7 +11,7 @@ import zlib
 
 import pytest
 
-from spike2_vpx import add_table, cabinet, standalone, vpmu, vpmu_display, vpx
+from spike2_vpx import add_table, cabinet, platforms, standalone, vpmu, vpmu_display, vpx
 from spike2_vpx.player import Game, Player
 from spike2_vpx_setup import Setup
 
@@ -750,3 +750,29 @@ def test_a_renamed_table_beside_the_missing_one_is_offered(player, tmp_path, mon
     assert player.replacement_table(game) == newer
     (tmp_path / "table v1.33.vpx").touch()
     assert player.replacement_table(game) is None
+
+
+@pytest.mark.parametrize("key, script", [
+    ("evildead_261030", 'Set Controller = CreateObject("VPMU.Controller")\nController.GameName = "evildead_261030"'),
+    ("pulpf_104", 'Const cGameName = "pulpf_104"\nSet Controller = CreateObject("VPMU.Controller") : '
+                  'Controller.GameName = cGameName'),
+    ("whirltc_070", 'Const cGameName = "whirltc_070"\nFunction F() : Set F = CreateObject("VPMU.Controller") : '
+                    'End Function\nLoadVPMALT "", "S11.VBS", 3.60'),
+])
+def test_tables_for_the_other_machines_vpmu_runs(tmp_path, key, script):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    table.with_suffix(".vbs").write_text(script)
+    assert platforms.identify_script(script) == key
+    assert vpmu.table_set(table, key, key).name == key
+    if platforms.built_in_vpmu(key):
+        assert not platforms.loader(key)
+        with pytest.raises(ValueError, match="Add a game"):
+            vpmu.build_machine([table], tmp_path / "out.zip", key, print)
+
+
+def test_the_bundled_list_covers_every_platform():
+    names, snapshot = platforms.data()
+    found = {row["platform"] for row in snapshot["sets"].values()}
+    assert found == set(names)
+    assert {"godzilla_117", "evildead_261030", "totanr_0992"} <= set(snapshot["sets"])

@@ -289,17 +289,23 @@ app does not download the linked files.
 
 The bundled catalog entries for other manufacturers are for discovery only.
 
-### Chicago Gaming and FunHouse 2.0
+### Other machines
 
-1. Install VPMU as described above, using a release that supports the machine.
-2. Import an existing VPMU ZIP in **Games**, or select the set in **Supported
-   Tables** and click **Build ROM set...**. Select the original Chicago Gaming
-   software, or the FunHouse kit card, game package and update together, and
-   choose a new ZIP filename. The app verifies the set and offers to add it to
-   **Games**. SPIKE 1 builds stop after saving.
+Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball and
+American Pinball machines. See [Supported tables](Supported-Tables.md).
+
+1. Install VPMU as described above. Use VPMU 1.3.0 or later.
+2. Get the ROM set:
+   - **Chicago Gaming and Pedretti Gaming:** import an existing VPMU ZIP in
+     **Games**, or select the set in **Supported Tables** and click
+     **Build ROM set...**. Select the original software, or a Pedretti kit's
+     card, game package and updates together, and choose a new ZIP filename.
+   - **Spooky Pinball and American Pinball:** make the set with **Add a game** in
+     VPMU, which handles their players, Python and passwords. Then import the
+     ZIP in **Games**.
 3. Use **Choose table…** with a ready-made table for that set. Its script must
-   declare the matching `cGameName`, create `VPMU.Controller` and load
-   `cgc.vbs` (Pulp Fiction) or `WPC.vbs` (the other titles).
+   create `VPMU.Controller` and name the set, or load the machine's system
+   script with a matching `cGameName`.
 4. Click **Play**. Verification covers ROM metadata, ZIP integrity and script
    declarations. It cannot confirm gameplay.
 

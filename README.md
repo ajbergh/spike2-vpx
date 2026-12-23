@@ -38,8 +38,8 @@ VPMU). See its [release notes](Docs/Release-Notes-0.9.2.md) and
 - [Exports launch scripts](Docs/User-Guide.md#export-a-front-end-launch-script)
   for front ends.
 
-[Chicago Gaming and FunHouse 2.0](Docs/User-Guide.md#chicago-gaming-and-funhouse-20)
-can use VPMU-ready tables. SPIKE 1 supports ROM building only.
+[Chicago Gaming, Pedretti Gaming, Spooky Pinball and American Pinball](Docs/User-Guide.md#other-machines)
+machines can use VPMU-ready tables too. SPIKE 1 supports ROM building only.
 
 ## Requirements
 

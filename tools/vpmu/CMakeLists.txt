@@ -3,13 +3,13 @@ project(spike2_vpmu LANGUAGES C CXX)
 include(FetchContent)
 FetchContent_Declare(vpmu
   GIT_REPOSITORY https://github.com/VPMUnleashed/vpmu.git
-  GIT_TAG 1304c574d14edf2b2f2f425d73b035447eba3e4b
+  GIT_TAG d6391d6965b7220476e6e4f7c55c3a65716e2b7c
   SOURCE_SUBDIR no-subproject)
 FetchContent_MakeAvailable(vpmu)
 set(app "${vpmu_SOURCE_DIR}/src/vpmu-app")
 set(ext "${vpmu_SOURCE_DIR}/ext")
 set(sources "${app}/common.cpp" "${app}/sha256.cpp")
-foreach(unit engine machines sets sets_data source inflate64)
+foreach(unit engine machines sets sets_data source inflate64 unity aes msi package)
   list(APPEND sources "${app}/rombuild/${unit}.cpp")
 endforeach()
 foreach(unit adler32 crc32 inffast inflate inftrees zutil)
