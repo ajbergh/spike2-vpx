@@ -201,3 +201,17 @@ def test_uninstall_removes_only_the_old_lcd_plugin_files(tmp_path, monkeypatch):
     (folder / "notes.txt").unlink()
     uninstall.remove_old_lcd_plugin()
     assert not folder.exists()
+
+
+def test_uninstall_removes_the_strip_plugin_from_the_folders_it_was_copied_to(tmp_path):
+    target = tmp_path / "prefs/plugins/spike2lights"
+    target.mkdir(parents=True)
+    for name in ("plugin.cfg", "plugin-spike2lights64.dll"):
+        (target / name).touch()
+    other = tmp_path / "keep/plugin.cfg"
+    other.parent.mkdir()
+    other.touch()
+
+    uninstall.remove_lights_plugins({"lights_plugins": [str(target), str(other.parent), 5]})
+
+    assert not target.exists() and other.is_file()

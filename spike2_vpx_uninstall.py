@@ -8,7 +8,7 @@ import sys
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike2_vpx_setup import APP, Setup  # noqa: E402
-from spike2_vpx import legacy_controller, vpx  # noqa: E402
+from spike2_vpx import legacy_controller, lights_plugin, vpx  # noqa: E402
 from spike2_vpx.storage import cached_raw_files, native_image_dir, plain_directory  # noqa: E402
 
 
@@ -76,6 +76,14 @@ def remove_old_lcd_plugin():
         folder.rmdir()
 
 
+def remove_lights_plugins(settings):
+    """The strip plugin was copied into the VPX preference folders that SPIKE 2 VPX launched with."""
+    known = settings.get("lights_plugins")
+    for target in known if isinstance(known, list) else ():
+        if isinstance(target, str) and Path(target).name == "spike2lights":
+            lights_plugin.remove(Path(target))
+
+
 def remove_bytecode():
     for directory, children, _ in APP.walk():
         # Directory junctions can point outside the installed application.
@@ -104,6 +112,7 @@ def uninstall():
             images.rmdir()
     remove_player_files(setup.data)
     remove_old_lcd_plugin()
+    remove_lights_plugins(setup.settings)
     remove_bytecode()
 
 

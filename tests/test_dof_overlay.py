@@ -69,7 +69,7 @@ def rgb(start, name):
     return [lamp(start + offset, f"{name}-{channel}") for offset, channel in enumerate("RGB")]
 
 
-def test_strips_fall_back_from_blades_to_speakers_to_playfield_to_gi():
+def test_strips_follow_the_blades_else_the_speaker_lights_else_nothing():
     speaker = rgb(220, "Speaker 1")
     playfield = rgb(10, "Left Arrow") + rgb(20, "Right Arrow")
     blades = rgb(303, "Expression Lighting L 2") + rgb(300, "Expression Lighting L 1") + rgb(
@@ -82,24 +82,54 @@ def test_strips_fall_back_from_blades_to_speakers_to_playfield_to_gi():
     assert dof_overlay.lighting(speaker + playfield).source == "speaker lights"
     older = dof_overlay.lighting(blades + speaker, blades_fitted=False)
     assert older.source == "speaker lights"
-    lights = dof_overlay.lighting(playfield)
-    assert lights.source == "playfield color lamps"
-    assert [pixel["R"] for pixel in lights.left] == [10]
-    assert [pixel["R"] for pixel in lights.right] == [20]
-    lights = dof_overlay.lighting([lamp(1, "Upper GI 1")])
-    assert lights.source == "general illumination"
-    assert dof_overlay.zone_rules(lights.left, 12, area=False) == "(((L1)>0)) #FFFFFF"
+    # Playfield inserts and general illumination stay lit too long to stand in for expression lighting.
+    assert dof_overlay.lighting(playfield + [lamp(1, "Upper GI 1")]) == dof_overlay.Lighting("")
 
 
-def test_zone_rules_have_no_commas_and_start_at_the_bottom():
-    pixels = [{"R": 300, "G": 301, "B": 302}, {"R": 303, "G": 304, "B": 305}]
+def test_strip_parts_get_an_event_per_color_and_share_them():
+    pixels = tuple({"R": 300 + 3 * n, "G": 301 + 3 * n, "B": 302 + 3 * n} for n in range(2))
+    zones = dof_overlay.Zones()
 
-    rules = dof_overlay.zone_rules(pixels, 12, area=True).split("/")
+    rules = zones.rules(pixels, 24, area=True).split("/")
 
     assert len(rules) == 2 * len(dof_overlay.COLORS)
     assert not any("," in rule for rule in rules)
-    assert rules[0] == "(((L300)>0) and ((L301)=0) and ((L302)=0)) #FF0000 AT50 AH50 AW100"
-    assert rules[-1].endswith("#FFFFFF AT0 AH50 AW100")
+    assert rules[0] == "E30000 #FF0000 AT50 AH50 AW100 NOBOOL"
+    assert rules[-1] == "E30015 #FFFFFF AT0 AH50 AW100 NOBOOL"
+    assert zones.rules(pixels, 24, area=True).split("/") == rules
+    assert zones.rules(pixels, 1, area=False, percent=25).split("/")[0] == "E30016 #FF0000 NOBOOL"
+    assert zones.text() == ("zone 30000 100 300,301,302\nzone 30008 100 303,304,305\n"
+                            "zone 30016 25 300,301,302 303,304,305\n")
+
+
+def test_strips_are_only_driven_when_their_plugin_is_in_place(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    base.mkdir(parents=True)
+    (base / "Cabinet.xml").write_text(
+        "<Cabinet><Toys><LedStrip><Name>Left Side</Name></LedStrip><LedWizEquivalent><LedWizNumber>30"
+        "</LedWizNumber><Outputs><LedWizEquivalentOutput><OutputName>Left Side</OutputName>"
+        "<LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\nmtlr_105h,E5 Red\n")
+    devices = rgb(220, "Speaker 1")
+
+    def build(out, **options):
+        dof_overlay.build(tmp_path / out, tmp_path / "base", "mtlr_105h", "metallica_spike",
+                          lambda: devices, **options)
+        return tmp_path / out
+
+    out = build("with")
+    assert "mtlr_105h,E30000 #FF0000 AT0 AH100 AW100 NOBOOL/" in (
+        out / "directoutputconfig/directoutputconfig30.ini").read_text()
+    assert (out / "lights.txt").read_text() == "zone 30000 100 220,221,222\n"
+    out = build("without", strip_plugin=False)
+    assert not (out / "lights.txt").exists()
+
+
+def test_foo_fighters_speaker_lights_are_where_vpmu_puts_them():
+    speaker, other = Device(LED, 20, "Speaker 1-R", 7, 1), Device(LED, 20, "Arrow-R", 2, 2)
+    assert [d.number for d in dof_overlay.lamp_numbers("ff_105h", [speaker, other])] == [620, 20]
+    assert dof_overlay.lamp_numbers("mtlr_105h", [speaker]) == [speaker]
 
 
 def cabinet(folder, names):
@@ -147,6 +177,8 @@ def test_extra_coils_are_numbered_from_51():
 
 
 def test_launch_points_only_the_private_profile_at_the_session_copy(tmp_path, monkeypatch):
+    # The launch copies the strip plugin into the VPX preference folder: keep that out of the real one.
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     base = tmp_path / "base/directoutputconfig"
     cabinet(base, ["Flipper Left"])
     (base / "directoutputconfig30.ini").write_text("[Config DOF]\nother,E1\n")
