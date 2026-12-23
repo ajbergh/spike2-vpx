@@ -21,6 +21,8 @@ SetupIconFile={#ProjectDir}\assets\spike2_vpx.ico
 UninstallDisplayIcon={app}\assets\spike2_vpx.ico
 
 [Messages]
+; The wizard has no welcome page, so the title is where the version shows.
+SetupWindowTitle=Setup - %1 {#AppVersion}
 ConfirmUninstall=Remove %1 and its local settings and game library? Scores and settings in native saves will be deleted.
 
 [Files]

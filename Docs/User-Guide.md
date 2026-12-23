@@ -3,8 +3,9 @@
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet or VR play.
 
-This guide describes the current source, which is **VPMU-only and
-unreleased**. For the published dual-engine release, see the
+This guide describes **SPIKE 2 VPX 1.0.0-beta**, which is VPMU-only and not yet
+published. See the [1.0.0-beta release notes](Release-Notes-1.0.0-beta.md). For
+the published dual-engine release, see the
 [0.9.2 release notes](Release-Notes-0.9.2.md).
 
 - [What you need](#what-you-need)
