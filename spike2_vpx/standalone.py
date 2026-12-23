@@ -20,10 +20,10 @@ from spike2_vpx import net, payloads, support, vpx
 REPOS = {"VPX": "vpinball/vpinball", "VPMU": "VPMUnleashed/vpmu"}
 VPX = payloads.Payload("VPX", "VPinballX_BGFX-10.9.0-7267-6a54969e2-windows-standalone-x64-Release.zip",
                        "v10.9.0-7267-6a54969e2", "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f",
-                       122604183, "10.9.0.7267", "VPX Standalone")
+                       122604183, "10.9.0.7267")
 VPMU = payloads.Payload("VPMU", "VPMU-v1.2.8-windows-x64.zip", "v1.2.8",
                         "71995c3f824df1527133261e7ab8897587b15eaed195b447adec6a4e9c46cd1c",
-                        7161175, "1.2.8", "VPMU")
+                        7161175, "1.2.8")
 EXE = "VPinballX_BGFX64.exe"
 MARKER = "spike2-standalone.json"
 PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll")
@@ -152,7 +152,7 @@ def releases(key, docs):
                 continue
             if key == "VPX" and int(match[2]) < 7092:
                 continue
-            options.append(payloads.Payload(key, name, tag, digest[7:], item["size"], version, key))
+            options.append(payloads.Payload(key, name, tag, digest[7:], item["size"], version))
     return sorted(options, key=lambda p: tuple(map(int, p.version.split("."))), reverse=True)
 
 

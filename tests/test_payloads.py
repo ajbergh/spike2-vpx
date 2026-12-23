@@ -31,11 +31,11 @@ class Response:
 
 
 def payload(content):
-    return payloads.Payload("T", "test.zip", "v1", sha256(content).hexdigest(), len(content), "1", "test")
+    return payloads.Payload("T", "test.zip", "v1", sha256(content).hexdigest(), len(content), "1")
 
 
 def download(item, response, dest):
-    return payloads.download(item, str(dest), opener=lambda *_args, **_kw: response)
+    return payloads.download(item, str(dest), repo="owner/repo", opener=lambda *_args, **_kw: response)
 
 
 def test_verified_download_replaces_the_destination_only_after_it_checks_out(tmp_path):

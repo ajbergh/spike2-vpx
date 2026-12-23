@@ -227,8 +227,8 @@ class DofPage:
         """Assess now, on the calling thread."""
         self._apply_assessment(self._assess_now())
 
-    def refresh_async(self, *, scan=True):
-        """Assess on a worker thread. An assessment always scans, whatever *scan* says."""
+    def refresh_async(self):
+        """Assess on a worker thread."""
         self._run_async(self._assess_now, self._apply_assessment,
                         status_text="Checking DirectOutput status…")
 

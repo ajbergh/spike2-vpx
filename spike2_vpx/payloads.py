@@ -1,16 +1,13 @@
-"""Download and verify the pinned runtime image."""
+"""Download and verify pinned release assets."""
 
 import hashlib
 import os
-import sys
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
 from . import net
 
-GITHUB_REPO = "davidvanderburgh/pinball-asset-decryptor"
-_CACHE_NAMESPACE = "Spike2Vpx"
 _CHUNK = 1024 * 1024
 
 DOWNLOAD_TIMEOUT = 60
@@ -24,39 +21,12 @@ class Payload:
     sha256: str
     size: int
     version: str
-    what: str
 
 
-def is_published(payload: Payload) -> bool:
-    """Check whether the payload metadata supplies a hash and positive size."""
-    return bool(payload.sha256) and payload.size > 0
-
-
-def asset_url(payload: Payload, repo: str = GITHUB_REPO) -> str:
+def asset_url(payload: Payload, repo: str) -> str:
     """Build the direct release download URL from the tag and asset filename."""
     return "https://github.com/%s/releases/download/%s/%s" % (
         repo, payload.release_tag, payload.filename)
-
-
-def cache_root() -> str:
-    """Where downloads are kept on the host."""
-    override = os.environ.get("PAD_PAYLOAD_DIR")
-    if override:
-        return override
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
-    elif sys.platform == "darwin":
-        base = os.path.expanduser("~/Library/Caches")
-    else:
-        base = os.environ.get("XDG_CACHE_HOME",
-                              os.path.expanduser("~/.cache"))
-    return os.path.join(base, _CACHE_NAMESPACE, "payloads")
-
-
-def cache_path(payload: Payload) -> str:
-    """Return the cache path keyed by filename and the pinned hash prefix."""
-    stamp = payload.sha256[:12] if payload.sha256 else "unpinned"
-    return os.path.join(cache_root(), "%s-%s" % (stamp, payload.filename))
 
 
 def file_sha256(path: str, progress: Optional[Callable[[int], None]] = None) -> str:
@@ -92,23 +62,18 @@ def verify(path: str, payload: Payload) -> Tuple[bool, str]:
     return True, ""
 
 
-def download(payload: Payload, dest: Optional[str] = None,
-             log: Optional[Callable[[str], None]] = None,
+def download(payload: Payload, dest: str, *, repo: str,
              progress: Optional[Callable[[int, int], None]] = None,
-             opener: Optional[Callable] = None,
-             repo: str = GITHUB_REPO, *, verifying: Optional[Callable[[], None]] = None) -> str:
-    """Fetch one payload into the host cache and return its path.
+             opener: Optional[Callable] = None) -> str:
+    """Fetch one payload from *repo*'s release into *dest* and return that path.
 
     Writes ``<dest>.part`` and renames only after :func:`verify` passes, so a
     failed or tampered download leaves NOTHING that a later run could mistake
     for the real thing.  Raises ``RuntimeError`` with a sentence a user can act
     on - which is the whole point of this function having its own error text
     rather than letting a urllib exception reach the log."""
-    dest = dest or cache_path(payload)
     url = asset_url(payload, repo)
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
-    if log:
-        log("Downloading %s (%s)…" % (payload.filename, payload.version))
     part = dest + ".part"
     do_open = opener or net.urlopen
     try:
@@ -127,8 +92,6 @@ def download(payload: Payload, dest: Optional[str] = None,
                 done += len(block)
                 if progress:
                     progress(done, payload.size)
-        if verifying:
-            verifying()
     except Exception as exc:                                   # noqa: BLE001
         _unlink(part)
         raise RuntimeError(
@@ -146,8 +109,6 @@ def download(payload: Payload, dest: Optional[str] = None,
             "try again, or download it on another machine and use \"Install "
             "from file\"." % (payload.filename, why))
     os.replace(part, dest)
-    if log:
-        log("%s verified (%s)." % (payload.filename, _human(payload.size)))
     return dest
 
 
@@ -156,11 +117,3 @@ def _unlink(path: str) -> None:
         os.remove(path)
     except OSError:
         pass
-
-
-def _human(n: int) -> str:
-    for unit in ("bytes", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return "%.0f %s" % (n, unit) if unit != "bytes" else "%d bytes" % n
-        n /= 1024.0
-    return str(n)
