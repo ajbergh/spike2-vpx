@@ -16,8 +16,8 @@ import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
-from spike2_vpx import (add_table_ui, backglass, batch_ui, cabinet, collection, community, dof,
-                        library_page, platforms, readiness, standalone, standalone_ui, support, vpmu, vpmu_display, vpx)
+from spike2_vpx import (add_table_ui, backglass, batch_ui, cabinet, collection, community, dof, library_page,
+                        platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display, vpx)
 
 
 LAUNCH_STAGES = ("Checking files", "Opening VPX with VPMU")
@@ -1853,26 +1853,101 @@ class PlayerWindow:
 
     def pair_table(self, game, path):
         def work():
+            if mismatch := self.player.version_offer(game, path):
+                return mismatch, self.player.game_for_set(mismatch.requested)
             prepared = self.player.prepare_table(game, path)
             self.player.save(prepared)
             return prepared
 
-        def done(prepared):
-            self.reload_library(prepared)
-            side_vbs = Path(prepared.vpmu_table).with_suffix(".vbs")
-            if side_vbs.is_file():
-                self.summary.configure(
-                    text=f"Saved {prepared.name}. Note: {side_vbs.name} is beside it and VPX runs that script instead."
-                )
+        def done(result):
+            if isinstance(result, tuple):
+                self.offer_version(game, path, *result)
             else:
-                self.summary.configure(text=f"Saved {prepared.name} to the game library.")
+                self.paired(result)
 
         self.start(work, done, "Checking table compatibility…")
+
+    def paired(self, prepared, note=""):
+        self.reload_library(prepared)
+        side_vbs = Path(prepared.vpmu_table).with_suffix(".vbs")
+        if note:
+            self.summary.configure(text=f"Saved {prepared.name}. {note}")
+        elif side_vbs.is_file():
+            self.summary.configure(
+                text=f"Saved {prepared.name}. Note: {side_vbs.name} is beside it and VPX runs that script instead."
+            )
+        else:
+            self.summary.configure(text=f"Saved {prepared.name} to the game library.")
+
+    def offer_version(self, game, path, mismatch, available):
+        """A table for another version: switch to its set, get it, or run the set we have."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Different game version")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        pane = ttk.Frame(dialog, padding=16)
+        pane.pack(fill="both", expand=True)
+        needed = versions.label(mismatch.requested)
+        supported = bool(platforms.machine(mismatch.requested))
+        if available:
+            advice = "You have that ROM set too. Switch to it to play this table."
+        elif supported:
+            advice = f"Add the {needed} ROM set, then choose the table again."
+        else:
+            advice = f"VPMU does not support {needed}."
+        if not mismatch.can_run:
+            advice += " The editions differ, so this table cannot run the set you have."
+        ttk.Label(pane, text=f"{mismatch}\n\n{advice}", wraplength=440).pack(anchor="w")
+        buttons = ttk.Frame(pane)
+        buttons.pack(fill="x", pady=(16, 0))
+
+        def button(text, command):
+            def chosen():
+                dialog.destroy()
+                command()
+
+            ttk.Button(buttons, text=text, command=chosen).pack(side="right", padx=(6, 0))
+
+        button("Cancel", lambda: self.summary.configure(text=str(mismatch)))
+        if mismatch.can_run:
+            button(f"Run with {versions.label(mismatch.wanted)}…", lambda: self.run_anyway(game, path, mismatch))
+        if available:
+            button(f"Switch to {needed}", lambda: self.start(
+                lambda: self.player.switch_table(path, mismatch.requested), self.paired, "Switching the pairing…"))
+        elif supported:
+            spike2 = platforms.machine(mismatch.requested)["platform"] == "spike2"
+            button(f"Get {needed}" if spike2 else "Import ROM set…", self.get_image if spike2 else self.choose_image)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.grab_set()
+
+    def run_anyway(self, game, path, mismatch):
+        table = Path(path)
+        if not messagebox.askyesno(
+                "Run with another version",
+                f"This table was made for {versions.label(mismatch.requested)}. It usually works with a close "
+                "version, but some lamps, coils or modes can be wrong.\n\n"
+                f"A file named {table.stem}.vbs will be written beside the table, naming "
+                f"{mismatch.wanted}. The table itself is not changed. Delete that file to undo it.\n\nContinue?",
+                icon="warning", default="no", parent=self.root):
+            return
+
+        def done(result):
+            prepared, backup = result
+            note = f"{table.stem}.vbs now runs {mismatch.wanted}."
+            if backup:
+                note += f" Your earlier script was kept as {backup.name}."
+            self.paired(prepared, note)
+
+        self.start(lambda: self.player.run_anyway(game, path), done, "Setting up the table…")
 
     def play(self):
         game = self.game
         try:
             warnings = self.player.preflight(game)
+            self.player.prepare_table(game, game.vpmu_table)
+        except versions.VersionMismatch:
+            self.pair_table(game, game.vpmu_table)
+            return
         except (OSError, ValueError) as exc:
             messagebox.showerror("Before playing", str(exc), parent=self.root)
             self.update_buttons()

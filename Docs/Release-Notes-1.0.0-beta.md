@@ -29,6 +29,9 @@ been published yet.
   American Pinball's games. See [Supported tables](Supported-Tables.md).
 - More VPMU tables are recognized, and a renamed or updated table beside a
   missing one is offered when you fix the pairing.
+- [Tables made for another version](User-Guide.md#tables-made-for-another-version):
+  switch to the ROM set a table needs, get it, or run the table with the version
+  you have.
 - Installed VPMU ROM sets are detected automatically and marked in
   **Supported Tables**.
 - [Expression lighting and toys from the game](User-Guide.md#expression-lighting-and-toys-from-the-game)

@@ -366,15 +366,7 @@ class LibraryPage:
                 break
 
     def pair(self, game, path):
-        app = self.app
-
-        def work():
-            lib.vpmu.table_set(path, game.title, lib.cached(game, app.setup.settings))
-            prepared = app.player.prepare_table(game, path)
-            app.player.save(prepared)
-            return prepared
-
-        app.start(work, self.saved, "Checking VPMU pairing...")
+        self.app.pair_table(game, path)
 
     def saved(self, game):
         self.app.reload_library(game)

@@ -10,7 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile, ZIP_STORED
 
-from spike2_vpx import platforms, standalone, vpx
+from spike2_vpx import platforms, standalone, versions, vpx
 
 BUILDER = Path(__file__).resolve().parents[1] / "vpmu-rombuilder.exe"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -134,20 +134,38 @@ def script_set(script):
     return names[0].lower()
 
 
+def requested_set(script):
+    """The set a script names, whether or not VPMU has that version."""
+    if name := script_set(script) or platforms.controller_set(script):
+        return name
+    names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
+    return names[0].lower() if len(names) == 1 else ""
+
+
 def table_set(table, title, imported=""):
+    versions.check_current(table)
     sidecar = table.with_suffix(".vbs")
     script = (sidecar.read_text(encoding="utf-8-sig", errors="replace") if sidecar.is_file()
               else vpx.embedded_script(table))
+    return check_script(script, title, imported)
+
+
+def check_script(script, title, imported=""):
+    """The set that a table script runs, if it is the game being paired."""
+    creates = re.search(r'(?im)^[^\'\r\n]*\bCreateObject\s*\(\s*"VPMU\.Controller"\s*\)', script)
     if platforms.external(imported):
         name = platforms.identify_script(script)
         if name != imported or title != imported:
+            other = name or requested_set(script)
+            if title == imported and creates and versions.same_game(other, imported):
+                raise versions.VersionMismatch(other, imported)
             raise ValueError(f"Choose a VPMU table for {imported}. Detected {name or 'no supported set'}.")
         loader = platforms.loader(name)
         # A table that names its game on VPMU's controller needs no loader line.
         if platforms.controller_set(script) != name and not re.search(
                 r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"' + re.escape(loader) + '"', script):
             raise ValueError(f"{name} needs {loader}.")
-        if not re.search(r'(?im)^[^\'\r\n]*\bCreateObject\s*\(\s*"VPMU\.Controller"\s*\)', script):
+        if not creates:
             raise ValueError(f"Choose a VPMU-ready table for {name}. Its script must create VPMU.Controller.")
         return machine_rom(name)
     name = script_set(script)
@@ -157,6 +175,9 @@ def table_set(table, title, imported=""):
                          "Check for a .vbs override beside the table.")
     rom = catalog().get(name)
     if not rom or rom.title != title or (imported and rom.name != imported):
+        ours = catalog().get(imported)
+        if ours and ours.title == title and versions.same_game(name, imported):
+            raise versions.VersionMismatch(name, imported)
         raise ValueError(f"This table requests {name}. Choose a VPMU table for {imported or title}.")
     return rom
 

@@ -152,6 +152,31 @@ has its own `pinmame/roms` directory, VPX uses it first, so the app verifies the
 set there or hard-links the imported ZIP into it. A hard link needs both on the
 same drive.
 
+### Tables made for another version
+
+A ROM set name includes its code version, so `godzilla_116` and `godzilla_117`
+are different sets. When you choose a table, or play one that now asks for
+another version, the app says which set the table needs and which you have:
+
+- **Switch to** appears if you already have the set it needs. It pairs the table
+  with that set and leaves your other game in the library.
+- **Get** (Stern SPIKE 2) or **Import ROM set...** (other machines) appears if
+  VPMU supports that version but you do not have it.
+- **Run with** your version is offered for the same game and edition only, never
+  Pro in place of LE. It usually works between close versions, but lamps, coils
+  or modes can be wrong. The app asks before doing anything.
+
+**Run with** writes a `.vbs` file beside the table, which VPX runs instead of the
+table's own script. The `.vpx` is not changed. A `.vbs` file that was already
+there is renamed to `<table>.vbs.before-version-change`. To undo, delete the new
+`.vbs` file and give the old one back its name. PuP or other media looked up by
+the table's game name may follow the new name.
+
+The `.vbs` file holds a copy of the script. If you update the table, the app
+stops and asks you to use **Choose table...** again, which sets the old file
+aside as `.vbs.old`. Starting the table outside the app still runs the old copy,
+so delete it after an update. Uninstalling the app leaves these files in place.
+
 ## Installed ROMs
 
 The app looks for ROM sets VPMU can play in the `roms` folder under VPX's
