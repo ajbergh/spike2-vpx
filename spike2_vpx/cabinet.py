@@ -4,6 +4,8 @@ from pathlib import Path
 
 ROLES = {"lcd": "Stern LCD"}
 DEFAULTS = {"lcd": "Automatic (spare screen)"}
+# Screens an earlier release gave the playfield and backglass. Automatic must not cover them.
+RESERVED = ("playfield", "backglass")
 WINDOWED_LCD = "windowed"
 LCD_RECT = "lcd_rect"
 EMBED_RECT = "vpmu_embedded_rect"
@@ -111,7 +113,9 @@ def resolve(layout, monitors):
             raise ValueError(f"The saved {ROLES['lcd']} screen is disconnected. Reconnect it or update Settings.")
         roles["lcd"] = screens[key]
     elif not key:
-        spare = next((monitor for monitor in monitors if not monitor["primary"]), None)
+        reserved = {layout.get(role) for role in RESERVED}
+        spare = next((monitor for monitor in monitors
+                      if not monitor["primary"] and screen_key(monitor) not in reserved), None)
         if spare:
             roles["lcd"] = spare
     if LCD_RECT in layout:
@@ -123,7 +127,7 @@ def saved_layout(settings, monitors):
     layout = settings.get("cabinet_layout")
     if isinstance(layout, dict):
         return {role: value for role, value in layout.items()
-                if (role in ROLES and isinstance(value, str))
+                if (role in (*ROLES, *RESERVED) and isinstance(value, str))
                 or (role in (LCD_RECT, EMBED_RECT) and isinstance(value, dict))}
     # Preserve the LCD-only setting from previous app versions.
     legacy = settings.get("lcd_monitor")

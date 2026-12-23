@@ -7,7 +7,6 @@ from tkinter import filedialog, font, messagebox, ttk
 import webbrowser
 
 from spike2_vpx import collection as lib, community, matching, platforms
-from spike2_vpx.dif_page import original_for
 
 
 class LibraryPage:
@@ -338,24 +337,16 @@ class LibraryPage:
                 if item.kind == "VPX":
                     if playable and game and game.imported_set == item.rom:
                         add("Pair VPMU", lambda: self.pair(game, path))
-                    add("Apply DIF...", lambda: self.dif(False, path))
-                    add("Create DIF...", lambda: self.dif(True, path, item.kind))
             elif item.kind in ("ROM", "Card ZIP", "Card"):
                 if item.evidence not in ("Saved image", "Verified cache"):
                     add("Verify and import", lambda: app.load_image(str(path)))
                 if game:
                     add("Change table...", app.choose_table)
-            elif item.kind == "DIF":
-                if base := matching.dif_base(game, item):
-                    self.detail.configure(text=f"{path}\nBase filename matches {base.name}. Verify the release.")
-                add("Apply DIF...", lambda: self.dif(False, path))
             else:
                 if (game and item.kind == "VPMU" and Path(game.vpmu_table) != path
                         and (not item.rom or not lib.cached(game, app.setup.settings)
                              or item.rom == lib.cached(game, app.setup.settings))):
                     add("Pair VPMU", lambda: self.pair(game, path))
-                add("Apply DIF...", lambda: self.dif(False, path))
-                add("Create DIF...", lambda: self.dif(True, path, item.kind))
         self.busy()
 
     def related(self):
@@ -388,25 +379,6 @@ class LibraryPage:
     def saved(self, game):
         self.app.reload_library(game)
         self.app.summary.configure(text=f"Saved pairing for {game.name}.")
-
-    def dif(self, creating, path, kind=""):
-        game = self.app.game
-        dif = self.app.dif
-        dif.select(creating)
-        dif.clear()
-        if path.suffix.lower() == ".dif":
-            dif.paths[1] = path
-            base = matching.dif_base(game, lib.Asset("DIF", str(path)))
-            if base or self.scope.current() == 0:
-                dif.paths[0] = base or original_for(game)
-        elif creating and kind == "VPMU":
-            dif.paths[1] = path
-            if game and game.vpmu_original and Path(game.vpmu_table) == path:
-                dif.paths[0] = Path(game.vpmu_original)
-        else:
-            dif.paths[0] = path
-        dif.changed()
-        self.app.open_tab(self.app.dif_page)
 
     def folders(self):
         win = self.dialog("Discovery folders")

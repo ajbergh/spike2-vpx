@@ -11,7 +11,7 @@ import sys
 from tempfile import NamedTemporaryFile
 from time import sleep
 
-from spike2_vpx import dof_migration, vpx
+from spike2_vpx import dof_migration, standalone, vpx
 
 APP = Path(__file__).resolve().parent
 VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinbal")
@@ -214,12 +214,18 @@ class Setup:
             self.settings.pop("dof_legacy_source", None)
         self.save()
 
+    def dof_arguments(self):
+        """The VPX arguments a launch would use, so DOF is read from the same folders."""
+        arguments = self.settings.get("vpx_arguments", "")
+        arguments = arguments if isinstance(arguments, str) else ""
+        exe = self.vpx_executable()
+        return standalone.arguments(self.data, Path(exe), arguments) if exe else arguments
+
     def check_dof(self):
-        vpx_args = self.settings.get("vpx_arguments", "")
         assessment = dof_migration.assess_dof_setup(
             self.settings,
             vpx_exe=self.vpx_executable(),
-            vpx_arguments=vpx_args if isinstance(vpx_args, str) else "",
+            vpx_arguments=self.dof_arguments(),
         )
         self.dof_assessment = assessment
         return Check(assessment.state, assessment.detail, assessment.action)

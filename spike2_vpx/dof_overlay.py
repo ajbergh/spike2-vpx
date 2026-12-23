@@ -241,12 +241,13 @@ def _rows_for(ini, names):
     return None
 
 
-def build(destination, base, rom, title, read_devices, *, blades_fitted=True):
+def build(destination, base, rom, title, read_devices, *, blades_fitted=True, log=None):
     """Write *destination*/directoutputconfig for one launch of set *rom*.
 
     *base* is the folder holding the user's directoutputconfig folder. Returns a summary, or an
     empty string when there is nothing to drive. *read_devices* returns the game's lights and
-    coils, and is only called when there is a cabinet to drive.
+    coils, and is only called when there is a cabinet to drive. DirectOutput writes its own log to *log*,
+    which should outlive the launch.
     """
     source = Path(base) / "directoutputconfig"
     files = dof_config.find_ini_files([source])
@@ -305,9 +306,11 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True):
         return ""
 
     settings = source / "GlobalConfig_B2SServer.xml"
+    if log:
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
     root = dof_config.xml_root(settings) if settings.is_file() else ElementTree.Element("GlobalConfig")
     for tag, value in (("IniFilesPath", target), ("CabinetConfigFilePattern", cabinet_path),
-                       ("LogFilePattern", target / "DirectOutput.log")):
+                       ("LogFilePattern", log or target / "DirectOutput.log")):
         child = root.find(tag)
         if child is None:
             child = ElementTree.SubElement(root, tag)

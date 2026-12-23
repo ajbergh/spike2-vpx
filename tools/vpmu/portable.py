@@ -106,7 +106,6 @@ with patch.object(Window, 'check_again'):
     window.filter_supported_tables()
     assert len(window.catalog_rows)>100
     window.collection.refresh()
-    window.dif.select(False)
     from spike2_vpx.standalone_ui import Manager
     dialog = Manager(window)
     dialog.win.destroy()

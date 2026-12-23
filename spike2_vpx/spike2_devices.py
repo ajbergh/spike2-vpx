@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import struct
 from zipfile import BadZipFile, ZipFile
+import zlib
 
 from spike2_vpx import support
 
@@ -87,7 +88,14 @@ def _descriptors(memory):
 
 
 def parse(data):
-    """Return the game's coils and lights."""
+    """Return the game's coils and lights. A program that cannot be read raises ValueError."""
+    try:
+        return _parse(data)
+    except (struct.error, IndexError) as exc:
+        raise ValueError(f"This game program is damaged or unsupported. {exc}") from exc
+
+
+def _parse(data):
     memory = _Memory(data)
     tables = list(_descriptors(memory))
 
@@ -182,7 +190,7 @@ def read(path, cache=None):
     try:
         with ZipFile(path) as archive:
             data = archive.read("game")
-    except (BadZipFile, KeyError) as exc:
+    except (BadZipFile, KeyError, EOFError, zlib.error) as exc:
         raise ValueError(f"Cannot read the game program in {path}. {exc}") from exc
     devices = parse(data)
     if cache is not None:

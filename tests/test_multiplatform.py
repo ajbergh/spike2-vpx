@@ -130,19 +130,11 @@ def test_rank_patches_sets_and_local_filenames():
     assert [r[1] for r in ranked] == ["Set matches", "Local filename", "Other edition", "Set mismatch"]
     assert ranked[1][2] == local
     assert matching.recommendations(game, key, rows, [local, local])[1][2] is None
-    assert matching.local_match(game, key, collection.Asset("DIF", "Godzilla Limited Edition.dif")) == "Name only"
+    assert matching.local_match(game, key, collection.Asset("VPX", "Godzilla Limited Edition.vpx")) == "Name only"
     assert matching.local_match(game, key, collection.Asset("VPX", "wrong.vpx", rom="godzilla_116")) == "Set mismatch"
-    assert not matching.local_match(game, key, collection.Asset("DIF", "NotGodzilla.dif"))
+    assert not matching.local_match(game, key, collection.Asset("VPX", "NotGodzilla.vpx"))
 
 
 @pytest.mark.parametrize("title", ["_", "--"])
 def test_recommendations_accept_titles_without_alphanumeric_characters(title):
     assert matching.recommendations(Game(title, "card.raw"), "", [], []) == []
-
-
-def test_dif_base_proposes_only_a_matching_recorded_original():
-    patch = collection.Asset("DIF", "folder/Custom (VPMU).dif")
-    game = Game("test", "card.raw", vpmu_original="source/Custom.vpx")
-    assert matching.dif_base(game, patch) == Path(game.vpmu_original)
-    assert matching.dif_base(Game("test", "card.raw"), patch) is None
-    assert matching.dif_base(game, collection.Asset("DIF", "wrong.dif")) is None

@@ -33,8 +33,6 @@ def aliases(game, key):
 
 
 def local_match(game, key, item):
-    if dif_base(game, item):
-        return "Base filename"
     if item.rom and key:
         if item.rom == key:
             return "Set matches"
@@ -51,18 +49,6 @@ def local_match(game, key, item):
     return ""
 
 
-def dif_base(game, patch):
-    """Only propose a recorded source when the patch basename agrees."""
-    if not game or patch.kind != "DIF":
-        return None
-    stem = release_id(Path(patch.path).stem)
-    originals = {Path(p) for p in (game.vpmu_original,)
-                 if p and release_id(Path(p).stem) == stem}
-    if not stem or len(originals) != 1:
-        return None
-    return originals.pop()
-
-
 def recommendations(game, key, rows, files):
     """Return (listing, evidence, associated local file) in descending confidence."""
     names = aliases(game, key)
@@ -72,7 +58,7 @@ def recommendations(game, key, rows, files):
     system = platforms.data()[0][platform]
     local = {}
     for item in files:
-        if Path(item.path).suffix.casefold() in (".vpx", ".dif"):
+        if Path(item.path).suffix.casefold() == ".vpx":
             local.setdefault(release_id(Path(item.path).stem), []).append(item)
     ranked = []
     for row in rows:
@@ -93,7 +79,7 @@ def recommendations(game, key, rows, files):
                 evidence, score = "Edition listed", 2
             elif variants:
                 evidence, score = "Other edition", 5
-        stem = re.sub(r"(?i)\.(vpx|dif)$", "", row.title)
+        stem = re.sub(r"(?i)\.vpx$", "", row.title)
         hits = local.get(release_id(stem), []) if row.source not in ("VPMU", "VPS") else []
         if len(hits) == 1 and score < 5:
             hit = hits[0]

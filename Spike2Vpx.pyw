@@ -16,7 +16,7 @@ import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
-from spike2_vpx import (add_table_ui, backglass, batch_ui, cabinet, collection, community, dif_page, dof,
+from spike2_vpx import (add_table_ui, backglass, batch_ui, cabinet, collection, community, dof,
                         library_page, platforms, readiness, standalone, standalone_ui, support, vpmu, vpmu_display, vpx)
 
 
@@ -206,8 +206,6 @@ class PlayerWindow:
         self.library_page = ttk.Frame(self.tabs, padding=14)
         self.tabs.add(self.library_page, text="Library")
         self.tabs.add(self.tables_page, text="Supported Tables")
-        self.dif_page = ttk.Frame(self.tabs, padding=18)
-        self.tabs.add(self.dif_page, text="DIF")
         self.tabs.add(self.setup_page, text="Setup")
         self.tabs.add(self.cabinet_page, text="Cabinet")
         self.tabs.add(self.dof_page, text="DOF")
@@ -215,7 +213,6 @@ class PlayerWindow:
 
         self.build_games()
         self.build_supported_tables()
-        self.dif = dif_page.DifPage(self, self.dif_page)
         self.collection = library_page.LibraryPage(self, self.library_page)
         self.build_setup()
         self.build_cabinet()
@@ -741,6 +738,8 @@ class PlayerWindow:
         else:
             if pixels != vpmu_display.DEFAULT_EMBEDDED:
                 layout[cabinet.EMBED_RECT] = pixels
+        saved = self.player.layout(self.screens)
+        layout.update({role: saved[role] for role in cabinet.RESERVED if role in saved})
         return {role: key for role, key in layout.items() if key}
 
     def set_screen_choices(self, layout):
@@ -1202,7 +1201,6 @@ class PlayerWindow:
         return all(key in self.checks and self.checks[key].state == "Ready" for key in keys)
 
     def update_buttons(self):
-        self.dif.update_buttons()
         self.collection.busy()
         image = vpmu.BUILDER.is_file()
         has_table = self.game and self.game.vpmu_table and Path(self.game.vpmu_table).is_file()
@@ -1298,8 +1296,6 @@ class PlayerWindow:
         self.tabs.select(page)
 
     def tab_changed(self, _event):
-        if self.tabs.select() == str(self.dif_page):
-            self.dif.sync_game()
         if self.tabs.select() == str(self.library_page):
             self.collection.refresh()
         if self.tabs.select() == str(self.cabinet_page):

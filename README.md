@@ -31,7 +31,6 @@ VPMU). See its [release notes](Docs/Release-Notes-0.9.2.md) and
   [Add table](Docs/User-Guide.md#add-a-table) or many at once with
   [batch Prepare](Docs/User-Guide.md#prepare-multiple-games). Tables that
   Pinball Asset Decryptor already converted to VPMU pair the same way.
-- [Creates and applies VP Universe DIF patches](Docs/User-Guide.md#apply-or-create-a-vp-universe-dif).
 - Indexes your files in the [Library](Docs/User-Guide.md#library-and-local-discovery).
 - Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
   sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
@@ -49,8 +48,7 @@ can use VPMU-ready tables. SPIKE 1 supports ROM building only.
   supported.
 - The VPMU plugin in that player. The app can install it.
 - Your own Stern SD-card image and a ready-made VPMU table. The app does not
-  convert original tables, except through a `.dif` patch written for that
-  exact release.
+  convert or patch tables.
 
 Upgrading from an earlier release? Games saved for UnSpike stay in the library
 but need a VPMU table. See [Upgrade](Docs/User-Guide.md#upgrade-from-an-earlier-release).

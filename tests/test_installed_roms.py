@@ -73,5 +73,10 @@ def test_library_lists_an_installed_set_until_it_has_an_entry():
     saved = Game("deadpool_pro", "elsewhere.zip", imported_set="dpool_116")
     assert library(saved).unpaired == []
     assert library(saved).installed == {"dpool_116"}
+    card = Game("deadpool_pro", "card.raw")
+    assert library(card).unpaired == []
+    missing = readiness.Library([card], {}, readiness.Profile(), lambda path: path != "card.raw",
+                                installed=[found])
+    assert missing.unpaired == [found]
     gone = readiness.Library((), {}, readiness.Profile(), lambda _: False, installed=[found])
     assert not gone.unpaired and not gone.installed

@@ -8,7 +8,7 @@ import re
 import struct
 import sys
 
-from spike2_vpx.vpxfile import VpxTable, biff_records
+from spike2_vpx.vpxfile import biff_records
 from spike2_vpx.vpxole import VpxOleFile
 
 VPX_BGFX = "VPinballX_BGFX64.exe"
@@ -363,13 +363,3 @@ def native_players(folder):
     """The supported player in an installation folder, as a list."""
     exe = vpx_exe_for(folder)
     return [exe] if exe and native_player_supported(exe) else []
-
-
-def verify_table(path):
-    """Raise ValueError when VPX would refuse the table's signature."""
-    table = VpxTable(str(path))
-    try:
-        if not table.verify():
-            raise ValueError(f"Table integrity check failed for {Path(path).name}.")
-    finally:
-        table.ole.close()

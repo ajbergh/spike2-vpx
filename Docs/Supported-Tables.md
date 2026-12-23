@@ -10,9 +10,8 @@ script loads the game through VPMU and names a set your game software builds.
    **Supported Tables** tab.
 2. Get a VPMU table for that exact set from its author. A table Pinball Asset
    Decryptor already converted to VPMU also works. If an author publishes a
-   VPMU conversion as a `.dif` patch,
-   [apply it](User-Guide.md#apply-or-create-a-vp-universe-dif) to the exact
-   original release it names.
+   VPMU conversion as a patch, apply it with the author's tool to the exact
+   original release it names. SPIKE 2 VPX does not apply patches.
 3. [Pair it](User-Guide.md#prepare-and-play). The app checks the table's script
    against your ROM set.
 

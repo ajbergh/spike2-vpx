@@ -424,7 +424,7 @@ class Player:
             summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
                                         lambda: spike2_devices.read(
                                             archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
-                                        blades_fitted=blades)
+                                        blades_fitted=blades, log=self.setup.data / "logs" / "DirectOutput.log")
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
             self.setup.log.info("DOF for %s: %s", rom.name, summary or "no matching cabinet outputs")
