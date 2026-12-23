@@ -399,6 +399,28 @@ DirectOutput files unchanged. See the
 [DOF setup and migration guide](DOF-Migration-Guide.md) for backups, rollback
 and troubleshooting.
 
+### Expression lighting and toys from the game
+
+For SPIKE 2 games, when the VPX DOF plugin is enabled, each launch builds a
+temporary copy of your DirectOutput configuration with a row for the game. Your
+tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
+`directoutputconfig*.ini` files in the DOF folder.
+
+- **Side strips** follow the game's Expression Lighting blades. A game without
+  blades uses its speaker lights, then its colored playfield lamps, then its
+  general illumination. The speaker ring follows the speaker lights.
+- **Colors** are limited to red, green, blue, yellow, cyan, magenta and white,
+  with no dimming.
+- **Flippers, slingshots, pop bumpers, shaker, knocker, gear, fan and cabinet
+  buttons** follow the game's own coils and button lamps, for outputs named that
+  way in your configuration. Power and timing come from your existing rule.
+- Rules in your files for those outputs and strips are replaced in the copy only.
+  All other rules are kept.
+
+Blade lighting needs VPMU 1.2.13 or later; with an older VPMU the side strips follow
+the next source in that list. The log in **Settings** records what
+each launch drives, or why nothing was added.
+
 ## Play in VR
 
 VR needs a VPMU table with a VR room and an active OpenXR runtime, such as Quest

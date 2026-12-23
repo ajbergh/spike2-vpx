@@ -52,7 +52,7 @@ def remove_owned_tree(path):
 
 
 def remove_player_files(data):
-    for name in ("downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
+    for name in ("dof-devices", "downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
         remove_owned_tree(data / name)
     remove_owned_tree(data / "native-tables")
     # Attempt only the named app files. Keep any backups or other files saved here by the user.
