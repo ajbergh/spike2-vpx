@@ -49,8 +49,6 @@ def identify(path, catalog, titles):
     suffix = path.suffix.lower()
     title = guess(path, titles)
     hint = "Suggested by name" if title else "Unmatched"
-    if suffix == ".dif":
-        return Asset("DIF", str(path), title, hint)
     if suffix == ".raw":
         return Asset("Card", str(path), title, hint, image_version(path.name))
     if suffix == ".zip":
@@ -103,7 +101,7 @@ def scan(roots, titles, progress, *, exclude=None):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not skip(parent / d))
             for name in sorted(names):
                 path = parent / name
-                if path.suffix.lower() not in (".raw", ".zip", ".vpx", ".dif") or skip(path):
+                if path.suffix.lower() not in (".raw", ".zip", ".vpx") or skip(path):
                     continue
                 try:
                     item = identify(path, catalog, titles)
@@ -127,8 +125,8 @@ def load_scan(data):
         try:
             report = json.loads(path.read_bytes())
             if isinstance(report, dict) and all(isinstance(report.get(key), list) for key in ("roots", "files", "errors")):
-                for entry in report["files"]:
-                    Asset(**entry)
+                # Earlier releases also listed DIF patches, which the app no longer handles.
+                report["files"] = [entry for entry in report["files"] if Asset(**entry).kind != "DIF"]
                 report.setdefault("scanned", "")
                 return report
         except (OSError, ValueError, TypeError):

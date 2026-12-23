@@ -599,9 +599,14 @@ def resolve_vpx_10_9_context(
     appdata_base = Path(appdata) if appdata is not None else Path(
         os.environ.get("APPDATA") or os.path.expanduser("~")
     )
-    pref_dir = appdata_base / "VPinballX" / "10.9"
+    # -PrefPath moves VPX's preferences, including the default DOF folder.
+    try:
+        chosen = vpx.cli_pref_path(exe, vpx_arguments or "") if exe is not None else None
+    except (ValueError, OSError):
+        chosen = None
+    pref_dir = chosen or appdata_base / "VPinballX" / "10.9"
     default_ini = pref_dir / "VPinballX.ini"
-    portable_ini = (vpx_dir / "VPinballX.ini") if vpx_dir is not None else None
+    portable_ini = (vpx_dir / "VPinballX.ini") if vpx_dir is not None and chosen is None else None
     cli_ini = _cli_ini_override(vpx_arguments, vpx_dir)
 
     warnings: list[str] = []
@@ -666,6 +671,8 @@ def resolve_vpx_10_9_context(
     conflict_issues: list[str] = []
     if dof_path_raw:
         raw_path = Path(os.path.expandvars(dof_path_raw.replace("\\", os.sep)))
+        if not raw_path.is_absolute() and vpx_dir is not None:
+            raw_path = vpx_dir / raw_path
         if raw_path.name.casefold() == "directoutputconfig":
             effective_base_dir = raw_path.parent
             conflict_issues.append(

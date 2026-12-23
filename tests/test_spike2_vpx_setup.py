@@ -342,11 +342,9 @@ class UnsavedChangesTest(unittest.TestCase):
                 self.assertIn("Choose both", wizard.error.cget("text"))
                 wizard.image.set(game.image)
                 wizard.table.set(str(table))
-                with patch("spike2_vpx.dif_page.webbrowser.open") as browser:
+                with patch("spike2_vpx.add_table_ui.webbrowser.open") as browser:
                     wizard.discord.invoke()
-                    window.dif.discord.invoke()
-                    self.assertEqual(browser.call_count, 2)
-                    browser.assert_called_with("https://discord.gg/7p3n6wugn")
+                    browser.assert_called_once_with("https://discord.gg/7p3n6wugn")
                 wizard.check()
                 self.assertIn("dpool_116h", wizard.review.get("1.0", "end"))
                 wizard.edit()

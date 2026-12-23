@@ -17,9 +17,10 @@ been published yet.
 ### Removed
 
 - The UnSpike engine, and with it Linux packages, WSL and VPX 10.8 support.
-- Table conversion. The app no longer converts original tables. A VP Universe
-  `.dif` patch still applies, and tables already converted to VPMU by Pinball
-  Asset Decryptor can still be paired.
+- Table conversion and the **DIF** tab. The app no longer converts original
+  tables, or applies or creates `.dif` patches. Apply a patch with the patch
+  author's tool, then pair the result. Tables already converted to VPMU by
+  Pinball Asset Decryptor can still be paired.
 
 ### Added
 

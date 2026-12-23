@@ -363,6 +363,16 @@ def test_saved_lcd_region_must_fit_the_screen(player):
     assert cabinet.resolve({"lcd": "primary"}, [primary])["lcd"] == primary
 
 
+def test_automatic_lcd_skips_screens_an_earlier_release_assigned():
+    from spike2_vpx import cabinet
+
+    screens = [{"n": n, "x": 0, "y": 0, "w": 1920, "h": 1080, "primary": n == 1, "device": f"d{n}"}
+               for n in (1, 2, 3)]
+    layout = cabinet.saved_layout({"cabinet_layout": {"playfield": "d1", "backglass": "d2"}}, screens)
+    assert cabinet.resolve(layout, screens)["lcd"] == screens[2]
+    assert "lcd" not in cabinet.resolve(layout, screens[:2])
+
+
 def test_moved_image_can_restore_the_saved_pairing(player, tmp_path):
     old = Game("godzilla_le", str(tmp_path / "missing.raw"), vpmu_table=str(tmp_path / "table.vpx"))
     player.save(old)
@@ -599,7 +609,8 @@ def test_backup_from_an_earlier_release_still_restores(player, tmp_path):
 
     game, = player.library()
     assert (game.imported_set, game.vpmu_table, game.favorite) == ("godz_116", row["vpmu_table"], True)
-    assert player.layout([]) == {"lcd": "dmd"}
+    # The old screens stay recorded so the automatic LCD does not cover them.
+    assert player.layout([]) == layout
     assert player.vpx_arguments() == "-c1 x"
     stored, = json.loads(player.setup.settings_path.read_text(encoding="utf-8"))["games"]
     assert stored["native_pack"] == row["native_pack"] and stored["table"] == row["table"]

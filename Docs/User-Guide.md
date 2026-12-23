@@ -17,7 +17,6 @@ the published dual-engine release, see the
 - [Supported tables](Supported-Tables.md)
 - [VPX and plugins](#vpx-and-plugins)
 - [Library and local discovery](#library-and-local-discovery)
-- [VP Universe DIF patches](#apply-or-create-a-vp-universe-dif)
 - [Cabinet displays](#cabinet-displays)
 - [DirectOutput (DOF)](#cabinet-light-strips-through-dof)
 - [Play in VR](#play-in-vr)
@@ -38,9 +37,8 @@ the published dual-engine release, see the
   one card) or a prepared VPMU ROM ZIP.
 - **A ready-made VPMU table** for the same game, edition and code version.
 
-SPIKE 2 VPX does not convert original tables. To turn an original table into a
-VPMU table, apply a [VP Universe `.dif` patch](#apply-or-create-a-vp-universe-dif)
-written for that exact release.
+SPIKE 2 VPX does not convert or patch tables. If a VPMU table is published as a
+patch, apply it with the patch author's tool first.
 
 ## Set up
 
@@ -261,14 +259,13 @@ The view selector offers:
 - **Related files**: files connected to the selected game. A saved pairing, a
   script declaration and a suggested filename are different kinds of evidence.
   A title alone cannot identify the correct edition or patch revision.
-- **All local files**: tables, cards, ROM sets and DIF patches, including
+- **All local files**: tables, cards and ROM sets, including
   unpaired ones. Use **Verify and import** on a card or ROM set.
 - **Catalog matches**: catalog entries ranked for the selected game.
 - **Platform catalog**: VPMU sets and community entries, filtered by platform.
 - **Community patches**: see [Community patches](#community-patches).
 
-Row actions include **Pair VPMU**, **Change table...**, **Apply DIF...** and
-**Create DIF...**. **Pairing history** offers previous pairings for the selected
+Row actions include **Pair VPMU** and **Change table...**. **Pairing history** offers previous pairings for the selected
 image with **Verify and restore**. It does not roll back file edits. The app
 keeps the last 100 changes, outside the library backup.
 
@@ -290,8 +287,7 @@ Choose **Community patches** in the Library view selector to search the
 source before choosing a file. Community reports are not local test results. The
 app does not download the linked files.
 
-The bundled catalog entries for other manufacturers are for discovery and DIF
-patching only.
+The bundled catalog entries for other manufacturers are for discovery only.
 
 ### Chicago Gaming and FunHouse 2.0
 
@@ -306,29 +302,6 @@ patching only.
    `cgc.vbs` (Pulp Fiction) or `WPC.vbs` (the other titles).
 4. Click **Play**. Verification covers ROM metadata, ZIP integrity and script
    declarations. It cannot confirm gameplay.
-
-## Apply or create a VP Universe DIF
-
-Open **DIF**. Neither workflow needs a selected game or starts VPX. **Save as...**
-changes the output name. Existing files are not overwritten.
-
-**Apply patch** reads a VP Universe JojoDiff `.dif`. Browse for the exact
-original release the patch author used, choose the `.dif`, review the output
-name and select **Apply and verify**. If an original is recorded for the selected
-game, the app fills it in. The app checks the original and rebuilt VPX
-checksums and does not run the table. These checks do not authenticate scripts
-or guarantee compatibility. Use trusted files only, then pair the new VPX with
-**Choose table…**. Keep any companion files the patch requires with it.
-
-**Create patch** takes the exact original VPX, then the edited VPX. **Use paired
-table as edited** selects the current game's table. **Create and verify**
-rebuilds the edit from the new patch and compares it byte for byte. **Copy
-details** copies filenames and SHA-256 checksums without local paths. **Test in
-Apply** fills in the original and patch so you can rebuild a separate VPX.
-
-A DIF covers the VPX file only. External scripts, `.nix` displays, backglasses,
-ROMs and settings are separate. A patch can contain entire changed assets, so
-check distribution permissions before sharing.
 
 ## Cabinet displays
 

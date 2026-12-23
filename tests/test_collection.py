@@ -40,12 +40,15 @@ def test_discovery_separates_script_zip_and_name(tmp_path, monkeypatch):
     assert before == sorted(tmp_path.iterdir())
     assert len(result["errors"]) == 1
     rows = {entry["kind"]: entry for entry in result["files"]}
-    assert len(result["files"]) == 4
+    assert len(result["files"]) == 3
     assert rows["VPMU"]["rom"] == rows["ROM"]["rom"] == "godzilla_116"
     assert rows["ROM"]["evidence"] == "ZIP metadata"
-    assert rows["DIF"]["evidence"] == "Suggested by name"
+    assert "DIF" not in rows
     assert rows["Card ZIP"]["title"] == "godzilla_le"
     lib.save_scan(tmp_path, result)
+    assert lib.load_scan(tmp_path) == result
+    old = {"kind": "DIF", "path": str(patch), "title": "godzilla_le"}
+    lib.save_scan(tmp_path, {**result, "files": [*result["files"], old]})
     assert lib.load_scan(tmp_path) == result
 
 

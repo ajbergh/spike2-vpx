@@ -5,50 +5,7 @@ import json
 from zipfile import ZipFile
 import pytest
 
-from spike2_vpx import community, vpu_dif, vpx
-
-
-def test_dif_commands_and_escaped_bytes(monkeypatch):
-    monkeypatch.setattr(vpu_dif, "CHUNK", 3)
-    data = (b"\xa7\xa3\x01"              # copy ab
-            b"\xa7\xa6xy\xa7\xa7"        # replace cde
-            b"\xa7\xa5+\xa7\x01"         # insert including literal escape
-            b"\xa7\xa4\x00"              # skip f
-            b"\xa7\xa2\x03"              # back to c
-            b"\xa7\xa3\x02")
-    out = BytesIO()
-    vpu_dif.apply(BytesIO(b"abcdefgh"), data, out)
-    assert out.getvalue() == b"abxy\xa7+\xa7\x01cde"
-
-
-@pytest.mark.parametrize("length,expected", [(b"\xfb", 252), (b"\xfc\xff", 508),
-                                             (b"\xfd\x02\x00", 512), (b"\xfe\x00\x02\x00\x00", 131072)])
-def test_dif_lengths(length, expected):
-    assert list(vpu_dif.operations(b"\xa7\xa3" + length)) == [(vpu_dif.COPY, expected)]
-
-
-@pytest.mark.parametrize("data", [b"", b"not a patch", b"\xa7\xa2\x00", b"\xa7\xa3\xfe\x01",
-                                  b"\xa7\xa3\x10", b"\xa7\xa5"])
-def test_bad_dif_rejected(data):
-    with pytest.raises(ValueError):
-        vpu_dif.apply(BytesIO(b"abc"), data, BytesIO())
-
-
-def test_failed_verify_does_not_publish(tmp_path, monkeypatch):
-    original, patch, target = [tmp_path / x for x in ("original.vpx", "test.dif", "new.vpx")]
-    original.write_bytes(b"abc")
-    patch.write_bytes(b"\xa7\xa3\x02")
-
-    def validate(path):
-        if path != original:
-            raise ValueError("bad checksum")
-
-    monkeypatch.setattr(vpx, "verify_table", validate)
-    with pytest.raises(ValueError, match="verification"):
-        vpu_dif.patch(original, patch, target)
-    assert not target.exists() and original.read_bytes() == b"abc"
-    with pytest.raises(ValueError, match="unused"):
-        vpu_dif.patch(original, patch, original)
+from spike2_vpx import community
 
 
 def test_catalog_separates_manufacturers_and_local_files(tmp_path):
@@ -67,60 +24,6 @@ def test_catalog_separates_manufacturers_and_local_files(tmp_path):
     assert list(community.matches(rows, "game team"))[0].link.endswith("?game=x&fileId=r")
     assert list(community.matches(rows, "Game VR", "VRRooms"))[0].context == "/VRRooms/Creator"
     assert not list(community.matches(rows, "Game", "Local"))
-
-
-@pytest.mark.parametrize("count", [1, 252, 253, 508, 509, 65535, 65536, 2**32 - 1, 2**32])
-def test_dif_length_round_trip(count):
-    stream = BytesIO()
-    vpu_dif._command(stream, vpu_dif.COPY, count)
-    assert list(vpu_dif.operations(stream.getvalue())) == [(vpu_dif.COPY, count)]
-
-
-def test_dif_moves_sectors_and_escapes_literals(monkeypatch):
-    monkeypatch.setattr(vpu_dif, "CHUNK", 7)
-    data = b"A" * 512 + b"B" * 512
-    edited = data[512:] + data[:512] + bytes(range(256)) + b"\xa7\xa7\xa2\xa7"
-    patch = BytesIO()
-    vpu_dif.encode(data, edited, patch)
-    ops = list(vpu_dif.operations(patch.getvalue()))
-    assert (vpu_dif.BACK, 1024) in ops
-    assert len(patch.getvalue()) < len(edited)
-    output = BytesIO()
-    vpu_dif.apply(BytesIO(data), patch.getvalue(), output)
-    assert output.getvalue() == edited
-
-
-def test_create_dif_and_reapply(tmp_path, monkeypatch):
-    from spike2_vpx.dif_page import suggested
-
-    original, edit, delta = [tmp_path / name for name in ("a.vpx", "b.vpx", "test.dif")]
-    original.write_bytes(b"x" * 2048)
-    edit.write_bytes(b"y" + b"x" * 2047)
-    monkeypatch.setattr(vpx, "verify_table", lambda path: None)
-    assert vpu_dif.create(original, edit, delta) == delta
-    with pytest.raises(ValueError, match="unused"):
-        vpu_dif.create(original, edit, delta)
-    assert suggested(tmp_path, "test", ".dif").name == "test (2).dif"
-    (tmp_path / "out.vbs").touch()
-    output = suggested(tmp_path, "out", ".vpx")
-    assert output.name == "out (2).vpx"
-    vpu_dif.patch(original, delta, output)
-    assert output.read_bytes() == edit.read_bytes()
-    assert original.read_bytes() == b"x" * 2048
-
-
-def test_create_rejects_identical_or_corrupt_results(tmp_path, monkeypatch):
-    original, edit, delta = [tmp_path / name for name in ("a.vpx", "b.vpx", "test.dif")]
-    original.write_bytes(b"foo")
-    edit.write_bytes(b"foo")
-    monkeypatch.setattr(vpx, "verify_table", lambda path: None)
-    with pytest.raises(ValueError, match="identical"):
-        vpu_dif.create(original, edit, delta)
-    edit.write_bytes(b"bar")
-    monkeypatch.setattr(vpu_dif, "encode", lambda a, b, output: output.write(b"\xa7\xa5bad"))
-    with pytest.raises(ValueError, match="verification failed"):
-        vpu_dif.create(original, edit, delta)
-    assert not delta.exists() and not list(tmp_path.glob(".vpu-*"))
 
 
 def test_community_workbook_snapshot_has_both_tabs_and_references():
@@ -219,55 +122,3 @@ def test_vpu_id_uses_site_and_checks_game_before_linking():
     assert other.vpu_status == "ID conflict" and "The Mandalorian" in other.detail
     assert not other.link and not other.vpu_link
     assert list(community.matches(community.vps_rows(records), "16087"))
-
-
-def test_dif_uses_the_recorded_original_and_preserves_manual_choices(tmp_path):
-    from dataclasses import replace
-    from unittest.mock import Mock
-    from spike2_vpx.dif_page import DifPage
-    from spike2_vpx.player import Game
-
-    page = DifPage.__new__(DifPage)
-    page.window = Mock()
-    page.game_label = page.paired = page.render = Mock()
-    page.files, page.results, page.custom = {}, {}, set()
-    page.game_key, page.creating = None, False
-    game = Game("godzilla_le", "card.raw", vpmu_table=str(tmp_path / "play.vpx"),
-                vpmu_original=str(tmp_path / "a.vpx"))
-    page.window.game = game
-    page.sync_game()
-    assert page.paths == [tmp_path / "a.vpx", None, None]
-    manual = [tmp_path / name for name in ("other.vpx", "edit.dif", "out.vpx")]
-    page.paths[:] = manual
-    page.custom.add(False)
-    page.sync_game()
-    assert page.paths == manual
-    page.window.game = replace(game, vpmu_original=str(tmp_path / "b.vpx"))
-    page.sync_game()
-    assert page.paths == [tmp_path / "b.vpx", None, None]
-    assert not page.custom
-    page.window.game = replace(game, vpmu_original="")
-    page.sync_game()
-    assert not any(page.paths)
-
-
-def test_edited_picker_starts_in_original_folder(tmp_path):
-    from unittest.mock import Mock, patch
-    from spike2_vpx.dif_page import DifPage
-
-    page = DifPage.__new__(DifPage)
-    page.creating = True
-    page.window = Mock()
-    page.rows = [None, (Mock(), None)]
-    page.rows[1][0].cget.return_value = "2. Edited VPX"
-    page.files = {True: [tmp_path / "original.vpx", None, None]}
-    with patch("spike2_vpx.dif_page.filedialog.askopenfilename", return_value="") as browse:
-        page.pick(1)
-        assert browse.call_args.kwargs["initialdir"] == str(tmp_path)
-        assert "initialfile" not in browse.call_args.kwargs
-        assert page.paths[1] is None
-        edited = tmp_path / "edits" / "custom.vpx"
-        page.paths[1] = edited
-        page.pick(1)
-        assert browse.call_args.kwargs["initialdir"] == str(edited.parent)
-        assert browse.call_args.kwargs["initialfile"] == edited.name

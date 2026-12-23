@@ -175,11 +175,10 @@ class DofPage:
 
     def _assess_now(self):
         settings = self.setup.settings
-        vpx_args = settings.get("vpx_arguments", "")
         return dof_migration.assess_dof_setup(
             settings,
             vpx_exe=self.setup.vpx_executable(),
-            vpx_arguments=vpx_args if isinstance(vpx_args, str) else "",
+            vpx_arguments=self.setup.dof_arguments(),
         )
 
     def _apply_assessment(self, assessment):

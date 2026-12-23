@@ -50,7 +50,10 @@ class Library:
         self.installed = {game.imported_set for game in installed}
         # Installed sets that no library entry covers yet.
         paired_sets = set(keys.values())
-        self.unpaired = [game for game in installed if game.imported_set not in paired_sets]
+        # A card whose set is not known yet (no cached build) covers its title.
+        cards = {game.title for game, key in keys.items() if not key and present(game.image)}
+        self.unpaired = [game for game in installed
+                         if game.imported_set not in paired_sets and game.title not in cards]
         keys.update((game, game.imported_set) for game in self.unpaired)
         for game, key in keys.items():
             self.sets[game] = key

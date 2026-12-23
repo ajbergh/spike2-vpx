@@ -3,8 +3,9 @@
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, ttk
+import webbrowser
 
-from spike2_vpx import add_table, dif_page, standalone_ui
+from spike2_vpx import add_table, standalone_ui
 
 
 class Wizard:
@@ -37,9 +38,10 @@ class Wizard:
             ttk.Label(form, text=label).grid(row=4, columnspan=2, sticky="w", pady=(14, 0))
         patches = ttk.Frame(form)
         patches.grid(row=5, columnspan=2, sticky="w", pady=(10, 0))
-        self.discord = dif_page.discord_button(patches)
+        self.discord = ttk.Button(patches, text="Find VPMU patches on Discord ↗",
+                                  command=lambda: webbrowser.open("https://discord.gg/7p3n6wugn"))
         self.discord.pack(side="left")
-        ttk.Label(patches, text="Apply a matching .dif in the DIF tab, then pair the new VPX.",
+        ttk.Label(patches, text="Patch the original table outside this app, then pair the VPMU table.",
                   wraplength=245, style="Hint.TLabel").pack(side="left", padx=(8, 0))
         ttk.Label(form, wraplength=510, style="Hint.TLabel",
                   text="Choose a ready-made VPMU table. Checking a new image saves the ROM in the VPX 10.9 "

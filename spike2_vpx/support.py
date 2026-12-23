@@ -231,11 +231,10 @@ def report(setup, checks):
         from spike2_vpx import dof_migration
         assessment = getattr(setup, "dof_assessment", None)
         if assessment is None:
-            vpx_args = setup.settings.get("vpx_arguments", "")
             assessment = dof_migration.assess_dof_setup(
                 setup.settings,
                 vpx_exe=setup.vpx_executable(),
-                vpx_arguments=vpx_args if isinstance(vpx_args, str) else "",
+                vpx_arguments=setup.dof_arguments(),
             )
         lines.extend(("", dof_migration.build_dof_diagnostics(assessment, redact_paths=True)))
     except Exception as exc:  # noqa: BLE001

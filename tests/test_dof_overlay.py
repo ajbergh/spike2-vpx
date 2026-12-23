@@ -1,7 +1,10 @@
 import json
 import struct
 from types import SimpleNamespace
+from unittest.mock import patch
 from zipfile import ZipFile
+
+import pytest
 
 from spike2_vpx import dof_migration, dof_overlay, spike2_devices, vpmu, vpx
 from spike2_vpx.player import Player
@@ -172,3 +175,27 @@ def test_launch_points_only_the_private_profile_at_the_session_copy(tmp_path, mo
     archive.write_bytes(b"not a zip")
     (temporary / "dof").rename(temporary / "earlier")
     assert not launch(1)
+
+
+def test_unreadable_game_program_is_a_value_error():
+    header = b"\x7fELF\x01\x01" + bytes(22) + struct.pack("<I", 9999) + bytes(10) + struct.pack("<HH", 32, 3)
+    with pytest.raises(ValueError, match="damaged"):
+        spike2_devices.parse(header + bytes(40))
+
+
+def test_dof_folder_follows_pref_path_and_relative_dof_path(tmp_path):
+    exe = tmp_path / "vpx" / "VPinballX_BGFX64.exe"
+    exe.parent.mkdir()
+    exe.touch()
+    prefs = tmp_path / "cab"
+    prefs.mkdir()
+    arguments = f'-PrefPath "{prefs}"'
+
+    def base():
+        return dof_migration.resolve_vpx_10_9_context(
+            vpx_exe=exe, vpx_arguments=arguments, appdata=tmp_path / "appdata").effective_base_dir
+
+    with patch.object(dof_migration, "_selected_vpx_executable", return_value=exe):
+        assert base() == prefs.resolve()
+        (prefs / "VPinballX.ini").write_text("[Plugin.DOF]\nDOFPath = dofdata\n", encoding="utf-8")
+        assert base() == exe.parent / "dofdata"
