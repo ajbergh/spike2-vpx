@@ -365,11 +365,11 @@ class UnsavedChangesTest(unittest.TestCase):
         game = Game("deadpool_le", "card.zip", vpmu_table="table.vpx")
         window = Mock(game=game)
         window.player.preflight.return_value = []
-        window.player.vpmu_display_plan.return_value = (Change(Path("table.ini"), b"custom", b"new"),)
+        window.player.vpmu_display_plan.return_value = (Change(Path("table.nix"), b"custom", b"new"),)
         with patch.object(self.desktop["messagebox"], "askokcancel", return_value=False) as confirm:
             self.player.play(window)
-        self.assertIn("table.ini", confirm.call_args.args[1])
-        self.assertIn("not be retained", confirm.call_args.args[1])
+        self.assertIn("table.nix", confirm.call_args.args[1])
+        self.assertIn("Backups will be created", confirm.call_args.args[1])
         window.start.assert_not_called()
 
     def test_supported_tables_filters_platforms_and_offers_the_rom_builder(self):

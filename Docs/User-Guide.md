@@ -337,7 +337,8 @@ American Pinball machines. See [Supported tables](Supported-Tables.md).
 ## Cabinet displays
 
 Open **Cabinet** and select **Identify screens**. These settings place the
-Stern LCD for SPIKE 2 games. Set up the playfield and backglass screens in VPX.
+Stern LCD for SPIKE 2 games and the B2S backglass. Set up the playfield screen
+in VPX.
 
 Choose a **Stern LCD mode**, then select **Save display layout**:
 
@@ -346,17 +347,22 @@ Choose a **Stern LCD mode**, then select **Save display layout**:
 - **In-table (VPX)** draws the LCD inside the playfield window.
 
 The **Automatic (spare screen)** choice uses a secondary screen when one is
-available and otherwise draws in-table. **Single-screen preset** selects
-in-table and forgets the playfield and backglass screens recorded by an earlier
-release, which **Automatic** otherwise skips. **Test layout** outlines the result before you save.
+available and otherwise draws in-table. It does not use the backglass screen.
+**Single-screen preset** selects in-table and **B2S default**. **Test layout**
+outlines the result before you save.
 
-The app writes the layout to the table's `.ini` and `.nix` files. Use **Apply
-VPMU display to paired tables** to review and apply it, or let the app do it
-when you play. Existing files are replaced only after you confirm, and backed up
-beside the table with a `.spike2-backup-` suffix. Replacement does not keep
-other settings in those files. VR launches do not update these files, but may
-still use files left by desktop launches. Chicago Gaming and FunHouse tables are
-not changed.
+The app writes the layout beside the table. Use **Apply VPMU display to paired
+tables** to review and apply it, or let the app do it when you play.
+
+- `<table>.ini`: only the Stern LCD settings are changed. Everything else in the
+  file, such as your point of view, is kept, and no backup copy is made.
+- `<table>.nix`: the LCD layout. A `.nix` the app did not write is replaced only
+  after you confirm, and is backed up beside the table with a `.spike2-backup-`
+  suffix.
+- `<table>.res`: the backglass position. See [Backglass](#backglass).
+
+VR launches do not update these files, but may still use files left by desktop
+launches. Chicago Gaming and FunHouse tables get the backglass position only.
 
 ### Position the Stern LCD
 
@@ -380,10 +386,23 @@ profile** applies it.
 
 ### Backglass
 
-VPX shows a `.directb2s` file beside the table through its own backglass
-support. If you downloaded one separately, use **Attach backglass…** in
-**Games**. The app copies it beside the paired table and does not replace an
-existing backglass.
+To show the backglass on a cabinet screen:
+
+1. Install 64-bit B2S Backglass Server.
+2. Put the table's `.directb2s` file beside it. If you downloaded it
+   separately, use **Attach backglass…** in **Games**, which does not replace an
+   existing backglass.
+3. In **Cabinet**, choose a screen under **B2S backglass screen** and select
+   **Save display layout**.
+
+When you play or apply the layout, the app writes `<table>.res`, which tells B2S
+Server to fill that screen with the backglass. Other values come from the
+`ScreenRes.txt` in the table folder, or else from the one in the B2S Server
+folder. Choose **B2S default** to have the app remove the `.res` it wrote. A
+`.res` you made yourself is never changed.
+
+The `.res` file is read by B2S Server only. If you use the B2S plugin built into
+VPX instead, position the backglass in VPX's own settings.
 
 ## Cabinet light strips through DOF
 

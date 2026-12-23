@@ -5,8 +5,8 @@
 SPIKE 2 VPX is an independent interoperability project for playing Stern
 games on a Windows PC with Visual Pinball X. It is a fork of David
 Vanderburgh's Pinball Asset Decryptor, and builds on it. The VPX file and
-display code in `spike2_vpx/vpx.py`, `spike2_vpx/vpxfile.py` and
-`spike2_vpx/vpxole.py` derives from that project, under the MIT License,
+display code in `spike2_vpx/vpx.py`, `spike2_vpx/vpxfile.py`,
+`spike2_vpx/vpxole.py` and the backglass placement in `spike2_vpx/cabinet.py` derives from that project, under the MIT License,
 Copyright (c) 2026 David Vanderburgh. Product names and trademarks belong to
 their respective owners and identify compatible software, hardware, or games.
 [Upstream project](https://github.com/davidvanderburgh/pinball-asset-decryptor)

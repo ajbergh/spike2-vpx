@@ -468,30 +468,55 @@ def test_vpmu_display_skips_vr_and_other_platforms(player, tmp_path):
 def test_vpmu_display_requires_confirmation_and_detects_changes(tmp_path):
     table = tmp_path / "table.vpx"
     table.touch()
-    old = table.with_suffix(".ini")
-    old.write_bytes(b"custom ini")
+    old = table.with_suffix(".nix")
+    old.write_bytes(b"custom nix")
     changes = vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, [])
     with pytest.raises(ValueError, match="Confirm replacement"):
         vpmu_display.apply(changes)
-    assert old.read_bytes() == b"custom ini"
+    assert old.read_bytes() == b"custom nix"
     old.write_bytes(b"changed after review")
     with pytest.raises(ValueError, match="changed since review|requires Windows"):
         vpmu_display.apply(changes, replace_existing=True)
     assert old.read_bytes() == b"changed after review"
-    assert not table.with_suffix(".nix").exists()
+    assert not table.with_suffix(".ini").exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
-def test_vpmu_display_backup_and_idempotence(tmp_path):
+def test_vpmu_display_edits_the_table_ini_in_place(tmp_path):
     table = tmp_path / "table.vpx"
     table.touch()
-    old = table.with_suffix(".ini")
-    old.write_bytes(b"custom ini")
+    ini = table.with_suffix(".ini")
+    ini.write_bytes(b"\xef\xbb\xbf[TableOverride]\r\nViewCabMode = 2\r\nViewCabFOV = 40.5\r\n\r\n"
+                    b"[scoreview]\r\nscoreviewwidth = 12\r\nScoreViewFSWidth = 500\r\n\r\n"
+                    b"[Player]\r\nName = \xe9\r\n")
     layout = {"lcd": cabinet.WINDOWED_LCD}
     changes = vpmu_display.plan(table, "dpool_116h", layout, [])
-    backups = vpmu_display.apply(changes, replace_existing=True)
-    assert len(backups) == 1 and backups[0].read_bytes() == b"custom ini"
+    assert not any(change.replaces for change in changes)
+    assert vpmu_display.apply(changes) == []
+    written = ini.read_bytes()
+    assert written.startswith(b"\xef\xbb\xbf[TableOverride]\r\nViewCabMode = 2\r\nViewCabFOV = 40.5\r\n\r\n")
+    assert b"ScoreViewFSWidth = 500\r\n" in written and b"[Player]\r\nName = \xe9\r\n" in written
+    assert b"ScoreViewWidth = 640\r\n" in written and b"scoreviewwidth = 12" not in written
+    assert b"[Plugin.Nixie]\r\nEnable = 1\r\n" in written
+    assert written.count(b"\n") == written.count(b"\r\n") and written.lower().count(b"[scoreview]") == 1
+    assert not list(tmp_path.glob("*.spike2-backup-*"))
     assert not vpmu_display.plan(table, "dpool_116h", layout, [])
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
+def test_vpmu_display_backs_up_only_a_nix_of_the_players_own(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    custom = table.with_suffix(".nix")
+    custom.write_bytes(b"my layout")
+    layout = {"lcd": cabinet.WINDOWED_LCD}
+    changes = vpmu_display.plan(table, "dpool_116h", layout, [])
+    with pytest.raises(ValueError, match="Confirm replacement"):
+        vpmu_display.apply(changes)
+    backups = vpmu_display.apply(changes, replace_existing=True)
+    assert [backup.read_bytes() for backup in backups] == [b"my layout"]
+    # The app's own .nix is rewritten for another ROM without a backup.
+    assert vpmu_display.apply(vpmu_display.plan(table, "jpark_105e", layout, [])) == []
 
 
 def test_vpmu_display_ignores_vpx_ini_reformatting_but_detects_layout_changes(tmp_path):
@@ -510,8 +535,7 @@ def test_vpmu_display_ignores_vpx_ini_reformatting_but_detects_layout_changes(tm
     ini.write_bytes(before.replace(b"ScoreViewWidth = 1165", b"ScoreViewWidth = 900"))
     changes = vpmu_display.plan(table, "dpool_116h", layout, [])
     assert len(changes) == 1 and changes[0].path == ini
-    with pytest.raises(ValueError, match="Confirm replacement"):
-        vpmu_display.apply(changes)
+    assert not changes[0].replaces
 
 
 def test_vpmu_display_still_reviews_ambiguous_ini_and_changed_screen(tmp_path):
@@ -569,7 +593,7 @@ def test_vpmu_display_failed_write_removes_every_new_file(tmp_path, monkeypatch)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
-@pytest.mark.parametrize("failing_call", [2, 3])
+@pytest.mark.parametrize("failing_call", [1, 2])
 def test_vpmu_display_failed_write_restores_replaced_files(tmp_path, monkeypatch, failing_call):
     table = tmp_path / "table.vpx"
     table.touch()
@@ -578,7 +602,7 @@ def test_vpmu_display_failed_write_restores_replaced_files(tmp_path, monkeypatch
     changes = vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, [])
     assert [c.before is None for c in changes] == [False, True]
     before = ini.read_bytes()
-    # Call 1 saves the backup, 2 writes the .ini, 3 writes the new .nix.
+    # Call 1 writes the .ini, call 2 the new .nix.
     fail_fsync_on(monkeypatch, failing_call)
     with pytest.raises(OSError, match="No space"):
         vpmu_display.apply(changes, replace_existing=True)
@@ -586,7 +610,7 @@ def test_vpmu_display_failed_write_restores_replaced_files(tmp_path, monkeypatch
     assert not table.with_suffix(".nix").exists()
     assert list(tmp_path.glob("*.spike2-backup-*")) == []
     monkeypatch.undo()
-    assert len(vpmu_display.apply(changes, replace_existing=True)) == 1
+    assert vpmu_display.apply(changes) == []
     assert ini.read_bytes() == changes[0].after
 
 
@@ -776,3 +800,69 @@ def test_the_bundled_list_covers_every_platform():
     found = {row["platform"] for row in snapshot["sets"].values()}
     assert found == set(names)
     assert {"godzilla_117", "evildead_261030", "totanr_0992"} <= set(snapshot["sets"])
+
+
+SCREENS = [{"n": 1, "x": 0, "y": 0, "w": 3840, "h": 2160, "primary": True, "device": "DISPLAY1"},
+           {"n": 2, "x": 3840, "y": 0, "w": 1920, "h": 1080, "primary": False, "device": "DISPLAY2",
+            "display_number": 2},
+           {"n": 3, "x": 5760, "y": 0, "w": 1366, "h": 768, "primary": False, "device": "DISPLAY3"}]
+
+
+def test_backglass_screen_resolves_and_automatic_lcd_avoids_it():
+    roles = cabinet.resolve({"backglass": "DISPLAY2"}, SCREENS)
+    assert roles["backglass"]["n"] == 2 and roles["lcd"]["n"] == 3
+    with pytest.raises(ValueError, match="disconnected"):
+        cabinet.resolve({"backglass": "GONE"}, SCREENS)
+    with pytest.raises(ValueError, match="cover the backglass"):
+        cabinet.resolve({"backglass": "DISPLAY2", "lcd": "DISPLAY2"}, SCREENS)
+    cabinet.resolve({"backglass": "DISPLAY2", "lcd": "DISPLAY2",
+                     cabinet.LCD_RECT: {"rx": 0, "ry": 0, "w": 800, "h": 480}}, SCREENS)
+    assert cabinet.saved_layout({"cabinet_layout": {"backglass": "disabled"}}, SCREENS) == {}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
+def test_backglass_res_is_written_and_taken_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(cabinet, "b2s_dirs", lambda: [])
+    table = tmp_path / "table.vpx"
+    table.touch()
+    res = table.with_suffix(".res")
+    layout = {"backglass": "DISPLAY2"}
+    assert vpmu_display.backglass_plan(table, layout, SCREENS) == ()  # No .directb2s yet.
+    table.with_suffix(".directb2s").touch()
+    (tmp_path / "ScreenRes.txt").write_text("# V2\n3840\n2160\n800\n600\n1\n10\n10\n400\n100\n5\n6\n0\n")
+    vpmu_display.apply(vpmu_display.backglass_plan(table, layout, SCREENS))
+    text = res.read_bytes().decode()
+    assert text.startswith(cabinet.RES_MARK + "\r\n# V2\r\n")
+    assert cabinet.parse_screenres(text) == ["3840", "2160", "1920", "1080", "@3840", "0", "0",
+                                            "400", "100", "5", "6", "0"]
+    assert vpmu_display.backglass_plan(table, layout, SCREENS) == ()
+    removal = vpmu_display.backglass_plan(table, {}, SCREENS)
+    assert removal[0].after is None and not removal[0].replaces
+    assert vpmu_display.apply(removal) == [] and not res.exists()
+    # A .res an earlier release wrote is still this app's; anyone else's is left alone.
+    res.write_text(cabinet.OLD_RES_MARKS[0] + "\n1\n")
+    assert vpmu_display.backglass_plan(table, layout, SCREENS)
+    res.write_text("3840\n")
+    assert vpmu_display.backglass_plan(table, layout, SCREENS) == ()
+    assert vpmu_display.backglass_plan(table, {}, SCREENS) == ()
+
+
+def test_failed_update_restores_a_removed_res(tmp_path, monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("Windows exclusive file sharing")
+    table = tmp_path / "table.vpx"
+    table.touch()
+    res = table.with_suffix(".res")
+    res.write_text(cabinet.RES_MARK + "\n")
+    before = res.read_bytes()
+    changes = vpmu_display.backglass_plan(table, {}, SCREENS)
+    real = Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        real(path, *args, **kwargs)
+        raise OSError("failed after removing")
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(OSError, match="failed after"):
+        vpmu_display.apply(changes)
+    assert res.read_bytes() == before

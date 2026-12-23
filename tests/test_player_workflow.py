@@ -366,7 +366,7 @@ def test_saved_lcd_region_must_fit_the_screen(player):
 def test_automatic_lcd_skips_screens_an_earlier_release_assigned():
     from spike2_vpx import cabinet
 
-    screens = [{"n": n, "x": 0, "y": 0, "w": 1920, "h": 1080, "primary": n == 1, "device": f"d{n}"}
+    screens = [{"n": n, "x": (n - 1) * 1920, "y": 0, "w": 1920, "h": 1080, "primary": n == 1, "device": f"d{n}"}
                for n in (1, 2, 3)]
     layout = cabinet.saved_layout({"cabinet_layout": {"playfield": "d1", "backglass": "d2"}}, screens)
     assert cabinet.resolve(layout, screens)["lcd"] == screens[2]
