@@ -13,11 +13,13 @@ import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
+from xml.etree import ElementTree
 from xml.etree.ElementTree import ParseError, iterparse
 from zipfile import BadZipFile, ZipFile
 
 from spike2_vpx_setup import APP
-from spike2_vpx import cabinet, platforms, standalone, storage, support, vpmu, vpmu_display, vpmu_install, vpx
+from spike2_vpx import (cabinet, dof_migration, dof_overlay, platforms, spike2_devices, standalone, storage,
+                        support, vpmu, vpmu_display, vpmu_install, vpx)
 
 LAUNCH, BEGINS = "Launch", "begins"
 STERN_IMAGES = "https://www.sternpinball.com/support/sd-cards/"
@@ -406,6 +408,32 @@ class Player:
                 games.append(Game(rom.title, str(path), imported_set=rom.name, image_version=rom.version))
         return games
 
+    def prepare_dof(self, temporary, exe, arguments, rom, archive):
+        """Point this launch's private profile at DOF rules for the game's lights and coils.
+
+        Lighting is an extra: a problem with it is logged and the game still plays.
+        """
+        ini = temporary / "VPinballX.ini"
+        try:
+            if vpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=ini)["Enable"] != "1":
+                return
+            base = dof_migration.resolve_vpx_10_9_context(vpx_exe=exe, vpx_arguments=arguments).effective_base_dir
+            folder = standalone.vpmu_paths(exe, vpx.split_vpx_arguments(arguments))[0]
+            plugin = standalone.read_plugin(folder / "plugin.cfg")
+            blades = not plugin or standalone.version_number(plugin.version) >= (1, 2, 13)
+            summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
+                                        lambda: spike2_devices.read(
+                                            archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
+                                        blades_fitted=blades)
+            if summary:
+                vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
+            self.setup.log.info("DOF for %s: %s", rom.name, summary or "no matching cabinet outputs")
+            if summary and not blades:
+                self.setup.log.warning("VPMU %s leaves the side lighting boards dark. Install VPMU 1.2.13 "
+                                       "or later.", plugin.version)
+        except (OSError, ValueError, RuntimeError, ElementTree.ParseError):
+            self.setup.log.warning("Could not prepare DOF lighting for %s", rom.name, exc_info=True)
+
     def rom_home(self, game):
         image = Path(game.image)
         if game.imported_set and image.parent.name.casefold() == "roms":
@@ -660,6 +688,8 @@ class Player:
         progress("Opening VPX with VPMU", False)
         with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
+            if not platforms.external(rom.name):
+                self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"))
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
                 self.last_session_started = True
                 progress("Playing in Visual Pinball X with VPMU", True)
