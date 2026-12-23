@@ -119,10 +119,10 @@ def test_alternate_platform_data_and_filtering(tmp_path):
     from spike2_vpx import platforms
 
     rows, _ = community.listings(tmp_path, [])
-    assert len(platforms.options()) == 5
+    assert len(platforms.options()) == 6
     assert all(list(community.matches(rows, "", platform=name)) for name in platforms.options()[1:])
     chicago = list(community.matches(rows, "", "VPMU", "Chicago Gaming"))
-    assert {r.rom for r in chicago} == {"pulpf_102", "ccr_115", "ccr_117", "mmr_300", "afmr_100", "mbr_103"}
+    assert {r.rom for r in chicago} == {"pulpf_102", "pulpf_104", "ccr_115", "ccr_117", "mmr_300", "afmr_100", "mbr_103"}
     assert next(community.matches(rows, "fh2_11", "VPMU")).platform == "Pedretti Gaming"
     assert all("builder only" in row.detail for row in community.matches(rows, "", "VPMU", "Stern SPIKE 1"))
     assert next(community.matches(rows, "pulpf_102", "VPMU")).title.startswith("Pulp Fiction")

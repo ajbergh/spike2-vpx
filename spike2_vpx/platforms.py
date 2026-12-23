@@ -10,7 +10,9 @@ ALL = "All platforms"
 SPIKE2 = "Stern SPIKE 2"
 
 
-NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "cgc": "Chicago Gaming", "pedretti": "Pedretti Gaming"}
+SPOOKY = "Spooky & American Pinball"
+NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "cgc": "Chicago Gaming", "pedretti": "Pedretti Gaming",
+         "totan": "Pedretti Gaming", "spooky": SPOOKY, "proc": SPOOKY}
 
 
 @lru_cache(maxsize=4)
@@ -22,7 +24,7 @@ def data(folder=CATALOGS):
 
 def options():
     names, _ = data()
-    return (ALL, *sorted(names.values()))
+    return (ALL, *sorted(set(names.values())))
 
 
 def machine(key):
@@ -30,12 +32,23 @@ def machine(key):
 
 
 def external(key):
-    return machine(key).get("platform") in ("cgc", "pedretti")
+    """A machine outside Stern SPIKE that VPX plays through VPMU."""
+    return machine(key).get("platform") in ("cgc", "pedretti", "totan", "spooky", "proc")
+
+
+def built_in_vpmu(key):
+    """Sets that VPMU's own Add a game makes: they need its players, Python or the owner's key."""
+    return machine(key).get("platform") in ("spooky", "proc")
 
 
 def loader(key):
-    if key == "pulpf_102":
+    """The system script a machine's tables use. Spooky and American Pinball tables load none."""
+    if built_in_vpmu(key):
+        return ""
+    if key.startswith("pulpf_"):
         return "cgc.vbs"
+    if key.startswith("whirltc_"):
+        return "S11.vbs"
     return "WPC.vbs" if external(key) else "spike2.vbs"
 
 
@@ -50,13 +63,68 @@ def identify_zip(members):
     return matches[0] if len(matches) == 1 else ""
 
 
+def _statements(script):
+    """The script's statements without comments. Quoted text is never split."""
+    for line in script.splitlines():
+        statement = ""
+        for token in re.findall(r'"(?:[^"]|"")*"?|\'.*|:|[^"\':]+', line):
+            if token.startswith("'"):
+                break
+            if token == ":":
+                yield statement.strip()
+                statement = ""
+            else:
+                statement += token
+        yield statement.strip()
+
+
+def controller_set(script):
+    """The set that the script's own VPMU.Controller is given.
+
+    Only that variable's GameName counts, so FlexDMD, PuP or a wrapper class may set theirs.
+    Every value must be a string, or a constant holding one, and they must all agree.
+    """
+    controllers, assignments, constants, blocks = set(), [], {}, []
+    for statement in _statements(script):
+        if match := re.match(r'(?i)set\s+(\w+)\s*=\s*createobject\s*\(\s*"VPMU\.Controller"\s*\)$', statement):
+            controllers.add(match[1].casefold())
+        elif match := re.match(r"(?i)with\s+(.+)$", statement):
+            blocks.append(match[1].strip().casefold())
+        elif re.match(r"(?i)end\s+with$", statement):
+            del blocks[-1:]
+        elif match := re.match(r"(?i)(\w*)\s*\.\s*gamename\s*=(.*)$", statement):
+            owner = match[1].casefold() or (blocks[-1] if blocks else "")
+            assignments.append((owner, match[2].strip()))
+        elif match := re.match(r"(?i)(?:(?:public|private)\s+)?const\s+(.*)$", statement):
+            for part in re.findall(r'(?:"(?:[^"]|"")*"|[^,"])+', match[1]):
+                name, _, value = part.partition("=")
+                constants.setdefault(name.strip().casefold(), []).append(value.strip())
+    if len(controllers) != 1:
+        return ""
+    names = set()
+    for owner, value in assignments:
+        if owner not in controllers:
+            continue
+        if value.casefold() == "padvpmuset":
+            return ""  # PAD's wrapper is checked as a whole by pad_vpmu_set.
+        if re.fullmatch(r"\w+", value):
+            declared = constants.get(value.casefold(), [])
+            value = declared[0] if len(declared) == 1 else ""
+        literal = re.fullmatch(r'"(\w+)"', value)
+        names.add(literal[1].lower() if literal else "")
+    return names.pop() if len(names) == 1 else ""
+
+
 def identify_script(script):
-    if not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"(?:wpc|cgc|spike1)\.vbs"', script):
+    """The non-SPIKE set a table runs, or an empty string."""
+    name = controller_set(script)
+    if external(name):
+        return name
+    # A WPC.VBS or S11.VBS table makes the controller in a function, so its set is cGameName.
+    if not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"(?:wpc|s11|cgc|spike1)\.vbs"', script):
         return ""
     ids = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
     if len(ids) != 1:
         return ""
     key = ids[0].lower()
-    _, vpmu = data()
-    row = vpmu.get("sets", {}).get(key)
-    return key if row and row["platform"] != "spike2" else ""
+    return key if machine(key).get("platform") not in (None, "spike2") else ""

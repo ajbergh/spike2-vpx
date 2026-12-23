@@ -363,7 +363,7 @@ class PlayerWindow:
         self.table_support.pack(side="right", padx=10)
         self.table_support.bind("<<ComboboxSelected>>", self.filter_supported_tables)
         ttk.Label(header, text="Show").pack(side="right")
-        ttk.Label(page, text="Browse VPMU ROM sets. Play SPIKE 2, Chicago Gaming and FunHouse 2.0 with VPX.",
+        ttk.Label(page, text="Browse VPMU ROM sets. VPX plays every machine here except SPIKE 1.",
                   style="Hint.TLabel").pack(anchor="w", pady=(4, 10))
         search = ttk.Frame(page)
         search.pack(fill="x", pady=(0, 8))
@@ -443,12 +443,14 @@ class PlayerWindow:
         self.catalog_add.state(["disabled" if self.busy or build_only else "!disabled"])
         self.build_rom.pack_forget()
         if row:
-            if row.platform != platforms.SPIKE2:
+            if row.platform != platforms.SPIKE2 and not platforms.built_in_vpmu(row.rom):
                 self.build_rom.pack(side="right", before=self.table_page_button)
                 self.build_rom.state(["disabled" if self.busy else "!disabled"])
             details = [f"{row.title}  |  {row.platform}", row.detail]
             if row.rom and not build_only:
                 details.append(self.availability.action(row.rom))
+            if row.rom and platforms.built_in_vpmu(row.rom):
+                details.append("Make the ROM set with Add a game in VPMU, then import its ZIP.")
             self.catalog_detail.configure(text="\n".join(details))
         else:
             count = len(self.catalog.get_children())
@@ -461,7 +463,7 @@ class PlayerWindow:
             return
         key = row.rom
         if platforms.machine(key).get("platform") == "pedretti":
-            paths = filedialog.askopenfilenames(parent=self.root, title="Select FunHouse kit card, game and update")
+            paths = filedialog.askopenfilenames(parent=self.root, title="Select the kit card, game and updates")
         else:
             source = filedialog.askopenfilename(parent=self.root, title=f"Original game software for {row.title}")
             paths = [source] if source else []

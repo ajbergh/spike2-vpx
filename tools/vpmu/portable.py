@@ -80,7 +80,7 @@ def stage(args, folder):
         "In Setup > VPX & plugins, choose an existing player or get the standalone ZIPs.\n"
         "No tables, ROMs or card images are supplied.\n"
         "Use VPX BGFX x64 with VPMU enabled for VPMU games. See Docs/User-Guide.md.\n"
-        "Chicago Gaming and FunHouse 2.0 playback need testing on real tables.\n"
+        "Playback of machines other than SPIKE 2 needs testing on real tables.\n"
         "Share only the original ZIP. A used Profile can contain private paths and game files.\n",
         encoding="ascii")
     hashes = {path.relative_to(folder).as_posix(): digest(path) for path in sorted(folder.rglob("*")) if path.is_file()}

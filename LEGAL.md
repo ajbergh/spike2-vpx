@@ -67,6 +67,6 @@ This notice was informed by the
 [upstream PAD legal guide](https://github.com/davidvanderburgh/pinball-asset-decryptor/blob/main/docs/guide/legal.md).
 
 The offline machine index catalogs/vpmu.json is derived from the pinned
-[VPMU ROM builder set tables](https://github.com/VPMUnleashed/vpmu/tree/1304c574d14edf2b2f2f425d73b035447eba3e4b/src/vpmu-app/rombuild).
+[VPMU ROM builder set tables](https://github.com/VPMUnleashed/vpmu/tree/d6391d6965b7220476e6e4f7c55c3a65716e2b7c/src/vpmu-app/rombuild).
 It includes release names, set identifiers and file metadata. The installer
 carries VPMU's license and notices in licenses/vpmu. No ROMs are included.

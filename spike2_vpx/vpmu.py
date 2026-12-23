@@ -121,64 +121,12 @@ def pad_vpmu_set(script):
     return ""
 
 
-def _statements(script):
-    """The script's statements without comments. Quoted text is never split."""
-    for line in script.splitlines():
-        statement = ""
-        for token in re.findall(r'"(?:[^"]|"")*"?|\'.*|:|[^"\':]+', line):
-            if token.startswith("'"):
-                break
-            if token == ":":
-                yield statement.strip()
-                statement = ""
-            else:
-                statement += token
-        yield statement.strip()
-
-
-def controller_set(script):
-    """The set that the script's own VPMU.Controller is given.
-
-    Only that variable's GameName counts, so FlexDMD, PuP or a wrapper class may set theirs.
-    Every value must be a string, or a constant holding one, and they must all agree.
-    """
-    controllers, assignments, constants, blocks = set(), [], {}, []
-    for statement in _statements(script):
-        if match := re.match(r'(?i)set\s+(\w+)\s*=\s*createobject\s*\(\s*"VPMU\.Controller"\s*\)$', statement):
-            controllers.add(match[1].casefold())
-        elif match := re.match(r"(?i)with\s+(.+)$", statement):
-            blocks.append(match[1].strip().casefold())
-        elif re.match(r"(?i)end\s+with$", statement):
-            del blocks[-1:]
-        elif match := re.match(r"(?i)(\w*)\s*\.\s*gamename\s*=(.*)$", statement):
-            owner = match[1].casefold() or (blocks[-1] if blocks else "")
-            assignments.append((owner, match[2].strip()))
-        elif match := re.match(r"(?i)(?:(?:public|private)\s+)?const\s+(.*)$", statement):
-            for part in re.findall(r'(?:"(?:[^"]|"")*"|[^,"])+', match[1]):
-                name, _, value = part.partition("=")
-                constants.setdefault(name.strip().casefold(), []).append(value.strip())
-    if len(controllers) != 1:
-        return ""
-    names = set()
-    for owner, value in assignments:
-        if owner not in controllers:
-            continue
-        if value.casefold() == "padvpmuset":
-            return ""  # PAD's wrapper is checked as a whole by pad_vpmu_set.
-        if re.fullmatch(r"\w+", value):
-            declared = constants.get(value.casefold(), [])
-            value = declared[0] if len(declared) == 1 else ""
-        literal = re.fullmatch(r'"(\w+)"', value)
-        names.add(literal[1].lower() if literal else "")
-    return names.pop() if len(names) == 1 else ""
-
-
 def script_set(script):
     if name := pad_vpmu_set(script):
         return name
     # Some table authors create VPMU.Controller directly and assign its
     # GameName instead of using PAD's wrapper or spike2.vbs.
-    if name := controller_set(script):
+    if name := platforms.controller_set(script):
         return name
     names = re.findall(r'(?im)^[ \t]*(?:(?:public|private)\s+)?const\s+cgamename\s*=\s*"(\w+)"', script)
     if len(names) != 1 or not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"spike2\.vbs"', script):
@@ -195,7 +143,9 @@ def table_set(table, title, imported=""):
         if name != imported or title != imported:
             raise ValueError(f"Choose a VPMU table for {imported}. Detected {name or 'no supported set'}.")
         loader = platforms.loader(name)
-        if not re.search(r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"' + re.escape(loader) + '"', script):
+        # A table that names its game on VPMU's controller needs no loader line.
+        if platforms.controller_set(script) != name and not re.search(
+                r'(?im)^[ \t]*LoadVPM(?:ALT)?\s+[^\'\r\n]*"' + re.escape(loader) + '"', script):
             raise ValueError(f"{name} needs {loader}.")
         if not re.search(r'(?im)^[^\'\r\n]*\bCreateObject\s*\(\s*"VPMU\.Controller"\s*\)', script):
             raise ValueError(f"Choose a VPMU-ready table for {name}. Its script must create VPMU.Controller.")
@@ -246,9 +196,10 @@ def installation(exe, arguments, *, data=None):
 
 def runtime(exe, arguments, key="", table=None, *, data=None):
     ini, prefs = installation(exe, arguments, data=data)
-    script = standalone.system_script(exe, prefs, platforms.loader(key), table)
-    if not script.is_file():
-        raise ValueError(f"Install VPMU for this VPX player. Missing {script}.")
+    if loader := platforms.loader(key):
+        script = standalone.system_script(exe, prefs, loader, table)
+        if not script.is_file():
+            raise ValueError(f"Install VPMU for this VPX player. Missing {script}.")
     return ini
 
 
@@ -300,6 +251,8 @@ def run_builder(inputs, output, progress):
 
 def build_machine(inputs, destination, expected, progress):
     """Stage a selected machine with upstream rombuild, then verify before publishing."""
+    if platforms.built_in_vpmu(expected):
+        raise ValueError("Make this set with Add a game in VPMU, then import its ZIP here.")
     if not inputs or not (platforms.external(expected) or platforms.machine(expected).get("platform") == "spike1"):
         raise ValueError("Select a supported machine and its original files.")
     if destination.exists() or destination.suffix.lower() != ".zip":

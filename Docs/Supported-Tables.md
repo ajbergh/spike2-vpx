@@ -36,7 +36,7 @@ pinned VPMU ROM builder.
 | Dungeons & Dragons | Pro `dnd_111`; LE `dnd_101h`, `dnd_110h`, `dnd_111h` |
 | Elvira's House of Horrors | LE `ehoh_113h` |
 | Foo Fighters | Pro `ff_104`, `ff_105`; LE `ff_104h`, `ff_105h` |
-| Godzilla | Pro `godzilla_116`; LE `godzilla_114h`, `godzilla_115h`, `godzilla_116h` |
+| Godzilla | Pro `godzilla_116`, `godzilla_117`; LE `godzilla_114h`, `godzilla_115h`, `godzilla_116h`, `godzilla_117h` |
 | Guardians of the Galaxy | Pro `gotg_115`; LE `gotg_115h` |
 | Iron Maiden: Legacy of the Beast | Pro `iron_118`; LE `iron_117h`, `iron_118h` |
 | James Bond 007 | Pro `jb007_106`; LE `jb007_106h`; 60th Anniversary LE `jb60_111h` |
@@ -52,10 +52,10 @@ pinned VPMU ROM builder.
 | Star Wars | Pro `swars_131`; LE `swars_131h`; Home Edition `swars_110e` |
 | Stranger Things | Pro `stp_113`; LE `stle_112h`, `stle_113h` |
 | Teenage Mutant Ninja Turtles | Pro `tmnt_159`; LE `tmnt_159h` |
-| The Uncanny X-Men | Pro `uxm_098`; LE `uxm_098h` |
+| The Uncanny X-Men | Pro `uxm_098`, `uxm_098c` (Animated Series MOD); LE `uxm_098h`, `uxm_098ch` (Animated Series MOD) |
 | Venom | Pro `venom_107`; LE `venom_107h` |
 
-## Chicago Gaming and FunHouse 2.0
+## Chicago Gaming and Pedretti Gaming
 
 | Game | ROM set | Table script |
 | --- | --- | --- |
@@ -63,10 +63,26 @@ pinned VPMU ROM builder.
 | Cactus Canyon | `ccr_115`, `ccr_117` | `WPC.vbs` |
 | Medieval Madness | `mmr_300` | `WPC.vbs` |
 | Monster Bash | `mbr_103` | `WPC.vbs` |
-| Pulp Fiction | `pulpf_102` | `cgc.vbs` |
+| Pulp Fiction | `pulpf_102`, `pulpf_104` | `cgc.vbs` |
 | FunHouse 2.0: Rudy's Nightmare | `fh2_11` | `WPC.vbs` |
+| Tales of the Arabian Nights (Pedretti remake) | `totanr_0992` | `WPC.vbs` |
+| Whirlwind: Total Chaos | `whirltc_070` | `S11.vbs` |
 
-See [Chicago Gaming and FunHouse 2.0](User-Guide.md#chicago-gaming-and-funhouse-20).
+See [Other machines](User-Guide.md#other-machines).
+
+## Spooky Pinball and American Pinball
+
+These need VPMU 1.3.0 or later. Make their ROM sets with **Add a game** in VPMU,
+then import the ZIP. Their tables load no system script.
+
+| Game | ROM set |
+| --- | --- |
+| Alice Cooper's Nightmare Castle | `acnc_1105` |
+| Evil Dead | `evildead_261030` |
+| Hot Wheels | `hotwheels_211024` |
+| Houdini | `houdini_211025` |
+| Rick and Morty | `rickmorty_230322` |
+| Scooby-Doo, Where Are You! | `scooby_260930` |
 
 ## SPIKE 1
 

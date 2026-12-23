@@ -1,6 +1,17 @@
 // Small process boundary around VPMU's C++ builder. The caller owns the staging folder.
 #include "rombuild/builder.h"
+#include "platform.h"
 #include <iostream>
+
+// The builder asks before it fetches a part VPMU does not ship. This helper never downloads.
+namespace plat {
+bool http_available() { return false; }
+bool http_fetch(const std::string&, const std::string&, const std::string&,
+                const std::function<bool(const char*, size_t)>&, int&, std::string&, Transfer*, int, const std::string&)
+{
+    return false;
+}
+}
 
 // Inventory metadata is separate from the SPIKE 2 playback contract.
 static void platforms()
@@ -25,8 +36,14 @@ static void platforms()
     cgc(pulp_fiction);
     cgc(cactus_canyon_115);
     cgc(cactus_canyon_117);
+    cgc(pulp_fiction_104);
     for (const auto* game : wpc_remakes)
         cgc(*game);
+    emit("totan", totan::set, totan::title, totan_files);
+    for (size_t i = 0; i < spooky_game_count; ++i)
+        emit("spooky", spooky_games[i].set, spooky_games[i].title, spooky_games[i].roms);
+    for (size_t i = 0; i < proc_game_count; ++i)
+        emit("proc", proc_games[i].set, proc_games[i].title, proc_games[i].roms);
 #ifdef SPIKE2_VPMU_PEDRETTI_KITS
     for (const auto* kit : pedretti_kits) {
         emit("pedretti", kit->set, kit->title, kit->roms);
