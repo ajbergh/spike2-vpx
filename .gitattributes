@@ -1,3 +1,2 @@
 *.sh text eol=lf
 *.yml text eol=lf
-tools/native-engine/unspike.patch text eol=lf

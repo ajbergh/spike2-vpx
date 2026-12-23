@@ -199,3 +199,10 @@ def test_dof_folder_follows_pref_path_and_relative_dof_path(tmp_path):
         assert base() == prefs.resolve()
         (prefs / "VPinballX.ini").write_text("[Plugin.DOF]\nDOFPath = dofdata\n", encoding="utf-8")
         assert base() == exe.parent / "dofdata"
+
+
+def test_ini_bytes_cp1252_does_not_define_survive_the_copy(tmp_path):
+    source = tmp_path / "directoutputconfig30.ini"
+    source.write_bytes(b"[Config DOF]\r\n; caf\xe9 \x81\x9d\r\ngame,S48\r\n")
+    ini = dof_overlay._read_ini(source)
+    assert "\r\n".join(ini.lines).encode(ini.encoding, errors="surrogateescape") + b"\r\n" == source.read_bytes()

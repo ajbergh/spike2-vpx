@@ -8,7 +8,7 @@ import sys
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike2_vpx_setup import APP, Setup  # noqa: E402
-from spike2_vpx import legacy_controller  # noqa: E402
+from spike2_vpx import legacy_controller, vpx  # noqa: E402
 from spike2_vpx.storage import cached_raw_files, native_image_dir, plain_directory  # noqa: E402
 
 
@@ -65,6 +65,17 @@ def remove_player_files(data):
             data.rmdir()
 
 
+def remove_old_lcd_plugin():
+    """Earlier releases copied their LCD plugin into the user's VPX 10.9 plugin folder."""
+    folder = Path(vpx.vpx_ini_path()).parent / "10.9/plugins/spike2lcd"
+    if not plain_directory(folder):
+        return
+    for name in ("plugin.cfg", "plugin-spike2lcd64.dll"):
+        (folder / name).unlink(missing_ok=True)
+    if next(folder.iterdir(), None) is None:
+        folder.rmdir()
+
+
 def remove_bytecode():
     for directory, children, _ in APP.walk():
         # Directory junctions can point outside the installed application.
@@ -92,6 +103,7 @@ def uninstall():
         if next(images.iterdir(), None) is None:
             images.rmdir()
     remove_player_files(setup.data)
+    remove_old_lcd_plugin()
     remove_bytecode()
 
 

@@ -116,6 +116,11 @@ Only the destination copies are rewritten:
 - **Existing custom configuration:** an import does not overwrite it unless you
   select **Overwrite existing custom native configuration files**. Replaced
   files are backed up under `.spike2vpx-dof-backup`.
+- **Updated INI files are replaced whole.** Rows that exist only in the VPX 10.9
+  copy, including SPIKE 2 side-strip rows an earlier release kept and your own
+  edits, are not carried over. Copy them into your source files first, or take
+  them from the backup. SPIKE 2 games do not need those rows: see
+  [Expression lighting and toys from the game](User-Guide.md#expression-lighting-and-toys-from-the-game).
 - **Repair** restores missing or invalid files and keeps valid ones.
 - **Refresh** copies your updated source configuration over the migrated one,
   for example after a new DOF Config Tool export. Review the plan first.

@@ -154,7 +154,7 @@ def _read_ini(path):
         encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
         text = raw.decode(encoding)
     except UnicodeDecodeError:
-        encoding, text = "cp1252", raw.decode("cp1252", errors="replace")
+        encoding, text = "cp1252", raw.decode("cp1252", errors="surrogateescape")
     lines = text.splitlines()
     inside, end, rows, header = False, None, [], []
     for index, line in enumerate(lines):
@@ -301,7 +301,7 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, lo
             ini.lines[own[0]] = row
         else:
             ini.lines.insert(ini.end, row)
-        copy.write_bytes(("\r\n".join(ini.lines) + "\r\n").encode(ini.encoding))
+        copy.write_bytes(("\r\n".join(ini.lines) + "\r\n").encode(ini.encoding, errors="surrogateescape"))
     if not strips and not mechanical:
         return ""
 

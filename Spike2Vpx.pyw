@@ -641,6 +641,7 @@ class PlayerWindow:
         ttk.Label(page, text="Identify your screens, choose where the Stern LCD appears, then test and save.",
                   wraplength=620).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 14))
         self.screen_vars = {}
+        self.reserved_screens = {}
         self.screen_boxes = {}
         self.screens = vpx.monitors()
         ttk.Label(page, text="Stern LCD mode").grid(row=2, column=0, sticky="w", pady=7)
@@ -738,11 +739,11 @@ class PlayerWindow:
         else:
             if pixels != vpmu_display.DEFAULT_EMBEDDED:
                 layout[cabinet.EMBED_RECT] = pixels
-        saved = self.player.layout(self.screens)
-        layout.update({role: saved[role] for role in cabinet.RESERVED if role in saved})
+        layout.update(self.reserved_screens)
         return {role: key for role, key in layout.items() if key}
 
     def set_screen_choices(self, layout):
+        self.reserved_screens = {role: layout[role] for role in cabinet.RESERVED if role in layout}
         windowed = layout.get("lcd") == cabinet.WINDOWED_LCD
         rect = layout.get(cabinet.LCD_RECT)
         self.lcd_mode.set(LCD_IN_TABLE_MODE if windowed else LCD_REGION_MODE if rect is not None
