@@ -52,8 +52,10 @@ def test_uninstall_retires_the_old_controller_and_the_card_cache(tmp_path):
     with patch.dict(sys.modules, {"win32com": win32com, "win32com.shell": win32com_shell}), \
             patch.object(uninstall.legacy_controller, "unregister") as unregister, \
             patch.object(uninstall, "stop_bundled_processes"), \
-            patch.object(uninstall, "remove_bytecode"):
+            patch.object(uninstall, "remove_bytecode"), \
+            patch.object(uninstall, "remove_old_lcd_plugin") as old_plugin:
         uninstall.uninstall()
+    old_plugin.assert_called_once_with()
     unregister.assert_called_once_with(uninstall.APP)
     assert not cache.exists()
     assert user_file.exists()
@@ -184,3 +186,18 @@ def test_unregister_leaves_a_registration_it_does_not_own(tmp_path, foreign):
     before = dict(registry.nodes)
     assert not legacy_controller.unregister(app, registry)
     assert registry.nodes == before
+
+
+def test_uninstall_removes_only_the_old_lcd_plugin_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    folder = tmp_path / "VPinballX/10.9/plugins/spike2lcd"
+    folder.mkdir(parents=True)
+    for name in ("plugin.cfg", "plugin-spike2lcd64.dll", "notes.txt"):
+        (folder / name).touch()
+
+    uninstall.remove_old_lcd_plugin()
+
+    assert [path.name for path in folder.iterdir()] == ["notes.txt"]
+    (folder / "notes.txt").unlink()
+    uninstall.remove_old_lcd_plugin()
+    assert not folder.exists()

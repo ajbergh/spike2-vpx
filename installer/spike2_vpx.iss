@@ -57,6 +57,10 @@ Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; Wor
 Type: filesandordirs; Name: "{app}\tools\spike2_emu"
 Type: filesandordirs; Name: "{app}\native-engine"
 Type: filesandordirs; Name: "{app}\plugins\spike2lcd"
+; Earlier releases also copied the LCD plugin into the user's VPX 10.9 plugin folder.
+Type: files; Name: "{userappdata}\VPinballX\10.9\plugins\spike2lcd\plugin.cfg"
+Type: files; Name: "{userappdata}\VPinballX\10.9\plugins\spike2lcd\plugin-spike2lcd64.dll"
+Type: dirifempty; Name: "{userappdata}\VPinballX\10.9\plugins\spike2lcd"
 Type: filesandordirs; Name: "{app}\vpmu-patcher"
 Type: files; Name: "{app}\catalogs\pad.json"
 Type: files; Name: "{app}\spike2_vpx\adjustments.py"

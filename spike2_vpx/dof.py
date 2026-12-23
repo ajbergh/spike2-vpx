@@ -8,6 +8,10 @@ from tkinter import filedialog, messagebox, ttk
 
 from spike2_vpx import dof_migration, vpx
 
+OVERWRITE_WARNING = ("WARNING: an updated INI file replaces the whole file in VPX 10.9. Rows that exist only "
+                     "there, including SPIKE 2 side-strip rows an earlier release kept and your own edits, are "
+                     "not carried over. A backup is saved under .spike2vpx-dof-backup.")
+
 
 class DofPage:
     def __init__(self, root, page, *, setup, on_changed=None):
@@ -406,6 +410,9 @@ class DofPage:
                 for op in plan.operations:
                     extra = f" — {op.note}" if op.note else ""
                     lines.append(f"  [{op.action.upper()}] {op.relative_name}{extra}")
+                if any(op.action == "update" and op.relative_name.casefold().endswith(".ini")
+                       for op in plan.operations):
+                    lines.extend(["", OVERWRITE_WARNING])
                 lines.append("")
                 if plan.ini_changes:
                     lines.append(f"VPX 10.9 INI updates ({plan.vpx_context.ini_path}):")

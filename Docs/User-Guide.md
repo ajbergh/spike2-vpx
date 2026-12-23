@@ -316,7 +316,8 @@ Choose a **Stern LCD mode**, then select **Save display layout**:
 
 The **Automatic (spare screen)** choice uses a secondary screen when one is
 available and otherwise draws in-table. **Single-screen preset** selects
-in-table. **Test layout** outlines the result before you save.
+in-table and forgets the playfield and backglass screens recorded by an earlier
+release, which **Automatic** otherwise skips. **Test layout** outlines the result before you save.
 
 The app writes the layout to the table's `.ini` and `.nix` files. Use **Apply
 VPMU display to paired tables** to review and apply it, or let the app do it
