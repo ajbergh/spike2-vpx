@@ -1,4 +1,4 @@
-"""Migrate the native RAW cache during Windows Setup."""
+"""Migrate the SD-card RAW cache and retire the old table controller during Windows Setup."""
 
 from contextlib import suppress
 import json
@@ -141,7 +141,7 @@ def migrate(setup, selection):
 def main(selection_file, report_file):
     import msvcrt
     from spike2_vpx_setup import APP, Setup
-    import standalone_controller
+    from spike2_vpx import legacy_controller
 
     report = Path(report_file)
     try:
@@ -154,8 +154,10 @@ def main(selection_file, report_file):
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as exc:
                 raise RuntimeError("Close SPIKE 2 VPX and run Setup again.") from exc
-            if previous_app and Path(previous_app).resolve() != APP:
-                standalone_controller.change_user("register", previous_app=Path(previous_app))
+            # Earlier releases registered a controller from files this release removes.
+            for app in (APP, previous_app):
+                if app:
+                    legacy_controller.unregister(app)
             leftovers = migrate(setup, selection)
         if leftovers:
             report.write_text(f"Cache migration completed. Some original copies could not be removed "

@@ -72,12 +72,12 @@ function Test-InstalledApplication([string]$expectedVersion) {
     }
     Push-Location -LiteralPath $target
     try {
-        & $python -c 'import runpy, sys, tkinter; from spike2_vpx_setup import Setup; app = runpy.run_path("Spike2Vpx.pyw"); tkinter.Tcl(); assert app["window_title"]() == "SPIKE 2 VPX " + sys.argv[1]; setup = Setup(); check = setup.check_native_runtime(); assert check.state == "Ready", check; setup.controller("register"); check = setup.check_controller(); assert check.state == "Ready", check' $expectedVersion
-        if ($LASTEXITCODE -ne 0) { throw 'The installed application, native payload, or controller failed verification.' }
+        & $python -c 'import runpy, sys, tkinter; from spike2_vpx_setup import Setup; app = runpy.run_path("Spike2Vpx.pyw"); tkinter.Tcl(); assert app["window_title"]() == "SPIKE 2 VPX " + sys.argv[1]; setup = Setup(); assert not any(map(__import__("os").path.exists, ("tools/spike2_emu", "native-engine", "plugins/spike2lcd")))' $expectedVersion
+        if ($LASTEXITCODE -ne 0) { throw 'The installed application failed verification.' }
     } finally {
         Pop-Location
     }
-    if (!(Test-Path -LiteralPath $controllerKey)) { throw 'Setup did not register the controller for the current user.' }
+    if (Test-Path -LiteralPath $controllerKey) { throw 'Setup left a table controller registered.' }
 }
 
 function Assert-SavedFiles($expectedHashes) {
@@ -125,8 +125,7 @@ function Assert-SavedFiles($expectedHashes) {
         throw 'Fresh native installation created a desktop shortcut without the task being selected.'
     }
     if ((Test-Path -LiteralPath (Join-Path $target 'installer/setup_spike2_wsl.ps1')) -or
-        !(Test-Path -LiteralPath (Join-Path $target 'native-install.txt')) -or
-        !(Test-Path -LiteralPath (Join-Path $target 'native-engine/s2v-engine.exe'))) {
+        !(Test-Path -LiteralPath (Join-Path $target 'native-install.txt'))) {
         throw 'The native installation included WSL setup or was missing native payload files.'
     }
 
@@ -151,11 +150,11 @@ function Assert-SavedFiles($expectedHashes) {
         $expectedHashes[$path] = (Get-FileHash -LiteralPath $path).Hash
     }
 
-    $plugin = Join-Path $target 'plugins/spike2lcd/plugin-spike2lcd64.dll'
+    $plugin = Join-Path $target 'spike2_vpx/vpmu.py'
     Remove-Item -LiteralPath $plugin
     if ((Start-Setup $initialPackage -KeepPreviousDirectory -DesktopShortcut).ExitCode -ne 0 -or
         !(Test-Path -LiteralPath $plugin) -or !(Test-Path -LiteralPath $desktopShortcut)) {
-        throw 'Native repair failed to restore the LCD plugin or create the selected desktop shortcut.'
+        throw 'Native repair failed to restore an application file or create the selected desktop shortcut.'
     }
     Assert-SavedFiles $expectedHashes
     if ($PreviousInstaller) {
@@ -194,8 +193,6 @@ function Assert-SavedFiles($expectedHashes) {
         $settings.games[0].image -ne $migrated -or $settings.zip_imports.'smoke.zip'.game.image -ne $migrated) {
         throw 'Native reinstall did not migrate the RAW cache or update its library and ZIP references.'
     }
-    & $python -I -c 'from spike2_vpx_setup import Setup; check = Setup(log_to_file=False).check_controller(); assert check.state == "Ready", check'
-    if ($LASTEXITCODE -ne 0) { throw 'Native reinstall did not move the existing controller registration.' }
     Test-InstalledApplication $Version
     Assert-SavedFiles $expectedHashes
     if ((Start-Setup $package -KeepPreviousDirectory).ExitCode -ne 0 -or

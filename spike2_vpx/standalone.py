@@ -15,9 +15,8 @@ import tomllib
 from urllib.request import Request
 from zipfile import ZipFile
 
-from spike2_vpx import net, payloads, support
+from spike2_vpx import net, payloads, support, vpx
 
-APP = Path(__file__).resolve().parents[1]
 REPOS = {"VPX": "vpinball/vpinball", "VPMU": "VPMUnleashed/vpmu"}
 VPX = payloads.Payload("VPX", "VPinballX_BGFX-10.9.0-7267-6a54969e2-windows-standalone-x64-Release.zip",
                        "v10.9.0-7267-6a54969e2", "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f",
@@ -42,9 +41,7 @@ class Plugin:
 
 
 def preferences(exe, args=()):
-    import padvpx
-    import play_spike2
-    return play_spike2._cli_pref_path(exe, args) or Path(padvpx.vpx_ini_path()).parent / "10.9"
+    return vpx.cli_pref_path(exe, args) or Path(vpx.vpx_ini_path()).parent / "10.9"
 
 
 def read_plugin(cfg):
@@ -83,23 +80,21 @@ def profile(data, exe):
 
 
 def source_ini(data, exe, args=""):
-    import play_spike2
     private = profile(data, exe)
     if private.is_file():
         return private
     if (exe.parent / MARKER).is_file():
         return exe.parent / "VPinballX.ini"
-    return play_spike2._effective_bgfx_ini(exe, args)
+    return vpx.effective_ini(exe, args)
 
 
 def arguments(data, exe, custom):
-    import play_spike2
     private = profile(data, exe)
     managed = (exe.parent / MARKER).is_file()
     if not managed and not private.is_file():
         return custom
-    args = play_spike2._strip_ini_args(play_spike2.split_vpx_arguments(custom))
-    if managed and not play_spike2._cli_pref_path(exe, args):
+    args = vpx.strip_ini_args(vpx.split_vpx_arguments(custom))
+    if managed and not vpx.cli_pref_path(exe, args):
         prefs = data / "standalone/preferences"
         prefs.mkdir(parents=True, exist_ok=True)
         args.extend(["-PrefPath", str(prefs)])
@@ -109,7 +104,6 @@ def arguments(data, exe, custom):
 
 def save_profile(data, exe, source, changes):
     """Apply just the edited fields to a private copy, preserving other sections."""
-    import padvpx
     target = profile(data, exe)
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as tmp:
@@ -119,7 +113,7 @@ def save_profile(data, exe, source, changes):
         else:
             copy.touch()
         for section, values in changes.items():
-            padvpx.vpx_ini_set(values, section=section, path=copy)
+            vpx.vpx_ini_set(values, section=section, path=copy)
         support.atomic_write(target, copy.read_bytes())
     return target
 
@@ -394,10 +388,8 @@ def builds(data):
                    if (path.parent / EXE).is_file()), key=lambda exe: exe.parent.stat().st_mtime_ns, reverse=True)
 
 
-def prepare(data, player, plugin, progress, *, base_ini=None, lcd=None):
+def prepare(data, player, plugin, progress, *, base_ini=None):
     """Publish a new side-by-side player only after checking every required component."""
-    import padvpx
-    import vpxsetup
     from spike2_vpx import vpmu
     root = data / "standalone/players"
     root.mkdir(parents=True, exist_ok=True)
@@ -405,7 +397,7 @@ def prepare(data, player, plugin, progress, *, base_ini=None, lcd=None):
         stage = Path(temp) / "player"
         stage.mkdir()
         if isinstance(player, Path):
-            if not vpxsetup.native_player_supported(player):
+            if not vpx.native_player_supported(player):
                 raise ValueError("Choose a compatible Windows VPX 10.9 BGFX x64 player.")
             progress("Copying VPX runtime and bundled plugins")
             clone_player(player, stage)
@@ -414,31 +406,24 @@ def prepare(data, player, plugin, progress, *, base_ini=None, lcd=None):
         unpack(fetch(data, plugin, progress), stage, True)
         progress("Checking VPX, scripts and plugins")
         exe = stage / EXE
-        version = vpxsetup.vpx_file_version(exe)
-        if not vpxsetup.native_player_supported(exe):
+        version = vpx.vpx_file_version(exe)
+        if not vpx.native_player_supported(exe):
             raise ValueError("Unsupported VPX standalone executable.")
-        version = vpxsetup.dotted(version)
+        version = vpx.dotted(version)
         if not isinstance(player, Path) and version != player.version:
             raise ValueError("VPX executable version does not match the selected release.")
-        lcd = lcd or APP / "plugins/spike2lcd"
-        if not (lcd / "plugin-spike2lcd64.dll").is_file():
-            lcd = APP / "installer/build/spike2lcd/Release"
-        folder = stage / "plugins/spike2lcd"
-        folder.mkdir(exist_ok=True)
-        for filename in vpxsetup.NATIVE_LCD_FILES:
-            shutil.copyfile(lcd / filename, folder / filename)
         ini = stage / "VPinballX.ini"
         if base_ini and base_ini.is_file():
             shutil.copyfile(base_ini, ini)
         else:
-            padvpx.vpx_ini_set({"Enable": 0}, section="Plugin.DOF", path=ini)
-            padvpx.vpx_ini_set({"ScoreViewOutput": 1, "ScoreViewWidth": 512, "ScoreViewHeight": 288},
+            vpx.vpx_ini_set({"Enable": 0}, section="Plugin.DOF", path=ini)
+            vpx.vpx_ini_set({"ScoreViewOutput": 1, "ScoreViewWidth": 512, "ScoreViewHeight": 288},
                                section="ScoreView", path=ini)
-        if not padvpx.vpx_ini_get(("Enable",), section="Plugin.Nixie", path=ini)["Enable"]:
-            padvpx.vpx_ini_set({"Enable": 1}, section="Plugin.Nixie", path=ini)
-        padvpx.vpx_ini_set({"Enable": 1}, section="Plugin.VPMU", path=ini)
+        if not vpx.vpx_ini_get(("Enable",), section="Plugin.Nixie", path=ini)["Enable"]:
+            vpx.vpx_ini_set({"Enable": 1}, section="Plugin.Nixie", path=ini)
+        vpx.vpx_ini_set({"Enable": 1}, section="Plugin.VPMU", path=ini)
         found = plugins(exe)
-        for key in ("vpmu", "nixie", "spike2lcd", "pinmame"):
+        for key in ("vpmu", "nixie", "pinmame"):
             item = found.get(key)
             if not item or not item.available or item.path.parent != stage / "plugins":
                 raise ValueError(f"Missing {key} plugin in standalone build.")

@@ -2,9 +2,7 @@
 param(
     [string]$Python = "python.exe",
     [string]$InnoSetupPath = "",
-    [string]$AppVersion = "",
-    [string]$VpxPluginSdk = "",
-    [string]$NativeEngineDir = ""
+    [string]$AppVersion = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,32 +14,8 @@ if ($AppVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-
     throw "Use MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN."
 }
 $versionNumber = [version]($AppVersion.Split('-')[0])
-if (!$NativeEngineDir) {
-    throw 'Build and stage the pinned native engine, then pass -NativeEngineDir for version 0.8.0 or later.'
-}
 if ($versionNumber -lt [version]'0.8.0') {
     throw 'Use version 0.8.0 or later for a Windows-native installer.'
-}
-$NativeEngineDir = (Resolve-Path -LiteralPath $NativeEngineDir).Path
-$manifestPath = Join-Path $NativeEngineDir 'manifest.json'
-if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-    throw 'Build and stage the native engine before packaging the Windows-native installer.'
-}
-$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-$patch = Join-Path $project 'tools/native-engine/unspike.patch'
-if ($manifest.patch -ne (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash) {
-    throw 'The staged native engine was not built with this checkout''s patch. Rebuild the pinned runtime.'
-}
-foreach ($name in @('hwshim.c', 'alsastub.c', 'gststub.c', 'gstvid.c', 'padvid.h')) {
-    $file = Join-Path $project "tools/spike2_emu/$name"
-    if (!$manifest.guest_sources -or $manifest.guest_sources.$name -ne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) {
-        throw "The staged native engine was not built with this checkout's guest source $name. Rebuild the pinned runtime."
-    }
-}
-$shim = Join-Path $NativeEngineDir 'runtime/guest/lib/hwshim.so'
-if (!(Test-Path -LiteralPath $shim -PathType Leaf) -or
-    $manifest.files.'runtime/guest/lib/hwshim.so' -ne (Get-FileHash -LiteralPath $shim -Algorithm SHA256).Hash) {
-    throw 'The staged ARM guest shim failed manifest verification. Rebuild the pinned runtime.'
 }
 if (-not $InnoSetupPath) {
     $InnoSetupPath = (Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
@@ -66,12 +40,6 @@ $base, $arch, $version = (ConvertFrom-Json -InputObject $info)
 if ($arch -ne 'AMD64') { throw "Build with x64 Python." }
 
 $stage = Join-Path $PSScriptRoot ('build\spike2-vpx-' + [guid]::NewGuid().ToString('N'))
-$sdkScript = Join-Path $PSScriptRoot "vpx_plugin_sdk.ps1"
-if ($VpxPluginSdk) {
-    $VpxPluginSdk = & $sdkScript -Path $VpxPluginSdk
-} else {
-    $VpxPluginSdk = & $sdkScript -Path (Join-Path $stage "vpx-plugin-sdk") -Download
-}
 $builderBuild = Join-Path $stage "vpmu-build"
 $builderStage = Join-Path $stage "vpmu-builder"
 & cmake -S (Join-Path $project "tools/vpmu") -B $builderBuild -A x64
@@ -85,18 +53,6 @@ if ($LASTEXITCODE -ne 0 -or -not ($catalog -match '^set\t[^\t]+\t[^\t]*\t[^\r\n]
     -or -not ($catalog -match '^rom\t[^\t]+\t[0-9]+\t[0-9]+$')) {
     throw "The VPMU builder did not return its SPIKE 2 catalog."
 }
-
-& $Python -I (Join-Path $project "tools/vpmu/stage_patcher.py") $builderStage
-if ($LASTEXITCODE -ne 0) { throw "Could not stage vpmu-patcher." }
-
-$pluginBuild = Join-Path $stage "lcd-build"
-$pluginStage = Join-Path $stage "plugins"
-& cmake -S (Join-Path $project "plugins\spike2lcd") -B $pluginBuild -A x64 "-DVPX_PLUGIN_SDK=$VpxPluginSdk"
-if ($LASTEXITCODE -ne 0) { throw "The SPIKE 2 LCD plugin could not be configured." }
-& cmake --build $pluginBuild --config Release
-if ($LASTEXITCODE -ne 0) { throw "The SPIKE 2 LCD plugin could not be built." }
-& cmake --install $pluginBuild --config Release --prefix $pluginStage
-if ($LASTEXITCODE -ne 0) { throw "The SPIKE 2 LCD plugin could not be staged." }
 
 $pythonDir = Join-Path $stage "python"
 New-Item -ItemType Directory -Path $pythonDir -Force | Out-Null
@@ -116,7 +72,7 @@ if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 Python dependencies could not be stage
 
 $pth = Join-Path $pythonDir ("python" + $version.Replace(".", "") + "._pth")
 @(".", "DLLs", "Lib", "Lib\site-packages", "..", "import site") | Set-Content -LiteralPath $pth -Encoding ASCII
-& (Join-Path $pythonDir "python.exe") -c "import pythoncom,win32com.client,olefile,sounddevice,tkinter; from Crypto.Hash import MD2; MD2.new(); tkinter.Tcl().eval('info patchlevel')"
+& (Join-Path $pythonDir "python.exe") -c "import pythoncom,win32com.client,olefile,tkinter; tkinter.Tcl().eval('info patchlevel')"
 if ($LASTEXITCODE -ne 0) { throw "The standalone Python bundle failed its import check." }
 
 $output = Join-Path $PSScriptRoot "Output"
@@ -124,9 +80,8 @@ $appVersionFile = Join-Path $stage "VERSION"
 Set-Content -LiteralPath $appVersionFile -Value $AppVersion -Encoding ASCII
 $nativeMarker = Join-Path $stage 'native-install.txt'
 Set-Content -LiteralPath $nativeMarker -Value 'Windows-native SPIKE 2 VPX' -Encoding ASCII
-$nativeOptions = @("/DNativeEngineDir=$NativeEngineDir", "/DNativeInstallMarker=$nativeMarker")
-& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DPluginDir=$pluginStage" "/DVpmuBuilderDir=$builderStage" `
-    "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" @nativeOptions "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
+& $InnoSetupPath "/DProjectDir=$project" "/DPythonDir=$pythonDir" "/DVpmuBuilderDir=$builderStage" `
+    "/DAppVersion=$AppVersion" "/DAppVersionFile=$appVersionFile" "/DNativeInstallMarker=$nativeMarker" "/O$output" (Join-Path $PSScriptRoot "spike2_vpx.iss")
 if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 VPX installer compilation failed." }
 $exe = Join-Path $output 'SPIKE2-VPX-Setup.exe'
 $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()

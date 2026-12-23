@@ -1,117 +1,97 @@
 # ![SPIKE 2 VPX](assets/readme-banner.svg)
 
-Play Stern SPIKE 2 games with Visual Pinball X on Windows x64. VPX runs the
-playfield and the SPIKE 2 runtime runs the game, LCD, and audio. The bundled
-`Spike2Vpx.Controller` connects them. It has its own name, so SPIKE 2 VPX and
-Pinball Asset Decryptor can be installed side by side.
+Play Stern games with Visual Pinball X on Windows x64. SPIKE 2 VPX prepares a
+VPMU ROM set from your own game software, pairs it with a ready-made VPMU
+table and starts both in VPX. The [VPMU](https://github.com/VPMUnleashed/vpmu)
+plugin inside VPX runs the game, its display and its sound.
+
+> **This branch is VPMU-only and unreleased.** It differs from the published
+> 0.9.2 release described next. Run it [from source](Docs/Development.md#run-from-a-source-checkout)
+> or [build the installer yourself](Docs/Development.md#build-a-windows-installer).
 
 ## SPIKE 2 VPX 0.9.2
 
-[Release notes](Docs/Release-Notes-0.9.2.md) · [Windows and Linux packages and checksums](https://github.com/ajbergh/spike2-vpx/releases) · [Linux setup](Docs/Linux.md)
+[Release notes](Docs/Release-Notes-0.9.2.md) · [Packages and checksums](https://github.com/ajbergh/spike2-vpx/releases)
 
-Download the 0.9.2 public release and verify its matching checksum.
+The published 0.9.2 release is the dual-engine release (UnSpike and VPMU).
+The rest of this README describes the VPMU-only branch, so use the
+[release notes](Docs/Release-Notes-0.9.2.md) for 0.9.2.
 
-### Download
+### Download the published 0.9.2 release
 
 - [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe)
 - [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe.sha256)
-- [Linux x64 archive](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-0.9.2-Linux-x64.tar.gz)
-- [Linux x64 archive SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-0.9.2-Linux-x64.tar.gz.sha256)
 
-## Dual-engine release
+## What the VPMU-only branch does
 
-This Windows source branch adds [VPMU playback](Docs/User-Guide.md#play-a-spike-2-game-with-vpmu-on-windows)
-alongside UnSpike. VPMU requires Windows x64 VPX 10.9 BGFX build 7092+
-and is the default for new catalog-matched cards on that player. VPX 10.8
-uses UnSpike. Import a card once, choose a compatible VPX table for each
-engine, and switch engines from Games. A prebuilt VPMU ROM ZIP also works.
-Before importing, set **PinMAME Folder** in the VPX 10.9 PinMAME plugin
-settings. New imports save a verified VPMU ZIP in its `roms` subfolder.
-For supported cards, the app also creates a private [UnSpike companion](Docs/User-Guide.md#share-a-rom-between-vpx-108-and-109)
-so UnSpike can use the verified VPMU ZIP together with its companion. VPMU
-uses the standard ZIP directly. New imports keep the original download and
-discard only a temporary extracted RAW after preparation.
-On upgrade, the [RAW conversion wizard](Docs/User-Guide.md#convert-existing-raw-cards)
-updates existing pairings and removes each original RAW only after a successful conversion.
-Use [Add table](Docs/User-Guide.md#add-a-table) in Games or Supported Tables
-to review the files and conversion warnings before saving a pairing.
+- Imports a Stern SD-card image (`.raw` or ZIP) or a prepared VPMU ROM ZIP and
+  saves a verified ROM set.
+- Pairs that set with a ready-made VPMU table, one game at a time with
+  [Add table](Docs/User-Guide.md#add-a-table) or many at once with
+  [batch Prepare](Docs/User-Guide.md#prepare-multiple-games). Tables that
+  Pinball Asset Decryptor already converted to VPMU pair the same way.
+- [Creates and applies VP Universe DIF patches](Docs/User-Guide.md#apply-or-create-a-vp-universe-dif).
+- Indexes your files in the [Library](Docs/User-Guide.md#library-and-local-discovery).
+- Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
+  sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
+  [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
+- [Exports launch scripts](Docs/User-Guide.md#export-a-front-end-launch-script)
+  for front ends.
+
 [Chicago Gaming and FunHouse 2.0](Docs/User-Guide.md#chicago-gaming-and-funhouse-20)
-can use VPMU-ready VPX tables. SPIKE 1 supports ROM building only.
-See the [Windows test ZIP instructions](Docs/Development.md#windows-community-test-zip).
-[Patch an original VPX table](Docs/User-Guide.md#patch-an-original-table-for-vpmu)
-using the bundled [vpmu-patcher](https://github.com/stenou/vpmu-patcher).
-Use [Library](Docs/User-Guide.md#library-and-local-discovery) to scan your
-collection and compare engine pairings. The DIF tab
-creates and applies VP Universe patches.
-For source builds, follow the
-[builder instructions](Docs/Development.md#build-and-track-vpmu).
+can use VPMU-ready tables. SPIKE 1 supports ROM building only.
+
+## Requirements
+
+- Windows 10 version 1809 (build 17763) or later, x64.
+- Visual Pinball X **10.9 BGFX x64, build 7092 or later**. VPX 10.8 is not
+  supported.
+- The VPMU plugin in that player. The app can install it.
+- Your own Stern SD-card image and a ready-made VPMU table. The app does not
+  convert original tables, except through a `.dif` patch written for that
+  exact release.
+
+Upgrading from an earlier release? Games saved for UnSpike stay in the library
+but need a VPMU table. See [Upgrade](Docs/User-Guide.md#upgrade-from-an-earlier-release).
+
+## Set up
+
+1. Install SPIKE 2 VPX and open it. In **Setup**, select **Choose VPX…** and
+   pick `VPinballX_BGFX64.exe`.
+2. Open **VPX & plugins...** and install VPMU for that player.
+3. In VPX, open the **PinMAME** plugin settings, set **PinMAME Folder** to your
+   VPinMAME folder, then save and close VPX.
+4. In **Games**, select **Import image…**, then **Choose table…** and open the
+   matching VPMU table.
+5. Click **Play**.
+
+## Documentation
+
+- [User guide](Docs/User-Guide.md) for setup, game preparation, cabinet
+  displays, DOF, VR, settings and front-end exports.
+- [VPX 10.9 DOF setup and migration guide](Docs/DOF-Migration-Guide.md).
+- [Supported tables](Docs/Supported-Tables.md) and how to find a matching one.
+- [Command line and development](Docs/Development.md) for PowerShell launches,
+  installer builds and tests.
+- [Community developer and contribution guide](CONTRIBUTING.md), from GitHub
+  signup to a tested pull request.
 
 ## Credits
 
 **SPIKE 2 VPX** is a heavily modified fork of
 [Pinball Asset Decryptor](https://github.com/davidvanderburgh/pinball-asset-decryptor)
-by **David Vanderburgh**, extended with a Windows-native launcher and runtime,
-VPX table integration, cabinet display management, and expression lighting
-support. All credit to David Vanderburgh for the underlying SPIKE 2
-emulation foundation.
+by **David Vanderburgh**. All credit to David Vanderburgh for the underlying
+SPIKE 2 emulation foundation on which this project was built. The VPX file and
+display code (`spike2_vpx/vpx.py`, `vpxfile.py` and `vpxole.py`) derives from
+it.
+
+The games run on [VPMU](https://github.com/VPMUnleashed/vpmu) by
+VPMUnleashed and contributors, inside
+[Visual Pinball X](https://github.com/vpinball/vpinball).
 
 No Stern or game code is shipped in this repo.
 
 [Legal notice](LEGAL.md)
-
-## Windows-native public release
-
-SPIKE 2 VPX runs the Stern runtime directly on Windows x64 without WSL.
-VPX 10.8 and 10.9 x64 support desktop and cabinet play. For [VR](Docs/User-Guide.md#play-in-vr),
-use 10.8 OpenGL with OpenVR or 10.9 BGFX with OpenXR.
-See [setup and upgrade](Docs/User-Guide.md#windows-native-public-release)
-before installing the unsigned public Windows package.
-
-## Requirements
-
-Requires Windows 10 version 1809 (build 17763) or later (x64) and Visual Pinball X
-**10.8 DirectX 9 or OpenGL x64** or **10.9 BGFX x64 (build 7092 or later)**.
-Bring your own Stern SPIKE 2 SD-card image and compatible VPX table.
-
-The previous WSL-based release ([0.7.2](https://github.com/ajbergh/spike2-vpx/releases/tag/v0.7.2),
-[release notes](Docs/Release-Notes-0.7.2.md)) remains available on the releases
-page. Back up your cards and saves before uninstalling a WSL release.
-Re-export WSL-era launch commands from the app after importing a local card.
-The PowerShell launcher accepts `-Card` or uses the card registered for the table.
-
-## Set up
-
-1. Install SPIKE 2 VPX and open it from the Start menu. Complete the **Setup**
-   checklist to verify the Windows-native runtime and register the table
-   controller.
-2. In **Setup**, select **Choose VPX…** and pick `VPinballX64.exe` or
-   `VPinballX_GL64.exe` for VPX 10.8, or `VPinballX_BGFX64.exe` for VPX 10.9.
-3. Check **Supported Tables** for the VPX table version that matches your
-   Stern game and edition.
-4. In **Games**, select **Import image…**, choose your Stern ZIP or `.raw`
-   image, then select **Choose table…**. Select the resulting pairing and
-   click **Play**.
-
-## Documentation
-
-- [Community developer and contribution guide](CONTRIBUTING.md) — from GitHub signup to a tested pull request.
-
-- [User guide](Docs/User-Guide.md) for setup, game preparation, cabinet
-  displays, DOF, VR, settings, and front-end exports.
-- [VPX 10.9 native DOF setup & migration guide](Docs/DOF-Migration-Guide.md)
-  for migrating an existing VPX 10.8 DirectOutput cabinet configuration into
-  VPX 10.9 without modifying VPX 10.8.
-- [VPX 10.9 BGFX download steps](Docs/User-Guide.md#download-vpx-109-bgfx-for-windows-x64).
-- [Supported VPX tables](Docs/Supported-Tables.md) for compatible releases by
-  Stern game and edition.
-- [Command line and development](Docs/Development.md) for PowerShell launches,
-  installer builds, and tests.
-- [Linux](Docs/Linux.md) for playing in the native Linux build of VPX 10.9,
-  without Windows or WSL, through a VPX plugin.
-
-![Games tab with a sample Godzilla LE pairing ready to play](assets/screenshots/games.png)
-
-
 
 ## License
 

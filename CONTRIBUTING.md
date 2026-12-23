@@ -3,7 +3,7 @@
 **From your first GitHub account to your first pull request.**  
 Windows x64 • Beginner friendly • AI-assisted or traditional development
 
-Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide targets SPIKE 2 VPX 0.9.2. Use the current branch's development docs and VERSION if they change.
+Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide covers the VPMU-only source, which is not yet released. Use the current branch's development docs and VERSION if they change.
 
 ![The contribution lifecycle: account, tools, fork, clone, branch, code, test, commit, push and PR](assets/contributing/workflow.svg)
 
@@ -45,9 +45,8 @@ Use Windows 10 or 11 x64. Prefer a development PC or test VM over your working c
 | Git for Windows | Git CLI and Credential Manager: [download](https://git-scm.com/download/win) |
 | GitHub CLI (optional, recommended) | gh authentication, issues, PRs: [download](https://cli.github.com/) |
 | Python 3.13 x64 | Match CI; full distribution with pip and Tcl/Tk: [download](https://www.python.org/downloads/windows/) |
-| CMake | Native LCD plugin compilation: [download](https://cmake.org/download/) |
+| CMake 3.25+ | VPMU ROM builder compilation: [download](https://cmake.org/download/) |
 | Visual Studio Build Tools | MSVC and Windows SDK: [download](https://visualstudio.microsoft.com/downloads/) |
-| LLVM Clang with LLD (for local native engine builds) | Cross-compiles the ARM guest shim: [download](https://releases.llvm.org/) |
 | Inno Setup 6.3+ (6.x) | Windows installer packaging: [download](https://jrsoftware.org/isdl.php) |
 
 During VS Code and Git installation, enable command-line access/PATH. Install full Python (not the embeddable package), with pip, Tcl/Tk and PATH enabled. In Visual Studio Build Tools select **Desktop development with C++** including MSVC x64/x86, Windows SDK and C++ CMake tools. The full Visual Studio IDE is unnecessary. Install Inno Setup from the 6.x series; the build searches for Inno Setup 6.
@@ -147,8 +146,7 @@ Install official extensions: Python, Pylance, PowerShell, C/C++, CMake Tools (Mi
 | spike2_vpx/ | Python application modules |
 | spike2_vpx_setup.py / spike2_vpx_uninstall.py | Setup and removal |
 | Play-Spike2Vpx.ps1 | PowerShell launcher |
-| tools/ | Runtime and emulation integration |
-| plugins/ | Native Windows LCD plugin (`spike2lcd/`) and Linux VPX plugin (`spike2/`) |
+| tools/ | VPMU ROM builder and catalog tools (`vpmu/`) |
 | installer/ | Installer configuration and native build |
 | scripts/ | Build automation |
 | assets/ | Graphics and artwork |
@@ -159,7 +157,7 @@ Install official extensions: Python, Pylance, PowerShell, C/C++, CMake Tools (Mi
 | VERSION | Release version |
 | README.md / LEGAL.md / LICENSE | Overview and legal requirements |
 
-Read [Development.md](Docs/Development.md), [User-Guide.md](Docs/User-Guide.md), [Supported-Tables.md](Docs/Supported-Tables.md) and [LEGAL.md](LEGAL.md). Start UI changes in Spike2Vpx.pyw; functionality in spike2_vpx/; native LCD in plugins/spike2lcd/; setup and installer changes in installer/ and setup scripts; regression tests in tests/.
+Read [Development.md](Docs/Development.md), [User-Guide.md](Docs/User-Guide.md), [Supported-Tables.md](Docs/Supported-Tables.md) and [LEGAL.md](LEGAL.md). Start UI changes in Spike2Vpx.pyw; functionality in spike2_vpx/; ROM builder in tools/vpmu/; setup and installer changes in installer/ and setup scripts; regression tests in tests/.
 
 ## 7. Set up Python and run from source
 
@@ -178,7 +176,7 @@ If py is not available, use python -m venv .venv after verifying Python 3.13 x64
 .\.venv\Scripts\python.exe Spike2Vpx.pyw
 ```
 
-Run directly from source for quick UI and application tests; no installer is required for every Python edit. Source execution still needs the Windows-native runtime (see [Development.md](Docs/Development.md)) and compatible VPX (10.8 x64 or 10.9 BGFX x64) for gameplay. Follow the user guide; use your own lawful game images and tables. Do not use an experimental build on a production cabinet without backups.
+Run directly from source for quick UI and application tests; no installer is required for every Python edit. Source execution still needs the VPMU ROM builder (see [Development.md](Docs/Development.md)), VPX 10.9 BGFX x64 (build 7092+) and the VPMU plugin for gameplay. Follow the user guide; use your own lawful game images and tables. Do not use an experimental build on a production cabinet without backups.
 
 ## 8. Create a development branch
 
@@ -237,7 +235,7 @@ All three can explain code, propose fixes, edit files, run tests and assist with
 
 ## 10. Build the Windows installer locally
 
-The source checkout includes a supported build entry point. Requirements: full Python 3.13 x64 with Tcl/Tk, CMake, MSVC and Windows SDK, Inno Setup 6.3+ (6.x), internet access for SDK headers and Python dependencies.
+The source checkout includes a supported build entry point. Requirements: full Python 3.13 x64 with Tcl/Tk, CMake, MSVC and Windows SDK, Inno Setup 6.3+ (6.x), internet access for the pinned VPMU source and Python dependencies.
 
 ![Installer build pipeline](assets/contributing/build.svg)
 
@@ -247,13 +245,13 @@ From the repository root in PowerShell:
 .\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe"
 ```
 
-Or use .\scripts\build-windows-installer.ps1 if the default python.exe is the correct full x64 installation. The wrapper invokes installer/build_spike2_vpx.ps1, reads VERSION, locates ISCC.exe, checks Python, downloads and verifies pinned VPX SDK headers, builds the native LCD plugin with CMake/MSVC, stages standalone Python and dependencies, validates imports and compiles the installer.
+Or use .\scripts\build-windows-installer.ps1 if the default python.exe is the correct full x64 installation. The wrapper invokes installer/build_spike2_vpx.ps1, reads VERSION, locates ISCC.exe, checks Python, builds the VPMU ROM builder with CMake/MSVC, stages standalone Python and dependencies, validates imports and compiles the installer.
 
 ```powershell
 explorer .\installer\Output
 ```
 
-Output: **installer\Output\SPIKE2-VPX-Setup.exe**. Copy it to a test system. It bundles Python and the native plugin; gameplay still requires first-run setup, runtime and VPX.
+Output: **installer\Output\SPIKE2-VPX-Setup.exe**. Copy it to a test system. It bundles Python and the ROM builder; gameplay still requires first-run setup, VPX and the VPMU plugin.
 
 To specify a version explicitly without editing VERSION, run
 
@@ -271,7 +269,7 @@ Valid versions: MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-
 | CMake missing | Install CMake, reopen VS Code. |
 | C++ compiler missing | Install Desktop development with C++ and Windows SDK. |
 | ISCC.exe not found | Install Inno Setup 6 or supply its compiler path. |
-| SDK download/hash error | Check network and pinned source; never bypass verification. |
+| VPMU source fetch fails | Check network access to the pinned source; never change the pin to work around it. |
 | pip dependency failure | Check Python version, network and error output. |
 | Script blocked | Inspect script and execution policy; use a process-scoped policy only if appropriate. |
 
@@ -291,14 +289,7 @@ Run the existing tests:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-To reproduce the Windows CI SDK setup:
-
-```powershell
-$env:VPX_PLUGIN_SDK = .\installer\vpx_plugin_sdk.ps1 -Path (Join-Path $env:TEMP "spike2-vpx-plugin-sdk") -Download
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-Use -v for verbose output. Report counts, skips and failures. The Linux CI job separately exercises runtime imports, audio, shell syntax and LCD renderer compilation; see [.github/workflows/test.yml](.github/workflows/test.yml). Windows tests do not replace it.
+Use -v for verbose output. Report counts, skips and failures. CI runs the same suite on Windows; see [.github/workflows/test.yml](.github/workflows/test.yml).
 
 ### Manual validation checklist
 
@@ -306,7 +297,7 @@ Check only items actually tested; mark unrelated items N/A and list limitations.
 
 - [ ] Launch application, save settings, import image, pair table, play and exit.
 - [ ] Verify LCD, audio, focus, cleanup and existing game pairings.
-- [ ] Test single-screen/multimonitor, VPX 10.8/10.9, VR or DOF if affected.
+- [ ] Test single-screen/multimonitor, VR or DOF if affected.
 - [ ] Test installer, upgrade and preservation of existing settings if affected.
 - [ ] Check logs for new errors; note exact versions and hardware.
 
@@ -383,11 +374,11 @@ Describe significant AI assistance, if applicable.
 
 | Workflow | Trigger and purpose |
 |---|---|
-| SPIKE 2 VPX tests / test | Push and PR: Windows Python tests + pinned SDK. |
-| SPIKE 2 VPX tests / Linux runtime | Push and PR: Linux runtime tests, ARM guest compile check and LCD renderer. |
-| Windows installer / build & Linux build | PR, manual dispatch or v* tag: Windows installer (with native engine and smoke tests) and Linux release archive (`draft-release` runs on `v*` tags). |
+| SPIKE 2 VPX tests / test | Push and PR: release metadata check and Windows Python tests. |
+| Windows installer / build | PR, manual dispatch or v* tag: tests, installer build and smoke test (`draft-release` runs on `v*` tags). |
+| VPMU compatibility | Weekly, manual, or PRs touching VPMU code: builds the ROM builder against the pinned and upstream sources. |
 
-Check both workflow suites on a PR before merging. First-time external contributors may need maintainer approval before workflows run. On the PR, open failed Checks > Details, inspect logs and fix the root cause; do not disable tests. [Actions](https://github.com/ajbergh/spike2-vpx/actions).
+Check every workflow on a PR before merging. First-time external contributors may need maintainer approval before workflows run. On the PR, open failed Checks > Details, inspect logs and fix the root cause; do not disable tests. [Actions](https://github.com/ajbergh/spike2-vpx/actions).
 
 ```powershell
 gh pr checks PR-NUMBER --repo ajbergh/spike2-vpx

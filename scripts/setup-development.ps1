@@ -8,7 +8,7 @@ Visual C++ Build Tools and Inno Setup 6.3+ (6.x) are separate installations.
 Does not install the app, change WSL, modify a cabinet or change execution policy.
 #>
 [CmdletBinding()]
-param([switch]$InstallTools, [switch]$SkipSdk)
+param([switch]$InstallTools)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 function Invoke-Checked {
@@ -46,11 +46,6 @@ if (!(Test-Path -LiteralPath $venvPython)) {
 }
 Invoke-Checked $venvPython @('-c',$check)
 Invoke-Checked $venvPython @('-m','pip','install','-r',(Join-Path $project 'requirements-windows.txt'),'-r',(Join-Path $project 'requirements-dev.txt'))
-if (!$SkipSdk) {
-    $sdk = & (Join-Path $project 'installer\vpx_plugin_sdk.ps1') -Path (Join-Path $venv 'vpx-plugin-sdk') -Download
-    $env:VPX_PLUGIN_SDK = $sdk
-    Write-Host ('For a new test terminal, set $env:VPX_PLUGIN_SDK to: ' + $sdk)
-}
 foreach ($tool in @('git.exe','gh.exe','code.cmd','cmake.exe')) {
     if (Get-Command $tool -ErrorAction SilentlyContinue) { Write-Host "$tool found" }
     else { Write-Warning "$tool not detected on PATH (GH CLI and VS Code CLI are optional)." }

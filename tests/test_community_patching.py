@@ -5,7 +5,7 @@ import json
 from zipfile import ZipFile
 import pytest
 
-from spike2_vpx import community, vpmu_patch, vpu_dif
+from spike2_vpx import community, vpu_dif, vpx
 
 
 def test_dif_commands_and_escaped_bytes(monkeypatch):
@@ -43,20 +43,12 @@ def test_failed_verify_does_not_publish(tmp_path, monkeypatch):
         if path != original:
             raise ValueError("bad checksum")
 
-    monkeypatch.setattr(vpmu_patch, "verify", validate)
+    monkeypatch.setattr(vpx, "verify_table", validate)
     with pytest.raises(ValueError, match="verification"):
         vpu_dif.patch(original, patch, target)
     assert not target.exists() and original.read_bytes() == b"abc"
     with pytest.raises(ValueError, match="unused"):
         vpu_dif.patch(original, patch, original)
-
-
-def test_no_double_patch_with_external_script(tmp_path):
-    table = tmp_path / "original.vpx"
-    table.touch()
-    table.with_suffix(".vbs").write_text("'==== PAD: the Spike 2 emulator drives this table")
-    with pytest.raises(ValueError, match="Already patched"):
-        vpmu_patch.check_source(table)
 
 
 def test_catalog_separates_manufacturers_and_local_files(tmp_path):
@@ -69,7 +61,7 @@ def test_catalog_separates_manufacturers_and_local_files(tmp_path):
         "finished_utc": "2026-12-12T00:00:00Z",
         "entries": [{"name": "Game_VR.vpx", "path": "/VRRooms/Creator/Game_VR.vpx",
                      "modified_utc": None, "size_bytes": 50}]}))
-    rows, dates = community.listings(tmp_path, [], [], tmp_path)
+    rows, dates = community.listings(tmp_path, [], tmp_path)
     assert len(rows) == 3 and "VRRooms" in dates
     assert list(community.matches(rows, "game stern"))[0].detail == "Game listing only"
     assert list(community.matches(rows, "game team"))[0].link.endswith("?game=x&fileId=r")
@@ -104,7 +96,7 @@ def test_create_dif_and_reapply(tmp_path, monkeypatch):
     original, edit, delta = [tmp_path / name for name in ("a.vpx", "b.vpx", "test.dif")]
     original.write_bytes(b"x" * 2048)
     edit.write_bytes(b"y" + b"x" * 2047)
-    monkeypatch.setattr(vpmu_patch, "verify", lambda path: None)
+    monkeypatch.setattr(vpx, "verify_table", lambda path: None)
     assert vpu_dif.create(original, edit, delta) == delta
     with pytest.raises(ValueError, match="unused"):
         vpu_dif.create(original, edit, delta)
@@ -121,7 +113,7 @@ def test_create_rejects_identical_or_corrupt_results(tmp_path, monkeypatch):
     original, edit, delta = [tmp_path / name for name in ("a.vpx", "b.vpx", "test.dif")]
     original.write_bytes(b"foo")
     edit.write_bytes(b"foo")
-    monkeypatch.setattr(vpmu_patch, "verify", lambda path: None)
+    monkeypatch.setattr(vpx, "verify_table", lambda path: None)
     with pytest.raises(ValueError, match="identical"):
         vpu_dif.create(original, edit, delta)
     edit.write_bytes(b"bar")
@@ -206,7 +198,7 @@ def test_latest_community_snapshot_preserves_multiple_editions(tmp_path):
     data = json.loads((community.CATALOGS / "CommunityPatches-20261212T074832Z.json").read_bytes())
     (tmp_path / "CommunityPatches-20260101T000000Z.json").write_text("{}")
     (tmp_path / "CommunityPatches-20261212T074832Z.json").write_text(json.dumps(data))
-    rows, dates = community.listings(tmp_path, [], [], tmp_path)
+    rows, dates = community.listings(tmp_path, [], tmp_path)
     assert len(rows) == 51 and data["captured_utc"] in dates
     assert len(list(community.matches(rows, "Godzilla", "Tables"))) == 2
     assert len(list(community.matches(rows, "Godzilla Pro", "Patches & Maps"))) == 2
@@ -229,7 +221,7 @@ def test_vpu_id_uses_site_and_checks_game_before_linking():
     assert list(community.matches(community.vps_rows(records), "16087"))
 
 
-def test_dif_uses_active_engine_original_and_preserves_manual_choices(tmp_path):
+def test_dif_uses_the_recorded_original_and_preserves_manual_choices(tmp_path):
     from dataclasses import replace
     from unittest.mock import Mock
     from spike2_vpx.dif_page import DifPage
@@ -240,8 +232,8 @@ def test_dif_uses_active_engine_original_and_preserves_manual_choices(tmp_path):
     page.game_label = page.paired = page.render = Mock()
     page.files, page.results, page.custom = {}, {}, set()
     page.game_key, page.creating = None, False
-    game = Game("godzilla_le", "card.raw", original_table=str(tmp_path / "a.vpx"),
-                vpmu_original=str(tmp_path / "b.vpx"))
+    game = Game("godzilla_le", "card.raw", vpmu_table=str(tmp_path / "play.vpx"),
+                vpmu_original=str(tmp_path / "a.vpx"))
     page.window.game = game
     page.sync_game()
     assert page.paths == [tmp_path / "a.vpx", None, None]
@@ -250,11 +242,11 @@ def test_dif_uses_active_engine_original_and_preserves_manual_choices(tmp_path):
     page.custom.add(False)
     page.sync_game()
     assert page.paths == manual
-    page.window.game = replace(game, preferred_engine="vpmu")
+    page.window.game = replace(game, vpmu_original=str(tmp_path / "b.vpx"))
     page.sync_game()
     assert page.paths == [tmp_path / "b.vpx", None, None]
     assert not page.custom
-    page.window.game = replace(game, original_table="", table="modified.vpx")
+    page.window.game = replace(game, vpmu_original="")
     page.sync_game()
     assert not any(page.paths)
 

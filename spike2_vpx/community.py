@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import re
 from urllib.parse import urlencode
@@ -115,15 +114,6 @@ def refresh(data):
     support.atomic_write(data / "vps.json", payload)
 
 
-def candidates(game, platform, sets):
-    # Keep variants and editions visible as leads, never automatic pairings.
-    if platform not in ("spike1", "cgc"):
-        return ""
-    prefix = re.sub(r" (pro|le|replica)$", "", game.replace("_", " "), flags=re.I).casefold()
-    return ", ".join(key for key, info in sets.items()
-                     if info["platform"] == platform and info["title"].casefold().startswith(prefix + " "))
-
-
 WORKSHEETS = ("Tables", "Patches & Maps")
 
 
@@ -174,7 +164,7 @@ def patch_listings(folder=CATALOGS, *, records=()):
 def platform_listings(folder=CATALOGS):
     """Load machine and map metadata without reading the VPS and media indexes."""
     rows, dates = [], []
-    names, snapshot, vpmu = platforms.data(folder)
+    names, vpmu = platforms.data(folder)
     if vpmu:
         dates.append("VPMU " + vpmu["commit"][:8])
         for rom, entry in vpmu["sets"].items():
@@ -184,71 +174,29 @@ def platform_listings(folder=CATALOGS):
             base = f"https://github.com/VPMUnleashed/vpmu/tree/{vpmu['commit']}"
             link = base + ("/src/vpmu-app/rombuild" if key == "spike1" else "#supported-machines")
             rows.append(Listing("VPMU", entry["title"], names[key], f"{rom}  |  {status}", link, names[key], rom))
-    if snapshot:
-        dates.append("PAD " + snapshot["commit"][:8])
-        for entry in snapshot["tables"]:
-            link = entry["url"] or ""
-            rows.append(Listing("PAD data", entry["name"], entry["title"].replace("_", " "),
-                                f"{entry['author']}  |  {entry['file']}",
-                                link if link.startswith(("https://", "http://")) else "", platforms.SPIKE2))
-        for entry in snapshot.get("references", []) + snapshot.get("other_maps", []):
-            link = entry["url"] or ""
-            platform = names.get(entry["platform"], entry["platform"])
-            info = entry.get("file") or ("Game reference" if not entry["name"] else
-                                         f"{entry['by']} {entry.get('version', '')}".strip())
-            games_list = [entry["game"]] if entry["name"] else entry["game"].split(", ")
-            for title in games_list:
-                leads = candidates(title, entry["platform"], vpmu.get("sets", {}))
-                hint = f"  |  Possible sets: {leads}" if leads else ""
-                rows.append(Listing("PAD data", entry["name"] or title, title.replace("_", " "),
-                                    f"{platform}  |  Catalog only  |  {info}{hint}",
-                                    link if link.startswith(("https://", "http://")) else "", platform, leads))
-    if folder == CATALOGS:
-        from spike2_vpx.vpmu_patch import PATCHER
-        maps_dir = Path(os.environ.get("SPIKE2_VPMU_PATCHER", PATCHER)) / "maps"
-        for path in sorted(maps_dir.glob("*.json")):
-            mapping = json.loads(path.read_bytes())
-            game = mapping.get("title", "").replace("_", " ")
-            rom = (mapping.get("vpmu") or {}).get("set", "")
-            rows.append(Listing("Patcher", (mapping.get("table") or {}).get("name") or game, game,
-                                f"{rom}  |  {path.name}", "https://github.com/stenou/vpmu-patcher", platforms.SPIKE2, rom))
     return rows, dates
 
 
-def table_catalog(maps, machines):
-    """Keep map compatibility separate from ROM and reference information."""
+def table_catalog(machines):
+    """Keep ROM support separate from community and reference information."""
     rows = []
-    releases = {row.table.casefold() for row in maps if row.map_key.startswith("bundled:")}
-    for row in maps:
-        label = "Imported map" if row.map_key.startswith("local:") else "UnSpike map"
-        rows.append((row.map_key, row, platforms.SPIKE2, row.table, row.game, label))
     for index, row in enumerate(machines):
-        if row.source == "PAD data":
-            if row.platform == platforms.SPIKE2 and row.title.casefold() in releases:
-                continue
-            label = "PAD catalog"
-        elif row.source == "Patcher":
-            label = "VPMU patcher"
-        elif row.platform == "Stern SPIKE 1":
+        if row.platform == "Stern SPIKE 1":
             label = "ROM builder only"
         elif row.platform == platforms.SPIKE2:
             label = "VPMU ROM"
         else:
             label = "VPMU plugin"
-        identifier = row.rom if row.source != "PAD data" else ("Possible sets" if row.rom else "")
-        rows.append((f"machine:{index}", row, row.platform, row.title, identifier, label))
+        rows.append((f"machine:{index}", row, row.platform, row.title, row.rom, label))
     return sorted(rows, key=lambda item: (item[2], item[3].casefold(), item[5]))
 
 
-def listings(data, maps, games, folder=CATALOGS):
+def listings(data, games, folder=CATALOGS):
     rows = []
     for game in games:
-        for label, table in (("PAD", game.table), ("VPMU", game.vpmu_table)):
-            if table:
-                rows.append(Listing("Local", Path(table).name, f"Stern {game.name} {game.image_version}",
-                                    f"{label}  |  {Path(game.image).name}", platform=platforms.SPIKE2))
-    for row in maps:
-        rows.append(Listing("PAD", row.table, row.game, f"{row.author}  |  {row.map_id}", platform=platforms.SPIKE2))
+        if game.vpmu_table:
+            rows.append(Listing("Local", Path(game.vpmu_table).name, f"Stern {game.name} {game.image_version}",
+                                f"VPMU  |  {Path(game.image).name}", platform=platforms.SPIKE2))
     dates = []
     cache = data / "vps.json"
     records = json.loads(cache.read_bytes()) if cache.is_file() else []
@@ -291,7 +239,7 @@ def browse(app):
     search = ttk.Entry(top, textvariable=query)
     search.pack(side="left", fill="x", expand=True)
     ttk.Button(top, text="Clear", command=lambda: query.set("")).pack(side="left", padx=5)
-    ttk.Combobox(top, textvariable=source, values=("All", "Local", *WORKSHEETS, "PAD", "PAD data", "Patcher", "VPMU", "VPS", "VRRooms"),
+    ttk.Combobox(top, textvariable=source, values=("All", "Local", *WORKSHEETS, "VPMU", "VPS", "VRRooms"),
                  width=16, state="readonly").pack(side="left")
     platform = tk.StringVar(win, value=platforms.ALL)
     picker = ttk.Combobox(top, textvariable=platform, values=platforms.options(), width=18, state="readonly")
@@ -337,7 +285,7 @@ def browse(app):
         if not win.winfo_exists():
             return
         try:
-            rows, dates = listings(app.setup.data, app.table_rows, app.player.library())
+            rows, dates = listings(app.setup.data, app.player.library())
             render()
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             messagebox.showerror("Table listings", str(exc), parent=win)

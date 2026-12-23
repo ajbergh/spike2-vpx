@@ -1,29 +1,27 @@
-"""Comprehensive automated tests for VPX 10.9 native DOF discovery, migration, ownership, and UI."""
+"""Tests for VPX 10.9 native DOF discovery, migration, readiness, and UI."""
 
-from contextlib import ExitStack
 import hashlib
-import json
-import os
 from pathlib import Path
 import struct
 import sys
-from unittest.mock import Mock
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-VPX = ROOT / "tools" / "spike2_emu" / "vpx"
-for _p in (str(ROOT), str(VPX)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-import padcabinet  # noqa: E402
-import padcontroller  # noqa: E402
-import padvpx  # noqa: E402
-import play_spike2  # noqa: E402
 import spike2_vpx_setup as setup_mod  # noqa: E402
 import spike2_vpx_uninstall as uninstall_mod  # noqa: E402
-from spike2_vpx import dof_config, dof_migration, support  # noqa: E402
+from spike2_vpx import dof_config, dof_migration, support, vpx  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_real_dof_probes(tmp_path, monkeypatch):
+    """Never read this machine's registry, DirectOutput folders, or VPX preferences."""
+    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
+    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
 
 
 def _sha256(path: Path) -> str:
@@ -222,23 +220,36 @@ def test_discovery_portable_ini_cli_override_dofpath_and_conflicts(tmp_path):
     assert ctx_cli.effective_base_dir == custom_base
 
 
-def test_selected_vpx_exe_takes_precedence_over_other_installs(tmp_path, monkeypatch):
+def test_selected_vpx_exe_takes_precedence_over_other_installs(tmp_path):
     selected_dir = tmp_path / "Selected109"
-    other_dir = tmp_path / "Other109"
     exe = _write_fake_vpx_10_9(selected_dir)
+    other_dir = tmp_path / "Other109"
     _write_fake_vpx_10_9(other_dir)
-    data = tmp_path / "Spike2Data"
-    data.mkdir()
-    (data / "setup.json").write_text(
-        json.dumps({"vpx_exe": str(exe), "vpx_dir": str(selected_dir)}), encoding="utf-8"
-    )
-    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
 
-    vpx_dirs, _ini, _en, _path, _b2s = padcontroller._vpx_10_9_info()
-    assert vpx_dirs == [os.path.normpath(str(selected_dir))]
-    dlls = padcontroller.libdof_dll_candidates()
-    assert dlls == [str(selected_dir / "plugins" / "dof" / "dof64.dll")]
+    assessment = dof_migration.assess_dof_setup(
+        {"vpx_exe": str(other_dir / exe.name)}, vpx_exe=exe, include_system_probes=False,
+    )
+    assert assessment.vpx_context.vpx_exe == exe
+    assert assessment.vpx_context.libdof_dll == selected_dir / "plugins" / "dof" / "dof64.dll"
+
+
+def test_only_the_bgfx_player_supplies_the_dof_plugin(tmp_path):
+    folder = tmp_path / "VPX"
+    exe = _write_fake_vpx_10_9(folder)
+    other = folder / "VPinballX64.exe"
+    other.write_bytes(exe.read_bytes())
+
+    assessment = dof_migration.assess_dof_setup({"vpx_exe": str(other)}, include_system_probes=False)
+    assert assessment.vpx_context.vpx_exe is None
+    assert assessment.vpx_context.libdof_available is False
+    assert assessment.state == "Not configured"
+
+
+def test_relative_cli_ini_is_resolved_beside_the_player(tmp_path):
+    exe = _write_fake_vpx_10_9(tmp_path / "VPX109")
+    ctx = dof_migration.resolve_vpx_10_9_context(exe, vpx_arguments="-Ini Cabinet.ini")
+    assert ctx.ini_source == "cli_override"
+    assert ctx.ini_path == exe.parent / "Cabinet.ini"
 
 
 def test_discovery_multiple_legacy_sources_and_nonstandard_paths(tmp_path):
@@ -340,12 +351,12 @@ def test_full_migration_isolated_normalizes_xml_preserves_ini_and_leaves_10_8_un
     ini_109_raw = ini_109.read_bytes()
     assert ini_109_raw.startswith(b"\xef\xbb\xbf")
     assert b"; User VPX 10.9 config\r\n" in ini_109_raw
-    assert padvpx.vpx_ini_get(("Enable", "DOFPath"), section="Plugin.DOF", path=str(ini_109)) == {
+    assert vpx.vpx_ini_get(("Enable", "DOFPath"), section="Plugin.DOF", path=str(ini_109)) == {
         "Enable": "1",
         "DOFPath": "",
     }
-    assert padvpx.vpx_ini_get(("Enable",), section="Plugin.PinMAME", path=str(ini_109)) == {"Enable": "1"}
-    assert padvpx.vpx_ini_get(("DOFContactors", "DOFShaker", "DOFFlippers"), section="Controller", path=str(ini_109)) == {
+    assert vpx.vpx_ini_get(("Enable",), section="Plugin.PinMAME", path=str(ini_109)) == {"Enable": "1"}
+    assert vpx.vpx_ini_get(("DOFContactors", "DOFShaker", "DOFFlippers"), section="Controller", path=str(ini_109)) == {
         "DOFContactors": "2",
         "DOFShaker": "1",
         "DOFFlippers": "2",
@@ -366,7 +377,7 @@ def test_full_migration_isolated_normalizes_xml_preserves_ini_and_leaves_10_8_un
     assert not result2.created_files and not result2.updated_files
 
 
-def test_migration_refresh_preserves_spike2_expression_lighting_and_repair_fixes_missing(tmp_path):
+def test_migration_refresh_follows_the_source_with_a_backup_and_repair_fixes_missing(tmp_path):
     vpx_dir = tmp_path / "VPX109"
     exe = _write_fake_vpx_10_9(vpx_dir)
     appdata = tmp_path / "AppData"
@@ -377,17 +388,8 @@ def test_migration_refresh_preserves_spike2_expression_lighting_and_repair_fixes
     source = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
     dof_migration.execute_migration(dof_migration.build_migration_plan(source, ctx, mode="import"))
 
-    # Run Expression Lighting auto_configure against isolated VPX 10.9 destination
-    dest_base = appdata / "VPinballX" / "10.9"
-    dest_cfg = dest_base / "directoutputconfig"
-    plan_el = dof_config.auto_configure(
-        [dest_base], {}, roms=["godzilla", "jaws_le"], allowed_write_root=dest_base
-    )
-    assert plan_el.active is True
-    assert plan_el.base == 300  # skips E250 in afm
-    assert plan_el.parts == 24
-    # Legacy INI must remain untouched
-    assert "jaws_le" not in (legacy_ini_dir / "directoutputconfig30.ini").read_text(encoding="utf-8-sig")
+    dest_cfg = appdata / "VPinballX" / "10.9" / "directoutputconfig"
+    migrated = (dest_cfg / "directoutputconfig30.ini").read_bytes()
 
     # Update legacy INI with a new table (metallica) and updated afm rule, then run refresh
     updated_legacy_ini = (
@@ -404,14 +406,8 @@ def test_migration_refresh_preserves_spike2_expression_lighting_and_repair_fixes
     refresh_plan = dof_migration.build_migration_plan(source_updated, ctx_after, mode="refresh")
     refresh_result = dof_migration.execute_migration(refresh_plan)
     assert refresh_result.success
-    assert set(refresh_result.preserved_spike2_roms) == {"godzilla", "jaws_le"}
-
-    rows = {rom: cells for _i, rom, cells in dof_config.parse_ini(dest_cfg / "directoutputconfig30.ini").rows}
-    assert rows["afm"][0] == "S1 Green AW100 AH100"
-    assert "metallica" in rows
-    lines = padcabinet.strip_dof_lines(300, 24)
-    assert rows["godzilla"] == [lines["left"], lines["right"]]
-    assert rows["jaws_le"] == [lines["left"], lines["right"]]
+    assert (dest_cfg / "directoutputconfig30.ini").read_bytes() == updated_legacy_ini.encode("utf-8-sig")
+    assert (refresh_result.backup_dir / "directoutputconfig30.ini").read_bytes() == migrated
 
     # Repair scenario: delete Cabinet.xml in destination, verify repair restores it without clobbering INI
     (dest_cfg / "Cabinet.xml").unlink()
@@ -458,16 +454,16 @@ def test_migration_refuses_custom_overwrite_and_supports_rollback_and_failure_re
     def fail_ini(*_args, **_kwargs):
         raise OSError("disk write failure")
 
-    monkeypatch.setattr(dof_migration.padvpx, "vpx_ini_set", fail_ini)
-    with pytest.raises(OSError, match="disk write failure"):
-        dof_migration.execute_migration(plan, overwrite_custom=True)
+    with monkeypatch.context() as broken:
+        broken.setattr(dof_migration.vpx, "vpx_ini_set", fail_ini)
+        with pytest.raises(OSError, match="disk write failure"):
+            dof_migration.execute_migration(plan, overwrite_custom=True)
     assert custom_cab.read_bytes() == custom_cab_bytes
     assert not (dest_cfg / "directoutputconfig30.ini").exists()
     assert ini_109.read_bytes() == ini_109_before
     assert unrelated_user_file.read_text(encoding="utf-8") == "keep me"
 
     # Now succeed with explicit overwrite, then explicitly roll back
-    monkeypatch.undo()
     res = dof_migration.execute_migration(plan, overwrite_custom=True)
     assert res.success
     assert custom_cab.read_bytes() != custom_cab_bytes
@@ -510,7 +506,7 @@ def test_migration_safety_rejects_overlap_traversal_and_xxe(tmp_path):
 # --------------------------------------------------- Hardware Compatibility
 
 
-def test_hardware_compatibility_classification_and_unsupported_fallback(tmp_path):
+def test_hardware_compatibility_classification_and_warning(tmp_path):
     vpx_dir = tmp_path / "VPX109"
     exe = _write_fake_vpx_10_9(vpx_dir)
     appdata = tmp_path / "AppData"
@@ -539,7 +535,7 @@ def test_hardware_compatibility_classification_and_unsupported_fallback(tmp_path
     migrated_cab = (appdata / "VPinballX" / "10.9" / "directoutputconfig" / "Cabinet.xml").read_text(encoding="utf-8-sig")
     assert "PhilipsHueController" in migrated_cab
 
-    # Assessment surfaces Hardware compatibility warning and auto runtime chooses legacy DirectOutput
+    # Assessment surfaces the hardware compatibility warning
     assessment = dof_migration.assess_dof_setup(
         {"vpx_exe": str(exe), "vpx_dir": str(vpx_dir)},
         vpx_exe=exe,
@@ -548,90 +544,35 @@ def test_hardware_compatibility_classification_and_unsupported_fallback(tmp_path
         include_system_probes=False,
     )
     assert assessment.state == "Hardware compatibility warning"
-    assert assessment.runtime.effective_backend == "legacy_directoutput"
-
-
-# ------------------------------------------------------- Ownership & Safety
-
-
-def test_dof_host_never_falls_back_after_partial_init_and_respects_disabled_backend(tmp_path, monkeypatch):
-    # Disabled backend never starts worker or opens any hardware
-    host_disabled = padcontroller.DofHost("godzilla", "test.vpx", backend="disabled")
-    assert host_disabled.up is False
-    assert host_disabled.closed is True
-    assert host_disabled.finish() is True
-
-    # Native backend failure after Init() attempt must NOT fall back to legacy COM or _DofProcess
-    fake_libdof = tmp_path / "dof64.dll"
-    fake_libdof.write_bytes(b"libdof")
-    legacy_called = Mock(side_effect=AssertionError("Fallback to legacy backend must not occur after Init() attempt"))
-
-    class FailingLibDof:
-        def __init__(self, dll, base_dir=""):
-            pass
-
-        def Init(self, host, table_file, rom):
-            raise RuntimeError("HID device partially opened and failed")
-
-    monkeypatch.setattr(padcontroller, "_LibDofProcess", FailingLibDof)
-    monkeypatch.setattr(padcontroller, "libdof_dll_candidates", lambda *_a, **_k: [str(fake_libdof)])
-    monkeypatch.setattr(padcontroller, "libdof_base_dir", lambda *_a, **_k: str(tmp_path))
-    monkeypatch.setattr(padcontroller.DofHost, "_prefer_libdof", lambda self: True)
-    monkeypatch.setattr(padcontroller.DofHost, "_open_legacy", legacy_called)
-
-    host = padcontroller.DofHost("godzilla", "test.vpx", backend="auto")
-    assert host.up is False
-    assert "HID device partially opened" in host.why
-    legacy_called.assert_not_called()
-
-
-def test_bgfx_launch_ini_disables_plugin_dof_for_session_without_changing_user_ini(tmp_path, monkeypatch):
-    vpx_dir = tmp_path / "VPX109"
-    exe = _write_fake_vpx_10_9(vpx_dir)
-    appdata = tmp_path / "AppData"
-    user_ini = appdata / "VPinballX" / "10.9" / "VPinballX.ini"
-    user_ini.parent.mkdir(parents=True)
-    user_ini.write_text(
-        "[Plugin.DOF]\nEnable = 1\nDOFPath = \n[Plugin.B2S]\nEnable = 1\n[Plugin.PinMAME]\nEnable = 1\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("APPDATA", str(appdata))
-
-    with ExitStack() as cleanup:
-        session_ini = play_spike2.bgfx_launch_ini(exe, cleanup, disable_b2s=False, native_lcd=True)
-        assert session_ini is not None
-        assert padvpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=str(session_ini)) == {"Enable": "0"}
-        assert padvpx.vpx_ini_get(("Enable",), section="Plugin.B2S", path=str(session_ini)) == {"Enable": "1"}
-        assert padvpx.vpx_ini_get(("Enable",), section="Plugin.PinMAME", path=str(session_ini)) == {"Enable": "1"}
-        write_back = play_spike2.keep_vpx_changes(session_ini, user_ini)
-        # Simulate user tweaking an unrelated Player key during VPX play
-        padvpx.vpx_ini_set({"FullScreen": 1}, section="Player", path=str(session_ini))
-        write_back()
-
-    # Permanent user INI keeps Plugin.DOF Enable = 1 for conventional non-SPIKE 2 VPX 10.9 tables!
-    assert padvpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=str(user_ini)) == {"Enable": "1"}
-    assert padvpx.vpx_ini_get(("FullScreen",), section="Player", path=str(user_ini)) == {"FullScreen": "1"}
-
-
-def test_expression_lighting_write_guard_blocks_writes_outside_isolated_root(tmp_path):
-    legacy_root = tmp_path / "Legacy108"
-    _cfg, legacy_ini_dir = _write_legacy_dof(legacy_root)
-    isolated_root = tmp_path / "VPX109Isolated"
-    isolated_root.mkdir()
-
-    ini_before = (legacy_ini_dir / "directoutputconfig30.ini").read_bytes()
-    plan = dof_config.auto_configure(
-        [legacy_root], {}, roms=["godzilla"], sync=True, allowed_write_root=isolated_root
-    )
-    assert plan.active is False
-    assert "outside isolated DOF folder" in plan.status
-    assert (legacy_ini_dir / "directoutputconfig30.ini").read_bytes() == ini_before
+    assert "Room Lights" in assessment.detail
+    assert any("Room Lights" in warning for warning in assessment.warnings)
 
 
 # ----------------------------------------- Setup, Diagnostics, and Uninstall
 
 
-def test_setup_dof_optional_backend_persistence_diagnostics_and_uninstall_preserves_dof(tmp_path, monkeypatch):
+def test_readiness_requires_the_vpx_dof_plugin_to_be_enabled(tmp_path):
+    exe = _write_fake_vpx_10_9(tmp_path / "VPX109")
+    appdata = tmp_path / "AppData"
+    legacy_root = tmp_path / "LegacyDOF"
+    _write_legacy_dof(legacy_root)
+    ctx = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
+    source = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
+    dof_migration.execute_migration(dof_migration.build_migration_plan(source, ctx, mode="import"))
+
+    def assess():
+        return dof_migration.assess_dof_setup({"vpx_exe": str(exe)}, include_system_probes=False)
+
+    assert assess().state == "Ready — native DOF"
+    ini = appdata / "VPinballX" / "10.9" / "VPinballX.ini"
+    vpx.vpx_ini_set({"Enable": "0"}, section="Plugin.DOF", path=str(ini))
+    assert assess().state == "DOF plugin disabled"
+    vpx.vpx_ini_set({"Enable": "1"}, section="Plugin.DOF", path=str(ini))
+    (exe.parent / "plugins" / "dof" / "plugin-dof64.dll").unlink()
+    assert assess().state == "Repair required"
+
+
+def test_setup_dof_is_optional_diagnostics_redact_and_uninstall_preserves_dof(tmp_path):
     data = tmp_path / "Spike2VpxData"
     appdata = tmp_path / "AppData"
     vpx_dir = tmp_path / "VPX109"
@@ -639,32 +580,22 @@ def test_setup_dof_optional_backend_persistence_diagnostics_and_uninstall_preser
     legacy_root = tmp_path / "LegacyDOF"
     _write_legacy_dof(legacy_root)
 
-    monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(setup_mod.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setattr(setup_mod.padlaunch, "KIT", str(data / "vpx.json"))
-
     app = setup_mod.Setup(data, log_to_file=False)
     app.settings["vpx_exe"] = str(exe)
     app.settings["vpx_dir"] = str(vpx_dir)
     app.save()
 
-    # Backend preference persists to setup.json and vpx.json
-    assert app.set_dof_backend("disabled") == "disabled"
-    assert app.dof_backend() == "disabled"
-    assert json.loads((data / "vpx.json").read_text(encoding="utf-8"))["dof_backend"] == "disabled"
-
-    check_disabled = app.check_dof()
-    assert check_disabled.state == "Disabled / not required"
+    assert app.check_dof().state == "Native DOF plugin detected"
+    assert "dof" not in setup_mod.REQUIRED_ROWS
 
     # Diagnostics report distinguishes configuration readiness from runtime readiness & redacts paths
     diag = dof_migration.build_dof_diagnostics(app.dof_assessment, redact_paths=True)
-    assert "Configuration readiness: Disabled / not required" in diag
+    assert "Configuration readiness: Native DOF plugin detected" in diag
     assert "Static configuration checks do not verify physical" in diag
     assert str(vpx_dir) not in diag
 
     # Migrate DOF into APPDATA\VPinballX\10.9\directoutputconfig, then run uninstall cleanup:
     # user-owned migrated DOF config must survive uninstall completely intact!
-    app.set_dof_backend("auto")
     ctx = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
     src = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
     res = dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx, mode="import"))
@@ -677,153 +608,30 @@ def test_setup_dof_optional_backend_persistence_diagnostics_and_uninstall_preser
     assert (appdata / "VPinballX" / "10.9" / "VPinballX.ini").is_file()
 
 
-def test_support_report_includes_redacted_dof_diagnostics(tmp_path, monkeypatch):
+def test_support_report_includes_redacted_dof_diagnostics(tmp_path):
     data = tmp_path / "Spike2Data"
     appdata = tmp_path / "AppData"
-    monkeypatch.setenv("APPDATA", str(appdata))
     app = setup_mod.Setup(data, log_to_file=False)
     checks = {
-        "runtime": setup_mod.Check("Ready", "OK"),
         "vpx": setup_mod.Check("Missing", "Choose VPX"),
-        "controller": setup_mod.Check("Ready", "OK"),
         "dof": setup_mod.Check("Not configured", "Optional"),
     }
     report = support.report(app, checks)
     assert "== DOF Diagnostics" in report
-    assert "DOF backend: auto" in report
+    assert "Configuration readiness: Not configured" in report
     assert str(appdata) not in report
 
 
-def test_support_report_for_10_8_uses_legacy_preferences(tmp_path, monkeypatch):
-    appdata = tmp_path / "AppData"
-    prefs = appdata / "VPinballX"
-    (prefs / "10.9").mkdir(parents=True)
-    (prefs / "VPinballX.ini").write_text("[Player]\nDisplay=2\n", encoding="utf-8")
-    (prefs / "10.9" / "VPinballX.ini").write_text("[Player]\nDisplay=3\n", encoding="utf-8")
-    monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(dof_migration, "discover_legacy_dof", lambda **_kwargs: ())
-    app = setup_mod.Setup(tmp_path / "Spike2Data", log_to_file=False)
-    exe = tmp_path / "VPinballX64.exe"
-    monkeypatch.setattr(app, "vpx_executable", lambda vr=False: exe)
-    monkeypatch.setattr(setup_mod.vpxsetup, "legacy_native_player_supported", lambda _: True)
-    app.settings["dof_backend"] = "native"
-
-    report = support.report(app, {})
-    assert "Stern LCD: separate Windows window" in report
-    assert "DOF backend: native" in report
-    assert "[Player] Display = 2" in report
-    assert "[Player] Display = 3" not in report
-    assert "Selected 10.8 player:" in report
-
-
-def test_switching_both_players_keeps_legacy_directoutput(tmp_path, monkeypatch):
-    native = _write_fake_vpx_10_9(tmp_path / "VPX109", with_dof_plugin=False)
-    legacy_player = tmp_path / "VPinballX64.exe"
-    legacy_player.write_bytes(native.read_bytes())
-    legacy_root = tmp_path / "DirectOutput"
-    _write_legacy_dof(legacy_root)
-    data = tmp_path / "Spike2Data"
-    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
-    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
-    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([(legacy_root, "DirectOutput")], True))
-    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
-    monkeypatch.setattr(setup_mod.vpxsetup, "vpx_file_version",
-                        lambda path: (10, 8, 0, 2051) if Path(path) == legacy_player else (10, 9, 0, 7092))
-    app = setup_mod.Setup(data, log_to_file=False)
-    app.set_dof_backend("legacy")
-    open_legacy = Mock()
-    monkeypatch.setattr(padcontroller.DofHost, "_open_legacy", open_legacy)
-
-    for player in (legacy_player, native, legacy_player):
-        app.choose_vpx(player)
-        app.check_dof()
-        assert app.dof_assessment.runtime.effective_backend == "legacy_directoutput"
-        assert app.dof_assessment.runtime.active_config_dirs == (legacy_root,)
-        host = padcontroller.DofHost.__new__(padcontroller.DofHost)
-        host._backend = padcontroller._dof_backend_preference()
-        assert host._open("Table.vpx", "game") is open_legacy.return_value
-    assert app.dof_backend() == "legacy"
-    assert open_legacy.call_count == 3
-
-
-def test_migrated_config_boots_real_libdof_while_switching_both_players(tmp_path, monkeypatch):
-    real_dll = Path(r"D:\VPX 10.9\plugins\dof\dof64.dll")
-    if not real_dll.is_file():
-        pytest.skip("VPX 10.9 build 7092 dof64.dll not present on this machine")
-    vpx_dir = tmp_path / "VPX109"
-    exe = _write_fake_vpx_10_9(vpx_dir)
-    appdata = tmp_path / "AppData"
-    legacy_root = tmp_path / "Legacy108"
-    _write_legacy_dof(
-        legacy_root,
-        cabinet_filename="VirtualCab.xml",
-        use_plural_cabinet_pattern=True,
-        controllers_xml="<NullOutputController><Name>Virtual Null</Name></NullOutputController>",
-        with_com_dll=False,
-    )
-    legacy_log = legacy_root / "DirectOutput.log"
-    assert not legacy_log.exists()
-
-    ctx = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
-    src = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
-    res = dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx, mode="import"))
-    assert res.success
-
-    legacy_exe = tmp_path / "VPX108" / "VPinballX64.exe"
-    legacy_exe.parent.mkdir()
-    legacy_exe.write_bytes(exe.read_bytes())
-    # Resolve the real library through the normal discovery path.
-    for dependency in real_dll.parent.glob("*.dll"):
-        (exe.parent / "plugins" / "dof" / dependency.name).write_bytes(dependency.read_bytes())
-    data = tmp_path / "Spike2Data"
-    app = setup_mod.Setup(data, log_to_file=False)
-    monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
-    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
-    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
-    monkeypatch.setattr(setup_mod.vpxsetup, "vpx_file_version",
-                        lambda path: (10, 8, 0, 2051) if Path(path) == legacy_exe else (10, 9, 0, 7092))
-
-    dest_log = res.dest_config_dir / "DirectOutput.log"
-    for player in (exe, legacy_exe, exe):
-        app.choose_vpx(player)
-        assert app.check_dof().state == "Ready — native DOF"
-        assert app.dof_assessment.vpx_context.vpx_exe == exe
-        assert app.dof_assessment.runtime.active_config_dirs == (res.dest_base_dir,)
-        assert padcontroller.libdof_dll_candidates()[0] == str(exe.parent / "plugins" / "dof" / "dof64.dll")
-        assert padcontroller.libdof_base_dir() == str(res.dest_base_dir)
-        host = padcontroller.DofHost("godzilla", str(tmp_path / "godzilla.vpx"))
-        try:
-            assert host.up and "libdof" in host.how, host.why
-            host.send("E", 200, 255)
-            host.send("E", 200, 0)
-        finally:
-            assert host.finish()
-    assert app.dof_backend() == "auto"
-    assert dest_log.is_file()
-    log_text = dest_log.read_text(encoding="utf-8", errors="replace")
-    assert "libdof" in log_text
-    assert "VirtualCab.xml" in log_text
-    assert not legacy_log.exists()
-
-
-def test_dof_page_backend_persistence_and_optional_setup_readiness(tmp_path, monkeypatch):
+def test_dof_page_optional_setup_readiness_and_browsed_source(tmp_path, monkeypatch):
     import tkinter as tk
     from tkinter import ttk
     from spike2_vpx import dof
 
     data = tmp_path / "Spike2Data"
-    appdata = tmp_path / "AppData"
     vpx_dir = tmp_path / "VPX109"
     exe = _write_fake_vpx_10_9(vpx_dir)
-
-    monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(setup_mod.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setattr(setup_mod.padlaunch, "KIT", str(data / "vpx.json"))
-    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
-    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
+    legacy_root = tmp_path / "Legacy108"
+    _write_legacy_dof(legacy_root)
 
     app = setup_mod.Setup(data, log_to_file=False)
     app.settings["vpx_exe"] = str(exe)
@@ -836,28 +644,27 @@ def test_dof_page_backend_persistence_and_optional_setup_readiness(tmp_path, mon
         pytest.skip("Tcl/Tk unavailable")
     try:
         root.withdraw()
-        frame = ttk.Frame(root)
         changed = []
-        page = dof.DofPage(root, frame, setup=app, on_changed=lambda: changed.append(True))
-        page.refresh(scan=True)
-        assert page.assessment is not None
+        page = dof.DofPage(root, ttk.Frame(root), setup=app, on_changed=lambda: changed.append(True))
+        page.refresh()
         assert page.assessment.state == "Native DOF plugin detected"
-        page.backend_label.set(dof._BACKEND_LABELS["disabled"])
-        monkeypatch.setattr(page, "refresh_async", lambda scan=True: page.refresh(scan=scan))
-        page.backend_changed()
-        assert app.dof_backend() == "disabled"
+        assert app.dof_assessment is page.assessment
+        assert page.import_button.instate(["disabled"])
+        monkeypatch.setattr(dof.filedialog, "askdirectory", lambda **_kwargs: str(legacy_root))
+        monkeypatch.setattr(page, "refresh_async", lambda scan=True: page.refresh())
+        page.browse_legacy_source()
+        assert app.dof_legacy_source() == str(legacy_root)
         assert changed == [True]
-        assert page.assessment.state == "Disabled / not required"
+        assert page.assessment.state == "Legacy DOF detected"
+        assert page.import_button.instate(["!disabled"])
     finally:
         root.destroy()
 
 
-def test_review_regressions_xml_encodings_repair_rollback_deps_and_portable_runtime(tmp_path, monkeypatch):
+def test_review_regressions_xml_encodings_repair_rollback_and_deps(tmp_path):
     vpx_dir = tmp_path / "VPX109Portable"
     exe = _write_fake_vpx_10_9(vpx_dir)
     appdata = tmp_path / "AppData"
-    data = tmp_path / "Spike2Data"
-    data.mkdir()
 
     # Portable INI beside exe, no %APPDATA%\VPinballX\10.9\VPinballX.ini yet
     portable_ini = vpx_dir / "VPinballX.ini"
@@ -891,28 +698,7 @@ def test_review_regressions_xml_encodings_repair_rollback_deps_and_portable_runt
     sroot = dof_migration.safe_xml_parse(res.dest_config_dir / "DirectOutputShapes.xml")
     assert sroot.findtext("BitmapFilePattern") == r"{GlobalConfigDir}\Custom.png"
 
-    # 2. Portable INI runtime alignment: padcontroller finds migrated AppData\VPinballX\10.9
-    (data / "setup.json").write_text(
-        json.dumps({"vpx_exe": str(exe), "vpx_dir": str(vpx_dir)}), encoding="utf-8"
-    )
-    monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
-    use_native, base = padcontroller._native_dof_eligible("auto")
-    assert use_native is True
-    assert Path(base) == appdata / "VPinballX" / "10.9"
-    assert Path(padcontroller.libdof_base_dir()) == appdata / "VPinballX" / "10.9"
-
-    # 3. _isolated_dof_dirs() in legacy mode excludes VPX 10.9 native base dir
-    (data / "setup.json").write_text(
-        json.dumps({"vpx_exe": str(exe), "vpx_dir": str(vpx_dir), "dof_backend": "legacy"}), encoding="utf-8"
-    )
-    monkeypatch.setattr(padcontroller, "_dof_dirs", lambda: [str(appdata / "VPinballX" / "10.9"), str(legacy_root)])
-    legacy_dirs, write_root, sync_ok = padcontroller._isolated_dof_dirs()
-    assert legacy_dirs == [str(legacy_root)]
-    assert write_root is None and sync_ok is False
-
-    # 4. _inspect_native_config_dir expands {GlobalConfigDir} in IniFilesPath
+    # 2. _inspect_native_config_dir expands {GlobalConfigDir} in IniFilesPath
     gxml = res.dest_config_dir / "GlobalConfig_B2SServer.xml"
     gxml.write_text(
         '<?xml version="1.0" encoding="utf-8"?><GlobalConfig>'
@@ -924,7 +710,7 @@ def test_review_regressions_xml_encodings_repair_rollback_deps_and_portable_runt
     state, issues, _, _ = dof_migration._inspect_native_config_dir(res.dest_config_dir)
     assert state == "valid", issues
 
-    # 5. Repair mode repairs GlobalConfig pointing to a missing cabinet file
+    # 3. Repair mode repairs GlobalConfig pointing to a missing cabinet file
     gxml.write_text(
         '<?xml version="1.0" encoding="utf-8"?><GlobalConfig>'
         "<IniFilesPath></IniFilesPath>"
@@ -938,7 +724,7 @@ def test_review_regressions_xml_encodings_repair_rollback_deps_and_portable_runt
     assert repair_res.success
     assert dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata).native_config_state == "valid"
 
-    # 6. Missing libdof dependency reports Repair required, not Native configuration missing
+    # 4. Missing libdof dependency reports Repair required, not Native configuration missing
     (vpx_dir / "plugins" / "dof" / "hidapi64.dll").unlink()
     assessment = dof_migration.assess_dof_setup(
         {"vpx_exe": str(exe), "vpx_dir": str(vpx_dir)},
@@ -950,17 +736,10 @@ def test_review_regressions_xml_encodings_repair_rollback_deps_and_portable_runt
     assert "hidapi64.dll" in assessment.detail
 
 
-def test_rollback_removes_created_vpx_ini_after_refresh_and_dof_page_never_writes_legacy_when_unavailable(
-    tmp_path, monkeypatch
-):
-    import tkinter as tk
-    from tkinter import ttk
-    from spike2_vpx import dof
-
+def test_rollback_removes_created_vpx_ini_after_refresh(tmp_path):
     vpx_dir = tmp_path / "VPX109"
     exe = _write_fake_vpx_10_9(vpx_dir)
     appdata = tmp_path / "AppData"
-    data = tmp_path / "Spike2Data"
     legacy_root = tmp_path / "Legacy108"
     _cfg, legacy_ini_dir = _write_legacy_dof(legacy_root)
     legacy_ini_file = legacy_ini_dir / "directoutputconfig30.ini"
@@ -984,83 +763,24 @@ def test_rollback_removes_created_vpx_ini_after_refresh_and_dof_page_never_write
     assert rb.success and rb.ini_restored is True
     assert not ini_109.exists()
 
-    # DofPage.scan() with native backend before migration (unavailable) must NEVER write to legacy INI
-    legacy_after_edit = legacy_ini_file.read_bytes()
-    monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
-    monkeypatch.setattr(padcontroller, "_dof_dirs", lambda: [str(legacy_root)])
-    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
-    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
 
-    app = setup_mod.Setup(data, log_to_file=False)
-    app.settings["vpx_exe"] = str(exe)
-    app.settings["vpx_dir"] = str(vpx_dir)
-    app.set_dof_backend("native")
-
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("Tcl/Tk unavailable")
-    try:
-        root.withdraw()
-        page = dof.DofPage(root, ttk.Frame(root), setup=app)
-        page.scan("")  # assessment is None -> must stay read-only
-        assert legacy_ini_file.read_bytes() == legacy_after_edit
-        page.refresh(scan=True)  # assessment.runtime.effective_backend == "unavailable" -> must not write legacy
-        assert page.assessment.runtime.effective_backend == "unavailable"
-        assert legacy_ini_file.read_bytes() == legacy_after_edit
-    finally:
-        root.destroy()
-
-
-def test_dof_page_exposes_only_active_vpx_version_controls(tmp_path, monkeypatch):
+def test_dof_page_controls_follow_import_and_rollback_state(tmp_path, monkeypatch):
     import tkinter as tk
     from tkinter import ttk
     from spike2_vpx import dof
 
-    vpx109 = tmp_path / "VPX109"
-    exe109 = _write_fake_vpx_10_9(vpx109)
-    vpx108 = tmp_path / "VPX108"
-    vpx108.mkdir()
-    exe108 = vpx108 / "VPinballX64.exe"
-    exe108.write_bytes(b"MZ")
-
+    vpx_dir = tmp_path / "VPX109"
+    exe = _write_fake_vpx_10_9(vpx_dir)
     appdata = tmp_path / "AppData"
-    data = tmp_path / "Spike2Data"
     legacy_root = tmp_path / "Legacy108"
     _write_legacy_dof(legacy_root)
     opened_folders = []
     monkeypatch.setattr(dof.os, "startfile", opened_folders.append, raising=False)
 
-    monkeypatch.setenv("APPDATA", str(appdata))
-    monkeypatch.setattr(padcontroller.padlaunch, "DATA_ROOT", str(data))
-    monkeypatch.setattr(padcontroller.padlaunch, "KIT", str(data / "vpx.json"))
-    monkeypatch.setattr(padcontroller, "_dof_dirs", lambda: [str(legacy_root)])
-    monkeypatch.setattr(dof_migration, "_registry_legacy_candidates", lambda: ([], False))
-    monkeypatch.setattr(dof_migration, "_conventional_legacy_candidates", lambda: [])
-    monkeypatch.setattr(
-        dof_migration.vpxsetup,
-        "vpx_file_version",
-        lambda path: (10, 8, 0, 2051) if path and Path(path) == exe108 else (10, 9, 0, 7092),
-    )
-    monkeypatch.setattr(
-        dof_migration.vpxsetup,
-        "vpx_is_bgfx",
-        lambda path: bool(path) and Path(path) == exe109,
-    )
-    monkeypatch.setattr(
-        dof_migration.vpxsetup,
-        "vpx_player",
-        lambda path: {"exe": str(path), "bgfx": Path(path) == exe109, "arch": "x64"}
-        if path and Path(path) in (exe108, exe109) else None,
-    )
-
-    app = setup_mod.Setup(data, log_to_file=False)
-    app.settings["vpx_exe"] = str(exe108)
-    app.settings["vpx_dir"] = str(vpx108)
+    app = setup_mod.Setup(tmp_path / "Spike2Data", log_to_file=False)
+    app.settings["vpx_exe"] = str(exe)
+    app.settings["vpx_dir"] = str(vpx_dir)
     app.settings["dof_legacy_source"] = str(legacy_root)
-    app.set_dof_backend("auto")
 
     try:
         root = tk.Tk()
@@ -1069,25 +789,10 @@ def test_dof_page_exposes_only_active_vpx_version_controls(tmp_path, monkeypatch
     try:
         root.withdraw()
         page = dof.DofPage(root, ttk.Frame(root), setup=app)
-        page.refresh(scan=True)
-        # VPX 10.8 on Legacy DirectOutput hides 10.9 migration and native-only controls.
-        assert page.assessment.legacy_player == exe108
-        assert page.assessment.runtime.effective_backend == "legacy_directoutput"
-        assert page.import_button.winfo_manager() == ""
-        assert page.browse_source_button.winfo_manager() == ""
-        assert page.repair_button.winfo_manager() == ""
-        assert page.rollback_button.winfo_manager() == ""
-        assert page.native_options_frame.winfo_manager() == ""
-        assert "VPX 10.9 DOF preferences:" not in page.runtime_details.get()
-        assert page.replace_button.cget("text") == "Replace existing strip rules"
-
-        # Switching to VPX 10.9 exposes 10.9 migration controls.
-        app.settings["vpx_exe"] = str(exe109)
-        app.settings["vpx_dir"] = str(vpx109)
-        page.refresh(scan=True)
-        assert page.assessment.legacy_player is None
-        assert page.import_button.winfo_manager() != ""
-        assert page.browse_source_button.winfo_manager() != ""
+        page.refresh()
+        assert page.import_button.instate(["!disabled"])
+        assert page.repair_button.instate(["disabled"])
+        assert page.rollback_button.instate(["disabled"])
         assert "VPX 10.9 DOF preferences:" in page.runtime_details.get()
         assert page.open_folder_button.instate(["disabled"])
         page.open_folder_button.invoke()
@@ -1096,47 +801,14 @@ def test_dof_page_exposes_only_active_vpx_version_controls(tmp_path, monkeypatch
         page.open_legacy_folder_button.invoke()
         assert opened_folders == [page.assessment.legacy_sources[0].config_dir]
 
-        # Import legacy config so native_libdof becomes active on VPX 10.9.
-        ctx = dof_migration.resolve_vpx_10_9_context(exe109, appdata=appdata)
+        ctx = dof_migration.resolve_vpx_10_9_context(exe, appdata=appdata)
         src = dof_migration.discover_legacy_dof(extra_dirs=(legacy_root,), include_system_probes=False)[0]
         assert dof_migration.execute_migration(dof_migration.build_migration_plan(src, ctx, mode="import")).success
-        page.refresh(scan=True)
-        assert page.assessment.runtime.effective_backend == "native_libdof"
-        assert page.native_options_frame.winfo_manager() != ""
-        assert page.replace_button.cget("text") == "Apply to Native DOF INIs…"
-        assert page.approve_legacy_button.winfo_manager() == ""
-
-        app.set_dof_backend("legacy")
-        page.refresh(scan=True)
-        assert page.assessment.runtime.effective_backend == "legacy_directoutput"
-        assert page.open_folder_button.instate(["!disabled"])
+        page.refresh()
+        assert page.assessment.state == "Ready — native DOF"
+        assert page.repair_button.instate(["!disabled"])
+        assert page.rollback_button.instate(["!disabled"])
         page.open_folder_button.invoke()
-        assert page.open_legacy_folder_button.instate(["!disabled"])
-        page.open_legacy_folder_button.invoke()
-        assert opened_folders == [src.config_dir, ctx.effective_config_dir, src.config_dir]
-        app.set_dof_backend("auto")
-        page.refresh(scan=True)
-
-        page.stern_dof_var.set(True)
-        page.disable_b2s_native_var.set(True)
-        page._save_native_options()
-        saved = padcontroller.padlaunch.kit_load()
-        assert saved["native_stern_dof"] is True
-        assert saved["native_dof_disable_b2s"] is True
-        assert saved["native_stern_captions"] is False
-        assert saved["dof_preserve_speaker_rules"] is False
-
-        # VPX 10.8 borrowing standalone libdof keeps 10.9 migration hidden while exposing Native DOF options.
-        app.settings["dof_bgfx_exe"] = str(exe109)
-        app.settings["vpx_exe"] = str(exe108)
-        app.settings["vpx_dir"] = str(vpx108)
-        page.refresh(scan=True)
-        assert page.assessment.legacy_player == exe108
-        assert page.assessment.runtime.effective_backend == "native_libdof"
-        assert page.import_button.winfo_manager() == ""
-        assert page.rollback_button.winfo_manager() == ""
-        assert page.native_options_frame.winfo_manager() != ""
+        assert opened_folders[-1] == ctx.effective_config_dir
     finally:
         root.destroy()
-
-

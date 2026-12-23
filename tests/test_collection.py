@@ -16,7 +16,7 @@ from spike2_vpx_setup import Setup
 
 @pytest.fixture
 def player(tmp_path):
-    return Player(Setup(tmp_path, log_to_file=False), prune=False)
+    return Player(Setup(tmp_path, log_to_file=False))
 
 
 def test_discovery_separates_script_zip_and_name(tmp_path, monkeypatch):
@@ -50,7 +50,7 @@ def test_discovery_separates_script_zip_and_name(tmp_path, monkeypatch):
 
 
 def test_restore_preserves_other_preferences_and_checks_script(player, tmp_path, monkeypatch):
-    game = Game("godzilla_pro", str(tmp_path / "game.raw"), preferred_engine="vpmu",
+    game = Game("godzilla_pro", str(tmp_path / "game.raw"),
                 vpmu_table=str(tmp_path / "first.vpx"), vpmu_original=str(tmp_path / "base.vpx"))
     Path(game.vpmu_table).touch()
     player.save(game)
@@ -61,10 +61,10 @@ def test_restore_preserves_other_preferences_and_checks_script(player, tmp_path,
     check = Mock(side_effect=ValueError("Wrong ROM"))
     monkeypatch.setattr(vpmu, "table_set", check)
     with pytest.raises(ValueError, match="Wrong ROM"):
-        lib.restore(player, current, previous, Mock())
+        lib.restore(player, current, previous)
     assert player.library() == [current]
     check.side_effect = None
-    restored = lib.restore(player, current, previous, Mock())
+    restored = lib.restore(player, current, previous)
     assert restored.favorite and restored.vpmu_table == game.vpmu_table
     assert restored.vpmu_original == game.vpmu_original
     assert next(lib.history(game, player.setup.settings)) == current
@@ -102,48 +102,27 @@ def test_vpmu_cache_matches_card_through_path_alias(tmp_path, monkeypatch):
     assert lib.cached(game, {"vpmu_cache": {str(cache): signatures}}) == cache.stem
 
 
-def test_pinned_data_only_catalog(tmp_path):
-    snapshot = json.loads((community.CATALOGS / "pad.json").read_bytes())
-    assert len(snapshot["commit"]) == 40 and "MIT License" in snapshot["license"]
-    assert all(set(row) == {"title", "map_id", "versions", "author", "name", "url", "file"}
-               for row in snapshot["tables"])
-    rows, dates = community.listings(tmp_path, [], [])
-    assert "PAD " in dates
-    assert list(community.matches(rows, "deadpool", "PAD data"))
-    if (community.CATALOGS.parent / "vpmu-patcher").exists():
-        assert list(community.matches(rows, "godzilla", "Patcher"))
-
-
-def test_prepare_unspike_in_private_folder(player, tmp_path, monkeypatch):
-    source = tmp_path / "external" / "original.vpx"
-    source.parent.mkdir()
-    source.write_bytes(b"before")
-    game = Game("godzilla_le", "image.raw", vpmu_table="preserve.vpx", preferred_engine="vpmu")
-    monkeypatch.setattr(lib.play_spike2, "embedded_script", lambda path: "")
-    def prepare(game, path, progress, choose_map):
-        assert path.parent != source.parent and path.read_bytes() == b"before"
-        target = path.with_name("patched.vpx")
-        target.write_bytes(b"after")
-        return replace(game, table=str(target), original_table=str(path))
-    monkeypatch.setattr(player, "prepare_table", prepare)
-    result = lib.prepare_copy(player, game, source, Mock(), None)
-    assert Path(result.table).read_bytes() == b"after" and result.original_table == str(source)
-    assert result.vpmu_table == game.vpmu_table and not result.uses_vpmu
-    assert list(source.parent.iterdir()) == [source]
+def test_listings_hold_local_pairings_and_the_vpmu_catalog(tmp_path):
+    game = Game("deadpool_le", str(tmp_path / "card.raw"), vpmu_table=str(tmp_path / "Deadpool.vpx"))
+    rows, dates = community.listings(tmp_path, [game, Game("jaws_le", "card.raw")])
+    local = [row for row in rows if row.source == "Local"]
+    assert [row.title for row in local] == ["Deadpool.vpx"] and local[0].detail.startswith("VPMU")
+    assert "VPMU " in dates
+    assert {row.source for row in rows} <= {"Local", "VPMU", "VPS", "VRRooms", *community.WORKSHEETS}
+    assert not (community.CATALOGS / "pad.json").exists()
 
 
 def test_alternate_platform_data_and_filtering(tmp_path):
     from spike2_vpx import platforms
 
-    rows, _ = community.listings(tmp_path, [], [])
-    assert len(platforms.options()) == 14
+    rows, _ = community.listings(tmp_path, [])
+    assert len(platforms.options()) == 5
     assert all(list(community.matches(rows, "", platform=name)) for name in platforms.options()[1:])
     chicago = list(community.matches(rows, "", "VPMU", "Chicago Gaming"))
     assert {r.rom for r in chicago} == {"pulpf_102", "ccr_115", "ccr_117", "mmr_300", "afmr_100", "mbr_103"}
     assert next(community.matches(rows, "fh2_11", "VPMU")).platform == "Pedretti Gaming"
     assert all("builder only" in row.detail for row in community.matches(rows, "", "VPMU", "Stern SPIKE 1"))
-    assert next(community.matches(rows, "pulpf_102", "PAD data")).title == "Pulp Fiction"
-    assert next(community.matches(rows, "Harry Potter", "PAD data")).title == "Harry Potter"
+    assert next(community.matches(rows, "pulpf_102", "VPMU")).title.startswith("Pulp Fiction")
     assert not list(community.matches(rows, "Pulp Fiction", platform="Stern SPIKE 2"))
 
 
@@ -152,7 +131,7 @@ def test_alternate_platform_data_and_filtering(tmp_path):
 def test_other_platform_discovery_is_distinct_from_playback(key, loader, tmp_path):
     from spike2_vpx import platforms
 
-    names, _, data = platforms.data()
+    names, data = platforms.data()
     row = data["sets"][key]
     members = {k: tuple(v) for k, v in row["files"].items()}
     assert platforms.identify_zip(members) == key

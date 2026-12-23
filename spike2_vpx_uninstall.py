@@ -1,4 +1,4 @@
-"""Remove the Windows installation's controller registration and app-owned files."""
+"""Remove the Windows installation's app-owned files and any earlier controller registration."""
 
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import sys
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike2_vpx_setup import APP, Setup  # noqa: E402
-from play_spike2 import native_table_cache  # noqa: E402
+from spike2_vpx import legacy_controller  # noqa: E402
 from spike2_vpx.storage import cached_raw_files, native_image_dir, plain_directory  # noqa: E402
 
 
@@ -54,7 +54,7 @@ def remove_owned_tree(path):
 def remove_player_files(data):
     for name in ("downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
         remove_owned_tree(data / name)
-    remove_owned_tree(native_table_cache(data))
+    remove_owned_tree(data / "native-tables")
     # Attempt only the named app files. Keep any backups or other files saved here by the user.
     if data.is_dir():
         if data.resolve() != data:
@@ -79,13 +79,12 @@ def remove_bytecode():
 
 
 def uninstall():
-    import standalone_controller
     from win32com.shell import shell, shellcon
 
     stop_bundled_processes()
     local = shell.SHGetFolderPath(0, shellcon.CSIDL_LOCAL_APPDATA, 0, 0)
     setup = Setup(Path(local) / "Spike2Vpx", log_to_file=False)
-    standalone_controller.change_user("unregister")
+    legacy_controller.unregister(APP)
     images = native_image_dir(setup.data, setup.settings)
     if images != setup.data / "images" and plain_directory(images):
         for image in cached_raw_files(images):

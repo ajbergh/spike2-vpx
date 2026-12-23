@@ -1,6 +1,5 @@
 """Game inventory, preparation and pairing history."""
 
-from dataclasses import replace
 import json
 from pathlib import Path
 import tkinter as tk
@@ -26,9 +25,6 @@ class LibraryPage:
         self.games = ttk.Combobox(header, state="readonly", width=30)
         self.games.pack(side="left", expand=True, fill="x")
         self.games.bind("<<ComboboxSelected>>", self.switch)
-        self.engine = ttk.Combobox(header, width=10, values=("UnSpike", "VPMU"), state="readonly")
-        self.engine.pack(side="left", padx=(5, 0))
-        self.engine.bind("<<ComboboxSelected>>", self.change_engine)
         self.action(header, "Scan folders...", self.folders)
         self.action(header, "Pairing history", self.history)
         self.overview = ttk.Label(page, style="Unsaved.TLabel", wraplength=710)
@@ -93,12 +89,6 @@ class LibraryPage:
         for button in self.controls + self.actions.winfo_children():
             button.state(["disabled" if self.app.busy else "!disabled"])
         self.games.configure(state="disabled" if self.app.busy else "readonly")
-        game = self.app.game
-        self.engine.configure(state="disabled" if self.app.busy or not game or game.vpmu_only else "readonly")
-
-    def change_engine(self, event):
-        if self.app.game and not self.app.game.vpmu_only:
-            self.app.edit_game(preferred_engine=self.engine.get().lower())
 
     def switch(self, event):
         self.app.select_game(self.app.saved[self.games.current()])
@@ -110,7 +100,6 @@ class LibraryPage:
         app, game = self.app, self.app.game
         self.games["values"] = [f"{g.name}   {g.image_version or g.imported_set}   |   {Path(g.image).name}"
                                 for g in app.saved]
-        self.engine.set(("VPMU" if game.uses_vpmu else "UnSpike") if game else "")
         if game in app.saved:
             self.games.current(app.saved.index(game))
         else:
@@ -119,10 +108,8 @@ class LibraryPage:
             self.scope.current(1)
         current = list(lib.assets(game, app.setup.settings)) if game else []
         if game:
-            native = "unavailable" if game.vpmu_only else ("paired" if game.table else "unpaired")
             vpmu = "paired" if game.vpmu_table else "unpaired"
-            self.overview.configure(text=f"UnSpike {native}    •    VPMU {vpmu}    •    "
-                                    f"ROM {current[0].rom or 'not cached'}")
+            self.overview.configure(text=f"VPMU {vpmu}    •    ROM {current[0].rom or 'not cached'}")
         else:
             self.overview.configure(text="Scan your folders and import a card or a VPMU ROM set to get started.")
         self.items = []
@@ -153,16 +140,14 @@ class LibraryPage:
         if self.scope.current() == 3:
             self.platform.pack(side="left", before=self.entry, padx=(6, 0))
             self.overview.configure(text="Play SPIKE 2, Chicago Gaming and FunHouse 2.0 with VPX. SPIKE 1 is builder only.")
-            rows, _ = community.listings(app.setup.data, app.table_rows, [])
+            rows, _ = community.listings(app.setup.data, [])
             for row in community.matches(rows, "", platform=self.platform.get()):
-                if row.source in ("PAD data", "VPMU", "Patcher", *community.WORKSHEETS):
+                if row.source in ("VPMU", *community.WORKSHEETS):
                     note = "Builder only" if row.source == "VPMU" and row.platform == "Stern SPIKE 1" else "Catalog"
                     if row.source == "VPMU" and platforms.external(row.rom):
                         note = "VPX + VPMU"
                     if row.source in community.WORKSHEETS:
                         note = row.category
-                    if row.source == "PAD data" and row.rom:
-                        note = "Possible sets"
                     self.items.append(((row.source, row.title, row.platform, row.rom, note), row))
             self.items.sort(key=lambda pair: (pair[0][2], pair[0][1].casefold()))
             self.count.configure(text="")
@@ -170,7 +155,7 @@ class LibraryPage:
             self.busy()
             return
         if self.scope.current() == 2 and game:
-            rows, _ = community.listings(app.setup.data, app.table_rows, [])
+            rows, _ = community.listings(app.setup.data, [])
             files = {Path(a.path): a for a in [lib.Asset(**r) for r in self.inventory["files"]] + current}
             for row, evidence, hit in matching.recommendations(game, current[0].rom, rows, files.values()):
                 if hit and not Path(hit.path).is_file():
@@ -215,7 +200,7 @@ class LibraryPage:
         self.count.configure(text=f"{len(self.rows)} shown     |     {len(inv['files'])} discovered     |     "
                              f"{len(inv['errors'])} unreadable     |     Last scan {inv['scanned'] or 'never'}")
         if self.scope.current() == 3:
-            self.count.configure(text=f"{len(self.rows)} records     |     VPMU, PAD and community data")
+            self.count.configure(text=f"{len(self.rows)} records     |     VPMU and community data")
         if self.scope.current() == 4:
             self.count.configure(text=f"{len(self.rows)} records     |     Search by game, edition, base table or contributor")
         self.selected()
@@ -329,7 +314,7 @@ class LibraryPage:
             if hit := self.local_hits.get(item):
                 description = f"Filename match (verify release)   |   {hit.path}\n{description}"
                 add("Show local file", lambda: self.show_local(hit))
-            if (self.scope.current() == 2 and game and item.source in ("Patcher", "VPMU")
+            if (self.scope.current() == 2 and game and item.source == "VPMU"
                     and item.rom == lib.cached(game, app.setup.settings)):
                 add("Related files", self.related)
             self.detail.configure(text=description)
@@ -365,17 +350,10 @@ class LibraryPage:
                     self.detail.configure(text=f"{path}\nBase filename matches {base.name}. Verify the release.")
                 add("Apply DIF...", lambda: self.dif(False, path))
             else:
-                if game and item.kind in ("VPX", "Original"):
-                    if not game.vpmu_only:
-                        add("Prepare UnSpike", lambda: self.prepare(game, path))
-                    if not platforms.external(game.imported_set):
-                        add("Prepare VPMU...", lambda: app.patch_vpmu(str(path)))
                 if (game and item.kind == "VPMU" and Path(game.vpmu_table) != path
                         and (not item.rom or not lib.cached(game, app.setup.settings)
                              or item.rom == lib.cached(game, app.setup.settings))):
                     add("Pair VPMU", lambda: self.pair(game, path))
-                if game and item.kind == "UnSpike" and not game.vpmu_only and Path(game.table) != path:
-                    add("Pair UnSpike copy", lambda: self.prepare(game, path))
                 add("Apply DIF...", lambda: self.dif(False, path))
                 add("Create DIF...", lambda: self.dif(True, path, item.kind))
         self.busy()
@@ -400,23 +378,12 @@ class LibraryPage:
         app = self.app
 
         def work():
-            selected = replace(game, preferred_engine="vpmu")
             lib.vpmu.table_set(path, game.title, lib.cached(game, app.setup.settings))
-            prepared = app.player.prepare_table(selected, path, app.report)
+            prepared = app.player.prepare_table(game, path)
             app.player.save(prepared)
             return prepared
 
         app.start(work, self.saved, "Checking VPMU pairing...")
-
-    def prepare(self, game, path):
-        app = self.app
-
-        def work():
-            ready = lib.prepare_copy(app.player, game, path, app.report, app.choose_map_variant)
-            app.player.save(ready)
-            return ready
-
-        app.start(work, self.saved, "Preparing an UnSpike copy in app data...")
 
     def saved(self, game):
         self.app.reload_library(game)
@@ -432,12 +399,10 @@ class LibraryPage:
             base = matching.dif_base(game, lib.Asset("DIF", str(path)))
             if base or self.scope.current() == 0:
                 dif.paths[0] = base or original_for(game)
-        elif creating and kind in ("UnSpike", "VPMU"):
+        elif creating and kind == "VPMU":
             dif.paths[1] = path
-            if game:
-                for paired, source in ((game.table, game.original_table), (game.vpmu_table, game.vpmu_original)):
-                    if source and Path(paired) == path:
-                        dif.paths[0] = Path(source)
+            if game and game.vpmu_original and Path(game.vpmu_table) == path:
+                dif.paths[0] = Path(game.vpmu_original)
         else:
             dif.paths[0] = path
         dif.changed()
@@ -460,7 +425,7 @@ class LibraryPage:
             selected = roots.get(0, "end")
             win.destroy()
             app = self.app
-            titles = [r.game for r in app.table_rows] + [g.title for g in app.saved]
+            titles = [g.title for g in app.saved]
 
             def work():
                 report = lib.scan(selected, titles, app.report_activity, exclude=self.exclude)
@@ -502,21 +467,20 @@ class LibraryPage:
         options = tk.Listbox(win, width=90, height=8)
         options.pack(padx=12, pady=8)
         for row in rows:
-            options.insert("end", f"{row.preferred_engine}  |  {Path(row.table).name or '-'}  |  "
-                           f"{Path(row.vpmu_table).name or '-'}")
+            options.insert("end", Path(row.vpmu_table).name)
         detail = ttk.Label(win, wraplength=640)
         detail.pack()
         def show_paths(event):
             if options.curselection():
                 old = rows[options.curselection()[0]]
-                detail.configure(text=f"{old.table}\n{old.vpmu_table}")
+                detail.configure(text=old.vpmu_table)
         options.bind("<<ListboxSelect>>", show_paths)
 
         def restore():
             if options.curselection():
                 old = rows[options.curselection()[0]]
                 win.destroy()
-                self.app.start(lambda: lib.restore(self.app.player, game, old, self.app.report),
+                self.app.start(lambda: lib.restore(self.app.player, game, old),
                                self.saved, "Checking saved pairing...")
 
         ttk.Button(win, text="Verify and restore", command=restore).pack(pady=8)

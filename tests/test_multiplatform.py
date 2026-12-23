@@ -19,7 +19,7 @@ def machine(tmp_path, monkeypatch):
         system = platforms.machine(key)
         record = {**system, "files": {"root/program": [4, zlib.crc32(b"demo")]}}
         monkeypatch.setattr(platforms, "data", lambda: ({"cgc": "Chicago Gaming", "pedretti": "Pedretti Gaming"},
-                                                        {}, {"sets": {key: record}}))
+                                                        {"sets": {key: record}}))
         source = tmp_path / "renamed.zip"
         with ZipFile(source, "w") as archive:
             archive.writestr("root/program", b"demo")
@@ -42,7 +42,7 @@ def test_external_launch(machine, tmp_path, monkeypatch, key):
     monkeypatch.setattr(player, "import_home", lambda: home)
     game, _ = player.prepare_image(source)
     assert Path(game.image) == home / "roms" / (key + ".zip")
-    assert game.imported_set == key and game.uses_vpmu and game.name == platforms.machine(key)["title"]
+    assert game.imported_set == key and game.name == platforms.machine(key)["title"]
     table = tmp_path / "table.vpx"
     table.touch()
     loader = "cgc.vbs" if key == "pulpf_102" else "WPC.vbs"
@@ -50,21 +50,22 @@ def test_external_launch(machine, tmp_path, monkeypatch, key):
     sidecar = table.with_suffix(".vbs")
     sidecar.write_text(script + '\n\' CreateObject("VPMU.Controller")')
     with pytest.raises(ValueError, match="VPMU.Controller"):
-        player.prepare_table(game, table, Mock())
+        player.prepare_table(game, table)
     controller = 'Set Controller = CreateObject("VPMU.Controller")\n'
     sidecar.write_text(controller + script.replace(loader, "WPC.vbs" if key == "pulpf_102" else "cgc.vbs"))
     with pytest.raises(ValueError, match="needs"):
-        player.prepare_table(game, table, Mock())
+        player.prepare_table(game, table)
     sidecar.write_text(controller + script)
-    game = player.prepare_table(game, table, Mock())
+    game = player.prepare_table(game, table)
     player.save(game)
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setattr("spike2_vpx.vpx.monitors", lambda: [])
     exe = tmp_path / "VPX.exe"
     exe.touch()
-    monkeypatch.setattr(setup, "vpx_executable", lambda vr: exe)
-    monkeypatch.setattr("vpxsetup.vpx_is_bgfx", lambda exe: True)
-    monkeypatch.setattr("vpxsetup.vpx_file_version", lambda exe: (10, 9, 0, 7092))
-    monkeypatch.setattr("vpxsetup._is_amd64_pe", lambda exe: True)
+    monkeypatch.setattr(setup, "vpx_executable", lambda: exe)
+    monkeypatch.setattr("spike2_vpx.vpx.vpx_is_bgfx", lambda exe: True)
+    monkeypatch.setattr("spike2_vpx.vpx.vpx_file_version", lambda exe: (10, 9, 0, 7092))
+    monkeypatch.setattr("spike2_vpx.vpx._is_amd64_pe", lambda exe: True)
     plugin = tmp_path / "plugins" / "vpmu"
     plugin.mkdir(parents=True)
     for name in ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll"):
@@ -73,7 +74,7 @@ def test_external_launch(machine, tmp_path, monkeypatch, key):
                                        '[libraries]\nwindows.x64="plugin-vpmu64.dll"')
     ini = tmp_path / "VPX.ini"
     ini.write_text("[Plugin.VPMU]\nEnable = 1\n")
-    monkeypatch.setattr("play_spike2._effective_bgfx_ini", lambda *_: ini)
+    monkeypatch.setattr("spike2_vpx.vpx.effective_ini", lambda *_: ini)
     with pytest.raises(ValueError, match=loader):
         player.play(game, Mock(), vr=False, vpx_arguments="")
     (tmp_path / "scripts").mkdir()
@@ -139,10 +140,9 @@ def test_recommendations_accept_titles_without_alphanumeric_characters(title):
     assert matching.recommendations(Game(title, "card.raw"), "", [], []) == []
 
 
-def test_dif_base_proposes_only_unambiguous_filename():
+def test_dif_base_proposes_only_a_matching_recorded_original():
     patch = collection.Asset("DIF", "folder/Custom (VPMU).dif")
-    game = Game("test", "card.raw", original_table="source/Custom.vpx")
-    assert matching.dif_base(game, patch) == Path(game.original_table)
-    game = Game("test", "card.raw", original_table="source/Custom.vpx", vpmu_original="other/Custom.vpx")
-    assert matching.dif_base(game, patch) is None
+    game = Game("test", "card.raw", vpmu_original="source/Custom.vpx")
+    assert matching.dif_base(game, patch) == Path(game.vpmu_original)
+    assert matching.dif_base(Game("test", "card.raw"), patch) is None
     assert matching.dif_base(game, collection.Asset("DIF", "wrong.dif")) is None

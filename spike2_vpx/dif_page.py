@@ -17,7 +17,7 @@ def discord_button(parent):
 def original_for(game):
     if not game:
         return None
-    source = game.vpmu_original if game.uses_vpmu else game.original_table
+    source = game.vpmu_original
     return Path(source) if source else None
 
 
@@ -116,7 +116,7 @@ class DifPage:
     def sync_game(self):
         game = self.window.game
         original = original_for(game)
-        key = (game.title, game.image, game.uses_vpmu, game.active_table, original) if game else None
+        key = (game.title, game.image, game.vpmu_table, original) if game else None
         if key != self.game_key:
             self.game_key = key
             self.files[False] = [original, None, None]
@@ -125,8 +125,7 @@ class DifPage:
             self.results.clear()
         details = ""
         if game:
-            engine = "VPMU" if game.uses_vpmu else "UnSpike"
-            details = f"{game.name}  |  {engine}  |  {game.image_version or Path(game.image).name}"
+            details = f"{game.name}  |  {game.image_version or Path(game.image).name}"
         self.game_label.configure(text=details)
         if self.creating:
             action = "Use paired table as edited"
@@ -183,9 +182,9 @@ class DifPage:
     def use_paired(self):
         game = self.window.game
         if self.creating:
-            self.paths[1] = Path(game.active_table)
+            self.paths[1] = Path(game.vpmu_table)
         else:
-            self.paths[0] = original_for(game) or Path(game.active_table)
+            self.paths[0] = original_for(game) or Path(game.vpmu_table)
         self.changed()
 
     def changed(self):
@@ -236,8 +235,8 @@ class DifPage:
                 note = ("Separate files excluded from the DIF: " + ", ".join(extras) if extras else
                         "Ready. A new file will be saved after verification.")
             game = self.window.game
-            if (not self.creating and game and game.active_table and not original_for(game)
-                    and self.paths[0] in (None, Path(game.active_table))):
+            if (not self.creating and game and game.vpmu_table and not original_for(game)
+                    and self.paths[0] in (None, Path(game.vpmu_table))):
                 note = "No original recorded. The paired table may already be modified. " + note
             self.status.configure(text=note, style="Hint.TLabel")
         self.update_buttons()
@@ -249,7 +248,7 @@ class DifPage:
             if self.creating in self.results or not all(self.paths):
                 self.run.state(["disabled"])
             game = self.window.game
-            if not game or not (game.active_table or (not self.creating and original_for(game))):
+            if not game or not (game.vpmu_table or (not self.creating and original_for(game))):
                 self.paired.state(["disabled"])
 
     def submit(self):

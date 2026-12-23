@@ -1,6 +1,5 @@
 """Portable preferences and previewable support reports."""
 
-from collections import Counter
 from datetime import datetime, timezone
 import io
 import json
@@ -8,11 +7,8 @@ import os
 from pathlib import Path
 import platform
 import re
-from math import pi, sin
-from struct import pack
 import sys
 from tempfile import NamedTemporaryFile
-import wave
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -43,7 +39,7 @@ def atomic_write(path, content):
 
 def backup(settings, cache=None):
     preferences = {key: settings[key] for key in ("games", "cabinet_layout", "display_profiles",
-                                                   "display_profile", "lcd_monitor", "volume",
+                                                   "display_profile", "lcd_monitor",
                                                    "vpx_arguments") if key in settings}
     data = {"format": BACKUP_FORMAT, "version": 1, "preferences": preferences}
     if cache is not None:
@@ -78,10 +74,6 @@ def read_backup(path):
         imported = row.get("imported_set", "")
         if not isinstance(imported, str) or (imported and not re.fullmatch(r"[a-z0-9_]+", imported)):
             raise ValueError("The backup contains an invalid ROM set name.")
-        pack = row.get("native_pack", "")
-        if (not isinstance(pack, str) or bool(pack) != bool(row.get("source_card"))
-                or (pack and (not imported or not re.fullmatch("[0-9a-f]{64}", pack)))):
-            raise ValueError("The backup contains an invalid shared ROM reference.")
         for key, suffixes in (("image", {".zip"} if imported else {".raw"}), ("table", {".vpx"}),
                               ("source_card", {".raw", ".zip"}),
                               ("vpmu_table", {".vpx"}), ("original_table", {".vpx"}),
@@ -94,7 +86,8 @@ def read_backup(path):
     if not isinstance(profiles, dict) or set(profiles) - set(PROFILES):
         raise ValueError("The backup contains an invalid display profile.")
     for layout in [preferences.get("cabinet_layout", {}), *profiles.values()]:
-        if not isinstance(layout, dict) or any(role not in cabinet.ROLES or not isinstance(key, str)
+        if not isinstance(layout, dict) or any(role not in (*cabinet.ROLES, "playfield", "backglass")
+                                                or not isinstance(key, str)
                                                 for role, key in layout.items()
                                                 if role not in (cabinet.LCD_RECT, cabinet.EMBED_RECT)):
             raise ValueError("The backup contains an invalid display assignment.")
@@ -104,9 +97,6 @@ def read_backup(path):
                 raise ValueError("The backup assigns a Stern LCD region in windowed mode.")
         if cabinet.EMBED_RECT in layout:
             cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])
-    volume = preferences.get("volume", 100)
-    if type(volume) is not int or not 0 <= volume <= 100:
-        raise ValueError("The backup contains an invalid volume.")
     arguments = preferences.get("vpx_arguments", "")
     if not isinstance(arguments, str) or any(char in arguments for char in "\x00\r\n"):
         raise ValueError("The backup contains invalid VPX launch arguments.")
@@ -141,7 +131,6 @@ def app_version():
 
 LAUNCHES = 3            # recent launches in a report
 LAUNCH_LINES = 200      # most lines of one launch
-SESSION_BYTES = 256 * 1024      # most of one log's last session
 
 
 def private(text):
@@ -165,124 +154,6 @@ def _tail(path, size):
         return file.read()
 
 
-# Switch and coil changes: controller.log has one a line ("sw 1074 -> id 74 = 1",
-# "sol 46 -> 0"); a run's own log has all of one moment's switches on a line
-# ("[event] [sw] 175806 ms -70v -71v", the letter saying what set it). A run's
-# log releases every switch as the game stops, so its last states say nothing.
-CONTROLLER_CHANGE = re.compile(r"^(?P<when>\d\d:\d\d:\d\d) (?P<kind>sw|sol) (?P<number>\d+) -> "
-                               r"(?:id (?P<id>\d+) = )?(?P<state>\S+)$")
-RUN_SWITCHES = re.compile(r"^\[event\] \[sw\] (?P<when>\d+ ms)(?P<changes>(?: [+-]\d+[a-z])+)$")
-RUN_SWITCH = re.compile(r"(?P<sign>[+-])(?P<number>\d+)(?P<by>[a-z])")
-# Build inputs and a binary in the runtime's settings dump.
-UNUSED_CONFIG = re.compile(r"^\[watch\] cfg \w+_(?:SRCS|B64)=")
-REPEATS = 3     # lines kept of each repeated kind, besides its last
-
-
-def changes(line):
-    """The switch and coil changes a log line records, as (when, [(kind,
-    number, state)]), or None."""
-    if found := CONTROLLER_CHANGE.match(line):
-        return found["when"], [("switch" if found["kind"] == "sw" else "coil", int(found["number"]),
-                                found["state"])]
-    if found := RUN_SWITCHES.match(line):
-        return found["when"], [("switch", int(change["number"]), None)
-                               for change in RUN_SWITCH.finditer(found["changes"])]
-    return None
-
-
-def condense(text):
-    """*text* with switch and coil changes tallied per number, and of any
-    other line that repeats (numbers aside) only its first REPEATS and its last."""
-    lines = [line for line in text.splitlines() if not UNUSED_CONFIG.match(line)]
-    tallies, kinds, kept = {}, [], []
-    for line in lines:
-        if recorded := changes(line):
-            when, moments = recorded
-            for kind, number, state in moments:
-                tally = tallies.setdefault((kind, number), {"changes": 0, "first": when})
-                tally.update(changes=tally["changes"] + 1, last=when, state=state)
-            kinds.append(None)
-        else:
-            # Numbers aside, hex ones too: addresses and the LCD clips' hashes.
-            kinds.append(re.sub(r"[0-9a-fA-F]*\d[0-9a-fA-F]*", "#", line))
-    seen, last = Counter(), {kind: n for n, kind in enumerate(kinds)}
-    for n, (line, kind) in enumerate(zip(lines, kinds)):
-        if kind is not None:
-            seen[kind] += 1
-            if seen[kind] <= REPEATS or last[kind] == n:
-                kept.append(line)
-    left_out = sorted(((count - REPEATS - 1, kind) for kind, count in seen.items() if count > REPEATS + 1),
-                      reverse=True)
-    if left_out:
-        kept += ["", f"Repeated lines left out (each kind keeps its first {REPEATS} and its last):"]
-        kept += [f"{count} x {kind}" for count, kind in left_out]
-    if tallies:
-        kept += ["", "Switch and coil changes: number, changes, first and last, and last state where the log "
-                     "keeps it"]
-        kept += [f"{kind} {number}: {t['changes']}, {t['first']} to {t['last']}"
-                 + (f", {t['state']}" if t["state"] is not None else "")
-                 for (kind, number), t in sorted(tallies.items())]
-    return "\n".join(kept) + "\n"
-
-
-def last_session(path, marker):
-    """The lines of *path* from the last one holding *marker*; the log's end
-    when no line holds it."""
-    data = _tail(path, 32 * 2**20)
-    start = data.rfind(marker.encode())
-    if start < 0:
-        data = data[-SESSION_BYTES:]
-    else:
-        data = data[data.rfind(b"\n", 0, start) + 1:]
-    return data.decode("utf-8", errors="replace")
-
-
-def excerpt(session):
-    """A session condensed, at most SESSION_BYTES of it: its start and its end."""
-    text = condense(session)
-    if len(text) > SESSION_BYTES:
-        half = SESSION_BYTES // 2
-        text = f"{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}"
-    return text
-
-
-# The switches the table had set when the game came up, by id ("36=0 69=1 …").
-BOOT_SWITCHES = re.compile(r" handed the game \d+ switch\(es\) the table set while it booted: (?P<states>.*)$")
-
-
-def trough_line(session, mapping):
-    """How many balls a controller.log session's trough held when the game came
-    up, at most and at the end, against the balls the table's map gives it.
-    "" when the map names no trough."""
-    trough = (mapping or {}).get("trough")
-    if not isinstance(trough, dict):
-        return ""
-    ids, balls = trough.get("switches"), trough.get("balls", 6)
-    if not isinstance(ids, list) or not ids or any(type(value) is not int for value in ids) or type(balls) is not int:
-        return ""
-    closed, start, most = {}, None, 0
-    for line in session.splitlines():
-        if found := BOOT_SWITCHES.search(line):
-            closed.update((int(n), state != "0") for n, state in re.findall(r"(\d+)=(\d+)", found["states"]))
-            start = sum(closed.get(n, False) for n in ids)
-        elif (found := CONTROLLER_CHANGE.match(line)) and found["id"]:
-            closed[int(found["id"])] = found["state"] != "0"
-        else:
-            continue
-        if start is not None:
-            most = max(most, sum(closed.get(n, False) for n in ids))
-    words = f"Trough: {balls} balls on switches {', '.join(map(str, ids))}: "
-    if start is None:
-        return words + "the game never came up"
-    end = sum(closed.get(n, False) for n in ids)
-    words += f"{start} when the game came up, at most {most}, {end} at the end"
-    if start < balls:
-        words += f"; {balls - start} missing when the game came up"
-    if most > balls:
-        words += "; more balls than the table has"
-    return words
-
-
 def launches(log_path):
     """The setup log's lines for the last LAUNCHES launches, oldest first."""
     from spike2_vpx.player import BEGINS, LAUNCH
@@ -296,30 +167,23 @@ def launches(log_path):
 
 
 def settings_lines(setup):
+    from spike2_vpx import vpx
     from spike2_vpx.player import game_from_row
-    import vpxsetup
 
     settings = setup.settings
-    vr = setup.vr_wanted()
-    exe = setup.vpx_executable(vr=vr)
-    version = vpxsetup.dotted(vpxsetup.vpx_file_version(exe)) if exe else ""
-    legacy_vpx = setup.legacy_vpx_selected()
-    lcd = ("Stern LCD: separate Windows window" if legacy_vpx
-           else f"Native Stern LCD: {'on' if setup.native_lcd_wanted() else 'off'}")
-    dof_backend = settings.get("dof_backend", "auto")
+    exe = setup.vpx_executable()
+    version = vpx.dotted(vpx.vpx_file_version(exe)) if exe else ""
     lines = [f"VPX: {Path(exe).name + ' ' + (version or 'of unknown version') if exe else 'none chosen'}",
-             f"VR: {'on' if vr else 'off'}", lcd, f"DOF backend: {dof_backend}",
+             f"VR: {'on' if setup.vr_wanted() else 'off'}",
              f"Display profile: {settings.get('display_profile', 'Desktop')}",
              f"Display layout: {json.dumps(settings.get('cabinet_layout'))}",
-             f"Volume: {settings.get('volume', 100)}",
              f"VPX launch arguments: {redact_log_paths(settings.get('vpx_arguments') or 'none')}", "", "Library"]
     games = settings.get("games")
     for row in games if isinstance(games, list) else ():
         game = game_from_row(row)
         if game:
-            release = f" ({game.table_release})" if game.table_release else ""
-            lines.append(f"{game.title}: SD card {game.image_version or 'of unknown version'}, "
-                         f"table {Path(game.table).name or 'none'}{release}")
+            lines.append(f"{game.title}: code version {game.image_version or 'unknown'}, "
+                         f"table {Path(game.vpmu_table).name or 'none'}")
     if exe:
         lines.extend(("", *vpx_display_lines(exe)))
     return lines
@@ -332,12 +196,10 @@ VPX_PLAYFIELD = {"display", "playfielddisplay", "bgset"}
 
 
 def vpx_display_lines(exe):
-    from padvpx import vpx_ini_values
-    from play_spike2 import bgfx_ini, legacy_vpx_ini
-    from vpxsetup import vpx_is_bgfx
+    from spike2_vpx import vpx
 
-    ini = (bgfx_ini if vpx_is_bgfx(exe) else legacy_vpx_ini)(Path(exe))
-    values = vpx_ini_values(ini)
+    ini = vpx.bgfx_ini(Path(exe))
+    values = vpx.vpx_ini_values(ini)
     lines = [f"VPX display settings, from {ini.name}" if values else f"VPX display settings: {ini.name} not found"]
     for (section, key), (name, written, value) in values.items():
         if value and (section in VPX_SCREENS or (section == "player" and key in VPX_PLAYFIELD)
@@ -356,9 +218,6 @@ def redact_log_paths(text):
 
 
 def report(setup, checks):
-    import padlaunch
-    from spike2_vpx import log_health
-
     lines = ["SPIKE 2 VPX support report", datetime.now(timezone.utc).isoformat(timespec="seconds"),
              f"App version: {app_version()}", "Runtime: Windows-native",
              f"Windows: {platform.version()}", f"Python: {platform.python_version()}", "", "== Setup checks"]
@@ -389,83 +248,14 @@ def report(setup, checks):
     for launch in recent_launches:
         lines.extend(("", *(redact_log_paths(line) for line in launch)))
 
-    directory = setup.log_path.parent
-    controller_log = directory / "play" / "controller.log"
-    try:
-        native_logs = sorted((directory / "native").glob("*.log"),
-                             key=lambda file: file.stat().st_mtime, reverse=True)[:2]
-    except OSError:
-        native_logs = []
-    for path in native_logs:
-        try:
-            with path.open(encoding="utf-8", errors="replace") as file:
-                file.readline(4096)  # The first line contains the local image path.
-                label = file.readline(4096).strip()
-            if label == "Untested card build" or re.fullmatch(r"Tested card build [0-9.]+", label):
-                lines.append(f"Native runtime: {label}")
-        except OSError:
-            pass
-
-    health = []
-    renderer_hint = ""
-    try:
-        import vpxsetup
-        exe = setup.vpx_executable(vr=setup.vr_wanted())
-        if exe:
-            renderer_hint = vpxsetup.renderer_advice(exe)
-    except OSError:
-        pass
-    for path in native_logs[:1]:
-        try:
-            health.extend(log_health.summarize(_tail(path, 2**20).decode("utf-8", errors="replace"),
-                                               vr=setup.vr_wanted(), renderer_hint=renderer_hint))
-        except OSError:
-            pass
-    try:
-        health.extend(log_health.dof_hints(_tail(controller_log, 32768).decode("utf-8", errors="replace")))
-    except OSError:
-        pass
-    if health:
-        lines.extend(("", "== Log health", *health))
-
     lines.extend(("", "== Recent errors"))
-    logs = [(name, directory / name) for name in ("setup.log", "player.log",
-                                                  "controller-registration.log")]
-    logs.append(("controller.log", controller_log))
-    logs.extend(("native runtime log", file) for file in native_logs)
-    for name, path in logs:
-        try:
-            tail = _tail(path, 32768).decode("utf-8", errors="replace")
-        except OSError:
-            continue
-        errors = [line for line in tail.splitlines() if not line[:1].isspace() and re.search(
-            r"(?:error|exception)\b|\b(?:fail(?:ed|ure)?|denied|timeout|exited)\b", line, re.IGNORECASE)]
-        lines.extend(f"{name}: {redact_log_paths(line)[:300]}" for line in errors[-10:])
-
     try:
-        session = last_session(controller_log, padlaunch.CONTROLLER_RUN)
+        tail = _tail(setup.log_path, 32768).decode("utf-8", errors="replace")
     except OSError:
-        session = ""
-    if session:
-        lines.extend(("", "== Last controller session"))
-        title = re.search(rf"{re.escape(padlaunch.CONTROLLER_RUN)} ([A-Za-z0-9_-]+)", session)
-        if title:
-            try:
-                trough = trough_line(session, padlaunch.table_map(title[1]))
-            except (AttributeError, TypeError, ValueError):
-                trough = f"Trough data unavailable for {title[1]}."
-            if trough:
-                lines.extend((trough, ""))
-        lines.append(excerpt(redact_log_paths(session)))
-    if native_logs:
-        try:
-            session = _tail(native_logs[0], SESSION_BYTES).decode("utf-8", errors="replace")
-        except OSError:
-            session = ""
-        if session:
-            if session.startswith("Card "):
-                session = session.partition("\n")[2]
-            lines.extend(("", "== Last native engine log", excerpt(redact_log_paths(session))))
+        tail = ""
+    errors = [line for line in tail.splitlines() if not line[:1].isspace() and re.search(
+        r"(?:error|exception)\b|\b(?:fail(?:ed|ure)?|denied|timeout|exited)\b", line, re.IGNORECASE)]
+    lines.extend(f"setup.log: {redact_log_paths(line)[:300]}" for line in errors[-10:])
     return private("\n".join(lines) + "\n")
 
 
@@ -474,22 +264,3 @@ def write_report(path, text):
     with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
         archive.writestr("support-report.txt", text)
     atomic_write(path, buffer.getvalue())
-
-
-def test_tone(volume):
-    import winsound
-
-    with NamedTemporaryFile(suffix=".wav", delete=False) as file:
-        path = Path(file.name)
-    try:
-        with wave.open(str(path), "wb") as audio:
-            audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
-            samples = bytearray()
-            for i in range(8000):
-                envelope = min(i / 300, (7999 - i) / 300, 1)
-                sample = sin(2 * pi * 523.25 * i / 16000)
-                samples.extend(pack("<h", int(6500 * volume / 100 * envelope * sample)))
-            audio.writeframes(samples)
-        winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_NODEFAULT)
-    finally:
-        path.unlink(missing_ok=True)

@@ -1,29 +1,20 @@
-"""Validate app-owned screen assignments and apply the inherited placement settings."""
+"""Validate the Stern LCD screen assignment used for VPMU display files."""
 
-import os
 from pathlib import Path
-import sys
 
-import padcabinet
-import padisplay
-import padlaunch
-
-
-ROLES = {
-    "playfield": "VPX playfield",
-    "backglass": "B2S backglass",
-    "lcd": "Stern LCD",
-}
-DEFAULTS = {
-    "playfield": "VPX default",
-    "backglass": "B2S default",
-    "lcd": "Automatic (spare screen)",
-}
+ROLES = {"lcd": "Stern LCD"}
+DEFAULTS = {"lcd": "Automatic (spare screen)"}
 WINDOWED_LCD = "windowed"
 LCD_RECT = "lcd_rect"
 EMBED_RECT = "vpmu_embedded_rect"
 LCD_RECT_FIELDS = {"rx": "X offset", "ry": "Y offset", "w": "Width", "h": "Height"}
-DISABLED_B2S = "disabled"
+
+
+def parse_screenres(text):
+    """The values of a ScreenRes.txt / .res as B2S.Server reads them: lines
+    starting '#' are skipped and trailing comments removed."""
+    values = [line.split("#")[0].strip() for line in text.splitlines() if not line.strip().startswith("#")]
+    return [value for value in values if value]
 
 
 def screen_key(monitor):
@@ -84,7 +75,7 @@ def screenres_backglass(selector, monitors):
 
 
 def import_screenres(path, monitors):
-    values = padcabinet.parse_screenres(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
+    values = parse_screenres(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
     if len(values) < 12:
         raise ValueError("Choose a ScreenRes file with DMD width, height and offsets.")
     backglass = screenres_backglass(values[4], monitors)
@@ -114,48 +105,18 @@ def import_screenres(path, monitors):
 def resolve(layout, monitors):
     screens = {screen_key(monitor): monitor for monitor in monitors}
     roles = {}
-    used = set()
-    for role, label in ROLES.items():
-        key = layout.get(role)
-        if not key or (role == "lcd" and key == WINDOWED_LCD) or (role == "backglass" and key == DISABLED_B2S):
-            continue
+    key = layout.get("lcd")
+    if key and key != WINDOWED_LCD:
         if key not in screens:
-            raise ValueError(f"The saved {label} screen is disconnected. Reconnect it or update Settings.")
-        if key in used:
-            raise ValueError("Assign each cabinet role to a different screen, or use its default.")
-        roles[role] = screens[key]
-        used.add(key)
-    if not layout.get("lcd"):
-        spare = next((m for m in monitors if not m["primary"] and screen_key(m) not in used), None)
+            raise ValueError(f"The saved {ROLES['lcd']} screen is disconnected. Reconnect it or update Settings.")
+        roles["lcd"] = screens[key]
+    elif not key:
+        spare = next((monitor for monitor in monitors if not monitor["primary"]), None)
         if spare:
             roles["lcd"] = spare
-    backglass = roles.get("backglass")
-    if (backglass and not backglass.get("display_number")
-            and sum(m["x"] == backglass["x"] for m in monitors) > 1):
-        raise ValueError("B2S needs a unique horizontal position for the backglass screen. "
-                         "Move it sideways in Windows Display settings or use B2S default.")
     if LCD_RECT in layout:
         lcd_bounds(roles.get("lcd"), layout[LCD_RECT])
     return roles
-
-
-def describe(layout, roles, monitors):
-    """The screens a launch uses, in one line for the log."""
-    parts = [f"{len(monitors)} screen(s)"]
-    for role, label in ROLES.items():
-        monitor = roles.get(role)
-        if monitor:
-            where = f"{screen_name(monitor)} {monitor['w']}x{monitor['h']}"
-        elif role == "backglass" and layout.get(role) == DISABLED_B2S:
-            where = "off"
-        elif role == "lcd" and layout.get(role) == WINDOWED_LCD:
-            where = "windowed"
-        else:
-            where = DEFAULTS[role]
-        parts.append(f"{label}: {where}")
-    if LCD_RECT in layout:
-        parts.append("LCD area {w}x{h} at {rx},{ry}".format(**lcd_rectangle(layout[LCD_RECT])))
-    return ", ".join(parts)
 
 
 def saved_layout(settings, monitors):
@@ -172,67 +133,3 @@ def saved_layout(settings, monitors):
     if legacy == 0:
         return {"lcd": WINDOWED_LCD}
     return {}
-
-
-def backglass_available(*, legacy_vpx=False):
-    if sys.platform != "win32":
-        return False
-    import winreg
-    try:
-        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"B2S.Server\CLSID",
-                            0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
-            if winreg.QueryValueEx(key, "")[0]:
-                return True
-    except OSError:
-        pass
-    if legacy_vpx:
-        return False
-    try:
-        import padcontroller
-        vpx_dirs, ini_path, _en, _path, b2s_enable = padcontroller._vpx_10_9_info()
-        if b2s_enable == "1" and any(os.path.isfile(os.path.join(d, "plugins", "b2s", "plugin-b2s64.dll")) for d in vpx_dirs):
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def backglass_warnings(table, roles, *, legacy_vpx=False):
-    if "backglass" not in roles or not table or not Path(table).is_file():
-        return []
-    table = Path(table)
-    issues = []
-    if not table.with_suffix(".directb2s").is_file():
-        issues.append("Attach a .directb2s file to use the assigned backglass screen.")
-    if not backglass_available(legacy_vpx=legacy_vpx):
-        issues.append("Register B2S Server for 64-bit VPX to display a backglass.")
-    res = table.with_suffix(".res")
-    if res.is_file() and padcabinet._lines(res)[:1] != [padcabinet.RES_MARK]:
-        issues.append("This table's custom .res controls its backglass. Review it to change placement.")
-    return issues
-
-
-def apply_lcd(board, lcd, monitors, rect=None):
-    setting = {"mode": "fullscreen", "monitor": lcd["n"], "border": False} if lcd else {"mode": "free"}
-    if rect is not None:
-        setting.update(lcd_rectangle(rect), mode="region")
-    padisplay.save(setting, str(Path(board) / "display.conf"), monitors)
-
-
-def apply(board, roles, monitors, table=None, *, lcd_rect=None):
-    playfield = roles.get("playfield")
-    backglass = roles.get("backglass")
-    kit = padcabinet.update(padlaunch.kit_load(), backglass=backglass["n"] if backglass else 0)
-    if playfield:
-        kit.update(player={"monitor": playfield["n"]}, player_frame=False)
-    else:
-        kit.pop("player", None)
-    if table:
-        # Let placement failures reach the player. The patch-time helper logs and continues.
-        path = os.fspath(table)
-        companion = Path(path).with_suffix(".directb2s").is_file()
-        table_kit = kit if companion else padcabinet.update(kit, backglass=0)
-        # B2S owns its DMD and table settings. Only place the backglass.
-        padcabinet.write_res(path, table_kit, monitors)
-    padlaunch.kit_save(kit)
-    apply_lcd(board, roles.get("lcd"), monitors, lcd_rect)

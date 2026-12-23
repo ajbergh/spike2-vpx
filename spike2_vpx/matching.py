@@ -56,7 +56,7 @@ def dif_base(game, patch):
     if not game or patch.kind != "DIF":
         return None
     stem = release_id(Path(patch.path).stem)
-    originals = {Path(p) for p in (game.original_table, game.vpmu_original)
+    originals = {Path(p) for p in (game.vpmu_original,)
                  if p and release_id(Path(p).stem) == stem}
     if not stem or len(originals) != 1:
         return None

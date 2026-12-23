@@ -25,7 +25,6 @@ ConfirmUninstall=Remove %1 and its local settings and game library? Scores and s
 
 [Files]
 Source: "{#ProjectDir}\catalogs\vpmu.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
-Source: "{#ProjectDir}\catalogs\pad.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
 Source: "{#ProjectDir}\catalogs\CommunityPatches-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
 Source: "{#ProjectDir}\catalogs\VRRooms-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
 Source: "{#VpmuBuilderDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -35,32 +34,11 @@ Source: "{#ProjectDir}\spike2_vpx_setup.py"; DestDir: "{app}"; Flags: ignorevers
 Source: "{#ProjectDir}\spike2_vpx_uninstall.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Play-Spike2Vpx.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#NativeEngineDir}\*"; DestDir: "{app}\native-engine"; Flags: recursesubdirs ignoreversion
 Source: "{#NativeInstallMarker}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc"
 Source: "{#ProjectDir}\spike2_vpx\*.py"; DestDir: "{app}\spike2_vpx"; Flags: ignoreversion
-Source: "{#PluginDir}\spike2lcd\*"; DestDir: "{app}\plugins\spike2lcd"; Flags: ignoreversion
 Source: "{#ProjectDir}\assets\spike2_vpx.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#ProjectDir}\assets\backglasses\*.png"; DestDir: "{app}\assets\backglasses"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\vpx\*"; DestDir: "{app}\tools\spike2_emu\vpx"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc,*.log,*.raw"
-; Shared table preparation, cabinet, and native card readers.
-Source: "{#ProjectDir}\tools\spike2_emu\cablights.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\coilmap.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\devicexy.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\gameinfo.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\mechguard.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\nbdir.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\nbobjs.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\nodecensus.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\padisplay.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\padpath.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\padsw.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\parts.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\swelf.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\swnames.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\swstruct.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\swtable.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
-Source: "{#ProjectDir}\tools\spike2_emu\valsite.py"; DestDir: "{app}\tools\spike2_emu"; Flags: ignoreversion
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
@@ -70,14 +48,26 @@ Name: "{group}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: "
 Name: "{autodesktop}\SPIKE 2 VPX"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; IconFilename: "{app}\assets\spike2_vpx.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"" --setup"; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: CacheSetupReady
+Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\Spike2Vpx.pyw"""; WorkingDir: "{app}"; Description: "Open SPIKE 2 VPX and set up its requirements"; Flags: postinstall nowait runasoriginaluser skipifsilent; Check: CacheSetupReady
 
 [InstallDelete]
+; UnSpike, PAD and conversion files from earlier releases.
+Type: filesandordirs; Name: "{app}\tools\spike2_emu"
+Type: filesandordirs; Name: "{app}\native-engine"
+Type: filesandordirs; Name: "{app}\plugins\spike2lcd"
+Type: filesandordirs; Name: "{app}\vpmu-patcher"
+Type: files; Name: "{app}\catalogs\pad.json"
+Type: files; Name: "{app}\spike2_vpx\adjustments.py"
+Type: files; Name: "{app}\spike2_vpx\dof_install.py"
+Type: files; Name: "{app}\spike2_vpx\factory_volume.py"
+Type: files; Name: "{app}\spike2_vpx\log_health.py"
+Type: files; Name: "{app}\spike2_vpx\native_dof_overlay.py"
+Type: files; Name: "{app}\spike2_vpx\shared_rom.py"
+Type: files; Name: "{app}\spike2_vpx\stern_dof_matrix.py"
+Type: files; Name: "{app}\spike2_vpx\vpmu_patch.py"
 Type: files; Name: "{app}\spike2_vpx\runtime.py"
 Type: files; Name: "{app}\spike2_vpx\sessions.py"
 Type: files; Name: "{app}\spike2_vpx\wsl_up.py"
-Type: files; Name: "{app}\tools\spike2_emu\watch.sh"
-Type: files; Name: "{app}\tools\spike2_emu\cardstore.ps1"
 
 [UninstallDelete]
 Type: files; Name: "{app}\storage.ini"

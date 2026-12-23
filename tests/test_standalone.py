@@ -6,10 +6,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from spike2_vpx import readiness, standalone as st, vpmu
-from spike2_vpx_setup import vpxsetup
-import padvpx
-import play_spike2
+from spike2_vpx import readiness, standalone as st, vpmu, vpx
 
 
 def test_vpmu_check_uses_only_stable_endpoint(monkeypatch):
@@ -201,8 +198,8 @@ def test_verify_mixed_install_does_not_replace_files(tmp_path, monkeypatch):
 def test_roaming_plugin_and_script_fallback_and_precedence(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "user"))
     exe = tmp_path / st.EXE
-    monkeypatch.setattr(vpxsetup, "_is_amd64_pe", lambda _: True)
-    monkeypatch.setattr(vpxsetup, "vpx_file_version", lambda _: (10, 9, 0, 7321))
+    monkeypatch.setattr(vpx, "_is_amd64_pe", lambda _: True)
+    monkeypatch.setattr(vpx, "vpx_file_version", lambda _: (10, 9, 0, 7321))
     prefs = st.preferences(exe)
     def make(where, version):
         folder = where / "plugins/vpmu"
@@ -236,9 +233,9 @@ def test_roaming_plugin_and_script_fallback_and_precedence(tmp_path, monkeypatch
     for disabled in ("Enable = 0", ""):
         private.write_text(f"[Plugin.VPMU]\n{disabled}\nPinMAMEPath = custom\n[Plugin.Nixie]\nEnable = 0\n")
         assert not readiness.inspect_profile(tmp_path, exe, ["-Ini", str(private)]).problem
-        assert padvpx.vpx_ini_get(["Enable", "PinMAMEPath"], section="Plugin.VPMU", path=private) == {
+        assert vpx.vpx_ini_get(["Enable", "PinMAMEPath"], section="Plugin.VPMU", path=private) == {
             "Enable": "1", "PinMAMEPath": "custom"}
-        assert padvpx.vpx_ini_get(["Enable"], section="Plugin.Nixie", path=private)["Enable"] == "0"
+        assert vpx.vpx_ini_get(["Enable"], section="Plugin.Nixie", path=private)["Enable"] == "0"
     with monkeypatch.context() as check:
         check.setattr(st, "save_profile", Mock(side_effect=AssertionError))
         assert not readiness.inspect_profile(tmp_path, exe, args).problem
@@ -276,17 +273,17 @@ def test_profile_preserves_original_ini_and_uses_selected_player(tmp_path):
     private = st.save_profile(data, exe, source, {"Plugin.Nixie": {"Enable": "0"},
                                                  "ScoreView": {"ScoreViewOutput": 1, "ScoreViewWidth": 192}})
     assert source.read_text() == original
-    assert padvpx.vpx_ini_get(["Enable"], section="Plugin.Nixie", path=private)["Enable"] == "0"
-    assert padvpx.vpx_ini_get(["PlayfieldWidth"], path=private)["PlayfieldWidth"] == "600"
+    assert vpx.vpx_ini_get(["Enable"], section="Plugin.Nixie", path=private)["Enable"] == "0"
+    assert vpx.vpx_ini_get(["PlayfieldWidth"], path=private)["PlayfieldWidth"] == "600"
     assert st.source_ini(data, exe) == private
     assert st.profile(data, tmp_path / "other" / st.EXE) != private
     if sys.platform == "win32":
-        args = play_spike2.split_vpx_arguments(st.arguments(data, exe, '-Ini "my ini.ini" -LessCPUthreads'))
+        args = vpx.split_vpx_arguments(st.arguments(data, exe, '-Ini "my ini.ini" -LessCPUthreads'))
         assert args == ["-LessCPUthreads", "-Ini", str(private)]
         exe.parent.mkdir()
         (exe.parent / st.MARKER).touch()
-        managed = play_spike2.split_vpx_arguments(st.arguments(data, exe, ""))
-        assert play_spike2._cli_pref_path(exe, managed) == data / "standalone/preferences"
+        managed = vpx.split_vpx_arguments(st.arguments(data, exe, ""))
+        assert vpx.cli_pref_path(exe, managed) == data / "standalone/preferences"
 
 
 def test_layout_priority(tmp_path):
@@ -303,7 +300,7 @@ def test_failed_player_copy_never_changes_original(tmp_path, monkeypatch):
     exe = tmp_path / "source" / st.EXE
     exe.parent.mkdir()
     exe.write_bytes(b"original")
-    monkeypatch.setattr(vpxsetup, "native_player_supported", lambda _: True)
+    monkeypatch.setattr(vpx, "native_player_supported", lambda _: True)
     def reject(*args):
         raise ValueError("checksum mismatch")
     monkeypatch.setattr(st, "fetch", reject)

@@ -1,8 +1,8 @@
-"""Automated VPX 10.9 native DOF discovery, compatibility analysis, migration, and rollback."""
+"""VPX 10.9 DOF discovery, compatibility analysis, migration, and rollback."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from glob import glob
 import hashlib
@@ -17,29 +17,13 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 from xml.parsers import expat
 
-_VPX_DIR = Path(__file__).resolve().parents[1] / "tools" / "spike2_emu" / "vpx"
-if str(_VPX_DIR) not in sys.path:
-    sys.path.insert(0, str(_VPX_DIR))
-
-import padcabinet  # noqa: E402
-import padlaunch  # noqa: E402
-import padvpx  # noqa: E402
-import vpxsetup  # noqa: E402
-from spike2_vpx import dof_config, support  # noqa: E402
+from spike2_vpx import dof_config, support, vpx
 
 # Verified upstream revisions for VPX 10.9 BGFX x64 build 7092+
 UPSTREAM_VPX_BUILD = "10.9.0.7092"
 UPSTREAM_VPX_COMMIT = "0001745d2f3338b8fd14be5b464b79e17d4edbce"
 UPSTREAM_LIBDOF_COMMIT = "f2a80bf4570ee4476eab36dff46607d92c1c1aa9"
 UPSTREAM_LIBDOF_HEAD_VERIFIED = "087c636eb8d3c97596757f3c2f3df56514263507"
-
-DOF_BACKENDS = ("auto", "native", "legacy", "disabled")
-DOF_BACKEND_LABELS = {
-    "auto": "Automatic (recommended)",
-    "native": "Native libdof (VPX 10.9)",
-    "legacy": "Legacy DirectOutput",
-    "disabled": "Disabled",
-}
 
 NATIVE_PLUGIN_DLL = "plugin-dof64.dll"
 NATIVE_PLUGIN_CFG = "plugin.cfg"
@@ -55,18 +39,6 @@ LEGACY_COM_CLSID = "{A23BFDBC-9A8A-46C0-8672-60F23D54FFB6}"
 
 MANIFEST_NAME = ".spike2vpx-dof-migration.json"
 BACKUP_ROOT_NAME = ".spike2vpx-dof-backup"
-
-CONTROLLER_DOF_KEYS = (
-    "DOFContactors",
-    "DOFKnocker",
-    "DOFChimes",
-    "DOFBell",
-    "DOFGear",
-    "DOFShaker",
-    "DOFFlippers",
-    "DOFTargets",
-    "DOFDropTargets",
-)
 
 # Verified against vpinball/libdof src/cab/out/OutputControllerList.cpp and README.md
 LIBDOF_SUPPORTED_CONTROLLERS = {
@@ -161,13 +133,11 @@ class Vpx109Context:
     plugin_dof_dll: Path | None
     libdof_dll: Path | None
     missing_libdof_deps: tuple[str, ...]
-    plugin_b2s_dll: Path | None
     plugin_dof_enable: str
     plugin_dof_path_raw: str
     plugin_b2s_enable: str
     plugin_b2s_legacy_enable: str
     plugin_pinmame_enable: str
-    controller_dof_prefs: dict[str, str | None]
     effective_base_dir: Path
     effective_config_dir: Path
     native_config_state: str  # "missing" | "valid" | "incomplete" | "conflict"
@@ -216,26 +186,12 @@ class LegacyDofSource:
 
 
 @dataclass(frozen=True)
-class DofRuntimeDecision:
-    configured_backend: str
-    effective_backend: str  # "native_libdof" | "legacy_directoutput" | "disabled" | "unavailable"
-    hardware_owner: str
-    vpx_plugin_override: bool
-    active_config_dirs: tuple[Path, ...]
-    is_shared_legacy: bool
-    direct_vpx_conflict: bool
-    warnings: tuple[str, ...] = ()
-    reason: str = ""
-
-
-@dataclass(frozen=True)
 class PlannedFileOp:
     action: str  # "create" | "update" | "keep" | "repair" | "rewrite"
     source: Path | None
     destination: Path
     relative_name: str
     note: str = ""
-    preserved_spike2_roms: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -266,7 +222,6 @@ class MigrationResult:
     created_files: tuple[Path, ...]
     updated_files: tuple[Path, ...]
     kept_files: tuple[Path, ...]
-    preserved_spike2_roms: tuple[str, ...]
     backup_dir: Path | None
     manifest_path: Path | None
     already_up_to_date: bool = False
@@ -292,10 +247,8 @@ class DofSetupAssessment:
     action_label: str
     vpx_context: Vpx109Context
     legacy_sources: tuple[LegacyDofSource, ...]
-    runtime: DofRuntimeDecision
     native_compatibility: CabinetCompatibility | None
     warnings: tuple[str, ...] = ()
-    legacy_player: Path | None = None
 
 
 # ------------------------------------------------------------------ safety --
@@ -492,8 +445,8 @@ def analyze_cabinet_compatibility(cabinet_path: Path | None) -> CabinetCompatibi
             family = LIBDOF_UNSUPPORTED_CONTROLLERS[key]
             status = "unsupported"
             note = (
-                f"{family} is not implemented in VPX 10.9's bundled libdof. "
-                "Use the Legacy DirectOutput backend if you rely on this controller."
+                f"{family} is not implemented in VPX 10.9's bundled libdof, "
+                "so VPX 10.9 cannot drive this controller."
             )
             warnings.append(f"{name} ({family}): {note}")
         else:
@@ -501,7 +454,7 @@ def analyze_cabinet_compatibility(cabinet_path: Path | None) -> CabinetCompatibi
             status = "unknown"
             note = (
                 f"Unrecognized controller type '{xml_type}'. libdof skips unknown controller types; "
-                "verify on your cabinet or use Legacy DirectOutput if required."
+                "verify on your cabinet."
             )
             warnings.append(f"{name} ({xml_type}): {note}")
         entries.append(ControllerCompatEntry(name=name, xml_type=xml_type, family=family, status=status, note=note))
@@ -521,70 +474,31 @@ def analyze_cabinet_compatibility(cabinet_path: Path | None) -> CabinetCompatibi
 # ------------------------------------------------------- VPX 10.9 discovery --
 
 
-def extract_cli_ini_override(vpx_arguments: str) -> Path | None:
-    """Return explicit -Ini <path> from custom VPX launch arguments, if present."""
-    text = (vpx_arguments or "").strip()
-    if not text:
+def _cli_ini_override(vpx_arguments: str, vpx_dir: Path | None) -> Path | None:
+    """Return the explicit -Ini <path> from custom VPX launch arguments, if present."""
+    try:
+        arguments = vpx.split_vpx_arguments(vpx_arguments or "")
+    except (ValueError, OSError):
         return None
-    # Lightweight Windows-compatible argument tokenizer that also works on non-Windows tests.
-    tokens = _tokenize_vpx_args(text)
-    for idx, token in enumerate(tokens):
-        if token.casefold() in ("-ini", "/ini") and idx + 1 < len(tokens):
-            raw = tokens[idx + 1].strip()
-            if raw:
-                return Path(raw)
+    for option, value in zip(arguments, arguments[1:]):
+        if option.casefold() in ("-ini", "/ini") and value.strip():
+            path = Path(value.strip())
+            return path if path.is_absolute() or vpx_dir is None else vpx_dir / path
     return None
 
 
-def _tokenize_vpx_args(text: str) -> list[str]:
-    tokens: list[str] = []
-    current: list[str] = []
-    in_quotes = False
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if ch == '"':
-            in_quotes = not in_quotes
-        elif ch.isspace() and not in_quotes:
-            if current:
-                tokens.append("".join(current))
-                current = []
-        else:
-            current.append(ch)
-        i += 1
-    if current:
-        tokens.append("".join(current))
-    return tokens
-
-
-def _selected_vpx_executable(vpx_exe=None, *, setup_settings=None, kit=None) -> Path | None:
-    if vpx_exe:
-        return Path(vpx_exe)
-    settings = setup_settings
-    if settings is None:
-        setup_path = Path(padlaunch.DATA_ROOT) / "setup.json"
-        try:
-            loaded = json.loads(setup_path.read_text(encoding="utf-8"))
-            settings = loaded if isinstance(loaded, dict) else {}
-        except (OSError, ValueError):
-            settings = {}
-    if isinstance(settings, dict):
+def _selected_vpx_executable(vpx_exe=None, *, setup_settings=None) -> Path | None:
+    """The selected VPX 10.9 BGFX x64 player, or None when another one is selected."""
+    settings = setup_settings or {}
+    selected = vpx_exe
+    if not selected:
         saved_exe = settings.get("vpx_exe")
-        if isinstance(saved_exe, str) and saved_exe.strip():
-            return Path(saved_exe)
         saved_dir = settings.get("vpx_dir")
-        if isinstance(saved_dir, str) and saved_dir.strip():
-            return Path(saved_dir) / vpxsetup.VPX_BGFX
-    if kit is None:
-        try:
-            kit = padlaunch.kit_load()
-        except Exception:  # noqa: BLE001
-            kit = {}
-    if isinstance(kit, dict):
-        vpx_dir = kit.get("vpx")
-        if isinstance(vpx_dir, str) and vpx_dir.strip():
-            return Path(vpx_dir) / vpxsetup.VPX_BGFX
-    return None
+        if isinstance(saved_exe, str) and saved_exe.strip():
+            selected = saved_exe
+        elif isinstance(saved_dir, str) and saved_dir.strip():
+            selected = Path(saved_dir) / vpx.VPX_BGFX
+    return Path(selected) if selected and vpx.vpx_is_bgfx(selected) else None
 
 
 def _find_plugin_file(search_roots: list[Path], rel_parts: tuple[str, ...]) -> Path | None:
@@ -676,13 +590,11 @@ def resolve_vpx_10_9_context(
     vpx_arguments: str = "",
     appdata: Path | str | None = None,
     setup_settings: dict | None = None,
-    kit: dict | None = None,
 ) -> Vpx109Context:
     """Deterministically resolve VPX 10.9 paths, INI settings, plugins, and native DOF state."""
-    selected = _selected_vpx_executable(vpx_exe, setup_settings=setup_settings, kit=kit)
-    exe, vpx_arguments = vpxsetup.dof_bgfx_selection(selected, setup_settings or {}, vpx_arguments)
+    exe = _selected_vpx_executable(vpx_exe, setup_settings=setup_settings)
     vpx_dir = exe.parent if exe is not None else None
-    version = vpxsetup.vpx_file_version(str(exe)) if exe is not None and exe.is_file() else None
+    version = vpx.vpx_file_version(str(exe)) if exe is not None and exe.is_file() else None
 
     appdata_base = Path(appdata) if appdata is not None else Path(
         os.environ.get("APPDATA") or os.path.expanduser("~")
@@ -690,7 +602,7 @@ def resolve_vpx_10_9_context(
     pref_dir = appdata_base / "VPinballX" / "10.9"
     default_ini = pref_dir / "VPinballX.ini"
     portable_ini = (vpx_dir / "VPinballX.ini") if vpx_dir is not None else None
-    cli_ini = extract_cli_ini_override(vpx_arguments)
+    cli_ini = _cli_ini_override(vpx_arguments, vpx_dir)
 
     warnings: list[str] = []
     if cli_ini is not None:
@@ -715,13 +627,12 @@ def resolve_vpx_10_9_context(
     def read_ini(section: str, keys: tuple[str, ...]) -> dict[str, str | None]:
         if not ini_exists:
             return {k: None for k in keys}
-        return padvpx.vpx_ini_get(keys, section=section, path=str(ini_path))
+        return vpx.vpx_ini_get(keys, section=section, path=str(ini_path))
 
     dof_vals = read_ini("Plugin.DOF", ("Enable", "DOFPath"))
     b2s_vals = read_ini("Plugin.B2S", ("Enable",))
     b2s_legacy_vals = read_ini("Plugin.B2SLegacy", ("Enable",))
     pinmame_vals = read_ini("Plugin.PinMAME", ("Enable",))
-    controller_prefs = read_ini("Controller", CONTROLLER_DOF_KEYS)
 
     dof_enable = (dof_vals.get("Enable") or "").strip()
     dof_path_raw = (dof_vals.get("DOFPath") or "").strip()
@@ -751,8 +662,6 @@ def resolve_vpx_10_9_context(
                 f"VPX 10.9 libdof is missing dependency DLL(s) in {libdof_dll.parent}: "
                 + ", ".join(missing_deps)
             )
-    plugin_b2s_dll = _find_plugin_file(plugin_roots, ("b2s", "plugin-b2s64.dll"))
-
     # Resolve effective base directory for libdof (parent of directoutputconfig\).
     conflict_issues: list[str] = []
     if dof_path_raw:
@@ -802,13 +711,11 @@ def resolve_vpx_10_9_context(
         plugin_dof_dll=plugin_dof_dll,
         libdof_dll=libdof_dll,
         missing_libdof_deps=missing_deps,
-        plugin_b2s_dll=plugin_b2s_dll,
         plugin_dof_enable=dof_enable,
         plugin_dof_path_raw=dof_path_raw,
         plugin_b2s_enable=b2s_enable,
         plugin_b2s_legacy_enable=b2s_legacy_enable,
         plugin_pinmame_enable=pinmame_enable,
-        controller_dof_prefs=controller_prefs,
         effective_base_dir=effective_base_dir,
         effective_config_dir=effective_config_dir,
         native_config_state=native_state,
@@ -1427,85 +1334,6 @@ def _rewrite_shapes_xml_bytes(shapes_xml: Path, copied_asset_names: dict[str, st
     return full_text.encode(encoding), notes
 
 
-def _merge_spike2_strip_rows(source_ini: Path, existing_dest_ini: Path,
-                            cabinet_path: Path | None) -> tuple[bytes, tuple[str, ...]]:
-    """Preserve Expression Lighting only on side-strip columns during a DOF refresh."""
-    controller = _INI_FILE_RE.fullmatch(source_ini.name)
-    if cabinet_path is None or controller is None:
-        return source_ini.read_bytes(), ()
-    try:
-        cabinet_info = dof_config.read_cabinet_info(cabinet_path)
-    except (OSError, ValueError, ElementTree.ParseError):
-        return source_ini.read_bytes(), ()
-    dest_doc = dof_config.parse_ini(existing_dest_ini)
-    src_doc = dof_config.parse_ini(source_ini)
-    if dest_doc.section_start is None or src_doc.section_start is None:
-        return source_ini.read_bytes(), ()
-
-    number = int(controller.group(2) or "1")
-    source_columns = dof_config.resolve_strip_targets(cabinet_info, {number: source_ini},
-                                                     parsed_inis={source_ini: src_doc})
-    dest_columns = dof_config.resolve_strip_targets(cabinet_info, {number: existing_dest_ini},
-                                                   parsed_inis={existing_dest_ini: dest_doc})
-    source_sides = {(col.role, col.col) for col in source_columns if col.role in ("left", "right")}
-    side_indexes = {col.col - 1 for col in dest_columns if (col.role, col.col) in source_sides}
-    # Collect (rom_casefold -> (orig_rom, {col_idx: strip_cell_text})) from existing destination
-    preserved_cells: dict[str, tuple[str, dict[int, str]]] = {}
-    for _idx, rom, cells in dest_doc.rows:
-        strip_map = {
-            col_idx: cell for col_idx, cell in enumerate(cells)
-            if col_idx in side_indexes and padcabinet.parse_strip_dof_cell(cell) is not None
-        }
-        if strip_map:
-            preserved_cells[rom.casefold()] = (rom, strip_map)
-
-    if not preserved_cells:
-        return source_ini.read_bytes(), ()
-
-    lines = list(src_doc.lines)
-    col_count = max(src_doc.col_count, dest_doc.col_count)
-    src_rows = {rom.casefold(): (line_idx, rom, cells) for line_idx, rom, cells in src_doc.rows}
-    section_end = src_doc.section_end
-    preserved_roms: list[str] = []
-
-    for rom_key, (dest_rom, strip_map) in preserved_cells.items():
-        existing = src_rows.get(rom_key)
-        if existing is not None:
-            line_idx, src_rom, orig_cells = existing
-            cells = list(orig_cells)
-            if len(cells) < col_count:
-                cells.extend([""] * (col_count - len(cells)))
-            applied = False
-            for col_idx, strip_text in strip_map.items():
-                if col_idx >= len(cells):
-                    cells.extend([""] * (col_idx - len(cells) + 1))
-                current = cells[col_idx]
-                if current in ("", "0") or padcabinet.parse_strip_dof_cell(current) is not None:
-                    if current != strip_text:
-                        cells[col_idx] = strip_text
-                    applied = True
-            if applied:
-                lines[line_idx] = f"{src_rom},{','.join(cells)}"
-                preserved_roms.append(src_rom)
-        else:
-            cells = [""] * col_count
-            for col_idx, strip_text in strip_map.items():
-                if col_idx >= len(cells):
-                    cells.extend([""] * (col_idx - len(cells) + 1))
-                cells[col_idx] = strip_text
-            insert_at = section_end
-            while insert_at > src_doc.section_start + 1 and not lines[insert_at - 1].strip():
-                insert_at -= 1
-            lines.insert(insert_at, f"{dest_rom},{','.join(cells)}")
-            section_end += 1
-            preserved_roms.append(dest_rom)
-
-    if not preserved_roms:
-        return source_ini.read_bytes(), ()
-    payload = (src_doc.newline.join(lines) + src_doc.newline).encode(src_doc.encoding, errors="replace")
-    return payload, tuple(preserved_roms)
-
-
 # -------------------------------------------------------- migration engine --
 
 
@@ -1546,7 +1374,6 @@ def build_migration_plan(
     mode: str = "import",
     custom_dest_base: Path | str | None = None,
     configure_vpx_ini: bool = True,
-    preserve_spike2_rules: bool = True,
 ) -> MigrationPlan:
     """Build a validated migration/repair/refresh plan without writing any files."""
     if mode not in ("import", "repair", "refresh"):
@@ -1595,7 +1422,6 @@ def build_migration_plan(
                 blocking.append(f"Refusing to copy symlink or junction source file: {src}")
                 return
         exists = dest_path.is_file()
-        preserved_roms: tuple[str, ...] = ()
         if mode == "repair" and exists:
             # In repair mode, only overwrite if existing file is broken/invalid.
             if _is_valid_dest_file(dest_path):
@@ -1606,21 +1432,12 @@ def build_migration_plan(
             action = "rewrite" if exists else "create"
         elif not exists:
             action = "create"
+        elif src is not None and dest_path.read_bytes() == src.read_bytes():
+            operations.append(PlannedFileOp("keep", src, dest_path, rel_name, "Identical file already present."))
+            return
         else:
-            if src is not None and _INI_FILE_RE.match(rel_name) and preserve_spike2_rules:
-                merged_bytes, preserved_roms = _merge_spike2_strip_rows(src, dest_path, source.cabinet_path)
-                if dest_path.read_bytes() == merged_bytes:
-                    operations.append(
-                        PlannedFileOp("keep", src, dest_path, rel_name, "Up to date.", preserved_roms)
-                    )
-                    return
-                action = "update"
-            elif src is not None and dest_path.read_bytes() == src.read_bytes():
-                operations.append(PlannedFileOp("keep", src, dest_path, rel_name, "Identical file already present."))
-                return
-            else:
-                action = "update"
-        operations.append(PlannedFileOp(action, src, dest_path, rel_name, note, preserved_roms))
+            action = "update"
+        operations.append(PlannedFileOp(action, src, dest_path, rel_name, note))
 
     # 1. Cabinet XML
     cabinet_name: str | None = None
@@ -1729,8 +1546,7 @@ def _is_valid_dest_file(path: Path) -> bool:
             return False
     if suffix == ".ini":
         try:
-            doc = dof_config.parse_ini(path)
-            return doc.section_start is not None
+            return dof_config.has_config_section(path)
         except OSError:
             return False
     return path.stat().st_size > 0
@@ -1774,7 +1590,7 @@ def execute_migration(
         if op.source is not None and op.source in plan.source.table_config_xmls
     )
 
-    staged_payloads: dict[str, tuple[PlannedFileOp, bytes, tuple[str, ...]]] = {}
+    staged_payloads: dict[str, tuple[PlannedFileOp, bytes]] = {}
     rewrite_notes: list[str] = []
 
     for op in plan.operations:
@@ -1788,25 +1604,22 @@ def execute_migration(
                 table_xml_names=table_xml_names,
             )
             rewrite_notes.extend(notes)
-            staged_payloads[op.relative_name] = (op, payload, ())
+            staged_payloads[op.relative_name] = (op, payload)
         elif op.source is not None and op.source == plan.source.shapes_xml_path:
             payload, notes = _rewrite_shapes_xml_bytes(op.source, copied_asset_names)
             rewrite_notes.extend(notes)
-            staged_payloads[op.relative_name] = (op, payload, ())
-        elif op.source is not None and _INI_FILE_RE.match(op.relative_name) and op.destination.is_file():
-            payload, preserved = _merge_spike2_strip_rows(op.source, op.destination, plan.source.cabinet_path)
-            staged_payloads[op.relative_name] = (op, payload, preserved)
+            staged_payloads[op.relative_name] = (op, payload)
         elif op.source is not None:
-            staged_payloads[op.relative_name] = (op, op.source.read_bytes(), ())
+            staged_payloads[op.relative_name] = (op, op.source.read_bytes())
 
     # Idempotency check: skip file writes if every payload already matches destination bytes and no INI changes needed.
-    effective_writes: dict[str, tuple[PlannedFileOp, bytes, tuple[str, ...]]] = {}
+    effective_writes: dict[str, tuple[PlannedFileOp, bytes]] = {}
     kept: list[Path] = [op.destination for op in plan.operations if op.action == "keep"]
-    for rel_name, (op, payload, preserved) in staged_payloads.items():
+    for rel_name, (op, payload) in staged_payloads.items():
         if op.destination.is_file() and op.destination.read_bytes() == payload:
             kept.append(op.destination)
         else:
-            effective_writes[rel_name] = (op, payload, preserved)
+            effective_writes[rel_name] = (op, payload)
 
     existing_manifest = _manifest_for(dest_config)
     if not effective_writes and not plan.ini_changes and existing_manifest is not None:
@@ -1817,7 +1630,6 @@ def execute_migration(
             created_files=(),
             updated_files=(),
             kept_files=tuple(kept),
-            preserved_spike2_roms=(),
             backup_dir=None,
             manifest_path=dest_config / MANIFEST_NAME,
             already_up_to_date=True,
@@ -1835,7 +1647,6 @@ def execute_migration(
 
     created_files: list[Path] = []
     updated_files: list[Path] = []
-    preserved_all: list[str] = []
     backed_up_files: dict[str, str] = {}
     ini_path = plan.vpx_context.ini_path
     ini_existed_before = ini_path.is_file()
@@ -1848,20 +1659,19 @@ def execute_migration(
         with TemporaryDirectory(prefix=".spike2vpx-dof-stage-", dir=dest_config.parent) as stage_raw:
             stage_dir = Path(stage_raw)
             staged_paths: dict[str, Path] = {}
-            for rel_name, (op, payload, _preserved) in effective_writes.items():
+            for rel_name, (op, payload) in effective_writes.items():
                 staged_file = _safe_destination_child(stage_dir, rel_name)
                 staged_file.parent.mkdir(parents=True, exist_ok=True)
                 staged_file.write_bytes(payload)
                 if staged_file.suffix.casefold() == ".xml":
                     safe_xml_parse(staged_file)
                 elif staged_file.suffix.casefold() == ".ini":
-                    doc = dof_config.parse_ini(staged_file)
-                    if doc.section_start is None:
+                    if not dof_config.has_config_section(staged_file):
                         raise ValueError(f"Staged INI file has no [Config DOF]/[Config outs] section: {rel_name}")
                 staged_paths[rel_name] = staged_file
 
             # Create backups for any existing files about to be modified.
-            needs_backup = any(op.destination.is_file() for op, _, _ in effective_writes.values()) or bool(plan.ini_changes)
+            needs_backup = any(op.destination.is_file() for op, _ in effective_writes.values()) or bool(plan.ini_changes)
             if needs_backup:
                 backup_dir.mkdir(parents=True, exist_ok=True)
                 if plan.ini_changes and ini_before_bytes is not None:
@@ -1869,7 +1679,7 @@ def execute_migration(
                     ini_backup_file.write_bytes(ini_before_bytes)
                     ini_backup_rel = str(ini_backup_file.relative_to(dest_config))
 
-            for rel_name, (op, _payload, preserved) in effective_writes.items():
+            for rel_name, (op, _payload) in effective_writes.items():
                 dest_file = op.destination
                 dest_file.parent.mkdir(parents=True, exist_ok=True)
                 if dest_file.is_file():
@@ -1882,14 +1692,13 @@ def execute_migration(
                 else:
                     staged_paths[rel_name].replace(dest_file)
                     created_files.append(dest_file)
-                preserved_all.extend(preserved)
 
         # Apply VPX 10.9 VPinballX.ini updates (preserving unrelated sections/comments/encoding/line endings).
         if plan.configure_vpx_ini and plan.ini_changes:
             ini_path.parent.mkdir(parents=True, exist_ok=True)
             ini_mutated = True
             for section, values in plan.ini_changes.items():
-                padvpx.vpx_ini_set(values, section=section, path=str(ini_path))
+                vpx.vpx_ini_set(values, section=section, path=str(ini_path))
 
         # Post-migration validation
         state, issues, _, _ = _inspect_native_config_dir(dest_config)
@@ -1978,7 +1787,6 @@ def execute_migration(
         created_files=tuple(created_files),
         updated_files=tuple(updated_files),
         kept_files=tuple(kept),
-        preserved_spike2_roms=tuple(dict.fromkeys(preserved_all)),
         backup_dir=backup_dir if backup_dir.exists() else None,
         manifest_path=manifest_path,
         already_up_to_date=False,
@@ -2047,165 +1855,7 @@ def rollback_migration(dest_config_dir: Path | str) -> RollbackResult:
     )
 
 
-# ---------------------------------------------- ownership & setup readiness --
-
-
-def normalize_backend(value: str | None) -> str:
-    clean = (value or "").strip().casefold()
-    return clean if clean in DOF_BACKENDS else "auto"
-
-
-def resolve_dof_runtime(
-    vpx_context: Vpx109Context,
-    *,
-    backend_pref: str = "auto",
-    legacy_sources: tuple[LegacyDofSource, ...] = (),
-    native_compat: CabinetCompatibility | None = None,
-) -> DofRuntimeDecision:
-    """Determine the single DOF hardware owner and isolated config directories for SPIKE 2 sessions."""
-    backend = normalize_backend(backend_pref)
-    warnings: list[str] = list(vpx_context.warnings)
-
-    if native_compat is None and vpx_context.native_config_state == "valid":
-        cab = dof_config.find_cabinet([vpx_context.effective_base_dir])
-        native_compat = analyze_cabinet_compatibility(cab) if cab is not None else None
-
-    direct_vpx_conflict = (
-        vpx_context.plugin_dof_enable == "1" and vpx_context.plugin_b2s_enable == "1"
-    )
-    vpx_plugin_override = vpx_context.plugin_dof_enable == "1" or backend == "disabled"
-
-    legacy_runtime_available = any(src.com_registered or src.com_dlls for src in legacy_sources)
-    legacy_dirs = tuple(dict.fromkeys(src.root_dir for src in legacy_sources))
-
-    if backend == "disabled":
-        return DofRuntimeDecision(
-            configured_backend="disabled",
-            effective_backend="disabled",
-            hardware_owner="None (DOF disabled for SPIKE 2 VPX)",
-            vpx_plugin_override=True,
-            active_config_dirs=(),
-            is_shared_legacy=False,
-            direct_vpx_conflict=False,
-            warnings=tuple(warnings),
-            reason="DOF is disabled in SPIKE 2 VPX settings.",
-        )
-
-    native_ready = vpx_context.libdof_available and vpx_context.native_config_state == "valid"
-
-    if backend == "native":
-        if native_compat is not None:
-            warnings.extend(native_compat.warnings)
-        if native_ready:
-            return DofRuntimeDecision(
-                configured_backend="native",
-                effective_backend="native_libdof",
-                hardware_owner="SPIKE 2 VPX (libdof helper)",
-                vpx_plugin_override=vpx_plugin_override,
-                active_config_dirs=(vpx_context.effective_base_dir,),
-                is_shared_legacy=False,
-                direct_vpx_conflict=direct_vpx_conflict,
-                warnings=tuple(dict.fromkeys(warnings)),
-                reason="Native libdof selected explicitly.",
-            )
-        reason = (
-            "VPX 10.9 dof64.dll or its dependencies are missing."
-            if not vpx_context.libdof_available
-            else "VPX 10.9 native directoutputconfig is missing or incomplete."
-        )
-        return DofRuntimeDecision(
-            configured_backend="native",
-            effective_backend="unavailable",
-            hardware_owner="None (native DOF unavailable)",
-            vpx_plugin_override=vpx_plugin_override,
-            active_config_dirs=(vpx_context.effective_base_dir,),
-            is_shared_legacy=False,
-            direct_vpx_conflict=direct_vpx_conflict,
-            warnings=tuple(dict.fromkeys([*warnings, reason])),
-            reason=reason,
-        )
-
-    if backend == "legacy":
-        if legacy_runtime_available or legacy_dirs:
-            return DofRuntimeDecision(
-                configured_backend="legacy",
-                effective_backend="legacy_directoutput",
-                hardware_owner="SPIKE 2 VPX (legacy DirectOutput)",
-                vpx_plugin_override=vpx_plugin_override,
-                active_config_dirs=legacy_dirs,
-                is_shared_legacy=True,
-                direct_vpx_conflict=direct_vpx_conflict,
-                warnings=tuple(dict.fromkeys(warnings)),
-                reason="Legacy DirectOutput selected explicitly.",
-            )
-        return DofRuntimeDecision(
-            configured_backend="legacy",
-            effective_backend="unavailable",
-            hardware_owner="None (legacy DirectOutput not found)",
-            vpx_plugin_override=vpx_plugin_override,
-            active_config_dirs=(),
-            is_shared_legacy=True,
-            direct_vpx_conflict=direct_vpx_conflict,
-            warnings=tuple(dict.fromkeys([*warnings, "No legacy DirectOutput installation was detected."])),
-            reason="Legacy DirectOutput selected, but none was found.",
-        )
-
-    # Automatic mode
-    if native_ready:
-        if native_compat is not None:
-            warnings.extend(native_compat.warnings)
-        if native_compat is not None and native_compat.has_unsupported:
-            if legacy_runtime_available:
-                warnings.append(
-                    "Cabinet.xml contains a controller unsupported by libdof; selecting Legacy DirectOutput."
-                )
-                return DofRuntimeDecision(
-                    configured_backend="auto",
-                    effective_backend="legacy_directoutput",
-                    hardware_owner="SPIKE 2 VPX (legacy DirectOutput)",
-                    vpx_plugin_override=vpx_plugin_override,
-                    active_config_dirs=legacy_dirs,
-                    is_shared_legacy=True,
-                    direct_vpx_conflict=direct_vpx_conflict,
-                    warnings=tuple(dict.fromkeys(warnings)),
-                    reason="Fallback to legacy DirectOutput due to controller unsupported by libdof.",
-                )
-        return DofRuntimeDecision(
-            configured_backend="auto",
-            effective_backend="native_libdof",
-            hardware_owner="SPIKE 2 VPX (libdof helper)",
-            vpx_plugin_override=vpx_plugin_override,
-            active_config_dirs=(vpx_context.effective_base_dir,),
-            is_shared_legacy=False,
-            direct_vpx_conflict=direct_vpx_conflict,
-            warnings=tuple(dict.fromkeys(warnings)),
-            reason="Isolated VPX 10.9 native DOF configuration and libdof runtime are ready.",
-        )
-
-    if legacy_runtime_available:
-        return DofRuntimeDecision(
-            configured_backend="auto",
-            effective_backend="legacy_directoutput",
-            hardware_owner="SPIKE 2 VPX (legacy DirectOutput)",
-            vpx_plugin_override=vpx_plugin_override,
-            active_config_dirs=legacy_dirs,
-            is_shared_legacy=True,
-            direct_vpx_conflict=direct_vpx_conflict,
-            warnings=tuple(dict.fromkeys(warnings)),
-            reason="Using legacy DirectOutput until native VPX 10.9 configuration is imported.",
-        )
-
-    return DofRuntimeDecision(
-        configured_backend="auto",
-        effective_backend="unavailable",
-        hardware_owner="None (DOF not configured)",
-        vpx_plugin_override=vpx_plugin_override,
-        active_config_dirs=(),
-        is_shared_legacy=False,
-        direct_vpx_conflict=direct_vpx_conflict,
-        warnings=tuple(dict.fromkeys(warnings)),
-        reason="No configured DOF runtime was detected.",
-    )
+# --------------------------------------------------------- setup readiness --
 
 
 def assess_dof_setup(
@@ -2219,8 +1869,6 @@ def assess_dof_setup(
 ) -> DofSetupAssessment:
     """Perform a read-only DOF readiness assessment for Setup and the DOF tab."""
     settings = setup_settings if isinstance(setup_settings, dict) else {}
-    backend_pref = normalize_backend(settings.get("dof_backend"))
-    selected = _selected_vpx_executable(vpx_exe, setup_settings=settings)
     ctx = resolve_vpx_10_9_context(
         vpx_exe=vpx_exe,
         vpx_arguments=vpx_arguments,
@@ -2243,264 +1891,124 @@ def assess_dof_setup(
         if cab is not None:
             native_compat = analyze_cabinet_compatibility(cab)
 
-    runtime = resolve_dof_runtime(
-        ctx,
-        backend_pref=backend_pref,
-        legacy_sources=legacy_sources,
-        native_compat=native_compat,
-    )
+    warnings = tuple(dict.fromkeys((
+        *ctx.warnings,
+        *(native_compat.warnings if native_compat is not None else ()),
+    )))
 
-    if vpxsetup.vpx_player(selected) and not vpxsetup.vpx_is_bgfx(selected):
-        runtime = replace(runtime, vpx_plugin_override=False, direct_vpx_conflict=False)
-        status = {
-            "native_libdof": ("Ready — native DOF",
-                              "VPX 10.8 uses standalone libdof with the same cabinet configuration as VPX 10.9."),
-            "legacy_directoutput": ("Ready — legacy DOF", "VPX 10.8 uses the legacy DirectOutput installation."),
-            "disabled": ("Disabled / not required", "DOF is disabled for SPIKE 2 VPX."),
-            "unavailable": ("Not configured", runtime.reason),
+    def result(state: str, detail: str, action: str = "configure_dof") -> DofSetupAssessment:
+        labels = {
+            "configure_dof": "Configure DOF…",
+            "import_dof": "Import existing configuration…",
+            "repair_dof": "Repair configuration…",
         }
-        state, detail = status[runtime.effective_backend]
-        return DofSetupAssessment(state, detail, "configure_dof", "Configure DOF…", ctx,
-                                  legacy_sources, runtime, native_compat, runtime.warnings,
-                                  legacy_player=selected)
-
-    if backend_pref == "disabled":
         return DofSetupAssessment(
-            state="Disabled / not required",
-            detail="DOF is disabled for SPIKE 2 VPX. Optional for desktop play.",
-            action="configure_dof",
-            action_label="Configure DOF…",
+            state=state,
+            detail=detail,
+            action=action,
+            action_label=labels[action],
             vpx_context=ctx,
             legacy_sources=legacy_sources,
-            runtime=runtime,
             native_compatibility=native_compat,
-            warnings=runtime.warnings,
+            warnings=warnings,
         )
 
     if ctx.native_config_state == "conflict":
-        return DofSetupAssessment(
-            state="Configuration conflict",
-            detail=" ".join(ctx.native_config_issues) or "Conflicting VPX 10.9 DOF configuration detected.",
-            action="configure_dof",
-            action_label="Configure DOF…",
-            vpx_context=ctx,
-            legacy_sources=legacy_sources,
-            runtime=runtime,
-            native_compatibility=native_compat,
-            warnings=runtime.warnings,
+        return result(
+            "Configuration conflict",
+            " ".join(ctx.native_config_issues) or "Conflicting VPX 10.9 DOF configuration detected.",
         )
 
     if ctx.native_config_state == "incomplete":
-        return DofSetupAssessment(
-            state="Repair required",
-            detail=f"VPX 10.9 DOF config at {ctx.effective_config_dir} is incomplete: "
+        return result(
+            "Repair required",
+            f"VPX 10.9 DOF config at {ctx.effective_config_dir} is incomplete: "
             + " ".join(ctx.native_config_issues),
-            action="repair_dof",
-            action_label="Repair configuration…",
-            vpx_context=ctx,
-            legacy_sources=legacy_sources,
-            runtime=runtime,
-            native_compatibility=native_compat,
-            warnings=runtime.warnings,
+            "repair_dof",
         )
 
-    if ctx.native_config_state == "valid" and ctx.libdof_available:
-        if native_compat is not None and native_compat.has_unsupported:
-            return DofSetupAssessment(
-                state="Hardware compatibility warning",
-                detail=" ".join(native_compat.warnings)
-                + (" Legacy DirectOutput is available." if legacy_sources else ""),
-                action="configure_dof",
-                action_label="Configure DOF…",
-                vpx_context=ctx,
-                legacy_sources=legacy_sources,
-                runtime=runtime,
-                native_compatibility=native_compat,
-                warnings=runtime.warnings,
+    if ctx.native_config_state == "valid":
+        if not ctx.libdof_available:
+            missing_msg = (
+                f"Missing libdof dependency DLL(s): {', '.join(ctx.missing_libdof_deps)}."
+                if ctx.missing_libdof_deps
+                else "VPX 10.9 plugins\\dof\\dof64.dll was not found beside the selected VPX executable."
             )
-        if backend_pref == "legacy" and runtime.effective_backend == "legacy_directoutput":
-            return DofSetupAssessment(
-                state="Ready — legacy DOF",
-                detail=f"Using legacy DirectOutput ({legacy_sources[0].config_dir if legacy_sources else 'COM'}). "
-                "Native VPX 10.9 config is also present.",
-                action="configure_dof",
-                action_label="Configure DOF…",
-                vpx_context=ctx,
-                legacy_sources=legacy_sources,
-                runtime=runtime,
-                native_compatibility=native_compat,
-                warnings=runtime.warnings,
+            return result(
+                "Repair required",
+                f"VPX 10.9 native DOF config is valid at {ctx.effective_config_dir}, "
+                f"but the native libdof runtime is unavailable. {missing_msg}",
+            )
+        if native_compat is not None and native_compat.has_unsupported:
+            return result("Hardware compatibility warning", " ".join(native_compat.warnings))
+        if not ctx.native_plugin_available:
+            return result(
+                "Repair required",
+                f"VPX 10.9 native DOF config is valid at {ctx.effective_config_dir}, "
+                f"but plugins\\dof\\{NATIVE_PLUGIN_DLL} was not found for the selected VPX.",
+            )
+        if ctx.plugin_dof_enable != "1":
+            return result(
+                "DOF plugin disabled",
+                f"VPX 10.9 DOF config is valid at {ctx.effective_config_dir}, but the DOF plugin is not "
+                "enabled. Enable it in VPX's plugin settings, or import or refresh the configuration.",
             )
         qual_note = ""
         if native_compat is not None and native_compat.has_needs_qualification:
             qual_note = " Some configured controllers require cabinet qualification."
-        return DofSetupAssessment(
-            state="Ready — native DOF",
-            detail=(
-                f"VPX 10.9 native DOF config ready at {ctx.effective_config_dir} "
-                f"(owner: {runtime.hardware_owner}).{qual_note} "
-                "Note: configuration validated; physical hardware is tested on launch."
-            ),
-            action="configure_dof",
-            action_label="Configure DOF…",
-            vpx_context=ctx,
-            legacy_sources=legacy_sources,
-            runtime=runtime,
-            native_compatibility=native_compat,
-            warnings=runtime.warnings,
-        )
-
-    if ctx.native_config_state == "valid" and not ctx.libdof_available:
-        if backend_pref == "legacy" and runtime.effective_backend == "legacy_directoutput":
-            return DofSetupAssessment(
-                state="Ready — legacy DOF",
-                detail=(
-                    f"Using legacy DirectOutput ({legacy_sources[0].config_dir if legacy_sources else 'COM'}). "
-                    "Native VPX 10.9 config exists, but VPX 10.9 libdof DLLs are incomplete."
-                ),
-                action="configure_dof",
-                action_label="Configure DOF…",
-                vpx_context=ctx,
-                legacy_sources=legacy_sources,
-                runtime=runtime,
-                native_compatibility=native_compat,
-                warnings=runtime.warnings,
-            )
-        missing_msg = (
-            f"Missing libdof dependency DLL(s): {', '.join(ctx.missing_libdof_deps)}."
-            if ctx.missing_libdof_deps
-            else "VPX 10.9 plugins\\dof\\dof64.dll was not found beside the selected VPX executable."
-        )
-        return DofSetupAssessment(
-            state="Repair required",
-            detail=(
-                f"VPX 10.9 native DOF config is valid at {ctx.effective_config_dir}, "
-                f"but the native libdof runtime is unavailable. {missing_msg}"
-            ),
-            action="configure_dof",
-            action_label="Configure DOF…",
-            vpx_context=ctx,
-            legacy_sources=legacy_sources,
-            runtime=runtime,
-            native_compatibility=native_compat,
-            warnings=runtime.warnings,
+        return result(
+            "Ready — native DOF",
+            f"VPX 10.9 native DOF config ready at {ctx.effective_config_dir}.{qual_note} "
+            "Note: configuration validated; physical hardware is tested on launch.",
         )
 
     # Native configuration is missing
     if legacy_sources:
-        if backend_pref == "legacy":
-            return DofSetupAssessment(
-                state="Ready — legacy DOF",
-                detail=(
-                    f"Using legacy DirectOutput at {legacy_sources[0].config_dir}. "
-                    "You can also import an isolated copy for VPX 10.9."
-                ),
-                action="import_dof",
-                action_label="Import existing configuration…",
-                vpx_context=ctx,
-                legacy_sources=legacy_sources,
-                runtime=runtime,
-                native_compatibility=native_compat,
-                warnings=runtime.warnings,
-            )
-        return DofSetupAssessment(
-            state="Legacy DOF detected",
-            detail=(
-                "An existing DirectOutput cabinet configuration was detected. "
-                "Import it into VPX 10.9 without modifying your current VPX 10.8 installation."
-            ),
-            action="import_dof",
-            action_label="Import existing configuration…",
-            vpx_context=ctx,
-            legacy_sources=legacy_sources,
-            runtime=runtime,
-            native_compatibility=native_compat,
-            warnings=runtime.warnings,
+        return result(
+            "Legacy DOF detected",
+            "An existing DirectOutput cabinet configuration was detected. "
+            "Import it into VPX 10.9 without modifying your current VPX 10.8 installation.",
+            "import_dof",
         )
 
     if ctx.native_plugin_available or ctx.libdof_available:
         if ctx.plugin_dof_enable == "1":
-            return DofSetupAssessment(
-                state="Native configuration missing",
-                detail=(
-                    f"VPX 10.9 DOF plugin is enabled, but no directoutputconfig was found at "
-                    f"{ctx.effective_config_dir}. Import a cabinet config or browse for one."
-                ),
-                action="configure_dof",
-                action_label="Configure DOF…",
-                vpx_context=ctx,
-                legacy_sources=legacy_sources,
-                runtime=runtime,
-                native_compatibility=native_compat,
-                warnings=runtime.warnings,
+            return result(
+                "Native configuration missing",
+                f"VPX 10.9 DOF plugin is enabled, but no directoutputconfig was found at "
+                f"{ctx.effective_config_dir}. Import a cabinet config or browse for one.",
             )
-        return DofSetupAssessment(
-            state="Native DOF plugin detected",
-            detail=(
-                "VPX 10.9 includes the native DOF plugin (optional for desktop play). "
-                "Import an existing cabinet config or browse if you have cabinet feedback hardware."
-            ),
-            action="configure_dof",
-            action_label="Configure DOF…",
-            vpx_context=ctx,
-            legacy_sources=legacy_sources,
-            runtime=runtime,
-            native_compatibility=native_compat,
-            warnings=runtime.warnings,
+        return result(
+            "Native DOF plugin detected",
+            "VPX 10.9 includes the native DOF plugin (optional for desktop play). "
+            "Import an existing cabinet config or browse if you have cabinet feedback hardware.",
         )
 
-    return DofSetupAssessment(
-        state="Not configured",
-        detail="Optional for desktop play. Select VPX 10.9 BGFX x64 or configure DOF if you have cabinet hardware.",
-        action="configure_dof",
-        action_label="Configure DOF…",
-        vpx_context=ctx,
-        legacy_sources=legacy_sources,
-        runtime=runtime,
-        native_compatibility=native_compat,
-        warnings=runtime.warnings,
+    return result(
+        "Not configured",
+        "Optional for desktop play. Select VPX 10.9 BGFX x64 or configure DOF if you have cabinet hardware.",
     )
 
 
 # -------------------------------------------------------------- diagnostics --
 
 
-def last_dof_init_from_log(controller_log_path: Path | None = None) -> str:
-    """Read the last DOF initialization outcome line from controller.log (read-only)."""
-    path = Path(controller_log_path or padlaunch.LOG)
-    if not path.is_file():
-        return "No SPIKE 2 runtime session recorded yet."
-    try:
-        with path.open("rb") as f:
-            size = f.seek(0, 2)
-            f.seek(max(0, size - 65536))
-            tail = f.read().decode("utf-8", errors="replace")
-    except OSError:
-        return "Could not read controller.log."
-    for line in reversed(tail.splitlines()):
-        if " DOF for " in line or " DOF disabled" in line:
-            return line.strip()
-    return "No DOF runtime initialization recorded in recent controller.log."
-
-
 def build_dof_diagnostics(
     assessment: DofSetupAssessment,
     *,
-    last_init_result: str | None = None,
     redact_paths: bool = False,
 ) -> str:
     """Build a structured, copyable diagnostic summary for DOF troubleshooting and support reports."""
     ctx = assessment.vpx_context
-    rt = assessment.runtime
     fmt = support.redact_log_paths if redact_paths else (lambda s: s)
-    version = vpxsetup.dotted(ctx.vpx_version) if ctx.vpx_version else "unknown"
+    version = vpx.dotted(ctx.vpx_version) if ctx.vpx_version else "unknown"
 
     lines = [
         "== DOF Diagnostics",
         f"Configuration readiness: {assessment.state}",
         "Runtime readiness note: Static configuration checks do not verify physical USB/HID/serial communication; hardware is initialized during table play.",
         f"Upstream baseline: VPX {UPSTREAM_VPX_BUILD} ({UPSTREAM_VPX_COMMIT[:9]}), libdof ({UPSTREAM_LIBDOF_COMMIT[:9]})",
-        f"{'VPX source for standalone libdof' if assessment.legacy_player else 'Selected VPX executable'}: "
+        f"Selected VPX executable: "
         f"{fmt(str(ctx.vpx_exe)) if ctx.vpx_exe else 'none'} (version {version})",
         f"Effective VPX INI: {fmt(str(ctx.ini_path))} ({ctx.ini_source}, {'present' if ctx.ini_exists else 'not yet created'})",
         f"Native DOF plugin: {fmt(str(ctx.plugin_dof_dll)) if ctx.plugin_dof_dll else 'not found'}",
@@ -2511,15 +2019,7 @@ def build_dof_diagnostics(
         f"VPX INI [Plugin.PinMAME]: Enable={ctx.plugin_pinmame_enable or '(unset)'}",
         f"Effective native base dir: {fmt(str(ctx.effective_base_dir))}",
         f"Effective native config dir: {fmt(str(ctx.effective_config_dir))} (state: {ctx.native_config_state}, migrated: {'yes' if ctx.previously_migrated else 'no'})",
-        f"Selected backend preference: {rt.configured_backend}",
-        f"Effective SPIKE 2 backend: {rt.effective_backend}",
-        f"Expected SPIKE 2 hardware owner: {rt.hardware_owner}",
-        f"Session VPX Plugin.DOF override: {'Enable=0 in session INI' if rt.vpx_plugin_override else 'not required'}",
-        f"Direct VPX launch conflict risk: {'YES (both Plugin.DOF and Plugin.B2S enabled globally; launch via SPIKE 2 VPX or exported script)' if rt.direct_vpx_conflict else 'no'}",
-        f"Last runtime initialization: {fmt(last_init_result if last_init_result is not None else last_dof_init_from_log())}",
     ]
-    if assessment.legacy_player:
-        lines.insert(3, f"Selected 10.8 player: {fmt(str(assessment.legacy_player))}")
 
     if ctx.native_config_issues:
         lines.append("Native config validation issues:")

@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -108,7 +109,7 @@ def test_a_copy_that_differs_from_the_card_is_never_committed(tmp_path, monkeypa
     setup = Setup(tmp_path / "data", log_to_file=False)
     original = setup.data / "images" / "card.raw"
     original.parent.mkdir(parents=True)
-    content = os.urandom(3 * 1024 * 1024 + 1)
+    content = os.urandom(3 * 1024 * 1024) + b"\x01"  # the dropped byte must not read back as zero
     original.write_bytes(content)
     setup.settings = {"games": [{"image": str(original)}]}
     setup.save()
@@ -130,28 +131,17 @@ def test_a_copy_that_differs_from_the_card_is_never_committed(tmp_path, monkeypa
     assert list((selection / NATIVE_CACHE_NAME).iterdir()) == []
 
 
-def test_padcontroller_register_sets_argv0_to_padcontroller_dir_from_other_module(monkeypatch):
-    import sys
-    import types
-    import padcontroller
+def test_setup_retires_both_controller_registrations_before_migrating(tmp_path, monkeypatch):
+    import spike2_vpx_setup
+    from spike2_vpx import legacy_controller, native_cache
 
-    seen = {}
-    fake_register = types.SimpleNamespace(
-        UseCommandLine=staticmethod(lambda cls, **kwargs: seen.update(
-            argv0=sys.argv[0], argv=list(sys.argv), addnPath=kwargs.get("addnPath")))
-    )
-    fake_win32com = types.ModuleType("win32com")
-    fake_server = types.ModuleType("win32com.server")
-    fake_server.register = fake_register
-    fake_win32com.server = fake_server
-
-    monkeypatch.setitem(sys.modules, "win32com", fake_win32com)
-    monkeypatch.setitem(sys.modules, "win32com.server", fake_server)
-    monkeypatch.setitem(sys.modules, "win32com.server.register", fake_register)
-    monkeypatch.setattr(sys, "argv", [r"C:\Relocated\spike2_vpx\native_cache.py", "sel.txt", "rep.txt"])
-    monkeypatch.setattr(padcontroller, "quote_local_server", lambda: None)
-
-    assert padcontroller.main(["--register"]) == 0
-    assert Path(seen["argv0"]).resolve() == Path(padcontroller.__file__).resolve()
-    assert Path(seen["argv0"]).parent.resolve() == Path(padcontroller.HERE).resolve()
-    assert seen["argv"][1:] == ["--register", "--unattended"]
+    setup = Setup(tmp_path / "data", log_to_file=False)
+    monkeypatch.setattr(spike2_vpx_setup, "Setup", lambda **_: setup)
+    unregister = Mock(return_value=False)
+    monkeypatch.setattr(legacy_controller, "unregister", unregister)
+    selection, report = tmp_path / "selection.txt", tmp_path / "report.txt"
+    previous = tmp_path / "Previous Install"
+    selection.write_text(f"{tmp_path / 'Cache'}\n{previous}\n", encoding="utf-8-sig")
+    assert native_cache.main(selection, report) == 0, report.read_text(encoding="utf-8-sig")
+    assert [call.args[0] for call in unregister.call_args_list] == [spike2_vpx_setup.APP, str(previous)]
+    assert not report.exists()
