@@ -75,7 +75,13 @@ opens the log folder. Settings and logs are stored under
 ## Upgrade from an earlier release
 
 Back up your library, saves and original cards first. Close SPIKE 2 VPX and
-VPX, then run the newer installer over your native installation.
+VPX, then run the newer installer over your native installation. You do not need
+to uninstall first. Uninstalling deletes your library, settings, app-stored card
+images and saves.
+
+If the installation still has UnSpike, Setup lists what the upgrade removes
+before it changes anything. Select **Cancel** to keep your current version.
+Silent installs upgrade without asking.
 
 - Your library, cabinet layout, DOF settings and VPX launch arguments are kept.
 - The installer removes the UnSpike engine, the older table tools and the
