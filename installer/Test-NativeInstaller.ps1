@@ -72,8 +72,14 @@ function Test-InstalledApplication([string]$expectedVersion) {
     }
     Push-Location -LiteralPath $target
     try {
-        & $python -c 'import runpy, sys, tkinter; from spike2_vpx_setup import Setup; app = runpy.run_path("Spike2Vpx.pyw"); tkinter.Tcl(); assert app["window_title"]() == "SPIKE 2 VPX " + sys.argv[1]; setup = Setup(); assert not any(map(__import__("os").path.exists, ("tools/spike2_emu", "native-engine", "plugins/spike2lcd")))' $expectedVersion
+        & $python -c 'import runpy, sys, tkinter; from spike2_vpx_setup import Setup; app = runpy.run_path("Spike2Vpx.pyw"); tkinter.Tcl(); assert app["window_title"]() == "SPIKE 2 VPX " + sys.argv[1]; setup = Setup()' $expectedVersion
         if ($LASTEXITCODE -ne 0) { throw 'The installed application failed verification.' }
+        # A previous release still has UnSpike; only the package under test must not.
+        if ($expectedVersion -ceq $Version) {
+            foreach ($removed in 'tools/spike2_emu', 'native-engine', 'plugins/spike2lcd') {
+                if (Test-Path -LiteralPath $removed) { throw "Setup left $removed installed." }
+            }
+        }
     } finally {
         Pop-Location
     }
