@@ -1,14 +1,17 @@
 # SPIKE 2 VPX 1.0.0-beta
 
 The first beta of SPIKE 2 VPX 1.0. Games now run only through the
-[VPMU](https://github.com/VPMUnleashed/vpmu) plugin inside VPX. This beta has not
-been published yet.
+[VPMU](https://github.com/VPMUnleashed/vpmu) plugin inside VPX.
+
+**If you play with UnSpike, stay on 0.9.2** until you have a VPMU table for each
+of your games.
 
 ## Requirements
 
 - Windows 10 version 1809 (build 17763) or later, x64.
 - Visual Pinball X 10.9 BGFX x64, build 7092 or later. VPX 10.8 is not supported.
-- The VPMU plugin in that player. The app can install it.
+- The VPMU plugin in that player, 1.3.0 or later recommended. The app can
+  install it.
 - Your own Stern SD-card image or prepared VPMU ROM ZIP, and a ready-made VPMU
   table for the same game, edition and code version.
 
@@ -21,6 +24,8 @@ been published yet.
   tables, or applies or creates `.dif` patches. Apply a patch with the patch
   author's tool, then pair the result. Tables already converted to VPMU by
   Pinball Asset Decryptor can still be paired.
+- The **Disabled** backglass screen choice, and choosing the VPX playfield
+  screen from the app. Set up the playfield screen in VPX.
 
 ### Added
 
@@ -56,9 +61,16 @@ exported again. See
 
 ## Known limitations of this beta
 
-- DOF lighting and toys have been checked against Metallica game data and
-  simulated outputs, not during gameplay or on a real cabinet.
-- The cabinet strip plugin has not been checked on a cabinet.
+- DOF lighting, toys and the cabinet strip plugin have had little testing on
+  real cabinet hardware. Check that outputs have the right colors and switch off
+  during and after a game.
 - Blade lighting needs VPMU 1.2.13 or later.
 - An upgrade from an installed 0.9.2 has not been tested.
-- A locally built installer is unsigned. Only run a build you trust.
+- The installer is unsigned. Verify its checksum before you run it.
+
+## Downloads
+
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.0.0-beta/SPIKE2-VPX-Setup-1.0.0-beta-x64.exe) ([SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.0.0-beta/SPIKE2-VPX-Setup-1.0.0-beta-x64.exe.sha256))
+
+There is no Linux package. Game software, card images and tables are not
+included.

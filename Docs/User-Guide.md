@@ -3,15 +3,15 @@
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet or VR play.
 
-This guide describes **SPIKE 2 VPX 1.0.0-beta**, which is VPMU-only and not yet
-published. See the [1.0.0-beta release notes](Release-Notes-1.0.0-beta.md). For
-the published dual-engine release, see the
-[0.9.2 release notes](Release-Notes-0.9.2.md).
+This guide describes **SPIKE 2 VPX 1.0.0-beta**, which is VPMU-only. See the
+[1.0.0-beta release notes](Release-Notes-1.0.0-beta.md). For the earlier
+dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
 
 - [What you need](#what-you-need)
 - [Set up](#set-up)
 - [Upgrade from an earlier release](#upgrade-from-an-earlier-release)
 - [Prepare and play](#prepare-and-play)
+- [Installed ROMs](#installed-roms)
 - [Add a table](#add-a-table)
 - [Prepare multiple games](#prepare-multiple-games)
 - [Supported tables](Supported-Tables.md)
@@ -42,13 +42,15 @@ patch, apply it with the patch author's tool first.
 
 ## Set up
 
-1. Install and open **SPIKE 2 VPX**. A locally built installer is unsigned.
-   Only run a build you trust. Select **Create a desktop shortcut** (unchecked
+1. Download the installer from the
+   [releases page](https://github.com/ajbergh/spike2-vpx/releases), then install
+   and open **SPIKE 2 VPX**. The installer is unsigned, so verify it against its
+   SHA-256 file first. Select **Create a desktop shortcut** (unchecked
    by default) if you want a desktop icon; the Start menu shortcut is always
    created. The installer also asks where to keep the SD-card cache, which
    needs room for an extracted card.
 2. In **Setup**, select **Choose VPX…** and pick `VPinballX_BGFX64.exe`. The
-   app looks in `C:\vPinball\VisualPinbal` by default. To get VPX, download the
+   app looks in `C:\vPinball\VisualPinball` by default. To get VPX, download the
    Windows BGFX x64 ZIP from the
    [VPX releases page](https://github.com/vpinball/vpinball/releases) and
    extract the whole ZIP, or use [Get VPX + plugins](#vpx-and-plugins).
@@ -176,8 +178,8 @@ The `.vbs` file holds a copy of the script. If you update the table, the app
 stops and asks you to use **Choose table...** again. The app also sets an
 override aside when you pair or play the table with a set that the table itself
 asks for. A file set aside is renamed to `.vbs.old`, then `.vbs.old2` and so on.
-Choosing a table that does not pass, or cancelling, changes nothing. Starting the table outside the app still runs the old copy,
-so delete it after an update. Uninstalling the app leaves these files in place.
+Choosing a table that does not pass, or cancelling, changes nothing. Starting
+the table outside the app still runs the old copy, so delete it after an update. Uninstalling the app leaves these files in place.
 
 ## Installed ROMs
 
@@ -446,7 +448,7 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   All other rules are kept.
 
 The strips are colored by a small VPX plugin, **SPIKE 2 VPX cabinet strips**.
-The app copies it into `plugins\\spike2lights` in your VPX preference folder
+The app copies it into `plugins\spike2lights` in your VPX preference folder
 when a game first needs it, and enables it only for games started through the
 app. Uninstalling the app removes it.
 

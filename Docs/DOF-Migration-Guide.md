@@ -6,7 +6,10 @@ configuration. DOF is optional for desktop play.
 
 SPIKE 2 VPX does not drive cabinet hardware itself. VPX 10.9's own DOF plugin
 does, using your configuration, for SPIKE 2 games as for other tables. SPIKE 2
-VPX leaves the plugin setting in place when it launches a game. Which cabinet
+VPX leaves the plugin setting in place when it launches a game. For SPIKE 2
+games it adds
+[lighting and toy rows](User-Guide.md#expression-lighting-and-toys-from-the-game)
+to a temporary copy of the configuration. Which cabinet
 effects a game produces depends on the table, the plugins and your DOF
 configuration.
 

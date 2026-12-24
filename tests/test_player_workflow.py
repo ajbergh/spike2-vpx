@@ -27,6 +27,7 @@ SCRIPT = f'Const cGameName = "{ROM.name}"\nLoadVPMALT "", "spike2.vbs", 3.61'
 def player(tmp_path, monkeypatch):
     # Never find a Visual Pinball installation on the machine running the tests.
     monkeypatch.setattr(spike2_vpx_setup, "VPX_DEFAULT_DIR", tmp_path / "no-vpx")
+    monkeypatch.setattr(spike2_vpx_setup, "VPX_LEGACY_DIR", tmp_path / "no-vpx")
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     setup = Setup(tmp_path)
     yield Player(setup)

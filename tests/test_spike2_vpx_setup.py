@@ -18,9 +18,10 @@ def write_x64_exe(path):
 
 def no_default_vpx(case, folder):
     """Never find a Visual Pinball installation on the machine running the tests."""
-    patcher = patch.object(setup, "VPX_DEFAULT_DIR", Path(folder) / "no-vpx")
-    patcher.start()
-    case.addCleanup(patcher.stop)
+    for name in ("VPX_DEFAULT_DIR", "VPX_LEGACY_DIR"):
+        patcher = patch.object(setup, name, Path(folder) / "no-vpx")
+        patcher.start()
+        case.addCleanup(patcher.stop)
 
 
 class StandaloneSetupTest(unittest.TestCase):
@@ -119,8 +120,15 @@ class StandaloneSetupTest(unittest.TestCase):
             else:
                 window.root.after_idle.assert_not_called()
 
+    def test_the_misspelled_default_folder_of_earlier_releases_is_still_found(self):
+        legacy = self.app.data / "VisualPinbal" / setup.vpx.VPX_BGFX
+        legacy.parent.mkdir()
+        write_x64_exe(legacy)
+        with patch.object(setup, "VPX_LEGACY_DIR", legacy.parent):
+            self.assertEqual(self.app.vpx_executable(), legacy)
+
     def test_vpx_checks_the_default_bgfx_folder_and_prefers_a_saved_selection(self):
-        default = self.app.data / "VisualPinbal" / setup.vpx.VPX_BGFX
+        default = self.app.data / "VisualPinball" / setup.vpx.VPX_BGFX
         path = self.app.data / setup.vpx.VPX_BGFX
         default.parent.mkdir()
         write_x64_exe(default)

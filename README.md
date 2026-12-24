@@ -9,21 +9,19 @@ plugin inside VPX runs the game, its display and its sound.
 
 [Release notes](Docs/Release-Notes-1.0.0-beta.md)
 
-1.0.0-beta is the VPMU-only build and is **not yet published**. Run it
-[from source](Docs/Development.md#run-from-a-source-checkout) or
-[build the installer yourself](Docs/Development.md#build-a-windows-installer).
-The rest of this README describes this build.
+1.0.0-beta is the first VPMU-only release. It is a beta: read the release notes,
+including the known limitations, before you upgrade.
 
-The latest published release is 0.9.2, the dual-engine release (UnSpike and
-VPMU). See its [release notes](Docs/Release-Notes-0.9.2.md) and
-[packages and checksums](https://github.com/ajbergh/spike2-vpx/releases).
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.0.0-beta/SPIKE2-VPX-Setup-1.0.0-beta-x64.exe)
+- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.0.0-beta/SPIKE2-VPX-Setup-1.0.0-beta-x64.exe.sha256)
 
-### Download the published 0.9.2 release
+The installer is unsigned. Verify its checksum before you run it.
 
-- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe)
-- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v0.9.2/SPIKE2-VPX-Setup-0.9.2-x64.exe.sha256)
+UnSpike users: 0.9.2 is the last release with the UnSpike engine and Linux
+packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
+[all releases](https://github.com/ajbergh/spike2-vpx/releases).
 
-## What this build does
+## What it does
 
 - Imports a Stern SD-card image (`.raw` or ZIP) or a prepared VPMU ROM ZIP and
   saves a verified ROM set.
@@ -35,6 +33,10 @@ VPMU). See its [release notes](Docs/Release-Notes-0.9.2.md) and
 - Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
   sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
   [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
+- Drives [cabinet lighting and toys](Docs/User-Guide.md#expression-lighting-and-toys-from-the-game)
+  from SPIKE 2 games through DOF.
+- Helps with a [table made for another version](Docs/User-Guide.md#tables-made-for-another-version)
+  of your game.
 - [Exports launch scripts](Docs/User-Guide.md#export-a-front-end-launch-script)
   for front ends.
 

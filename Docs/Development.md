@@ -1,6 +1,6 @@
 # SPIKE 2 VPX command line and development
 
-This source is VPMU-only and unreleased. Games run through the VPMU plugin in
+This source is VPMU-only. Games run through the VPMU plugin in
 VPX 10.9 BGFX x64 (build 7092+).
 
 ## Run from a source checkout
@@ -201,7 +201,7 @@ C++ and Inno Setup 6.3 or later (6.x).
 otherwise comes from `VERSION`. It writes the unsigned
 `installer\Output\SPIKE2-VPX-Setup.exe` and its SHA-256 sidecar. The installer
 bundles Python with the dependencies, the app modules, the VPMU ROM builder
-with its notices, the offline catalogs, artwork and `LICENSE`. It removes the
+with its notices, the cabinet strip plugin, the offline catalogs, artwork and `LICENSE`. It removes the
 files of the UnSpike engine and table tools left by earlier releases.
 
 ### Qualify an in-place native upgrade
