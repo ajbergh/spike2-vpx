@@ -19,7 +19,7 @@ license terms.
 ## VPMU ROM builder
 
 The Windows build links the BSD-3-Clause marked ROM builder and helper
-sources from [VPMU](https://github.com/VPMUnleashed/vpmu/tree/v1.2.7/src/vpmu-app)
+sources from [VPMU](https://github.com/VPMUnleashed/vpmu/tree/v1.3.0/src/vpmu-app)
 with its zlib, infback9 and LZMA SDK dependencies. The installer includes
 the upstream license and third-party notices under licenses/vpmu.
 The VPMU emulator and VPX plugin are not part of the installer. Users install

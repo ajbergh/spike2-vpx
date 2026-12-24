@@ -14,7 +14,9 @@ from time import sleep
 from spike2_vpx import dof_migration, standalone, vpx
 
 APP = Path(__file__).resolve().parent
-VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinbal")
+VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinball")
+# Earlier releases looked only for this misspelling.
+VPX_LEGACY_DIR = Path(r"C:\vPinball\VisualPinbal")
 MIN_WINDOWS_BUILD = 17763  # Windows 10 version 1809 (LTSC 2019)
 REQUIRED_ROWS = ("vpx",)
 ROWS = {
@@ -157,7 +159,8 @@ class Setup:
             return Path(saved)
         if isinstance(legacy, str) and legacy:
             return Path(legacy).parent
-        return VPX_DEFAULT_DIR if vpx.vpx_exe_for(VPX_DEFAULT_DIR) else None
+        return next((folder for folder in (VPX_DEFAULT_DIR, VPX_LEGACY_DIR)
+                     if vpx.vpx_exe_for(folder)), None)
 
     def vpx_choices(self):
         return vpx.native_players(self.vpx_folder())

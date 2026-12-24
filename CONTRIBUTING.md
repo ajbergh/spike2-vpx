@@ -3,7 +3,7 @@
 **From your first GitHub account to your first pull request.**  
 Windows x64 • Beginner friendly • AI-assisted or traditional development
 
-Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide covers the VPMU-only source, which is not yet released. Use the current branch's development docs and VERSION if they change.
+Welcome to [SPIKE 2 VPX](https://github.com/ajbergh/spike2-vpx). You do not need to be a professional programmer. PinCab, VPX, DOF, audio, display and VR experience are valuable. Start with a documentation correction, a reproducible bug or a focused feature. This guide covers the VPMU-only source (1.0 and later). Use the current branch's development docs and VERSION if they change.
 
 ![The contribution lifecycle: account, tools, fork, clone, branch, code, test, commit, push and PR](assets/contributing/workflow.svg)
 
@@ -256,10 +256,10 @@ Output: **installer\Output\SPIKE2-VPX-Setup.exe**. Copy it to a test system. It 
 To specify a version explicitly without editing VERSION, run
 
 ```powershell
-.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 0.9.2
+.\scripts\build-windows-installer.ps1 -Python ".\.venv\Scripts\python.exe" -AppVersion 1.0.0-beta
 ```
 
-Valid versions: MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN (for example, 0.9.2). Do not change VERSION or create release tags without maintainer agreement. Local output is unsigned; only run trusted builds. Do not disable security features. Back up configuration, saves and game data (and any legacy WSL setup if migrating from 0.7.x). Separate install directories alone do not isolate shared state.
+Valid versions: MAJOR.MINOR.PATCH, MAJOR.MINOR.PATCH-beta, or MAJOR.MINOR.PATCH-betaN (for example, 1.0.0-beta). Do not change VERSION or create release tags without maintainer agreement. Local output is unsigned; only run trusted builds. Do not disable security features. Back up configuration, saves and game data (and any legacy WSL setup if migrating from 0.7.x). Separate install directories alone do not isolate shared state.
 
 ### Build troubleshooting
 
