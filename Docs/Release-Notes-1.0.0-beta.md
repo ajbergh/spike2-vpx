@@ -65,7 +65,8 @@ exported again. See
   real cabinet hardware. Check that outputs have the right colors and switch off
   during and after a game.
 - Blade lighting needs VPMU 1.2.13 or later.
-- An upgrade from an installed 0.9.2 has not been tested.
+- The installer upgrade from 0.9.2 passes an automated test. Upgrading a real
+  library with UnSpike games has not been tried.
 - The installer is unsigned. Verify its checksum before you run it.
 
 ## Downloads
