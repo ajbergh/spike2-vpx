@@ -28,11 +28,17 @@ def existing_pairing(player, game):
                  and Path(row.image) == Path(game.image)), None)
 
 
-def check_player(player, table, key):
+def require_player(player):
+    """The player checks that need no game, so they can run before a slow import."""
     exe = player.setup.vpx_executable()
     if not exe:
         raise ValueError("Choose a VPX 10.9 BGFX x64 player in VPX & plugins.")
     vpmu_install.require_complete(player.setup.data, exe)
+    return exe
+
+
+def check_player(player, table, key):
+    exe = require_player(player)
     args = standalone.arguments(player.setup.data, exe, player.vpx_arguments())
     vpmu.runtime(exe, args, key, table, data=player.setup.data)
     return exe
@@ -40,6 +46,7 @@ def check_player(player, table, key):
 
 def review(player, image, table, progress, expected="", expected_game=""):
     table = file_of_type(table, ".vpx")
+    require_player(player)
     saved = next((row for row in player.library() if Path(row.image) == Path(image)), None)
     game, _ = player.prepare_image(image, saved, progress=progress)
     if expected_game and game.name != expected_game:
@@ -89,7 +96,7 @@ def review(player, image, table, progress, expected="", expected_game=""):
                    f"when you save.\n{details}")
     elif signatures[2]:
         details = f"Using the external script {table.with_suffix('.vbs').name}.\n{details}"
-    return Review(game, table, key, f"Player checked · {exe.name}\n{details}", signatures, old)
+    return Review(game, table, key, f"✓ VPX ready ({exe.name})\n✓ VPMU installed\n✓ Table matches your game\n\n{details}", signatures, old)
 
 
 def finish(player, plan):

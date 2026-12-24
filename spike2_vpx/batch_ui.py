@@ -55,7 +55,7 @@ class Dialog:
         self.rows = {}
         self.running = False
         self.win = win = tk.Toplevel(app.root)
-        win.title("VPMU preparation")
+        win.title("Add many games")
         win.transient(app.root)
         win.grab_set()
         win.protocol("WM_DELETE_WINDOW", self.close)
@@ -205,7 +205,7 @@ class Dialog:
             if not self.queue.pending:
                 self.refresh_library()
                 self.hint.configure(text="Queue stopped. Select a row to review its result or retry an issue.")
-                self.app.summary.configure(text="VPMU preparation finished.")
+                self.app.summary.configure(text="Finished adding games.")
             self.controls()
             return
         self.running = True

@@ -115,7 +115,11 @@ the old uninstaller when it detects one.
    only…**, then **Choose table…**. **Get image from Stern** opens Stern's
    download page. **Choose folder…** lists the `.raw` images in a folder.
 4. Select the game in **Game library** and click **Play**. Closing VPX returns
-   you to the library.
+   you to the library. The app window hides while you play.
+
+If a start fails, the message says what happened, and the button under it opens
+the place to fix it or the logs. **Help**, at the top of the window, opens this
+guide.
 
 The script VPX would run must identify the ROM set in one of these ways:
 
@@ -196,7 +200,7 @@ Detection reads ZIP directories only and changes nothing. A set must be stored
 (uncompressed), complete and named after the set, such as `dpool_116.zip`.
 SPIKE 1 and ordinary PinMAME ROMs are not listed. Select **Check again** in
 **Setup** after installing ROMs or changing the PinMAME Folder. An installed set
-stays listed after **Remove pairing…**.
+stays listed after **Remove game…**.
 
 ## Add a game
 
@@ -204,10 +208,15 @@ Choose **Add game…** in **Games** or **Supported Tables**. From a
 **Supported Tables** row, the wizard requires that row's ROM set.
 
 1. **Choose your files.** Select **Game software** (card image, card ZIP or
-   prepared VPMU ZIP) and the **Visual Pinball X table**. **VPX & plugins…**
-   opens player setup. **Find VPMU patches on Discord** opens a community
-   invite. Select **Check files**. Checking a new image saves its ROM set in
-   the PinMAME Folder.
+   VPMU ROM set ZIP) and the **Visual Pinball X table**. **VPX & plugins…**
+   opens player setup. **Where do I get a table?** opens a community
+   invite. Once you choose game software, the window says which table it needs.
+   For a card image that comes from the file name. Select **Check files**.
+   Checking a new card saves its ROM set in the PinMAME Folder.
+
+   If Setup is not finished, the window says what is missing and **Open Setup**
+   takes you there. When a check fails, a button beside the message offers
+   another file, Setup or the logs.
 2. **Review and save.** Read the report. **Back** keeps the selected files.
    **Cancel** leaves the library unchanged, although a verified ROM set may
    remain on disk. **Save** adds or updates the pairing. **Save and play** also
@@ -215,7 +224,7 @@ Choose **Add game…** in **Games** or **Supported Tables**. From a
 
 ## Prepare multiple games
 
-In **Games**, select **VPMU batch…**. Use **Add folder…**, **Add files…** or
+In **Games**, select **Add many games…**. Use **Add folder…**, **Add files…** or
 drop files from Explorer. Folders are searched with their subfolders; directory
 links and folders starting with a dot are skipped. Select cards or ZIPs and
 choose **Prepare**.
@@ -284,7 +293,7 @@ come from [VPX](https://github.com/vpinball/vpinball/releases) and
 
 ## Library and local discovery
 
-**Library** shares the selected game with **Games**. Select **Scan folders...**,
+**Find files** shares the selected game with **Games**. Select **Scan folders...**,
 add your table, card, ROM and patch folders, then **Scan now**. Scanning reads
 metadata and table scripts without running them or changing the folders.
 Unreadable files are listed under **Scan errors**. Removing a folder from the
@@ -307,7 +316,7 @@ keeps the last 100 changes, outside the library backup.
 
 ### Table listings
 
-**Table listings** in **Games** (**All listings...** in **Library**) opens a
+**Table listings** in **Games** (**All listings...** in **Find files**) opens a
 searchable catalog. **Local** rows are your paired tables. **Refresh VPS**
 retrieves the public Virtual Pinball Spreadsheet index; no library paths are
 sent. **Open listing** opens the record. A similar name, author or year does not
@@ -516,7 +525,7 @@ In **Games**, filter by **All games**, **Favorites** or **Recently played**.
 a PNG or GIF for the game; otherwise the app uses the backglass image or a
 bundled preview.
 
-**Remove pairing…** removes an entry. An unused app-cached card image is
+**Remove game…** removes an entry. An unused app-cached card image is
 deleted. Your source files, tables and ROM sets are kept.
 
 ### Cabinet mode

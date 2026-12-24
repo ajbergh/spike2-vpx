@@ -16,11 +16,13 @@ import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
-from spike2_vpx import (add_table_ui, backglass, batch_ui, cabinet, collection, community, dof, library_page,
+from spike2_vpx import (add_table_ui, advice, backglass, batch_ui, cabinet, collection, community, dof, library_page,
                         platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display, vpx)
 
 
 LAUNCH_STAGES = ("Checking files", "Opening VPX with VPMU")
+LAUNCH_NOTE = ("This window hides while you play and comes back when you close VPX. "
+               "The first start of a game can take a while.")
 BACKGROUND, SURFACE, TEXT, MUTED, ACCENT = "#11151c", "#1b2330", "#edf2f7", "#acbbcd", "#79ddc5"
 LCD_FULLSCREEN_MODE = "Borderless fullscreen"
 LCD_REGION_MODE = "Borderless region"
@@ -197,6 +199,8 @@ class PlayerWindow:
         ttk.Label(header, text=window_title(), style="Heading.TLabel").pack(side="left")
         ttk.Button(header, text="Cabinet mode  ·  F11", command=self.toggle_cabinet).pack(side="right")
         ttk.Button(header, text="Credits…", command=self.show_credits).pack(side="right", padx=(0, 8))
+        self.help_button = ttk.Button(header, text="Help", command=lambda: webbrowser.open(advice.GUIDE))
+        self.help_button.pack(side="right", padx=(0, 8))
         root.bind("<F11>", lambda _: self.toggle_cabinet())
         self.tabs = ttk.Notebook(page)
         self.tabs.pack(fill="both", expand=True)
@@ -208,7 +212,7 @@ class PlayerWindow:
         self.dof_page = ttk.Frame(self.tabs, padding=18)
         self.tabs.add(self.games_page, text="Games")
         self.library_page = ttk.Frame(self.tabs, padding=14)
-        self.tabs.add(self.library_page, text="Library")
+        self.tabs.add(self.library_page, text="Find files")
         self.tabs.add(self.tables_page, text="Supported Tables")
         self.tabs.add(self.setup_page, text="Setup")
         self.tabs.add(self.cabinet_page, text="Cabinet")
@@ -290,9 +294,9 @@ class PlayerWindow:
         ttk.Button(catalog_tools, text="Table listings", command=lambda: community.browse(self)).pack(side="left")
         manage = ttk.Frame(library)
         manage.pack(fill="x", pady=(10, 0))
-        self.batch_button = ttk.Button(manage, text="VPMU batch…", command=lambda: batch_ui.Dialog(self))
+        self.batch_button = ttk.Button(manage, text="Add many games…", command=lambda: batch_ui.Dialog(self))
         self.batch_button.pack(side="left")
-        self.remove_button = ttk.Button(manage, text="Remove pairing…", command=self.remove_game)
+        self.remove_button = ttk.Button(manage, text="Remove game…", command=self.remove_game)
         self.remove_button.pack(side="left", padx=(6, 0))
 
         detail = ttk.Frame(page)
@@ -305,15 +309,15 @@ class PlayerWindow:
         self.game_title.pack(anchor="w")
         self.game_facts = ttk.Label(hero, style="Hint.TLabel", wraplength=380, justify="left")
         self.game_facts.pack(anchor="w", pady=(4, 0))
-        image = self.image_frame = ttk.LabelFrame(detail, text="Prepare image", padding=10)
+        image = self.image_frame = ttk.LabelFrame(detail, text="Game software", padding=10)
         image.pack(fill="x", pady=(0, 8))
         images = ttk.Frame(image)
         images.pack(fill="x", pady=(8, 0))
-        self.image_button = ttk.Button(images, text="Import image…", command=self.choose_image)
+        self.image_button = ttk.Button(images, text="Import game software…", command=self.choose_image)
         self.image_button.pack(side="left", padx=(0, 8))
         self.folder_button = ttk.Button(images, text="Choose folder…", command=self.choose_folder)
         self.folder_button.pack(side="left", padx=(0, 8))
-        ttk.Button(images, text="Get image from Stern", command=self.get_image).pack(side="left")
+        ttk.Button(images, text="Get from Stern", command=self.get_image).pack(side="left")
 
         table = self.table_frame = ttk.LabelFrame(detail, text="Prepare table", padding=10)
         table.pack(fill="x", pady=(0, 8))
@@ -357,6 +361,7 @@ class PlayerWindow:
         self.launch_label = ttk.Label(detail, textvariable=self.launch_text, style="Hint.TLabel",
                                       wraplength=460, justify="left")
         self.launch_label.pack(anchor="w", pady=(5, 0))
+        self.launch_fix = ttk.Button(detail)  # shown under a failed start
         # shown in place of the panels above while no game is selected
         self.guide = ttk.Frame(detail)
         self.guide_steps = ttk.Label(self.guide, wraplength=440, justify="left")
@@ -1323,7 +1328,7 @@ class PlayerWindow:
             return "Add game…", lambda: add_table_ui.Wizard(self), ""
         if not Path(self.game.image).is_file():
             repair = lambda: self.choose_image(expected=self.game)
-            return "Locate image…", repair, "The saved image is missing. Locate it to restore this pairing."
+            return "Locate game software…", repair, "The saved game software is missing. Locate it to restore this pairing."
         if not self.game.vpmu_table:
             hint = f"Choose a ready-made VPMU table for {self.game.imported_set or self.game.name}."
             return "Choose table…", self.choose_table, hint
@@ -1445,7 +1450,7 @@ class PlayerWindow:
             self.show_game(game)
 
     def remove_game(self):
-        if not messagebox.askyesno("Remove pairing", f"Remove {self.game.name} from the library? "
+        if not messagebox.askyesno("Remove game", f"Remove {self.game.name} from the library? "
                                    "An unused cached image will be deleted; source image and table files stay in place.",
                                    parent=self.root):
             return
@@ -1453,14 +1458,14 @@ class PlayerWindow:
             kept_image = self.player.remove(self.game)
         except OSError as exc:
             self.reload_library()
-            messagebox.showerror("Remove pairing", str(exc), parent=self.root)
+            messagebox.showerror("Remove game", str(exc), parent=self.root)
             return
         self.reload_library()
         if kept_image:
-            self.summary.configure(text="Pairing removed. The cached image is in use and was kept; "
+            self.summary.configure(text="Game removed. The cached image is in use and was kept; "
                                         f"delete it later if you no longer need it: {kept_image}")
         else:
-            self.summary.configure(text="Pairing removed.")
+            self.summary.configure(text="Game removed.")
 
     @staticmethod
     def same_game(left, right):
@@ -1469,6 +1474,7 @@ class PlayerWindow:
     def show_game(self, game):
         if game != self.game and not self.same_game(game, self.game):
             self.launch_text.set("")
+            self.launch_fix.pack_forget()
         self.game = game
         for item, card in self.card_buttons:
             card.configure(style="SelectedCard.TButton" if game == item else "GameCard.TButton")
@@ -1628,7 +1634,7 @@ class PlayerWindow:
         stages = "\n".join(
             ("✓  " if step < index else "›  " if step == index else "     ") + stage
             for step, stage in enumerate(LAUNCH_STAGES))
-        self.launch_text.set(stages)
+        self.launch_text.set(f"{stages}\n\n{LAUNCH_NOTE}")
 
     def finish(self):
         while True:
@@ -1670,7 +1676,7 @@ class PlayerWindow:
                 extra(value)
             else:
                 self.summary.configure(text=str(value))
-                messagebox.showerror("SPIKE 2 VPX", str(value), parent=self.root)
+                messagebox.showerror("SPIKE 2 VPX", advice.explain(value)[0], parent=self.root)
             if kind == "error" and not self.checks:
                 self.reload_library(self.game)  # replace the "Checking…" cards
             self.file_snapshot = None  # only the reload right after its job may use it
@@ -2023,7 +2029,7 @@ class PlayerWindow:
             self.pair_table(game, game.vpmu_table)
             return
         except (OSError, ValueError) as exc:
-            messagebox.showerror("Before playing", str(exc), parent=self.root)
+            messagebox.showerror("Before playing", advice.explain(exc)[0], parent=self.root)
             self.update_buttons()
             return
         if warnings and not messagebox.askokcancel("VPMU script", "\n".join(warnings) + "\n\nContinue playing?",
@@ -2043,12 +2049,13 @@ class PlayerWindow:
         self.launching = True
         self.launch_error_game = None
         self.last_stage = "Checking files"
-        self.launch_text.set("›  Checking files")
+        self.launch_fix.pack_forget()
+        self.show_launch_progress()
 
         def done(code):
             self.launch_text.set("")
             if code:
-                failed(RuntimeError(f"VPX exited with code {code}. Open logs in Settings for details."))
+                failed(RuntimeError(f"VPX closed with an error (code {code}). The logs show why."))
             else:
                 self.summary.configure(text="Game ended.")
             updated = next((row for row in self.player.library() if row.title == game.title
@@ -2056,15 +2063,26 @@ class PlayerWindow:
             self.reload_library(updated)
 
         def failed(error):
-            text = str(error)
+            text, action = advice.explain(error)
             self.launch_error_game = game
-            self.summary.configure(text=text)
+            self.summary.configure(text=str(error))
             self.launch_text.set(f"Stopped at {self.last_stage.lower()}\n{text}")
             self.reload_library(self.game)
+            self.show_launch_fix(action)
 
         self.start(self.with_library_snapshot(lambda: self.player.play(game, self.report,
                                                                        display_changes=display_changes)),
                    done, f"Starting {game.name}…", failed)
+
+    def show_launch_fix(self, action):
+        label, command = {
+            "setup": ("Open Setup", lambda: self.open_tab(self.setup_page)),
+            "software": ("Import game software…", lambda: self.choose_image(expected=self.game)),
+            "table": ("Choose table…", self.choose_table),
+            "logs": ("Open logs", self.open_logs),
+        }[action]
+        self.launch_fix.configure(text=label, command=command)
+        self.launch_fix.pack(anchor="w", after=self.launch_label, pady=(6, 0))
 
     def attach_backglass(self):
         game = self.game

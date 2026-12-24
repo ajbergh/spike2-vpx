@@ -137,7 +137,7 @@ time in UTC and the workbook SHA-256. Review the generated
 `catalogs/CommunityPatches-*.json` and its external URLs before distribution.
 Keep the original workbook and editable share link private. The newest
 timestamp wins. Run `tests/test_community_patching.py` and check both tabs in
-**Library**.
+**Find files**.
 
 ## Refresh VPMU platform metadata
 

@@ -11,7 +11,7 @@ import zlib
 
 import pytest
 
-from spike2_vpx import add_table, cabinet, platforms, standalone, vpmu, vpmu_display, vpx
+from spike2_vpx import add_table, advice, cabinet, platforms, standalone, vpmu, vpmu_display, vpx
 from spike2_vpx.player import Game, Player
 from spike2_vpx_setup import Setup
 
@@ -884,3 +884,33 @@ def test_profiles_from_an_earlier_release_drop_the_disabled_backglass(player):
     player.setup.settings["display_profiles"] = {"Cabinet": {"lcd": "DISPLAY2", "backglass": "disabled"}}
     assert player.profiles() == {"Cabinet": {"lcd": "DISPLAY2"}}
     cabinet.resolve(player.profiles()["Cabinet"], SCREENS)
+
+
+def test_chosen_software_says_which_table_it_needs(tmp_path, rom):
+    path = write_set(tmp_path / "renamed.zip")
+    assert f"You need a VPMU table for {rom.name}." in advice.describe(path)
+    card = tmp_path / f"{rom.title}-{rom.version.replace('.', '_')}.Release.8G.sdcard.raw"
+    card.touch()
+    assert advice.describe(card).startswith("From its name")
+    assert not advice.describe(tmp_path / "missing.zip")
+    assert not advice.describe(write_set(tmp_path / "wrong.zip", b"nope"))
+
+
+def test_errors_say_where_the_fix_is():
+    for message, action in (("VPMU CRC check failed for game.", "software"),
+                            ("Choose a VPMU table for a set.", "table"),
+                            ("Choose a .vpx file.", "logs"),
+                            ("A VPMU file change was interrupted.", "setup")):
+        text, found = advice.explain(ValueError(message))
+        assert found == action and message in text
+
+
+def test_add_table_checks_the_player_before_the_import(player, tmp_path, monkeypatch):
+    table = tmp_path / "ready.vpx"
+    table.touch()
+    prepare = Mock()
+    monkeypatch.setattr(player, "prepare_image", prepare)
+    monkeypatch.setattr(player.setup, "vpx_executable", lambda: None)
+    with pytest.raises(ValueError, match="VPX & plugins"):
+        add_table.review(player, tmp_path / "card.raw", table, Mock())
+    prepare.assert_not_called()

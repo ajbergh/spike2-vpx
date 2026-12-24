@@ -382,6 +382,34 @@ class UnsavedChangesTest(unittest.TestCase):
                 reload.assert_called_once_with(game)
                 play.assert_called_once()
 
+    def test_add_game_waits_for_setup_and_says_so(self):
+        from spike2_vpx import add_table_ui
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            window.checks = {key: setup.Check("Ready", "") for key in setup.ROWS}
+            window.checks["vpmu"] = setup.Check("Missing", "")
+            wizard = add_table_ui.Wizard(window)
+            self.assertIn("VPMU plugin", wizard.error.cget("text"))
+            ready = {key: setup.Check("Ready", "") for key in setup.ROWS}
+            with patch.object(add_table_ui.standalone_ui, "Manager"), patch.object(wizard.win, "wait_window"), \
+                    patch.object(window, "start", side_effect=lambda work, done, *_: done(work())), \
+                    patch.object(window.setup, "checks", return_value=ready), \
+                    patch.object(window, "show_checks", side_effect=lambda checks: setattr(window, "checks", checks)):
+                wizard.plugins()
+            self.assertTrue(wizard.check_button.instate(["!disabled"]))
+            wizard.win.destroy()
+            window.checks = {**ready, "vpmu": setup.Check("Missing", "")}
+            wizard = add_table_ui.Wizard(window)
+            self.assertTrue(wizard.check_button.instate(["disabled"]))
+            wizard.fix.invoke()
+            self.assertFalse(wizard.win.winfo_exists())
+            self.assertEqual(window.tabs.select(), str(window.setup_page))
+
     def test_an_empty_games_page_says_what_to_do_next(self):
         root = self.desktop["tk"].Tk()
         root.withdraw()
