@@ -1,5 +1,5 @@
 {
-  "commit": "d6391d6965b7220476e6e4f7c55c3a65716e2b7c",
+  "commit": "99f7001f0f006cbff0e6b85d299d30b4dc15c793",
   "sets": {
     "gbust_117h": {
       "platform": "spike1",
@@ -3650,6 +3650,16 @@
       "title": "King Kong: Myth of Terror Island Pro 1.01.0",
       "files": {}
     },
+    "kkong_103h": {
+      "platform": "spike2",
+      "title": "King Kong: Myth of Terror Island LE 1.03.0",
+      "files": {}
+    },
+    "kkong_103": {
+      "platform": "spike2",
+      "title": "King Kong: Myth of Terror Island Pro 1.03.0",
+      "files": {}
+    },
     "jpark_116h": {
       "platform": "spike2",
       "title": "Jurassic Park LE 1.16.0",
@@ -3768,6 +3778,16 @@
     "ff_105": {
       "platform": "spike2",
       "title": "Foo Fighters Pro 1.05.0",
+      "files": {}
+    },
+    "ff_106h": {
+      "platform": "spike2",
+      "title": "Foo Fighters LE 1.06.0",
+      "files": {}
+    },
+    "ff_106": {
+      "platform": "spike2",
+      "title": "Foo Fighters Pro 1.06.0",
       "files": {}
     },
     "tmnt_159h": {
@@ -5418,6 +5438,34 @@
         ]
       }
     },
+    "halloween_119": {
+      "platform": "spooky",
+      "title": "Halloween (v1.19)",
+      "files": {
+        "game/code/uptest/main.x86_64": [
+          14720,
+          2366221745
+        ],
+        "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll": [
+          1021952,
+          276928037
+        ]
+      }
+    },
+    "ultraman_119": {
+      "platform": "spooky",
+      "title": "Ultraman: Kaiju Rumble! (v1.19)",
+      "files": {
+        "game/code/uptest/main.x86_64": [
+          14720,
+          2366221745
+        ],
+        "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll": [
+          1012224,
+          754314949
+        ]
+      }
+    },
     "acnc_1105": {
       "platform": "proc",
       "title": "Alice Cooper's Nightmare Castle (1.1.0.5)",
@@ -5519,6 +5567,70 @@
         "game/hw/launcher.py": [
           292,
           1542786756
+        ]
+      }
+    },
+    "tbl_115": {
+      "platform": "proc",
+      "title": "The Big Lebowski (1.15)",
+      "files": {
+        "game/code/config/machine.yaml": [
+          78473,
+          2641392369
+        ],
+        "game/code/start": [
+          4034789,
+          1672622057
+        ],
+        "game/code/start.py": [
+          985,
+          2325444915
+        ],
+        "game/code/dp/main.pyc": [
+          30973,
+          4165050380
+        ],
+        "game/code/game/main.pyc": [
+          53900,
+          2222027629
+        ],
+        "game/code/game/modes/mech/bowling_stepper.pyc": [
+          16871,
+          183222721
+        ]
+      }
+    },
+    "bop2_121": {
+      "platform": "proc",
+      "title": "Bride of Pinbot 2.0 (1.21)",
+      "files": {
+        "game/code/config/machine.yaml": [
+          27472,
+          2165415658
+        ],
+        "game/code/start.exe": [
+          4868217,
+          3202544355
+        ],
+        "game/code/start.py": [
+          473,
+          2144201873
+        ],
+        "game/code/dp/main.pyc": [
+          27772,
+          2257893460
+        ],
+        "game/code/game/main.pyc": [
+          33290,
+          4157908449
+        ],
+        "game/code/game/modes/launcher.pyc": [
+          12608,
+          260941521
+        ],
+        "game/code/pinmame/pinmamep.exe": [
+          5711872,
+          3846041218
         ]
       }
     },

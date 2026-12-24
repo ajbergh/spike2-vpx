@@ -34,13 +34,15 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
   [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
 - Drives [cabinet lighting and toys](Docs/User-Guide.md#expression-lighting-and-toys-from-the-game)
-  from SPIKE 2 games through DOF.
+  from SPIKE 2 games through DOF, and light strips from Tales of the Arabian
+  Nights, Pulp Fiction, Cactus Canyon and
+  [Rick and Morty's speakers](Docs/User-Guide.md#strip-lighting-on-other-machines).
 - Helps with a [table made for another version](Docs/User-Guide.md#tables-made-for-another-version)
   of your game.
 - [Exports launch scripts](Docs/User-Guide.md#export-a-front-end-launch-script)
   for front ends.
 
-[Chicago Gaming, Pedretti Gaming, Spooky Pinball and American Pinball](Docs/User-Guide.md#other-machines)
+[Chicago Gaming, Pedretti Gaming, Spooky, American and Dutch Pinball](Docs/User-Guide.md#other-machines)
 machines can use VPMU-ready tables too. SPIKE 1 supports ROM building only.
 
 ## Requirements

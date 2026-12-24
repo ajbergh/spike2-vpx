@@ -1,7 +1,7 @@
 """Give one launch a private DOF configuration driven by the game's own lights and coils.
 
 VPMU reports every light as a lamp and every coil as a solenoid, and VPX's DOF plugin receives
-both. The user's DirectOutput folder is copied, a row for the ROM set is added to the copy, and
+both. For machines outside SPIKE 2 only the light strips are changed. The user's DirectOutput folder is copied, a row for the ROM set is added to the copy, and
 only the private launch profile points at it. Tables, VPX settings and DOF files are not changed.
 """
 
@@ -89,6 +89,30 @@ class Lighting:
     left: tuple = ()  # pixels, bottom first
     right: tuple = ()
     speaker: tuple = ()
+
+
+def _pixel(red, green, blue):
+    return ({"R": red, "G": green, "B": blue},)
+
+
+# RGB lights of machines outside SPIKE 2, numbered as VPMU 1.4.1's drivers report them (src/cgc, src/wpc).
+# Only lights whose place VPMU documents are listed. A number starting with "s" is a solenoid's.
+MACHINES = {
+    # the averages of the side strips and of the speakers
+    "totanr": Lighting("side strips", _pixel(738, 741, 742), _pixel(743, 744, 745), _pixel(762, 763, 764)),
+    # the playfield's RGB GI, L98 on the left and L97 on the right
+    "pulpf": Lighting("playfield GI", _pixel(164, 163, 165), _pixel(161, 160, 162)),
+    # GI1 on the left, GI2 on the right
+    "ccr": Lighting("playfield GI", _pixel(118, 117, 116), _pixel(115, 114, 113)),
+    "rickmorty": Lighting("speaker lights", speaker=_pixel("s32", "s31", "s30")),
+}
+# The rows a remake can take its other effects from: the original machine's.
+ORIGINALS = {"totanr": "totan", "ccr": "cc"}
+
+
+def follows(rom):
+    """The lights listed for a machine outside SPIKE 2, or None."""
+    return MACHINES.get(rom.rsplit("_", 1)[0])
 
 
 def lamp_numbers(rom, devices):
@@ -270,11 +294,13 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     cabinet = dof_config.xml_root(cabinet_path)
     toys = {(toy.findtext("Name") or "").strip().casefold(): toy.tag.casefold()
             for toy in cabinet.findall("./Toys/*")}
-    devices = lamp_numbers(rom, read_devices())
+    machine = follows(rom)
+    devices = [] if machine else lamp_numbers(rom, read_devices())
     numbers = solenoids(devices)
-    lights = lighting(devices, blades_fitted=blades_fitted)
+    lights = machine or lighting(devices, blades_fitted=blades_fitted)
     # The set's own row, else the user's row for this game, whose other effects are kept.
-    donors = (rom, title, rom.rsplit("_", 1)[0])
+    prefix = rom.rsplit("_", 1)[0]
+    donors = (rom, title, prefix, *([ORIGINALS[prefix]] if prefix in ORIGINALS else []))
 
     target = Path(destination) / "directoutputconfig"
     target.mkdir(parents=True)
@@ -299,6 +325,8 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
             kind = toys.get(name.casefold(), "")
             rgb = bool(re.search(r"rgb|strip", kind))
             if role := output_role(name):
+                if machine:
+                    continue  # the row's own coil numbers are this machine's
                 value = _toy_cell(role, cells[column], devices, numbers, rgb)
                 if value is not None:
                     mechanical += value != "0"
@@ -321,7 +349,9 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     if not strips and not mechanical:
         return ""
     if zones.found:
-        (Path(destination) / "lights.txt").write_text(zones.text(), encoding="ascii")
+        # The tables of these machines may report their lights as only on or off.
+        (Path(destination) / "lights.txt").write_text(zones.text() + ("switched\n" if machine else ""),
+                                                      encoding="ascii")
 
     settings = source / "GlobalConfig_B2SServer.xml"
     if log:

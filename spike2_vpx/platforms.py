@@ -10,7 +10,7 @@ ALL = "All platforms"
 SPIKE2 = "Stern SPIKE 2"
 
 
-SPOOKY = "Spooky & American Pinball"
+SPOOKY = "Spooky, American & Dutch Pinball"
 NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "cgc": "Chicago Gaming", "pedretti": "Pedretti Gaming",
          "totan": "Pedretti Gaming", "spooky": SPOOKY, "proc": SPOOKY}
 
@@ -42,7 +42,7 @@ def built_in_vpmu(key):
 
 
 def loader(key):
-    """The system script a machine's tables use. Spooky and American Pinball tables load none."""
+    """The system script a machine's tables use. Spooky, American and Dutch Pinball tables load none."""
     if built_in_vpmu(key):
         return ""
     if key.startswith("pulpf_"):

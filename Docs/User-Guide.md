@@ -320,16 +320,16 @@ The bundled catalog entries for other manufacturers are for discovery only.
 
 ### Other machines
 
-Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball and
-American Pinball machines. See [Supported tables](Supported-Tables.md).
+Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
+American Pinball and Dutch Pinball machines. See [Supported tables](Supported-Tables.md).
 
-1. Install VPMU as described above. Use VPMU 1.3.0 or later.
+1. Install VPMU as described above. Use VPMU 1.4.1 or later.
 2. Get the ROM set:
    - **Chicago Gaming and Pedretti Gaming:** import an existing VPMU ZIP in
      **Games**, or select the set in **Supported Tables** and click
      **Build ROM set...**. Select the original software, or a Pedretti kit's
      card, game package and updates together, and choose a new ZIP filename.
-   - **Spooky Pinball and American Pinball:** make the set with **Add a game** in
+   - **Spooky, American and Dutch Pinball:** make the set with **Add a game** in
      VPMU, which handles their players, Python and passwords. Then import the
      ZIP in **Games**.
 3. Use **Choose table…** with a ready-made table for that set. Its script must
@@ -455,6 +455,31 @@ app. Uninstalling the app removes it.
 Blade lighting needs VPMU 1.2.13 or later; with an older VPMU the side strips follow
 the next source in that list. The log in **Settings** records what
 each launch drives, or why nothing was added.
+
+### Strip lighting on other machines
+
+These games also drive strips from their own RGB lights, with the same plugin
+and colors. Only the strips change: toys keep your own rules, taken from the
+original machine's row for Tales of the Arabian Nights (`totan`) and Cactus
+Canyon (`cc`).
+
+| Game | Side strips | Speaker ring |
+| --- | --- | --- |
+| Tales of the Arabian Nights (Pedretti) | The machine's two side strips | The speaker lights |
+| Pulp Fiction | Left and right playfield GI | Your own rule |
+| Cactus Canyon (remake) | Left and right GI | Your own rule |
+| Rick and Morty | Your own rule | The speaker lights |
+
+VPMU reports one color for each of these, so a strip shows one color along its
+whole length. The table has to take lamp levels (`UseVPMModSol = 2`) for
+brightness and fades. Without that, Pulp Fiction and Cactus Canyon colors are
+shown at full brightness or off, and the Tales of the Arabian Nights strips stay
+dark.
+
+Other games keep your own strip rules. VPMU reports no RGB lights for the
+Medieval Madness, Attack From Mars and Monster Bash remakes, FunHouse 2.0 or
+Whirlwind, and does not say where the lights of the other Spooky, American and
+Dutch Pinball games are.
 
 ## Play in VR
 

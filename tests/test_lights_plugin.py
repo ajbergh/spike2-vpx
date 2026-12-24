@@ -42,8 +42,9 @@ class Event(c.Structure):
 class Host:
     """Just enough of VPX's message API for one plugin."""
 
-    def __init__(self, zones, levels):
+    def __init__(self, zones, levels, solenoids=()):
         self.zones, self.levels = zones, levels
+        self.solenoids = dict(solenoids)
         self.ids, self.subscribers, self.events = {}, {}, []
         self.getters = []
         self.definitions = (StateDef * len(levels))()
@@ -52,6 +53,12 @@ class Host:
                 result, bytes([self.levels[number]]), 1))
             self.getters.append(getter)
             self.definitions[index] = StateDef(mappingId=number, dataFormat=1, get=getter)
+        self.drivers = (StateDef * len(self.solenoids))()
+        for index, number in enumerate(self.solenoids):
+            getter = GET_STATE(lambda _, result, number=number: c.memmove(
+                result, bytes([self.solenoids[number]]), 1))
+            self.getters.append(getter)
+            self.drivers[index] = StateDef(mappingId=number, dataFormat=1, get=getter)
         signatures = [
             (c.c_uint, c.c_char_p), (None, c.c_uint32, c.c_void_p), (c.c_uint, c.c_char_p, c.c_char_p),
             (None, c.c_uint32, c.c_uint, c.c_void_p, c.c_void_p), (None, c.c_uint, c.c_void_p, c.c_void_p),
@@ -81,9 +88,10 @@ class Host:
         if message == self.ids.get(("Controller", "GetStateSrc:1")):
             query = GetStateSrc.from_address(data)
             if query.max:
-                # resId 10 is the VPinMAME lamp group.
+                # resId 10 is the VPinMAME lamp group, 8 the solenoid group.
                 query.entries[0] = StateSrc(id=10 << 32, nStates=len(self.levels), states=self.definitions)
-            query.count = 1
+                query.entries[1] = StateSrc(id=8 << 32, nStates=len(self.solenoids), states=self.drivers)
+            query.count = 2
         elif message == self.ids.get(("B2S", "OnStateChange:1")):
             event = Event.from_address(data)
             self.events.append((chr(event.type), event.index, event.value))
@@ -123,6 +131,26 @@ def test_the_plugin_sends_dof_events_for_lamp_changes(tmp_path):
 
         host.levels.update({1: 0})
         assert host.frame() == {30000: 0, 30008: 0}
+    finally:
+        dll.Spike2LightsPluginUnload()
+
+
+@needs_dll
+def test_solenoid_lights_and_tables_that_only_switch_them(tmp_path):
+    zones = tmp_path / "zones.txt"
+    zones.write_text("zone 30000 100 s32,s31,s30\nzone 30008 100 32,31,30\nswitched\n")
+    host = Host(zones, dict.fromkeys((30, 31, 32), 0), dict.fromkeys((30, 31, 32), 0))
+    dll = c.CDLL(str(DLL))
+    dll.Spike2LightsPluginLoad(1, c.byref(host.api))
+    try:
+        host.emit("VPX", "OnGameStart:1")
+        host.solenoids.update({32: 1})  # on or off only: on is full brightness
+        assert host.frame() == {30000: 255}  # red, and the lamps of the same numbers stay apart
+
+        host.solenoids.update({32: 0, 30: 128})  # a level: from now on 1 is nearly dark
+        assert host.frame() == {30000: 0, 30005: 136}
+        host.solenoids.update({30: 0, 31: 1})
+        assert host.frame() == {30005: 0, 30003: 17}
     finally:
         dll.Spike2LightsPluginUnload()
 

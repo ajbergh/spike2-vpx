@@ -773,7 +773,7 @@ class Player:
         progress("Opening VPX with VPMU", False)
         with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
-            if not platforms.external(rom.name):
+            if not platforms.external(rom.name) or dof_overlay.follows(rom.name):
                 self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"))
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
                 progress("Playing in Visual Pinball X with VPMU", True)
