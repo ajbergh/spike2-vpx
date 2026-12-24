@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 CATALOGS = Path(__file__).resolve().parents[1] / "catalogs"
-ALL = "All platforms"
+ALL_MAKERS = "All manufacturers"
 SPIKE2 = "Stern SPIKE 2"
 
 
@@ -22,9 +22,19 @@ def data(folder=CATALOGS):
     return NAMES, json.loads(path.read_bytes()) if path.is_file() else {}
 
 
-def options():
-    names, _ = data()
-    return (ALL, *sorted(set(names.values())))
+def manufacturer(key):
+    """Who made the machine. The catalog's platforms group several makers together."""
+    platform = machine(key).get("platform", "")
+    if platform in ("spooky", "proc"):
+        prefix = key.split("_")[0]
+        return {"houdini": "American Pinball", "hotwheels": "American Pinball",
+                "tbl": "Dutch Pinball", "bop2": "Dutch Pinball"}.get(prefix, "Spooky Pinball")
+    return {"spike1": "Stern", "spike2": "Stern", "cgc": "Chicago Gaming",
+            "pedretti": "Pedretti Gaming", "totan": "Pedretti Gaming"}.get(platform, "Other")
+
+
+def manufacturers():
+    return (ALL_MAKERS, *sorted({manufacturer(key) for key in data()[1].get("sets", {})}))
 
 
 def machine(key):

@@ -8,7 +8,7 @@ import zlib
 
 import pytest
 
-from spike2_vpx import collection, community, matching, platforms, vpmu
+from spike2_vpx import platforms, vpmu
 from spike2_vpx.player import Game, Player
 from spike2_vpx_setup import Setup
 
@@ -113,28 +113,3 @@ def test_funhouse_requires_kit_files(machine):
         archive.writestr("root/program", b"demo")
     with pytest.raises(ValueError, match="kit card"):
         vpmu.inspect_set(source)
-
-
-def test_rank_patches_sets_and_local_filenames():
-    game = Game("godzilla_le", "card.raw")
-    key = "godzilla_116h"
-    rows = [
-        community.Listing("VPMU", "Godzilla Pro", "", "", rom="godzilla_116"),
-        community.Listing("Patches & Maps", "Bonus", "Godzilla / Pro", ""),
-        community.Listing("Tables", "Custom VPX", "Godzilla / LE", ""),
-        community.Listing("VPMU", "Godzilla LE", "", "", rom=key),
-        community.Listing("Tables", "Other game", "Unrelated / LE", ""),
-    ]
-    local = collection.Asset("VPX", "Custom VPX.vpx")
-    ranked = matching.recommendations(game, key, rows, [local])
-    assert [r[1] for r in ranked] == ["Set matches", "Local filename", "Other edition", "Set mismatch"]
-    assert ranked[1][2] == local
-    assert matching.recommendations(game, key, rows, [local, local])[1][2] is None
-    assert matching.local_match(game, key, collection.Asset("VPX", "Godzilla Limited Edition.vpx")) == "Name only"
-    assert matching.local_match(game, key, collection.Asset("VPX", "wrong.vpx", rom="godzilla_116")) == "Set mismatch"
-    assert not matching.local_match(game, key, collection.Asset("VPX", "NotGodzilla.vpx"))
-
-
-@pytest.mark.parametrize("title", ["_", "--"])
-def test_recommendations_accept_titles_without_alphanumeric_characters(title):
-    assert matching.recommendations(Game(title, "card.raw"), "", [], []) == []

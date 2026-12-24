@@ -16,7 +16,7 @@ dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
 - [Prepare multiple games](#prepare-multiple-games)
 - [Supported tables](Supported-Tables.md)
 - [VPX and plugins](#vpx-and-plugins)
-- [Library and local discovery](#library-and-local-discovery)
+- [Other machines](#other-machines)
 - [Cabinet displays](#cabinet-displays)
 - [DirectOutput (DOF)](#cabinet-light-strips-through-dof)
 - [Play in VR](#play-in-vr)
@@ -193,9 +193,8 @@ the table outside the app still runs the old copy, so delete it after an update.
 
 The app looks for ROM sets VPMU can play in the `roms` folder under VPX's
 **PinMAME Folder** (PinMAME plugin settings, VPX 10.9). SPIKE 2, Chicago Gaming
-and Pedretti sets appear in **Games** as **Installed … · Needs table**, and
-**Supported Tables** marks them **Installed**; choose **Installed ROMs** there to
-show only those. Select the game and **Choose table…** to add it to your library.
+and Pedretti sets appear in **Games** as **Installed … · Needs table**. Select
+the game and **Choose table…** to add it to your library.
 
 Detection reads ZIP directories only and changes nothing. A set must be stored
 (uncompressed), complete and named after the set, such as `dpool_116.zip`.
@@ -292,50 +291,7 @@ Copies and profiles live under `standalone` in the app data folder. Downloads
 come from [VPX](https://github.com/vpinball/vpinball/releases) and
 [VPMU](https://github.com/VPMUnleashed/vpmu/releases).
 
-## Library and local discovery
-
-**Find files** shares the selected game with **Games**. Select **Scan folders...**,
-add your table, card, ROM and patch folders, then **Scan now**. Scanning reads
-metadata and table scripts without running them or changing the folders.
-Unreadable files are listed under **Scan errors**. Removing a folder from the
-list only changes the index.
-
-The view selector offers:
-
-- **Related files**: files connected to the selected game. A saved pairing, a
-  script declaration and a suggested filename are different kinds of evidence.
-  A title alone cannot identify the correct edition or patch revision.
-- **All local files**: tables, cards and ROM sets, including
-  unpaired ones. Use **Verify and import** on a card or ROM set.
-- **Catalog matches**: catalog entries ranked for the selected game.
-- **Platform catalog**: VPMU sets and community entries, filtered by platform.
-- **Community patches**: see [Community patches](#community-patches).
-
-Row actions include **Pair VPMU** and **Change table...**. **Pairing history** offers previous pairings for the selected
-image with **Verify and restore**. It does not roll back file edits. The app
-keeps the last 100 changes, outside the library backup.
-
-### Table listings
-
-**Table listings...** in **Find files** opens a
-searchable catalog. **Local** rows are your paired tables. **Refresh VPS**
-retrieves the public Virtual Pinball Spreadsheet index; no library paths are
-sent. **Open listing** opens the record. A similar name, author or year does not
-establish that a table will work.
-
-### Community patches
-
-Choose **Community patches** in the Library view selector to search the
-**Tables** and **Patches & Maps** tabs of a dated community workbook snapshot.
-**View details** shows notes and the worksheet row. Click a **Source URL** or
-**Open release page** to open it, or click the URL at the bottom to copy it.
-**ID conflict** means a VPU file number and the listed title disagree; check the
-source before choosing a file. Community reports are not local test results. The
-app does not download the linked files.
-
-The bundled catalog entries for other manufacturers are for discovery only.
-
-### Other machines
+## Other machines
 
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
 American Pinball and Dutch Pinball machines. See [Supported tables](Supported-Tables.md).

@@ -16,7 +16,7 @@ import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
-from spike2_vpx import (add_table_ui, advice, backglass, batch_ui, cabinet, collection, community, dof, library_page,
+from spike2_vpx import (add_table_ui, advice, backglass, batch_ui, cabinet, collection, community, dof,
                         platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display, vpx)
 
 
@@ -206,8 +206,6 @@ class PlayerWindow:
         self.cabinet_page = ttk.Frame(self.tabs, padding=18)
         self.dof_page = ttk.Frame(self.tabs, padding=18)
         self.tabs.add(self.games_page, text="Games")
-        self.library_page = ttk.Frame(self.tabs, padding=14)
-        self.tabs.add(self.library_page, text="Find files")
         self.tabs.add(self.tables_page, text="Supported Tables")
         self.tabs.add(self.setup_page, text="Setup")
         self.tabs.add(self.cabinet_page, text="Cabinet")
@@ -225,7 +223,6 @@ class PlayerWindow:
 
         self.build_games()
         self.build_supported_tables()
-        self.collection = library_page.LibraryPage(self, self.library_page)
         self.build_setup()
         self.build_cabinet()
         self.dof = dof.DofPage(
@@ -377,17 +374,12 @@ class PlayerWindow:
         ttk.Label(header, text="Supported Tables", style="Section.TLabel").pack(side="left")
         self.catalog_add = ttk.Button(header, text="Add game…", command=self.add_selected_table)
         self.catalog_add.pack(side="right")
-        self.table_support = ttk.Combobox(header, values=readiness.FILTERS, state="readonly", width=23)
-        self.table_support.current(0)
-        self.table_support.pack(side="right", padx=10)
-        self.table_support.bind("<<ComboboxSelected>>", self.filter_supported_tables)
-        ttk.Label(header, text="Show").pack(side="right")
-        ttk.Label(page, text="Browse VPMU ROM sets. VPX plays every machine here except SPIKE 1.",
+        ttk.Label(page, text="The ROM sets VPMU supports. Choose your game, then Add game.",
                   style="Hint.TLabel").pack(anchor="w", pady=(4, 10))
         search = ttk.Frame(page)
         search.pack(fill="x", pady=(0, 8))
         self.table_filter = tk.StringVar()
-        self.table_platform = ttk.Combobox(search, values=platforms.options(), state="readonly", width=18)
+        self.table_platform = ttk.Combobox(search, values=platforms.manufacturers(), state="readonly", width=20)
         self.table_platform.current(0)
         self.table_platform.pack(side="left")
         self.table_platform.bind("<<ComboboxSelected>>", self.filter_supported_tables)
@@ -396,12 +388,12 @@ class PlayerWindow:
                                                                padx=(10, 0))
         results = ttk.Frame(page)
         results.pack(fill="both", expand=True)
-        self.machines, _ = community.platform_listings()
+        self.machines = community.platform_listings()
         self.availability = readiness.Library((), {}, self.releases.profile, file_exists)
-        columns = ("platform", "table", "identifier", "support")
+        columns = ("maker", "table", "identifier")
         self.catalog = ttk.Treeview(results, columns=columns, show="headings", selectmode="browse")
-        for key, label, width in (("platform", "Platform", 230), ("table", "Game", 230),
-                                  ("identifier", "Set", 152), ("support", "Status", 156)):
+        for key, label, width in (("maker", "Manufacturer", 190), ("table", "Game", 420),
+                                  ("identifier", "ROM set", 160)):
             self.catalog.heading(key, text=label)
             self.catalog.column(key, width=width, stretch=key == "table")
         scroll = ttk.Scrollbar(results, orient="vertical", command=self.catalog.yview)
@@ -422,27 +414,18 @@ class PlayerWindow:
 
     def filter_supported_tables(self, *_):
         terms = self.table_filter.get().replace("_", " ").casefold().split()
-        choice = self.table_support.get()
-        platform = self.table_platform.get()
+        chosen = self.table_platform.get()
         selected = self.catalog.selection()
         self.catalog_rows = {}
         self.catalog.delete(*self.catalog.get_children())
-        for key, row, system, title, identifier, label in community.table_catalog(self.machines):
-            if platform not in (platforms.ALL, system):
+        for key, row, maker, title, identifier in community.table_catalog(self.machines):
+            if chosen not in (platforms.ALL_MAKERS, maker):
                 continue
-            if not self.availability.matches(row, choice):
-                continue
-            description = f"{system} {title} {identifier} {label} {row.context} {row.detail} {row.rom}"
+            description = f"{maker} {row.platform} {title} {identifier} {row.detail}"
             if not all(term in description.replace("_", " ").casefold() for term in terms):
                 continue
-            if row.rom in self.availability.playable:
-                label = "Ready to play"
-            elif row.rom in self.availability.installed | self.availability.images:
-                label = "Installed"
-            elif label != "ROM builder only":
-                label = "Not added"
             self.catalog_rows[key] = row
-            self.catalog.insert("", "end", iid=key, values=(system, title, identifier, label))
+            self.catalog.insert("", "end", iid=key, values=(maker, title, identifier))
         if selected and selected[0] in self.catalog_rows:
             self.catalog.selection_set(selected[0])
         self.show_supported_table()
@@ -1244,7 +1227,6 @@ class PlayerWindow:
         return all(key in self.checks and self.checks[key].state == "Ready" for key in keys)
 
     def update_buttons(self):
-        self.collection.busy()
         image = vpmu.BUILDER.is_file()
         has_table = self.game and self.game.vpmu_table and Path(self.game.vpmu_table).is_file()
         states = (
@@ -1369,8 +1351,6 @@ class PlayerWindow:
         self.tabs.select(page)
 
     def tab_changed(self, _event):
-        if self.tabs.select() == str(self.library_page):
-            self.collection.refresh()
         if self.tabs.select() == str(self.cabinet_page):
             self.refresh_screens()
         if self.tabs.select() == str(self.dof_page):
@@ -1396,9 +1376,7 @@ class PlayerWindow:
         finally:
             self.presence = None
         self.reload_cabinet(select)
-        if self.tabs.select() == str(self.library_page):
-            self.collection.refresh()
-        elif self.tabs.select() == str(self.tables_page):
+        if self.tabs.select() == str(self.tables_page):
             self.filter_supported_tables()
 
     def games_in_view(self):

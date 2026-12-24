@@ -29,7 +29,6 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   [Add game](Docs/User-Guide.md#add-a-game) or many at once with
   [batch Prepare](Docs/User-Guide.md#prepare-multiple-games). Tables that
   Pinball Asset Decryptor already converted to VPMU pair the same way.
-- Indexes your files in the [Library](Docs/User-Guide.md#library-and-local-discovery).
 - Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
   sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
   [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.

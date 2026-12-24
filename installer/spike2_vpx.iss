@@ -27,8 +27,6 @@ ConfirmUninstall=Remove %1 and its local settings and game library? Scores and s
 
 [Files]
 Source: "{#ProjectDir}\catalogs\vpmu.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
-Source: "{#ProjectDir}\catalogs\CommunityPatches-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
-Source: "{#ProjectDir}\catalogs\VRRooms-*.json"; DestDir: "{app}\catalogs"; Flags: ignoreversion
 Source: "{#VpmuBuilderDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "{#AppVersionFile}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\Spike2Vpx.pyw"; DestDir: "{app}"; Flags: ignoreversion

@@ -115,29 +115,15 @@ the compatibility tests. A new revision requires review. Nothing is pushed or
 installed.
 
 ```powershell
-python tools/vpmu/sync.py --stage .venv/review-next --vps
+python tools/vpmu/sync.py --stage .venv/review-next
 ```
 
-The output must be a new directory. Add `--workbook` with a community XLSX,
-`--rooms` with a complete VRRooms listing, or `--builder` with the current
-pinned executable. The VPS refresh stays in cache and is excluded from
-distribution. Review `review.json`, the changes in the staged tools and
-catalogs, and upstream licenses. For a changed VPMU revision, build the staged
-CMake sources, update the reviewed pin in the checkout, then regenerate the
-machine catalog with `platform_catalog.py`. Keep the previous snapshots until
-their replacements have been checked.
-
-## Refresh the community workbook snapshot
-
-Export the community-maintained workbook as XLSX and run
-`python tools/vpmu/community_snapshot.py "path/to/community.xlsx"` from the
-repository root. The exporter reads both named sheets, checks headers, resolves
-cell hyperlinks and converts Excel dates to ISO dates. It records the capture
-time in UTC and the workbook SHA-256. Review the generated
-`catalogs/CommunityPatches-*.json` and its external URLs before distribution.
-Keep the original workbook and editable share link private. The newest
-timestamp wins. Run `tests/test_community_patching.py` and check both tabs in
-**Find files**.
+The output must be a new directory. Add `--builder` with the current pinned
+executable. Review `review.json`, the changes in the staged tools and catalogs,
+and upstream licenses. For a changed VPMU revision, build the staged CMake
+sources, update the reviewed pin in the checkout, then regenerate the machine
+catalog with `platform_catalog.py`. Keep the previous snapshots until their
+replacements have been checked.
 
 ## Refresh VPMU platform metadata
 

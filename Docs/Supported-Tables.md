@@ -16,9 +16,7 @@ script loads the game through VPMU and names a set your game software builds.
    against your ROM set.
 
 A listing in either place means the set is known. It does not mean a table has
-been published or tested for it. The **Community patches** view in
-[Library](User-Guide.md#community-patches) lists community reports, which are
-not local test results.
+been published or tested for it.
 
 ## Stern SPIKE 2 ROM sets
 
@@ -92,7 +90,7 @@ is about 7 GB, so importing it takes a while.
 
 ## SPIKE 1
 
-SPIKE 1 machines appear in **Supported Tables** as **ROM builder only**. The app
+SPIKE 1 machines appear in **Supported Tables** marked **(ROM building only)**. The app
 can build their ROM sets but cannot play them.
 
 [Back to the user guide](User-Guide.md#prepare-and-play)
