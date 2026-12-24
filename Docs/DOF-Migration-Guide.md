@@ -15,7 +15,7 @@ configuration.
 
 ## Quick start
 
-1. In **Setup**, select **Choose VPX…** and pick `VPinballX_BGFX64.exe`.
+1. In **Setup**, open the **Visual Pinball X** list, select **Browse for VPX…** and pick `VPinballX_BGFX64.exe`.
 2. When the **DirectOutput (DOF)** row reports **Legacy DOF detected**, click
    **Import existing configuration…** (or open the **DOF** tab).
 3. Review the plan (import source, destination, file operations, VPX 10.9 INI

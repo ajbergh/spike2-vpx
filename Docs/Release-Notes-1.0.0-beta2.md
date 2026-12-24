@@ -1,7 +1,8 @@
 # SPIKE 2 VPX 1.0.0-beta2
 
-The second beta of SPIKE 2 VPX 1.0. It moves to VPMU 1.4.1 and adds strip
-lighting for some machines outside SPIKE 2.
+The second beta of SPIKE 2 VPX 1.0. It moves to VPMU 1.4.1, adds strip
+lighting for some machines outside SPIKE 2, and makes it clearer what to do
+next, from first run to Play.
 
 **If you play with UnSpike, stay on 0.9.2** until you have a VPMU table for each
 of your games.
@@ -28,15 +29,41 @@ of your games.
   - Pulp Fiction and the Cactus Canyon remake: side strips follow the left and
     right playfield GI.
   - Rick and Morty: speaker ring.
+- **Setup** checks the VPMU plugin and the ROM folder as well as VPX.
+- **Add game** says what Setup still needs, and which game and ROM set your
+  table must match. For a card image this comes from the file name.
+- Common errors say what to do, with a button to Setup, another file or the
+  logs.
+- A **Help** button that opens the user guide.
 
 ### Changed
 
 - The app downloads VPMU 1.4.1.
+- An empty **Games** page shows three steps and one button for the next one.
+- **VPX & plugins** opens with one button for the next step. The rest is under
+  **Show advanced options**.
+- **Add game** replaces the other names for adding a game. **VPMU batch** is now
+  **Add many games**, and **Remove pairing** is now **Remove game**.
+- **Supported Tables** lists the manufacturer, game and ROM set. It no longer
+  marks installed sets or filters by status.
+- **Setup** has one **Visual Pinball X** list. Choose **Browse for VPX…** in it
+  to pick another player.
+- **DOF** shows status and warnings. Paths and controllers are under **View
+  diagnostics**.
+- **Cabinet** shows the embedded LCD editor only when the LCD is drawn in the
+  table.
+
+### Removed
+
+- The **Library** tab, with folder scanning, pairing history and community
+  patches.
+- **Table listings**, including the online table search.
 
 ## Upgrading
 
 Run the installer over 1.0.0-beta, then install VPMU 1.4.1 from **VPX &
-plugins...**. Your library is kept.
+plugins…**. Your games are kept. If Setup now reports the ROM folder, set
+**PinMAME Folder** in VPX's PinMAME plugin settings.
 
 Coming from 0.9.2 or earlier, read the
 [1.0.0-beta notes](Release-Notes-1.0.0-beta.md) and
@@ -51,6 +78,7 @@ first.
   levels (`UseVPMModSol = 2`) for brightness and fades; without that the Tales of
   the Arabian Nights strips stay dark.
 - The newly added sets have not been played with this app.
+- The new start and error messages have not been tried with a real VPX start.
 - DOF lighting, toys and the cabinet strip plugin have had little testing on
   real cabinet hardware.
 - Upgrading a real library with UnSpike games has not been tried.
