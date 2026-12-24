@@ -19,7 +19,7 @@ license terms.
 ## VPMU ROM builder
 
 The Windows build links the BSD-3-Clause marked ROM builder and helper
-sources from [VPMU](https://github.com/VPMUnleashed/vpmu/tree/v1.3.0/src/vpmu-app)
+sources from [VPMU](https://github.com/VPMUnleashed/vpmu/tree/v1.4.1/src/vpmu-app)
 with its zlib, infback9 and LZMA SDK dependencies. The installer includes
 the upstream license and third-party notices under licenses/vpmu.
 The VPMU emulator and VPX plugin are not part of the installer. Users install
@@ -74,6 +74,6 @@ This notice was informed by the
 [upstream PAD legal guide](https://github.com/davidvanderburgh/pinball-asset-decryptor/blob/main/docs/guide/legal.md).
 
 The offline machine index catalogs/vpmu.json is derived from the pinned
-[VPMU ROM builder set tables](https://github.com/VPMUnleashed/vpmu/tree/d6391d6965b7220476e6e4f7c55c3a65716e2b7c/src/vpmu-app/rombuild).
+[VPMU ROM builder set tables](https://github.com/VPMUnleashed/vpmu/tree/99f7001f0f006cbff0e6b85d299d30b4dc15c793/src/vpmu-app/rombuild).
 It includes release names, set identifiers and file metadata. The installer
 carries VPMU's license and notices in licenses/vpmu. No ROMs are included.

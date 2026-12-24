@@ -26,7 +26,7 @@ def export(builder):
             current["files"][key] = [int(first), int(second)]
         else:
             raise ValueError(f"Invalid platform record {line}")
-    if not {"gbust_117", "godzilla_117h", "pulpf_102", "fh2_11", "evildead_261030", "totanr_0992", "houdini_211025"} <= sets.keys():
+    if not {"gbust_117", "godzilla_117h", "pulpf_102", "fh2_11", "evildead_261030", "totanr_0992", "houdini_211025", "tbl_115"} <= sets.keys():
         raise ValueError("Missing platform data from VPMU")
     return dict(commit=revision, sets=sets)
 

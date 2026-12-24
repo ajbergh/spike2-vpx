@@ -162,6 +162,39 @@ def test_session_copy_drives_game_coils_and_leaves_the_users_files_alone(tmp_pat
     assert sorted(p.name for p in base.iterdir()) == ["Cabinet.xml", "directoutputconfig30.ini"]
 
 
+def test_other_machines_change_only_the_strips_and_borrow_the_originals_row(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    base.mkdir(parents=True)
+    toys = ["Flipper Left", "Left Side", "Right Side", "Speaker Ring"]
+    (base / "Cabinet.xml").write_text(
+        "<Cabinet><Toys>" + "".join(f"<LedStrip><Name>{name}</Name></LedStrip>" for name in toys[1:])
+        + "<LedWizEquivalent><LedWizNumber>30</LedWizNumber><Outputs>" + "".join(
+            f"<LedWizEquivalentOutput><OutputName>{name}</OutputName><LedWizEquivalentOutputNumber>{port}"
+            "</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>" for port, name in enumerate(toys, start=1))
+        + "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\ntotan,S46 M100,E1 Red,E2 Red,E3 Red\n")
+
+    def unread():
+        raise AssertionError("only a SPIKE 2 game has a program to read")
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "totanr_0992", "Tales", unread)
+
+    staged = (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text()
+    row = next(line for line in staged.splitlines() if line.startswith("totanr_0992,")).split(",")
+    assert row[1] == "S46 M100"  # the original's coil, not renumbered or silenced
+    assert [cell.split()[0] for cell in row[2:]] == ["E30000", "E30008", "E30016"]
+    assert (tmp_path / "out/lights.txt").read_text() == (
+        "zone 30000 100 738,741,742\nzone 30008 100 743,744,745\nzone 30016 25 762,763,764\nswitched\n")
+    assert summary == "0 toy and button outputs, 3 light strips from side strips"
+
+
+def test_only_machines_with_located_lights_are_followed():
+    assert dof_overlay.follows("pulpf_104").left != dof_overlay.follows("pulpf_104").right
+    assert dof_overlay.follows("ccr_117") and dof_overlay.follows("rickmorty_230322").speaker
+    for unlisted in ("mmr_300", "fh2_11", "evildead_261030", "tbl_115", "godzilla_117"):
+        assert dof_overlay.follows(unlisted) is None
+
+
 def test_no_cabinet_means_no_session_copy_and_no_program_read(tmp_path):
     def unread():
         raise AssertionError("read the game program")

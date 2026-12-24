@@ -1,6 +1,6 @@
 // SPIKE 2 VPX's cabinet strip plugin for Visual Pinball X.
 //
-// Reads the lamp brightness that the VPMU plugin reports, works out the color and brightness of
+// Reads the lamp and solenoid brightness that the VPMU plugin reports, works out the color and brightness of
 // each part of a cabinet strip, and sends them to VPX's DOF plugin as "E" events. The app writes
 // the zones file and the DOF rows for each launch. Tables and DOF files are not changed.
 //
@@ -37,6 +37,8 @@ namespace Spike2Lights {
 // red, orange, yellow, green, cyan, blue, purple, white: the order of a zone's E numbers
 constexpr int COLOURS = 8;
 constexpr int WHITE = COLOURS - 1;
+// marks a solenoid's number among the lamp numbers
+constexpr uint32_t SOLENOID = 0x80000000u;
 
 struct Pixel { uint32_t lamp[3]; };
 struct Zone { int first; int percent; std::vector<Pixel> pixels; };
@@ -49,6 +51,9 @@ static unsigned int onFrameId, onGameStartId, onGameEndId, onSourcesId, getSourc
 static std::vector<Zone> zones;
 static std::unordered_map<uint32_t, Lamp> lamps;
 static std::unordered_map<int, int> sent; // E number -> value
+// A table that does not ask for levels reports each light as 0 or 1: the zones file says "switched" for
+// games whose tables may do that. Once any level above 1 is seen, 1 is a level like any other.
+static bool switched, levelled;
 static std::chrono::steady_clock::time_point lastFrame, lastRefresh;
 
 MSGPI_STRING_VAL_SETTING(zonesProp, "Zones", "Zones file", "Written by SPIKE 2 VPX for each game", false, "", 2048);
@@ -98,6 +103,7 @@ static void zoneColour(const uint8_t* levels, int pixels, int percent, int& colo
 }
 
 // zone <first E number> <brightness percent> <red,green,blue lamp numbers>...
+// A number starting with s is a solenoid's.
 static std::vector<Zone> readZones(const std::filesystem::path& path)
 {
    std::vector<Zone> result;
@@ -106,12 +112,24 @@ static std::vector<Zone> readZones(const std::filesystem::path& path)
    while (std::getline(file, line)) {
       std::istringstream words(line);
       std::string keyword, pixel;
+      if (line.rfind("switched", 0) == 0)
+         switched = true;
       Zone zone {};
       if (!(words >> keyword >> zone.first >> zone.percent) || keyword != "zone")
          continue;
       while (words >> pixel) {
          Pixel p {};
-         if (sscanf_s(pixel.c_str(), "%u,%u,%u", &p.lamp[0], &p.lamp[1], &p.lamp[2]) == 3)
+         std::istringstream numbers(pixel);
+         std::string number;
+         int found = 0;
+         for (; found < 3 && std::getline(numbers, number, ','); found++) {
+            const bool solenoid = !number.empty() && number[0] == 's';
+            uint32_t value;
+            if (sscanf_s(number.c_str() + (solenoid ? 1 : 0), "%u", &value) != 1)
+               break;
+            p.lamp[found] = value | (solenoid ? SOLENOID : 0);
+         }
+         if (found == 3)
             zone.pixels.push_back(p);
       }
       if (!zone.pixels.empty())
@@ -132,12 +150,13 @@ static void refreshLamps()
    msgApi->BroadcastMsg(endpointId, getSourcesId, &query);
    sources.resize(std::min<size_t>(query.count, sources.size()));
    for (const StateSrcId& source : sources) {
-      if (source.id.resId != PMPI_GROUP_VPM_LAMP)
+      if (source.id.resId != PMPI_GROUP_VPM_LAMP && source.id.resId != PMPI_GROUP_VPM_SOLENOID)
          continue;
+      const uint32_t kind = source.id.resId == PMPI_GROUP_VPM_SOLENOID ? SOLENOID : 0;
       for (unsigned int i = 0; i < source.nStates; i++) {
          const StateDef& state = source.stateDefs[i];
          if (state.dataFormat == CTLPI_STATE_FORMAT_UINT8 && state.GetState)
-            lamps[state.mappingId] = { state.callContext, state.GetState };
+            lamps[state.mappingId | kind] = { state.callContext, state.GetState };
       }
    }
 }
@@ -155,8 +174,13 @@ static void update(bool refresh)
       levels.assign(zone.pixels.size() * 3, 0);
       for (size_t p = 0; p < zone.pixels.size(); p++)
          for (int c = 0; c < 3; c++)
-            if (const auto lamp = lamps.find(zone.pixels[p].lamp[c]); lamp != lamps.end())
-               lamp->second.get(lamp->second.context, &levels[p * 3 + c]);
+            if (const auto lamp = lamps.find(zone.pixels[p].lamp[c]); lamp != lamps.end()) {
+               uint8_t& level = levels[p * 3 + c];
+               lamp->second.get(lamp->second.context, &level);
+               levelled = levelled || level > 1;
+               if (switched && !levelled && level == 1)
+                  level = 255;
+            }
       int colour, value;
       zoneColour(levels.data(), static_cast<int>(zone.pixels.size()), zone.percent, colour, value);
       for (int i = 0; i < COLOURS; i++) {
@@ -203,6 +227,7 @@ static std::filesystem::path fromUtf8(const char* text)
 static void MSGPIAPI onGameStart(const unsigned int, void*, void*)
 {
    sent.clear();
+   switched = levelled = false;
    zones = readZones(fromUtf8(zonesProp_Get()));
    refreshLamps();
    LPI_LOGI_CPP("Spike2Lights: "s + std::to_string(zones.size()) + " strip zones"s);

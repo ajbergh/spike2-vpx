@@ -35,7 +35,7 @@ pinned VPMU ROM builder.
 | Deadpool | Pro `dpool_116`; LE `dpool_116h` |
 | Dungeons & Dragons | Pro `dnd_111`; LE `dnd_101h`, `dnd_110h`, `dnd_111h` |
 | Elvira's House of Horrors | LE `ehoh_113h` |
-| Foo Fighters | Pro `ff_104`, `ff_105`; LE `ff_104h`, `ff_105h` |
+| Foo Fighters | Pro `ff_104`, `ff_105`, `ff_106`; LE `ff_104h`, `ff_105h`, `ff_106h` |
 | Godzilla | Pro `godzilla_116`, `godzilla_117`; LE `godzilla_114h`, `godzilla_115h`, `godzilla_116h`, `godzilla_117h` |
 | Guardians of the Galaxy | Pro `gotg_115`; LE `gotg_115h` |
 | Iron Maiden: Legacy of the Beast | Pro `iron_118`; LE `iron_117h`, `iron_118h` |
@@ -43,7 +43,7 @@ pinned VPMU ROM builder.
 | JAWS | Pro `jaws_102`; LE `jaws_102h` |
 | John Wick | Pro `jw_102`; LE `jw_102h` |
 | Jurassic Park | Pro `jpark_116`; LE `jpark_116h`; Home Edition `jpark_105e` |
-| King Kong: Myth of Terror Island | Pro `kkong_101`; LE `kkong_097h`, `kkong_100h`, `kkong_101h` |
+| King Kong: Myth of Terror Island | Pro `kkong_101`, `kkong_103`; LE `kkong_097h`, `kkong_100h`, `kkong_101h`, `kkong_103h` |
 | Led Zeppelin | Pro `lz_122`; LE `lz_122h` |
 | The Mandalorian | Pro `mando_145`; LE `mando_145h` |
 | Metallica Remastered | LE `mtlr_104h`, `mtlr_105h` |
@@ -70,19 +70,25 @@ pinned VPMU ROM builder.
 
 See [Other machines](User-Guide.md#other-machines).
 
-## Spooky Pinball and American Pinball
+## Spooky, American and Dutch Pinball
 
-These need VPMU 1.3.0 or later. Make their ROM sets with **Add a game** in VPMU,
-then import the ZIP. Their tables load no system script.
+These need VPMU 1.3.0 or later; Halloween, Ultraman, The Big Lebowski and Bride
+of Pinbot 2.0 need VPMU 1.4.1. Make their ROM sets with **Add a game** in VPMU,
+then import the ZIP. Their tables load no system script. The Big Lebowski's set
+is about 7 GB, so importing it takes a while.
 
 | Game | ROM set |
 | --- | --- |
 | Alice Cooper's Nightmare Castle | `acnc_1105` |
+| The Big Lebowski | `tbl_115` |
+| Bride of Pinbot 2.0 | `bop2_121` |
 | Evil Dead | `evildead_261030` |
+| Halloween | `halloween_119` |
 | Hot Wheels | `hotwheels_211024` |
 | Houdini | `houdini_211025` |
 | Rick and Morty | `rickmorty_230322` |
 | Scooby-Doo, Where Are You! | `scooby_260930` |
+| Ultraman: Kaiju Rumble! | `ultraman_119` |
 
 ## SPIKE 1
 
