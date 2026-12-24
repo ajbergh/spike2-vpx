@@ -110,9 +110,11 @@ def uninstall():
             image.unlink()
         if next(images.iterdir(), None) is None:
             images.rmdir()
+    # Before the settings go: they hold the only record of where the plugin is, so a
+    # failure here (VPX still open) must leave them for the next attempt.
+    remove_lights_plugins(setup.settings)
     remove_player_files(setup.data)
     remove_old_lcd_plugin()
-    remove_lights_plugins(setup.settings)
     remove_bytecode()
 
 

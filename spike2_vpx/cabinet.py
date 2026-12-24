@@ -171,7 +171,16 @@ def backglass_res(table, screen, monitors, folders=None):
     return ("\r\n".join([RES_MARK, *(["# V2"] if v2 else []), *values]) + "\r\n").encode("utf-8")
 
 
-def resolve(layout, monitors):
+def current_choices(layout):
+    """A saved layout without values that only an earlier release used."""
+    if not isinstance(layout, dict) or layout.get("backglass") != "disabled":
+        return layout
+    return {role: value for role, value in layout.items() if role != "backglass"}
+
+
+def resolve(layout, monitors, *, require_backglass=True):
+    """The screen for each role. Launches pass require_backglass=False: a missing
+    backglass screen then only matters to a table that has a backglass."""
     screens = {screen_key(monitor): monitor for monitor in monitors}
     roles = {}
     key = layout.get("lcd")
@@ -185,7 +194,12 @@ def resolve(layout, monitors):
                       if not monitor["primary"] and screen_key(monitor) not in reserved), None)
         if spare:
             roles["lcd"] = spare
-    backglass = backglass_screen(layout, monitors)
+    try:
+        backglass = backglass_screen(layout, monitors)
+    except ValueError:
+        if require_backglass:
+            raise
+        backglass = None
     if backglass:
         lcd = roles.get("lcd")
         if lcd and screen_key(lcd) == screen_key(backglass) and LCD_RECT not in layout:
@@ -200,9 +214,8 @@ def resolve(layout, monitors):
 def saved_layout(settings, monitors):
     layout = settings.get("cabinet_layout")
     if isinstance(layout, dict):
-        return {role: value for role, value in layout.items()
-                if (role in (*ROLES, *RESERVED) and isinstance(value, str)
-                    and (role, value) != ("backglass", "disabled"))
+        return {role: value for role, value in current_choices(layout).items()
+                if (role in (*ROLES, *RESERVED) and isinstance(value, str))
                 or (role in (LCD_RECT, EMBED_RECT) and isinstance(value, dict))}
     # Preserve the LCD-only setting from previous app versions.
     legacy = settings.get("lcd_monitor")
