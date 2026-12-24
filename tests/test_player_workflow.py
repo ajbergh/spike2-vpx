@@ -377,7 +377,7 @@ def test_automatic_lcd_skips_screens_an_earlier_release_assigned():
 def test_moved_image_can_restore_the_saved_pairing(player, tmp_path):
     old = Game("godzilla_le", str(tmp_path / "missing.raw"), vpmu_table=str(tmp_path / "table.vpx"))
     player.save(old)
-    with pytest.raises(ValueError, match="Import image"):
+    with pytest.raises(ValueError, match="Import game software"):
         player.preflight(old)
     with pytest.raises(ValueError, match="Godzilla LE"):
         player.relink_image(old, Game("godzilla_pro", "wrong.raw"))

@@ -516,7 +516,7 @@ class Player:
 
     def preflight(self, game):
         if not Path(game.image).is_file():
-            raise ValueError("The game image was moved or is missing. Use Import image to locate it again.")
+            raise ValueError("The game image was moved or is missing. Use Import game software to locate it again.")
         if not game.vpmu_table or not Path(game.vpmu_table).is_file():
             raise ValueError("The VPX table was moved or is missing. Use Choose table to locate it again.")
         exe = self.setup.vpx_executable()

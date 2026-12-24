@@ -12,11 +12,11 @@ dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
 - [Upgrade from an earlier release](#upgrade-from-an-earlier-release)
 - [Prepare and play](#prepare-and-play)
 - [Installed ROMs](#installed-roms)
-- [Add a table](#add-a-table)
+- [Add a game](#add-a-game)
 - [Prepare multiple games](#prepare-multiple-games)
 - [Supported tables](Supported-Tables.md)
 - [VPX and plugins](#vpx-and-plugins)
-- [Library and local discovery](#library-and-local-discovery)
+- [Other machines](#other-machines)
 - [Cabinet displays](#cabinet-displays)
 - [DirectOutput (DOF)](#cabinet-light-strips-through-dof)
 - [Play in VR](#play-in-vr)
@@ -49,27 +49,30 @@ patch, apply it with the patch author's tool first.
    by default) if you want a desktop icon; the Start menu shortcut is always
    created. The installer also asks where to keep the SD-card cache, which
    needs room for an extracted card.
-2. In **Setup**, select **Choose VPX…** and pick `VPinballX_BGFX64.exe`. The
+2. In **Setup**, open the **Visual Pinball X** list, select
+   **Browse for VPX…** and pick `VPinballX_BGFX64.exe`. The
    app looks in `C:\vPinball\VisualPinball` by default. To get VPX, download the
    Windows BGFX x64 ZIP from the
    [VPX releases page](https://github.com/vpinball/vpinball/releases) and
    extract the whole ZIP, or use [Get VPX + plugins](#vpx-and-plugins).
-3. Select **VPX & plugins...** and use
-   [Install or repair VPMU](#vpx-and-plugins) for the selected player.
-4. In VPX, open the **PinMAME** plugin settings and set **PinMAME Folder** to
+3. On the **VPMU plugin** row, select **Install VPMU…**, then the **Install
+   VPMU** button in the [VPX and plugins](#vpx-and-plugins) window.
+4. On the **ROM folder** row, select **Open VPX**. Open the **PinMAME** plugin settings and set **PinMAME Folder** to
    your existing VPinMAME directory (the one that holds `roms`). Save and close
    VPX. The app reads this setting on every new import and saves ROM sets in
    its `roms` subfolder.
 5. Return to **Setup** and select **Check again**.
 
-The **Setup checklist** has two rows:
+The **Setup checklist** has four rows. The first three must be **Ready**:
 
-- **Visual Pinball X** must be **Ready**. It also reports whether VR is
-  available.
+- **Visual Pinball X**. It also reports whether VR is available.
+- **VPMU plugin**, installed for that player.
+- **ROM folder**, the PinMAME Folder's `roms` folder.
 - **DirectOutput (DOF)** is optional for desktop play. See
   [DOF](#cabinet-light-strips-through-dof).
 
-When Visual Pinball X is ready the app switches to **Games**. **Open logs**
+When the three required rows are ready the app switches to **Games**. Until
+then the bottom of the window names what is missing, with **Open Setup**. **Open logs**
 opens the log folder. Settings and logs are stored under
 `%LOCALAPPDATA%\Spike2Vpx`.
 
@@ -106,13 +109,18 @@ the old uninstaller when it detects one.
 
 1. Open **Supported Tables** to find the ROM set for your game, then get a
    VPMU table for the same edition and code version.
-2. In **Games**, select **Import image…** and choose your game software.
-   **Get image from Stern** opens Stern's download page. **Choose folder…**
-   lists the `.raw` images in a folder.
-3. Select **Choose table…** and open the VPMU table. The app checks the table's
-   script and pairs it. It does not modify or copy the table.
+2. In **Games**, select **Add game…** and choose your game software and the
+   VPMU table. The app checks the table's script and pairs it. It does not
+   modify or copy the table. See [Add a game](#add-a-game).
+3. To start from the game software alone, select **Import game software
+   only…**, then **Choose table…**. **Get image from Stern** opens Stern's
+   download page. **Choose folder…** lists the `.raw` images in a folder.
 4. Select the game in **Game library** and click **Play**. Closing VPX returns
-   you to the library.
+   you to the library. The app window hides while you play.
+
+If a start fails, the message says what happened, and the button under it opens
+the place to fix it or the logs. **Help**, at the top of the window, opens this
+guide.
 
 The script VPX would run must identify the ROM set in one of these ways:
 
@@ -125,7 +133,7 @@ and the app checks that file instead. If a `spike2.vbs` (or `cgc.vbs` or
 `WPC.vbs`) beside the table differs from the player's copy, the app asks before
 playing. Only run scripts you trust.
 
-The button next to the game shows the next step: **Import image…**, **Choose
+The button next to the game shows the next step: **Add game…**, **Choose
 table…**, **Click to fix** for a moved file, **Open Setup**, **Play**, **Play in
 VR** or **Try again**. Library cards show **Ready**, **Needs table**, **Needs
 attention**, **Needs VPX** or **Check VPMU setup**.
@@ -185,26 +193,30 @@ the table outside the app still runs the old copy, so delete it after an update.
 
 The app looks for ROM sets VPMU can play in the `roms` folder under VPX's
 **PinMAME Folder** (PinMAME plugin settings, VPX 10.9). SPIKE 2, Chicago Gaming
-and Pedretti sets appear in **Games** as **Installed … · Needs table**, and
-**Supported Tables** marks them **Installed**; choose **Installed ROMs** there to
-show only those. Select the game and **Choose table…** to add it to your library.
+and Pedretti sets appear in **Games** as **Installed … · Needs table**. Select
+the game and **Choose table…** to add it to your library.
 
 Detection reads ZIP directories only and changes nothing. A set must be stored
 (uncompressed), complete and named after the set, such as `dpool_116.zip`.
 SPIKE 1 and ordinary PinMAME ROMs are not listed. Select **Check again** in
 **Setup** after installing ROMs or changing the PinMAME Folder. An installed set
-stays listed after **Remove pairing…**.
+stays listed after **Remove game…**.
 
-## Add a table
+## Add a game
 
-Choose **Add table…** in **Games** or **Supported Tables**. From a
+Choose **Add game…** in **Games** or **Supported Tables**. From a
 **Supported Tables** row, the wizard requires that row's ROM set.
 
 1. **Choose your files.** Select **Game software** (card image, card ZIP or
-   prepared VPMU ZIP) and the **Visual Pinball X table**. **VPX & plugins…**
-   opens player setup. **Find VPMU patches on Discord** opens a community
-   invite. Select **Check files**. Checking a new image saves its ROM set in
-   the PinMAME Folder.
+   VPMU ROM set ZIP) and the **Visual Pinball X table**. **VPX & plugins…**
+   opens player setup. **Where do I get a table?** opens a community
+   invite. Once you choose game software, the window says which table it needs.
+   For a card image that comes from the file name. Select **Check files**.
+   Checking a new card saves its ROM set in the PinMAME Folder.
+
+   If Setup is not finished, the window says what is missing and **Open Setup**
+   takes you there. When a check fails, a button beside the message offers
+   another file, Setup or the logs.
 2. **Review and save.** Read the report. **Back** keeps the selected files.
    **Cancel** leaves the library unchanged, although a verified ROM set may
    remain on disk. **Save** adds or updates the pairing. **Save and play** also
@@ -212,7 +224,7 @@ Choose **Add table…** in **Games** or **Supported Tables**. From a
 
 ## Prepare multiple games
 
-In **Games**, select **VPMU batch…**. Use **Add folder…**, **Add files…** or
+In **Games**, select **Add many games…**. Use **Add folder…**, **Add files…** or
 drop files from Explorer. Folders are searched with their subfolders; directory
 links and folders starting with a dot are skipped. Select cards or ZIPs and
 choose **Prepare**.
@@ -229,10 +241,14 @@ For machines that need several original files, use **Build ROM set...** in
 
 ## VPX and plugins
 
-Select **VPX & plugins...** in **Setup**. Choose a Windows BGFX x64 executable
-with **Browse VPX...**, or use **Get VPX + plugins** for a separate copy, which
+Select **VPX & plugins...** in **Setup**. The large button does the next thing
+the chosen player needs: **Download VPX and VPMU**, **Use this player**,
+**Install VPMU** or **Update VPMU**. Choose a Windows BGFX x64 executable with
+**Browse VPX...** if you already have one. A download is a separate copy, which
 needs no VPX installer or administrator access. Changing an existing
 installation needs write access to the listed folders.
+
+**Show advanced options** shows everything below.
 
 - **Check releases** refreshes VPX and VPMU release information from GitHub and
   labels each download as pinned or from GitHub.
@@ -275,50 +291,7 @@ Copies and profiles live under `standalone` in the app data folder. Downloads
 come from [VPX](https://github.com/vpinball/vpinball/releases) and
 [VPMU](https://github.com/VPMUnleashed/vpmu/releases).
 
-## Library and local discovery
-
-**Library** shares the selected game with **Games**. Select **Scan folders...**,
-add your table, card, ROM and patch folders, then **Scan now**. Scanning reads
-metadata and table scripts without running them or changing the folders.
-Unreadable files are listed under **Scan errors**. Removing a folder from the
-list only changes the index.
-
-The view selector offers:
-
-- **Related files**: files connected to the selected game. A saved pairing, a
-  script declaration and a suggested filename are different kinds of evidence.
-  A title alone cannot identify the correct edition or patch revision.
-- **All local files**: tables, cards and ROM sets, including
-  unpaired ones. Use **Verify and import** on a card or ROM set.
-- **Catalog matches**: catalog entries ranked for the selected game.
-- **Platform catalog**: VPMU sets and community entries, filtered by platform.
-- **Community patches**: see [Community patches](#community-patches).
-
-Row actions include **Pair VPMU** and **Change table...**. **Pairing history** offers previous pairings for the selected
-image with **Verify and restore**. It does not roll back file edits. The app
-keeps the last 100 changes, outside the library backup.
-
-### Table listings
-
-**Table listings** in **Games** (**All listings...** in **Library**) opens a
-searchable catalog. **Local** rows are your paired tables. **Refresh VPS**
-retrieves the public Virtual Pinball Spreadsheet index; no library paths are
-sent. **Open listing** opens the record. A similar name, author or year does not
-establish that a table will work.
-
-### Community patches
-
-Choose **Community patches** in the Library view selector to search the
-**Tables** and **Patches & Maps** tabs of a dated community workbook snapshot.
-**View details** shows notes and the worksheet row. Click a **Source URL** or
-**Open release page** to open it, or click the URL at the bottom to copy it.
-**ID conflict** means a VPU file number and the listed title disagree; check the
-source before choosing a file. Community reports are not local test results. The
-app does not download the linked files.
-
-The bundled catalog entries for other manufacturers are for discovery only.
-
-### Other machines
+## Other machines
 
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
 American Pinball and Dutch Pinball machines. See [Supported tables](Supported-Tables.md).
@@ -378,8 +351,9 @@ display, set X to 0 and Y to 96.
 If B2S already has your DMD coordinates, use **Import ScreenRes…** to open
 `ScreenRes.txt` or a table's `.res` file, review with **Test layout**, then save.
 
-Under **SPIKE 2 VPMU embedded LCD**, the in-table position and size are in
-playfield pixels. Drag the LCD in the preview to move it, or drag its lower
+When the LCD is drawn in the table (**In-table (VPX)**, or no spare screen),
+**SPIKE 2 VPMU embedded LCD** appears. There the in-table position and size are
+in playfield pixels. Drag the LCD in the preview to move it, or drag its lower
 right corner to resize it at the chosen 1360 × 768 or 800 × 480 aspect ratio.
 The preview uses the launch profile's playfield window size; table-specific VPX
 settings can change it.
@@ -509,7 +483,7 @@ In **Games**, filter by **All games**, **Favorites** or **Recently played**.
 a PNG or GIF for the game; otherwise the app uses the backglass image or a
 bundled preview.
 
-**Remove pairing…** removes an entry. An unused app-cached card image is
+**Remove game…** removes an entry. An unused app-cached card image is
 deleted. Your source files, tables and ROM sets are kept.
 
 ### Cabinet mode

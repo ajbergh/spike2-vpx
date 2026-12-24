@@ -793,7 +793,8 @@ def test_dof_page_controls_follow_import_and_rollback_state(tmp_path, monkeypatc
         assert page.import_button.instate(["!disabled"])
         assert page.repair_button.instate(["disabled"])
         assert page.rollback_button.instate(["disabled"])
-        assert "VPX 10.9 DOF preferences:" in page.runtime_details.get()
+        assert page.runtime_summary.get()
+        assert page.diagnostics_button.instate(["!disabled"])
         assert page.open_folder_button.instate(["disabled"])
         page.open_folder_button.invoke()
         assert opened_folders == []

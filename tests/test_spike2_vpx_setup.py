@@ -47,16 +47,32 @@ class StandaloneSetupTest(unittest.TestCase):
         self.assertTrue(saved["vr"])
         self.assertEqual(saved["vpx_arguments"], "-c1 x")
 
-    def test_setup_checks_only_vpx_and_dof(self):
-        self.assertEqual(list(setup.ROWS), ["vpx", "dof"])
-        self.assertEqual(setup.REQUIRED_ROWS, ("vpx",))
+    def test_setup_is_complete_only_with_vpx_vpmu_and_a_rom_folder(self):
+        self.assertEqual(list(setup.ROWS), ["vpx", "vpmu", "roms", "dof"])
+        self.assertEqual(setup.REQUIRED_ROWS, ("vpx", "vpmu", "roms"))
         with patch.object(setup.sys, "platform", "win32"), \
                 patch.object(setup.sys, "getwindowsversion", create=True) as windows, \
                 patch.object(self.app, "check_dof", return_value=setup.Check("Not configured", "Optional")):
             windows.return_value.build = setup.MIN_WINDOWS_BUILD
             checks = self.app.checks()
-        self.assertEqual(set(checks), {"vpx", "dof"})
+        self.assertEqual(set(checks), set(setup.ROWS))
         self.assertEqual(checks["vpx"].state, "Missing")
+        self.assertEqual((checks["vpmu"].state, checks["roms"].state), ("Waiting", "Waiting"))
+
+    def test_vpmu_and_the_rom_folder_are_reported_for_the_chosen_player(self):
+        exe = self.app.data / setup.vpx.VPX_BGFX
+        plugin = setup.standalone.Plugin("VPMU", "1.4.1", self.app.data, True)
+        with patch.object(self.app, "vpx_executable", return_value=exe), \
+                patch.object(self.app, "dof_arguments", return_value=""), \
+                patch.object(setup.vpx, "native_player_supported", return_value=True):
+            with patch.object(setup.standalone, "plugins", return_value={}):
+                self.assertEqual(self.app.check_vpmu().state, "Missing")
+            with patch.object(setup.standalone, "plugins", return_value={"vpmu": plugin}):
+                self.assertEqual(self.app.check_vpmu(), setup.Check("Ready", "VPMU 1.4.1"))
+            with patch("spike2_vpx.player.Player.import_home", side_effect=ValueError("unset")):
+                self.assertEqual(self.app.check_roms().state, "Missing")
+            with patch("spike2_vpx.player.Player.import_home", return_value=self.app.data):
+                self.assertEqual(self.app.check_roms(), setup.Check("Ready", str(self.app.data / "roms")))
 
     def test_installer_can_be_cancelled_before_it_removes_unspike(self):
         installer = (setup.APP / "installer" / "spike2_vpx.iss").read_text(encoding="utf-8")
@@ -319,7 +335,6 @@ class UnsavedChangesTest(unittest.TestCase):
             self.addCleanup(window.preview_executor.shutdown, wait=False)
             self.assertEqual(root.title(), expected)
             self.assertIn(expected, headings(window.cockpit))
-            self.assertGreaterEqual(list(headings(root)).count(expected), 2)
             window.show_credits()
             credits = next(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")
             self.assertIn(expected, headings(credits))
@@ -366,6 +381,83 @@ class UnsavedChangesTest(unittest.TestCase):
                 reload.assert_called_once_with(game)
                 play.assert_called_once()
 
+    def test_add_game_waits_for_setup_and_says_so(self):
+        from spike2_vpx import add_table_ui
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            window.checks = {key: setup.Check("Ready", "") for key in setup.ROWS}
+            window.checks["vpmu"] = setup.Check("Missing", "")
+            wizard = add_table_ui.Wizard(window)
+            self.assertIn("VPMU plugin", wizard.error.cget("text"))
+            ready = {key: setup.Check("Ready", "") for key in setup.ROWS}
+            with patch.object(add_table_ui.standalone_ui, "Manager"), patch.object(wizard.win, "wait_window"), \
+                    patch.object(window, "start", side_effect=lambda work, done, *_: done(work())), \
+                    patch.object(window.setup, "checks", return_value=ready), \
+                    patch.object(window, "show_checks", side_effect=lambda checks: setattr(window, "checks", checks)):
+                wizard.plugins()
+            self.assertTrue(wizard.check_button.instate(["!disabled"]))
+            wizard.win.destroy()
+            window.checks = {**ready, "vpmu": setup.Check("Missing", "")}
+            wizard = add_table_ui.Wizard(window)
+            self.assertTrue(wizard.check_button.instate(["disabled"]))
+            wizard.fix.invoke()
+            self.assertFalse(wizard.win.winfo_exists())
+            self.assertEqual(window.tabs.select(), str(window.setup_page))
+
+    def test_one_player_list_browses_and_the_lcd_editor_follows_the_mode(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        screens = [{"n": n, "name": f"screen{n}", "x": 1920 * (n - 1), "y": 0, "w": 1920, "h": 1080,
+                    "primary": n == 1} for n in (1, 2)]
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"), \
+                patch.object(self.desktop["vpx"], "monitors", return_value=screens):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            browse = window.vpx_picker["values"][-1]
+            self.assertTrue(browse.startswith("Browse for VPX"))
+            with patch.object(window, "choose_vpx") as choose:
+                window.vpx_choice.set(browse)
+                window.choose_vpx_version(None)
+            choose.assert_called_once_with()
+            self.assertNotEqual(window.vpx_choice.get(), browse)
+            window.lcd_mode.set(self.desktop["LCD_IN_TABLE_MODE"])
+            window.check_layout()
+            self.assertEqual(window.vpmu_editor.winfo_manager(), "grid")
+            window.lcd_mode.set(self.desktop["LCD_FULLSCREEN_MODE"])
+            window.check_layout()
+            self.assertEqual(window.vpmu_editor.winfo_manager(), "")
+
+    def test_an_empty_games_page_says_what_to_do_next(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            window.open_tab(window.games_page)
+            window.checks = {key: setup.Check("Missing", "") for key in setup.ROWS}
+            window.show_game(None)
+            self.assertEqual(window.play_button.cget("text"), "Open Setup")
+            self.assertEqual(window.setup_button.winfo_manager(), "")  # the page's own button offers it
+            window.open_tab(window.tables_page)
+            window.update_buttons()
+            self.assertEqual(window.setup_button.winfo_manager(), "pack")
+            window.open_tab(window.games_page)
+            self.assertEqual((window.guide.winfo_manager(), window.image_frame.winfo_manager()), ("pack", ""))
+            window.checks = {key: setup.Check("Ready", "") for key in setup.ROWS}
+            window.show_game(None)
+            self.assertEqual(window.play_button.cget("text"), "Add game…")
+            self.assertEqual(window.setup_button.winfo_manager(), "")
+            from spike2_vpx.player import Game
+            window.show_game(Game("deadpool_le", "card.zip"))
+            self.assertEqual((window.guide.winfo_manager(), window.image_frame.winfo_manager()), ("", "pack"))
+
     def test_vpmu_launch_confirms_replacing_display_files(self):
         from spike2_vpx.player import Game
         from spike2_vpx.vpmu_display import Change
@@ -389,32 +481,20 @@ class UnsavedChangesTest(unittest.TestCase):
             self.addCleanup(window.preview_executor.shutdown, wait=False)
             window.filter_supported_tables()
             tree = window.catalog
-            self.assertEqual({tree.set(i, "platform") for i in tree.get_children()},
+            self.assertEqual({tree.set(i, "maker") for i in tree.get_children()},
                              set(window.table_platform["values"][1:]))
             window.table_platform.set("Chicago Gaming")
             window.table_filter.set("pulpf_102")
             rom = next(i for i in tree.get_children() if tree.set(i, "identifier") == "pulpf_102")
-            self.assertEqual(tree.set(rom, "support"), "VPMU plugin")
             tree.selection_set(rom)
             window.show_supported_table()
             self.assertIn("Pulp Fiction", window.catalog_detail.cget("text"))
-            window.table_support.set("Paired VPMU sets")
-            window.filter_supported_tables()
-            self.assertFalse(tree.get_children())
-            window.table_support.set("Missing requirements")
-            window.filter_supported_tables()
-            self.assertEqual(tree.get_children(), (rom,))
-            tree.selection_set(rom)
-            window.show_supported_table()
             with patch.object(self.desktop["add_table_ui"], "Wizard") as launch:
                 window.catalog_add.invoke()
                 launch.assert_called_once_with(window, expected="pulpf_102")
-            window.table_platform.set("Stern SPIKE 1")
+            window.table_platform.set("Stern")
             window.table_filter.set("gbust_117h")
-            self.assertFalse(tree.get_children())
-            window.table_support.set("ROM builder only")
-            window.filter_supported_tables()
-            self.assertIn("ROM builder only", [tree.set(i, "support") for i in tree.get_children()])
+            self.assertIn("ROM building only", tree.set(tree.get_children()[0], "table"))
             tree.selection_set(next(i for i in tree.get_children() if tree.set(i, "identifier") == "gbust_117h"))
             window.show_supported_table()
             self.assertTrue(window.catalog_add.instate(["disabled"]))
@@ -488,7 +568,7 @@ class UnsavedChangesTest(unittest.TestCase):
             with patch.object(self.desktop["PlayerWindow"], "check_again"):
                 window = self.desktop["PlayerWindow"](root, app)
             self.addCleanup(window.preview_executor.shutdown, wait=False)
-            self.assertEqual(list(window.labels), ["vpx", "dof"])
+            self.assertEqual(list(window.labels), ["vpx", "vpmu", "roms", "dof"])
             # Before the first check finishes, and after one that found no player.
             self.assertIn("Requires VPX", window.vpx_hint.cget("text"))
             window.checks = {"vpx": setup.Check("Ready", "VPX 10.9.0 · folder")}

@@ -26,10 +26,9 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
 - Imports a Stern SD-card image (`.raw` or ZIP) or a prepared VPMU ROM ZIP and
   saves a verified ROM set.
 - Pairs that set with a ready-made VPMU table, one game at a time with
-  [Add table](Docs/User-Guide.md#add-a-table) or many at once with
+  [Add game](Docs/User-Guide.md#add-a-game) or many at once with
   [batch Prepare](Docs/User-Guide.md#prepare-multiple-games). Tables that
   Pinball Asset Decryptor already converted to VPMU pair the same way.
-- Indexes your files in the [Library](Docs/User-Guide.md#library-and-local-discovery).
 - Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
   sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
   [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
@@ -59,12 +58,12 @@ but need a VPMU table. See [Upgrade](Docs/User-Guide.md#upgrade-from-an-earlier-
 
 ## Set up
 
-1. Install SPIKE 2 VPX and open it. In **Setup**, select **Choose VPX…** and
-   pick `VPinballX_BGFX64.exe`.
-2. Open **VPX & plugins...** and install VPMU for that player.
+1. Install SPIKE 2 VPX and open it. In **Setup**, open the **Visual Pinball X**
+   list, select **Browse for VPX…** and pick `VPinballX_BGFX64.exe`.
+2. On the **VPMU plugin** row, select **Install VPMU…**.
 3. In VPX, open the **PinMAME** plugin settings, set **PinMAME Folder** to your
    VPinMAME folder, then save and close VPX.
-4. In **Games**, select **Import image…**, then **Choose table…** and open the
+4. In **Games**, select **Add game…** and choose your game software and the
    matching VPMU table.
 5. Click **Play**.
 

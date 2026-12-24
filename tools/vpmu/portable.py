@@ -54,9 +54,6 @@ def stage(args, folder):
                  "assets/spike2_vpx.ico", "VERSION", "LICENSE", "LEGAL.md", "Docs/User-Guide.md",
                  "Docs/Supported-Tables.md", "catalogs/vpmu.json"):
         copy(ROOT / name, folder / name)
-    for prefix in ("CommunityPatches", "VRRooms"):
-        path = max((ROOT / "catalogs").glob(prefix + "-*.json"))
-        copy(path, folder / "catalogs" / path.name)
     for path in [*(ROOT / "spike2_vpx").glob("*.py"), *(ROOT / "assets/backglasses").glob("*.png")]:
         copy(path, folder / path.relative_to(ROOT))
     builder = args.builder / "vpmu-rombuilder.exe"
@@ -105,7 +102,6 @@ with patch.object(Window, 'check_again'):
     window=Window(root, setup)
     window.filter_supported_tables()
     assert len(window.catalog_rows)>100
-    window.collection.refresh()
     from spike2_vpx.standalone_ui import Manager
     dialog = Manager(window)
     dialog.win.destroy()
