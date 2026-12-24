@@ -24,6 +24,7 @@ LAUNCH_STAGES = ("Checking files", "Opening VPX with VPMU")
 LAUNCH_NOTE = ("This window hides while you play and comes back when you close VPX. "
                "The first start of a game can take a while.")
 BACKGROUND, SURFACE, TEXT, MUTED, ACCENT = "#11151c", "#1b2330", "#edf2f7", "#acbbcd", "#79ddc5"
+BROWSE_VPX = "Browse for VPX…"
 LCD_FULLSCREEN_MODE = "Borderless fullscreen"
 LCD_REGION_MODE = "Borderless region"
 LCD_IN_TABLE_MODE = "In-table (VPX)"
@@ -50,6 +51,7 @@ def configure_style(root):
                     fieldbackground=SURFACE, selectbackground="#334a60", selectforeground=TEXT,
                     arrowcolor=TEXT, insertcolor=TEXT, troughcolor=BACKGROUND)
     style.configure("Heading.TLabel", font=("Segoe UI", 26, "bold"))
+    style.configure("Corner.TButton", padding=(6, 3), width=0)
     style.configure("Game.TLabel", font=("Segoe UI", 23, "bold"))
     style.configure("CabinetTitle.TLabel", font=("Segoe UI", 38, "bold"))
     style.configure("CabinetText.TLabel", font=("Segoe UI", 17))
@@ -194,13 +196,6 @@ class PlayerWindow:
         configure_style(root)
         self.page = page = ttk.Frame(root, padding=(24, 18))
         page.pack(fill="both", expand=True)
-        header = ttk.Frame(page)
-        header.pack(fill="x", pady=(0, 14))
-        ttk.Label(header, text=window_title(), style="Heading.TLabel").pack(side="left")
-        ttk.Button(header, text="Cabinet mode  ·  F11", command=self.toggle_cabinet).pack(side="right")
-        ttk.Button(header, text="Credits…", command=self.show_credits).pack(side="right", padx=(0, 8))
-        self.help_button = ttk.Button(header, text="Help", command=lambda: webbrowser.open(advice.GUIDE))
-        self.help_button.pack(side="right", padx=(0, 8))
         root.bind("<F11>", lambda _: self.toggle_cabinet())
         self.tabs = ttk.Notebook(page)
         self.tabs.pack(fill="both", expand=True)
@@ -218,6 +213,15 @@ class PlayerWindow:
         self.tabs.add(self.cabinet_page, text="Cabinet")
         self.tabs.add(self.dof_page, text="DOF")
         self.tabs.add(self.settings_page, text="Settings")
+
+        corner = ttk.Frame(page)  # beside the tabs, so they cost no height
+        corner.place(in_=self.tabs, relx=1.0, y=0, anchor="ne")
+        self.help_button = ttk.Button(corner, text="Help", style="Corner.TButton",
+                                      command=lambda: webbrowser.open(advice.GUIDE))
+        self.help_button.pack(side="left")
+        ttk.Button(corner, text="Credits…", style="Corner.TButton", command=self.show_credits).pack(
+            side="left", padx=4)
+        ttk.Button(corner, text="Cabinet · F11", style="Corner.TButton", command=self.toggle_cabinet).pack(side="left")
 
         self.build_games()
         self.build_supported_tables()
@@ -289,9 +293,6 @@ class PlayerWindow:
         self.library_canvas.bind("<MouseWheel>", self.scroll_library)
         self.library_hint = ttk.Label(library, style="Hint.TLabel", wraplength=230)
         self.library_hint.pack(anchor="w", pady=(6, 0))
-        catalog_tools = ttk.Frame(library)
-        catalog_tools.pack(fill="x", pady=(8, 0))
-        ttk.Button(catalog_tools, text="Table listings", command=lambda: community.browse(self)).pack(side="left")
         manage = ttk.Frame(library)
         manage.pack(fill="x", pady=(10, 0))
         self.batch_button = ttk.Button(manage, text="Add many games…", command=lambda: batch_ui.Dialog(self))
@@ -400,7 +401,7 @@ class PlayerWindow:
         columns = ("platform", "table", "identifier", "support")
         self.catalog = ttk.Treeview(results, columns=columns, show="headings", selectmode="browse")
         for key, label, width in (("platform", "Platform", 230), ("table", "Game", 230),
-                                  ("identifier", "Set", 152), ("support", "Support", 156)):
+                                  ("identifier", "Set", 152), ("support", "Status", 156)):
             self.catalog.heading(key, text=label)
             self.catalog.column(key, width=width, stretch=key == "table")
         scroll = ttk.Scrollbar(results, orient="vertical", command=self.catalog.yview)
@@ -434,8 +435,12 @@ class PlayerWindow:
             description = f"{system} {title} {identifier} {label} {row.context} {row.detail} {row.rom}"
             if not all(term in description.replace("_", " ").casefold() for term in terms):
                 continue
-            if row.rom in self.availability.installed:
-                label += "  ·  Installed"
+            if row.rom in self.availability.playable:
+                label = "Ready to play"
+            elif row.rom in self.availability.installed | self.availability.images:
+                label = "Installed"
+            elif label != "ROM builder only":
+                label = "Not added"
             self.catalog_rows[key] = row
             self.catalog.insert("", "end", iid=key, values=(system, title, identifier, label))
         if selected and selected[0] in self.catalog_rows:
@@ -619,19 +624,18 @@ class PlayerWindow:
         actions.pack(fill="x", pady=(10, 0))
         self.refresh = ttk.Button(actions, text="Check again", command=self.check_again)
         self.refresh.pack(side="left", padx=8)
-        self.browse = ttk.Button(actions, text="Choose VPX…", command=self.choose_vpx)
-        self.browse.pack(side="left")
-        self.standalone_button = ttk.Button(actions, text="VPX & plugins...", command=self.open_plugins)
-        self.standalone_button.pack(side="left", padx=8)
         ttk.Button(actions, text="Open logs", command=self.open_logs).pack(side="right")
         version_row = ttk.Frame(self.setup_page)
-        version_row.pack(fill="x", pady=(8, 0))
-        ttk.Label(version_row, text="VPX version").pack(side="left")
+        version_row.pack(fill="x", pady=(10, 0), before=actions)
+        ttk.Label(version_row, text="Visual Pinball X").pack(side="left", padx=(8, 0))
         self.vpx_choice = tk.StringVar()
         self.vpx_choices = {}
-        self.vpx_picker = ttk.Combobox(version_row, textvariable=self.vpx_choice, width=45, state="disabled")
+        self.vpx_picker = ttk.Combobox(version_row, textvariable=self.vpx_choice, width=45, state="readonly",
+                                       values=(BROWSE_VPX,))
         self.vpx_picker.pack(side="left", padx=8)
         self.vpx_picker.bind("<<ComboboxSelected>>", self.choose_vpx_version)
+        self.standalone_button = ttk.Button(version_row, text="VPX & plugins…", command=self.open_plugins)
+        self.standalone_button.pack(side="left")
         ttk.Label(self.setup_page, textvariable=self.releases.status, style="Hint.TLabel",
                   wraplength=700).pack(anchor="w", pady=(4, 0))
 
@@ -641,8 +645,9 @@ class PlayerWindow:
             version = vpx.dotted(vpx.vpx_file_version(exe)) or "version unavailable"
             self.vpx_choices[f"VPX {version} · {Path(exe).name}"] = exe
         selected = self.setup.vpx_executable()
-        self.vpx_choice.set(next((label for label, exe in self.vpx_choices.items() if exe == selected), ""))
-        self.vpx_picker.configure(values=list(self.vpx_choices))
+        self.vpx_choice.set(next((label for label, exe in self.vpx_choices.items() if exe == selected),
+                                 "Choose a player…"))
+        self.vpx_picker.configure(values=(*self.vpx_choices, BROWSE_VPX))
 
     def build_cabinet(self):
         canvas = tk.Canvas(self.cabinet_page, background=BACKGROUND, highlightthickness=0)
@@ -822,12 +827,17 @@ class PlayerWindow:
             roles = cabinet.resolve(layout, self.screens)
         except ValueError as exc:
             self.cabinet_hint.configure(text=str(exc))
+            self.vpmu_editor.grid()  # the values at fault may be its own
             self.vpmu_geometry = None
             self.vpmu_preview.delete("all")
             self.vpmu_preview_note.configure(text="Enter a valid layout to show the VPMU preview.")
         else:
-            self.draw_vpmu_preview(embedded)
             lcd = roles.get("lcd")
+            if lcd:
+                self.vpmu_editor.grid_remove()
+            else:
+                self.vpmu_editor.grid()
+                self.draw_vpmu_preview(embedded)
             if lcd:
                 mode = "in a borderless region" if rect is not None else "borderless fullscreen"
                 text = f"The Stern LCD will run {mode} on {cabinet.screen_name(lcd)}."
@@ -1090,20 +1100,20 @@ class PlayerWindow:
         page = self.settings_page
         page.columnconfigure(1, weight=1)
         self.vpx_arguments = tk.StringVar(value=self.player.vpx_arguments())
-        ttk.Button(page, text="Cabinet display setup…",
-                   command=lambda: self.tabs.select(self.cabinet_page)).grid(row=0, column=0, sticky="w", pady=10)
         ttk.Label(page, text="VPX launch arguments", style="Section.TLabel").grid(
-            row=1, column=0, sticky="w", pady=10)
-        ttk.Entry(page, textvariable=self.vpx_arguments).grid(row=1, column=1, sticky="ew", padx=16)
+            row=0, column=0, sticky="w", pady=10)
+        ttk.Entry(page, textvariable=self.vpx_arguments).grid(row=0, column=1, sticky="ew", padx=16)
+        ttk.Label(page, style="Hint.TLabel", wraplength=500, justify="left",
+                  text='Optional extra options passed to VPX for every game, such as -c1 "Cabinet A". '
+                       "Leave empty unless a table or your setup needs one.").grid(
+                           row=1, column=1, sticky="w", padx=16)
         self.save_options = ttk.Button(page, text="Save settings", command=self.save_settings)
         self.save_options.grid(row=2, column=0, sticky="w", pady=(12, 20))
         self.settings_unsaved = UnsavedNote(page, self.revert_settings)
         self.settings_unsaved.frame.grid(row=2, column=1, sticky="w", padx=16, pady=(12, 20))
         self.vpx_arguments.trace_add("write", lambda *_: self.check_settings())
         ttk.Separator(page).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(0, 12))
-        ttk.Button(page, text="VPX and plugin setup…",
-                   command=lambda: self.tabs.select(self.setup_page)).grid(row=4, column=0, sticky="w")
-        ttk.Button(page, text="Open logs", command=self.open_logs).grid(row=4, column=1, sticky="w", padx=16)
+        ttk.Button(page, text="Open logs", command=self.open_logs).grid(row=4, column=0, sticky="w")
         ttk.Separator(page).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(16, 12))
         ttk.Label(page, text="Library and support", style="Section.TLabel").grid(row=6, column=0, sticky="w")
         actions = ttk.Frame(page)
@@ -1247,7 +1257,7 @@ class PlayerWindow:
             (self.backglass_button, has_table and not Path(self.game.vpmu_table).with_suffix(".directb2s").is_file()),
             (self.export_button, has_table and self.vpmu_player_ready and Path(self.game.image).is_file()),
             (self.refresh, True),
-            (self.browse, True), (self.standalone_button, True), (self.save_options, True), (self.save_cabinet, True),
+            (self.standalone_button, True), (self.save_options, True), (self.save_cabinet, True),
             (self.load_profile_button, True), (self.cabinet_play, True),
             (self.backup_button, True), (self.restore_button, True),
             (self.favorite_button, self.game is not None and self.game in self.saved),
@@ -1257,7 +1267,7 @@ class PlayerWindow:
         for button, enabled in states:
             button.state(["!disabled"] if enabled and not self.busy else ["disabled"])
         self.show_supported_table()
-        self.vpx_picker.configure(state="readonly" if self.vpx_choices and not self.busy else "disabled")
+        self.vpx_picker.configure(state="disabled" if self.busy else "readonly")
         for _, _, fix in self.labels.values():
             fix.state(["!disabled"] if not self.busy else ["disabled"])
         label, self.game_action, hint = self.game_step()
@@ -1803,6 +1813,11 @@ class PlayerWindow:
         self.save_vpx_selection(path)
 
     def choose_vpx_version(self, _event):
+        if self.vpx_choice.get() == BROWSE_VPX:
+            self.refresh_vpx_choices()  # keep showing the player in use if the dialog is cancelled
+            if not self.busy:
+                self.choose_vpx()
+            return
         exe = self.vpx_choices.get(self.vpx_choice.get())
         if exe and exe != self.setup.vpx_executable() and not self.busy:
             self.save_vpx_selection(exe)

@@ -75,7 +75,7 @@ class Library:
             return issue
         if key not in self.images:
             return "Add a matching ROM or prepare the source files."
-        return "Choose a matching VPMU table in Add table."
+        return "Choose a matching VPMU table in Add game."
 
     def matches(self, row, choice):
         if choice == "All listings":

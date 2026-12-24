@@ -49,7 +49,8 @@ patch, apply it with the patch author's tool first.
    by default) if you want a desktop icon; the Start menu shortcut is always
    created. The installer also asks where to keep the SD-card cache, which
    needs room for an extracted card.
-2. In **Setup**, select **Choose VPX…** and pick `VPinballX_BGFX64.exe`. The
+2. In **Setup**, open the **Visual Pinball X** list, select
+   **Browse for VPX…** and pick `VPinballX_BGFX64.exe`. The
    app looks in `C:\vPinball\VisualPinball` by default. To get VPX, download the
    Windows BGFX x64 ZIP from the
    [VPX releases page](https://github.com/vpinball/vpinball/releases) and
@@ -316,7 +317,7 @@ keeps the last 100 changes, outside the library backup.
 
 ### Table listings
 
-**Table listings** in **Games** (**All listings...** in **Find files**) opens a
+**Table listings...** in **Find files** opens a
 searchable catalog. **Local** rows are your paired tables. **Refresh VPS**
 retrieves the public Virtual Pinball Spreadsheet index; no library paths are
 sent. **Open listing** opens the record. A similar name, author or year does not
@@ -394,8 +395,9 @@ display, set X to 0 and Y to 96.
 If B2S already has your DMD coordinates, use **Import ScreenRes…** to open
 `ScreenRes.txt` or a table's `.res` file, review with **Test layout**, then save.
 
-Under **SPIKE 2 VPMU embedded LCD**, the in-table position and size are in
-playfield pixels. Drag the LCD in the preview to move it, or drag its lower
+When the LCD is drawn in the table (**In-table (VPX)**, or no spare screen),
+**SPIKE 2 VPMU embedded LCD** appears. There the in-table position and size are
+in playfield pixels. Drag the LCD in the preview to move it, or drag its lower
 right corner to resize it at the chosen 1360 × 768 or 800 × 480 aspect ratio.
 The preview uses the launch profile's playfield window size; table-specific VPX
 settings can change it.

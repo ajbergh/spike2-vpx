@@ -49,7 +49,7 @@ class LibraryPage:
         self.entry.pack(side="left", expand=True, fill="x", padx=8)
         self.search.trace_add("write", lambda *_: self.render())
         self.action(filters, "Clear search", lambda: self.search.set(""))
-        self.action(filters, "All listings...", lambda: community.browse(app))
+        self.action(filters, "Table listings...", lambda: community.browse(app))
 
         frame = ttk.Frame(page)
         frame.grid(row=4, sticky="nsew")

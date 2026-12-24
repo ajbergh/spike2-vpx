@@ -59,8 +59,8 @@ but need a VPMU table. See [Upgrade](Docs/User-Guide.md#upgrade-from-an-earlier-
 
 ## Set up
 
-1. Install SPIKE 2 VPX and open it. In **Setup**, select **Choose VPX…** and
-   pick `VPinballX_BGFX64.exe`.
+1. Install SPIKE 2 VPX and open it. In **Setup**, open the **Visual Pinball X**
+   list, select **Browse for VPX…** and pick `VPinballX_BGFX64.exe`.
 2. On the **VPMU plugin** row, select **Install VPMU…**.
 3. In VPX, open the **PinMAME** plugin settings, set **PinMAME Folder** to your
    VPinMAME folder, then save and close VPX.

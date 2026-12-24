@@ -335,7 +335,6 @@ class UnsavedChangesTest(unittest.TestCase):
             self.addCleanup(window.preview_executor.shutdown, wait=False)
             self.assertEqual(root.title(), expected)
             self.assertIn(expected, headings(window.cockpit))
-            self.assertGreaterEqual(list(headings(root)).count(expected), 2)
             window.show_credits()
             credits = next(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")
             self.assertIn(expected, headings(credits))
@@ -410,6 +409,30 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertFalse(wizard.win.winfo_exists())
             self.assertEqual(window.tabs.select(), str(window.setup_page))
 
+    def test_one_player_list_browses_and_the_lcd_editor_follows_the_mode(self):
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        screens = [{"n": n, "name": f"screen{n}", "x": 1920 * (n - 1), "y": 0, "w": 1920, "h": 1080,
+                    "primary": n == 1} for n in (1, 2)]
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"), \
+                patch.object(self.desktop["vpx"], "monitors", return_value=screens):
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            browse = window.vpx_picker["values"][-1]
+            self.assertTrue(browse.startswith("Browse for VPX"))
+            with patch.object(window, "choose_vpx") as choose:
+                window.vpx_choice.set(browse)
+                window.choose_vpx_version(None)
+            choose.assert_called_once_with()
+            self.assertNotEqual(window.vpx_choice.get(), browse)
+            window.lcd_mode.set(self.desktop["LCD_IN_TABLE_MODE"])
+            window.check_layout()
+            self.assertEqual(window.vpmu_editor.winfo_manager(), "grid")
+            window.lcd_mode.set(self.desktop["LCD_FULLSCREEN_MODE"])
+            window.check_layout()
+            self.assertEqual(window.vpmu_editor.winfo_manager(), "")
+
     def test_an_empty_games_page_says_what_to_do_next(self):
         root = self.desktop["tk"].Tk()
         root.withdraw()
@@ -463,7 +486,7 @@ class UnsavedChangesTest(unittest.TestCase):
             window.table_platform.set("Chicago Gaming")
             window.table_filter.set("pulpf_102")
             rom = next(i for i in tree.get_children() if tree.set(i, "identifier") == "pulpf_102")
-            self.assertEqual(tree.set(rom, "support"), "VPMU plugin")
+            self.assertEqual(tree.set(rom, "support"), "Not added")
             tree.selection_set(rom)
             window.show_supported_table()
             self.assertIn("Pulp Fiction", window.catalog_detail.cget("text"))

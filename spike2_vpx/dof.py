@@ -38,7 +38,6 @@ class DofPage:
         body.columnconfigure(0, weight=1)
 
         self.runtime_summary = tk.StringVar(value="Inspecting DirectOutput configuration…")
-        self.runtime_details = tk.StringVar()
         self.runtime_warnings = tk.StringVar()
 
         self._build(body)
@@ -59,7 +58,8 @@ class DofPage:
             section,
             text=(
                 "Set up cabinet feedback for VPX 10.9 BGFX x64. Import an existing DirectOutput "
-                "configuration, repair or refresh it, or roll the change back."
+                "configuration, repair or refresh it, or roll the change back. Paths and controllers are "
+                "listed under View diagnostics."
             ),
             wraplength=700,
             justify="left",
@@ -71,8 +71,6 @@ class DofPage:
         status_panel.columnconfigure(0, weight=1)
         ttk.Label(status_panel, textvariable=self.runtime_summary, wraplength=680,
                   justify="left").grid(row=0, column=0, sticky="w")
-        ttk.Label(status_panel, textvariable=self.runtime_details, style="Hint.TLabel",
-                  wraplength=680, justify="left").grid(row=1, column=0, sticky="w", pady=(4, 0))
         ttk.Label(status_panel, textvariable=self.runtime_warnings, style="Unsaved.TLabel",
                   wraplength=680, justify="left").grid(row=2, column=0, sticky="w", pady=(4, 0))
 
@@ -188,38 +186,7 @@ class DofPage:
     def _apply_assessment(self, assessment):
         self.assessment = assessment
         self.setup.dof_assessment = assessment
-        ctx = assessment.vpx_context
-        version = vpx.dotted(ctx.vpx_version) if ctx.vpx_version else "unknown"
-        vpx_line = f"{ctx.vpx_exe} (v{version})" if ctx.vpx_exe else "None selected in Setup"
-        plugin_line = (
-            "Ready" if (ctx.native_plugin_available and ctx.libdof_available)
-            else f"Missing dependencies: {', '.join(ctx.missing_libdof_deps)}" if ctx.missing_libdof_deps
-            else "Not found beside selected VPX"
-        )
-        legacy_line = (
-            f"{assessment.legacy_sources[0].config_dir} ({len(assessment.legacy_sources)} detected)"
-            if assessment.legacy_sources else "None detected"
-        )
-        compat = assessment.native_compatibility or (
-            assessment.legacy_sources[0].compatibility if assessment.legacy_sources else None
-        )
-        if compat and compat.entries:
-            controllers_text = ", ".join(
-                f"{e.name} [{e.family}: {e.status.replace('_', ' ')}]" for e in compat.entries
-            )
-        else:
-            controllers_text = "None parsed from Cabinet.xml"
-
         self.runtime_summary.set(f"{assessment.state} — {assessment.detail}")
-        self.runtime_details.set("\n".join((
-            f"VPX executable: {vpx_line}",
-            f"VPX 10.9 DOF preferences: {ctx.ini_path} ({ctx.ini_source})",
-            f"Native DOF plugin & libdof: {plugin_line}",
-            f"DOF plugin enabled in VPX: {'yes' if ctx.plugin_dof_enable == '1' else 'no'}",
-            f"Native config destination: {ctx.effective_config_dir} ({ctx.native_config_state})",
-            f"Import source: {legacy_line}",
-            f"Configured controllers (static XML): {controllers_text}",
-        )))
         self.runtime_warnings.set("\n".join(assessment.warnings))
         self._update_buttons()
 
