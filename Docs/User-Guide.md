@@ -12,7 +12,7 @@ dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
 - [Upgrade from an earlier release](#upgrade-from-an-earlier-release)
 - [Prepare and play](#prepare-and-play)
 - [Installed ROMs](#installed-roms)
-- [Add a table](#add-a-table)
+- [Add a game](#add-a-game)
 - [Prepare multiple games](#prepare-multiple-games)
 - [Supported tables](Supported-Tables.md)
 - [VPX and plugins](#vpx-and-plugins)
@@ -54,22 +54,24 @@ patch, apply it with the patch author's tool first.
    Windows BGFX x64 ZIP from the
    [VPX releases page](https://github.com/vpinball/vpinball/releases) and
    extract the whole ZIP, or use [Get VPX + plugins](#vpx-and-plugins).
-3. Select **VPX & plugins...** and use
-   [Install or repair VPMU](#vpx-and-plugins) for the selected player.
-4. In VPX, open the **PinMAME** plugin settings and set **PinMAME Folder** to
+3. On the **VPMU plugin** row, select **Install VPMU…**, then the **Install
+   VPMU** button in the [VPX and plugins](#vpx-and-plugins) window.
+4. On the **ROM folder** row, select **Open VPX**. Open the **PinMAME** plugin settings and set **PinMAME Folder** to
    your existing VPinMAME directory (the one that holds `roms`). Save and close
    VPX. The app reads this setting on every new import and saves ROM sets in
    its `roms` subfolder.
 5. Return to **Setup** and select **Check again**.
 
-The **Setup checklist** has two rows:
+The **Setup checklist** has four rows. The first three must be **Ready**:
 
-- **Visual Pinball X** must be **Ready**. It also reports whether VR is
-  available.
+- **Visual Pinball X**. It also reports whether VR is available.
+- **VPMU plugin**, installed for that player.
+- **ROM folder**, the PinMAME Folder's `roms` folder.
 - **DirectOutput (DOF)** is optional for desktop play. See
   [DOF](#cabinet-light-strips-through-dof).
 
-When Visual Pinball X is ready the app switches to **Games**. **Open logs**
+When the three required rows are ready the app switches to **Games**. Until
+then the bottom of the window names what is missing, with **Open Setup**. **Open logs**
 opens the log folder. Settings and logs are stored under
 `%LOCALAPPDATA%\Spike2Vpx`.
 
@@ -106,11 +108,12 @@ the old uninstaller when it detects one.
 
 1. Open **Supported Tables** to find the ROM set for your game, then get a
    VPMU table for the same edition and code version.
-2. In **Games**, select **Import image…** and choose your game software.
-   **Get image from Stern** opens Stern's download page. **Choose folder…**
-   lists the `.raw` images in a folder.
-3. Select **Choose table…** and open the VPMU table. The app checks the table's
-   script and pairs it. It does not modify or copy the table.
+2. In **Games**, select **Add game…** and choose your game software and the
+   VPMU table. The app checks the table's script and pairs it. It does not
+   modify or copy the table. See [Add a game](#add-a-game).
+3. To start from the game software alone, select **Import game software
+   only…**, then **Choose table…**. **Get image from Stern** opens Stern's
+   download page. **Choose folder…** lists the `.raw` images in a folder.
 4. Select the game in **Game library** and click **Play**. Closing VPX returns
    you to the library.
 
@@ -125,7 +128,7 @@ and the app checks that file instead. If a `spike2.vbs` (or `cgc.vbs` or
 `WPC.vbs`) beside the table differs from the player's copy, the app asks before
 playing. Only run scripts you trust.
 
-The button next to the game shows the next step: **Import image…**, **Choose
+The button next to the game shows the next step: **Add game…**, **Choose
 table…**, **Click to fix** for a moved file, **Open Setup**, **Play**, **Play in
 VR** or **Try again**. Library cards show **Ready**, **Needs table**, **Needs
 attention**, **Needs VPX** or **Check VPMU setup**.
@@ -195,9 +198,9 @@ SPIKE 1 and ordinary PinMAME ROMs are not listed. Select **Check again** in
 **Setup** after installing ROMs or changing the PinMAME Folder. An installed set
 stays listed after **Remove pairing…**.
 
-## Add a table
+## Add a game
 
-Choose **Add table…** in **Games** or **Supported Tables**. From a
+Choose **Add game…** in **Games** or **Supported Tables**. From a
 **Supported Tables** row, the wizard requires that row's ROM set.
 
 1. **Choose your files.** Select **Game software** (card image, card ZIP or
@@ -229,10 +232,14 @@ For machines that need several original files, use **Build ROM set...** in
 
 ## VPX and plugins
 
-Select **VPX & plugins...** in **Setup**. Choose a Windows BGFX x64 executable
-with **Browse VPX...**, or use **Get VPX + plugins** for a separate copy, which
+Select **VPX & plugins...** in **Setup**. The large button does the next thing
+the chosen player needs: **Download VPX and VPMU**, **Use this player**,
+**Install VPMU** or **Update VPMU**. Choose a Windows BGFX x64 executable with
+**Browse VPX...** if you already have one. A download is a separate copy, which
 needs no VPX installer or administrator access. Changing an existing
 installation needs write access to the listed folders.
+
+**Show advanced options** shows everything below.
 
 - **Check releases** refreshes VPX and VPMU release information from GitHub and
   labels each download as pinned or from GitHub.

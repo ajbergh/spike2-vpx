@@ -18,9 +18,11 @@ VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinball")
 # Earlier releases looked only for this misspelling.
 VPX_LEGACY_DIR = Path(r"C:\vPinball\VisualPinbal")
 MIN_WINDOWS_BUILD = 17763  # Windows 10 version 1809 (LTSC 2019)
-REQUIRED_ROWS = ("vpx",)
+REQUIRED_ROWS = ("vpx", "vpmu", "roms")
 ROWS = {
     "vpx": "Visual Pinball X",
+    "vpmu": "VPMU plugin",
+    "roms": "ROM folder",
     "dof": "DirectOutput (DOF)",
 }
 
@@ -192,6 +194,27 @@ class Setup:
         return Check("Ready", f"VPX {version} · {exe.parent} · "
                      + (f"VR ready ({runtime})" if runtime else f"VR unavailable. {why}"))
 
+    def check_vpmu(self):
+        exe = self.vpx_executable()
+        if exe is None or not vpx.native_player_supported(exe):
+            return Check("Waiting", "Choose Visual Pinball X first.")
+        plugin = standalone.plugins(exe, self.dof_arguments()).get("vpmu")
+        if not plugin or not plugin.available:
+            return Check("Missing", "Games run on the VPMU plugin. Install it for this player.")
+        return Check("Ready", f"VPMU {plugin.version}")
+
+    def check_roms(self):
+        """The folder imports put ROM sets in, read as an import reads it."""
+        from spike2_vpx.player import Player
+        if self.vpx_executable() is None:
+            return Check("Waiting", "Choose Visual Pinball X first.")
+        try:
+            home = Player(self).import_home()
+        except ValueError:
+            return Check("Missing", "In VPX, open the PinMAME plugin settings and set PinMAME Folder to your "
+                                    "VPinMAME folder. Save, close VPX, then click Check again.")
+        return Check("Ready", str(home / "roms"))
+
     def vr_status(self):
         """("<what drives the headset>", "") when VR can be played, else ("", why not)."""
         runtime = vpx.openxr_runtime()
@@ -244,5 +267,7 @@ class Setup:
             return {key: Check("Unavailable", message) for key in ROWS}
         return {
             "vpx": self.probe("vpx", self.check_vpx),
+            "vpmu": self.probe("vpmu", self.check_vpmu),
+            "roms": self.probe("roms", self.check_roms),
             "dof": self.probe("dof", self.check_dof),
         }

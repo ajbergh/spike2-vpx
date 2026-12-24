@@ -14,7 +14,7 @@ class Wizard:
         self.expected = expected
         self.expected_game = expected_game
         self.win = win = tk.Toplevel(app.root)
-        win.title("Add table")
+        win.title("Add game")
         win.transient(app.root)
         win.resizable(True, False)
         win.grab_set()

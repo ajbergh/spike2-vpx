@@ -146,7 +146,7 @@ class Manager:
         pane = ttk.Frame(win, padding=16)
         pane.pack(fill="both", expand=True)
         pane.columnconfigure(0, weight=1)
-        pane.rowconfigure(4, weight=1)
+        pane.rowconfigure(5, weight=1)
         self.players = []
         active = app.setup.vpx_executable()
         if active and vpx.vpx_is_bgfx(active):
@@ -165,8 +165,10 @@ class Manager:
         self.location.grid(row=1, sticky="w", pady=5)
         self.versions = ttk.Label(pane, style="Unsaved.TLabel", wraplength=730)
         self.versions.grid(row=2, sticky="w")
+        self.next_button = ttk.Button(pane, style="Primary.TButton")
+        self.next_button.grid(row=3, sticky="w", pady=12)
         downloads = ttk.Frame(pane)
-        downloads.grid(row=3, sticky="ew", pady=8)
+        downloads.grid(row=4, sticky="ew", pady=8)
         ttk.Button(downloads, text="Check releases", command=self.check).pack(side="left")
         ttk.Button(downloads, text="Get VPX + plugins", command=lambda: self.download(False)).pack(side="left", padx=6)
         self.update = ttk.Button(downloads, text="Update VPMU in a copy", command=lambda: self.download(True))
@@ -174,7 +176,7 @@ class Manager:
         self.verify = ttk.Button(downloads, text="Verify VPMU", command=self.verify_plugin)
         self.verify.pack(side="left", padx=6)
         maintenance = ttk.Frame(pane)
-        maintenance.grid(row=7, sticky="ew", pady=(8, 0))
+        maintenance.grid(row=8, sticky="ew", pady=(8, 0))
         ttk.Label(maintenance, text="Selected installation").pack(side="left")
         self.repair = ttk.Button(maintenance, text="Install or repair VPMU…",
                                  command=lambda: self.verify_plugin(repair=True))
@@ -184,7 +186,7 @@ class Manager:
         self.automatic = ttk.Button(maintenance, command=self.toggle_automatic)
         self.automatic.pack(side="left", padx=6)
         area = ttk.Frame(pane)
-        area.grid(row=4, sticky="nsew")
+        area.grid(row=5, sticky="nsew")
         area.rowconfigure(0, weight=1)
         area.columnconfigure(0, weight=1)
         left = ttk.LabelFrame(area, text="Plugins", padding=8)
@@ -228,9 +230,9 @@ class Manager:
         self.layout.grid(row=9, column=0, columnspan=4, sticky="w", pady=5)
         self.folder.trace_add("write", self.show_layout)
         self.profile = ttk.Label(pane, style="Hint.TLabel", wraplength=730)
-        self.profile.grid(row=5, sticky="w", pady=8)
+        self.profile.grid(row=6, sticky="w", pady=8)
         bottom = ttk.Frame(pane)
-        bottom.grid(row=6, sticky="ew")
+        bottom.grid(row=7, sticky="ew")
         self.load_ini = ttk.Button(bottom, text="Import INI...", command=self.import_ini)
         self.load_ini.pack(side="left")
         self.auto_check = tk.BooleanVar(win, value=app.setup.settings.get("check_vpmu_updates", True))
@@ -238,10 +240,39 @@ class Manager:
                         command=self.toggle_checks).pack(side="left", padx=8)
         self.save_button = ttk.Button(bottom, text="Save launch profile", command=self.save, style="Primary.TButton")
         self.save_button.pack(side="right")
-        ttk.Button(bottom, text="Close", command=win.destroy).pack(side="right", padx=8)
+        foot = ttk.Frame(pane)
+        foot.grid(row=9, sticky="ew", pady=(12, 0))
+        self.advanced_frames = (downloads, area, self.profile, bottom, maintenance)
+        self.advanced = False
+        self.advanced_button = ttk.Button(foot, command=self.toggle_advanced)
+        self.advanced_button.pack(side="left")
+        ttk.Button(foot, text="Close", command=win.destroy).pack(side="right")
+        self.show_advanced()
         self.select(self.players[0] if self.players else None)
         self.trace = app.releases.status.trace_add("write", lambda *_: self.version_text())
         self.win.bind("<Destroy>", self.closed)
+
+    def toggle_advanced(self):
+        self.advanced = not self.advanced
+        self.show_advanced()
+
+    def show_advanced(self):
+        for frame in self.advanced_frames:
+            frame.grid() if self.advanced else frame.grid_remove()
+        self.advanced_button.configure(text="Hide advanced options" if self.advanced else "Show advanced options")
+
+    def next_step(self):
+        """(label, action) for the one thing this player needs next. No action: nothing to do."""
+        if not self.exe:
+            return "Download VPX and VPMU", lambda: self.download(False)
+        if self.exe != self.app.setup.vpx_executable():
+            return "Use this player", self.activate
+        installed, offered = self.inventory.get("vpmu"), self.assets[1].version
+        if not installed or not installed.available:
+            return "Install VPMU", lambda: self.verify_plugin(repair=True)
+        if st.version_number(installed.version) < st.version_number(offered):
+            return f"Update VPMU to {offered}", lambda: self.verify_plugin(repair=True)
+        return "VPMU is ready", None
 
     def closed(self, event):
         if event.widget == self.win:
@@ -299,6 +330,9 @@ class Manager:
         source = "GitHub" if self.vpx_checked else "pinned"
         origin = "GitHub" if check.asset else "pinned"
         status = st.plugin_status(self.inventory.get("vpmu"), plugin, bool(check.asset)) if self.exe else ""
+        label, action = self.next_step()
+        self.next_button.configure(text=label, command=action or "")
+        self.next_button.state(["!disabled" if action else "disabled"])
         self.versions.configure(text=f"Downloads   |   VPX {vpx.version} ({source})   |   VPMU {plugin.version} ({origin})"
                                      f"\n{status}\n{check.summary()}")
 
