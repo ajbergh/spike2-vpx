@@ -50,7 +50,6 @@ def review(player, image, table, progress, expected="", expected_game=""):
             raise ValueError("The saved ROM ZIP now identifies a different set. Choose another file.")
         game = replace(old, image_version=game.image_version or old.image_version,
                        source_card=old.source_card or game.source_card)
-    versions.retire(table)  # Only an override that a table update left out of date.
     signatures = inputs(game, table)
     if expected and game.imported_set and expected != game.imported_set:
         raise ValueError(f"Selected set {expected} does not match {game.imported_set}.")
@@ -60,7 +59,7 @@ def review(player, image, table, progress, expected="", expected_game=""):
         progress(message)
 
     try:
-        rom = vpmu.table_set(table, game.title, game.imported_set)
+        rom, aside = vpmu.pairing_set(table, game.title, game.imported_set)
     except versions.VersionMismatch as mismatch:
         mismatch.game = game  # The wizard offers the version choices for it.
         raise
@@ -85,7 +84,10 @@ def review(player, image, table, progress, expected="", expected_game=""):
         raise ValueError(f"Selected set {expected} does not match the prepared set {key}.")
     if signatures != inputs(game, table):
         raise ValueError("A source file changed during review. Check the files again.")
-    if signatures[2]:
+    if aside:
+        details = (f"{table.with_suffix('.vbs').name} was made for another version and will be set aside "
+                   f"when you save.\n{details}")
+    elif signatures[2]:
         details = f"Using the external script {table.with_suffix('.vbs').name}.\n{details}"
     return Review(game, table, key, f"Player checked · {exe.name}\n{details}", signatures, old)
 
@@ -95,7 +97,6 @@ def finish(player, plan):
     if inputs(game, table) != plan.signatures or existing_pairing(player, game) != plan.existing:
         raise ValueError("Files or the library changed after review. Check the files again.")
     check_player(player, table, plan.rom)
-    vpmu.table_set(table, game.title, plan.rom)
-    prepared = player.prepare_table(game, table)
+    prepared = player.prepare_table(game, table, plan.rom)
     player.save(prepared)
     return prepared

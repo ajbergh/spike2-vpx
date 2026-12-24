@@ -215,3 +215,15 @@ def test_uninstall_removes_the_strip_plugin_from_the_folders_it_was_copied_to(tm
     uninstall.remove_lights_plugins({"lights_plugins": [str(target), str(other.parent), 5]})
 
     assert not target.exists() and other.is_file()
+
+
+def test_uninstall_keeps_the_settings_when_the_strip_plugin_is_in_use(tmp_path, monkeypatch):
+    steps = Mock()
+    steps.lights.side_effect = PermissionError("in use")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(uninstall, "remove_lights_plugins", steps.lights)
+    monkeypatch.setattr(uninstall, "remove_player_files", steps.player_files)
+    monkeypatch.setattr(uninstall.legacy_controller, "unregister", steps.unregister)
+    with pytest.raises(PermissionError):
+        uninstall.uninstall()
+    steps.player_files.assert_not_called()

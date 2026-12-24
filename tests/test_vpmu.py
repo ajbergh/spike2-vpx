@@ -866,3 +866,21 @@ def test_failed_update_restores_a_removed_res(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="failed after"):
         vpmu_display.apply(changes)
     assert res.read_bytes() == before
+
+
+def test_a_missing_backglass_screen_only_stops_a_table_with_a_backglass(tmp_path, monkeypatch):
+    monkeypatch.setattr(cabinet, "b2s_dirs", lambda: [])
+    table = tmp_path / "table.vpx"
+    table.touch()
+    layout = {"backglass": "GONE"}
+    assert vpmu_display.backglass_plan(table, layout, SCREENS) == ()
+    assert vpmu_display.plan(table, "dpool_116h", {**layout, "lcd": cabinet.WINDOWED_LCD}, SCREENS)
+    table.with_suffix(".directb2s").touch()
+    with pytest.raises(ValueError, match="disconnected"):
+        vpmu_display.backglass_plan(table, layout, SCREENS)
+
+
+def test_profiles_from_an_earlier_release_drop_the_disabled_backglass(player):
+    player.setup.settings["display_profiles"] = {"Cabinet": {"lcd": "DISPLAY2", "backglass": "disabled"}}
+    assert player.profiles() == {"Cabinet": {"lcd": "DISPLAY2"}}
+    cabinet.resolve(player.profiles()["Cabinet"], SCREENS)

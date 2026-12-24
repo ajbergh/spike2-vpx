@@ -150,6 +150,17 @@ def table_set(table, title, imported=""):
     return check_script(script, title, imported)
 
 
+def pairing_set(table, title, imported=""):
+    """The set the table would run for this game, and whether an override has to be set
+    aside first. Changes no files, so a refused or cancelled choice leaves them alone."""
+    try:
+        return table_set(table, title, imported), False
+    except ValueError:
+        if not versions.pending(table, imported):
+            raise
+    return check_script(versions.script_without_override(table), title, imported), True
+
+
 def check_script(script, title, imported=""):
     """The set that a table script runs, if it is the game being paired."""
     creates = re.search(r'(?im)^[^\'\r\n]*\bCreateObject\s*\(\s*"VPMU\.Controller"\s*\)', script)

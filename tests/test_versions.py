@@ -68,6 +68,8 @@ def test_a_table_update_is_not_hidden_by_the_old_sidecar(tmp_path, scripts, play
     with pytest.raises(ValueError, match="has changed"):
         vpmu.table_set(table, "test_pro", "test_116")
     assert player.version_offer(game(tmp_path), table) is None
+    assert table.with_suffix(".vbs").exists()
+    player.prepare_table(game(tmp_path), table)
     assert not table.with_suffix(".vbs").exists()
     assert (tmp_path / "table.vbs.old").is_file()
 
@@ -136,3 +138,91 @@ def test_other_machines_offer_their_versions(scripts):
 @pytest.mark.parametrize("name", ["mm_109c", "test", "othergame_116"])
 def test_a_different_game_is_not_a_version(name):
     assert not versions.same_game(name, "test_116")
+
+
+def override_for(tmp_path, scripts, player, script=SPIKE2.replace("test_113", "test_117")):
+    """A table made for test_117 that was run with test_116 through an override."""
+    table = add_table(tmp_path, scripts, script)
+    player.run_anyway(game(tmp_path), table)
+    return table, table.with_suffix(".vbs")
+
+
+def test_a_refused_or_cancelled_choice_leaves_the_override(tmp_path, scripts, player):
+    table, sidecar = override_for(tmp_path, scripts, player)
+    before = sidecar.read_bytes()
+    other = Game("test_le", str(game(tmp_path, "test_117h").image), imported_set="test_117h")
+    with pytest.raises(ValueError):
+        player.prepare_table(other, table)
+    assert player.version_offer(other, table) is not None
+    # The set that the table itself names is offered without moving anything either.
+    assert player.version_offer(game(tmp_path, "test_117"), table) is None
+    assert sidecar.read_bytes() == before and not list(tmp_path.glob("*.old*"))
+
+    player.prepare_table(game(tmp_path, "test_117"), table)  # Play or pair commits it.
+    assert not sidecar.exists() and (tmp_path / "table.vbs.old").read_bytes() == before
+
+
+def test_a_failed_check_changes_no_files(tmp_path, scripts, player):
+    table, sidecar = override_for(tmp_path, scripts, player)
+    before = sidecar.read_bytes()
+
+    def refuse(_script):
+        raise ValueError("no")
+
+    with pytest.raises(ValueError, match="no"):
+        versions.write_override(table, "test_113", vpmu.requested_set, refuse)
+    assert sidecar.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.glob("table.*")) == ["table.vbs", "table.vpx"]
+
+
+def test_set_aside_files_are_never_overwritten(tmp_path, scripts, player):
+    table, sidecar = override_for(tmp_path, scripts, player)
+    sidecar.write_bytes(sidecar.read_bytes() + b"' tuned by hand\r\n")
+    versions.retire(table, "test_117")
+    player.run_anyway(game(tmp_path), table)
+    versions.retire(table, "test_117")
+    assert (tmp_path / "table.vbs.old").read_bytes().endswith(b"' tuned by hand\r\n")
+    assert (tmp_path / "table.vbs.old2").is_file()
+
+
+def test_a_backup_from_a_deleted_override_does_not_come_back(tmp_path, scripts, player):
+    table = add_table(tmp_path, scripts, SPIKE2)
+    sidecar = table.with_suffix(".vbs")
+    sidecar.write_bytes(SPIKE2.encode())
+    _, backup = player.run_anyway(game(tmp_path), table)
+    sidecar.unlink()  # "Delete this file to undo it."
+    player.run_anyway(game(tmp_path), table)
+    versions.retire(table, "test_117")
+    assert not sidecar.exists() and backup.read_bytes() == SPIKE2.encode()
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_failed_write_leaves_the_folder_as_it_was(tmp_path, scripts, player, monkeypatch, own):
+    table = add_table(tmp_path, scripts, SPIKE2)
+    sidecar = table.with_suffix(".vbs")
+    if own:
+        sidecar.write_bytes(SPIKE2.encode())
+
+    def full(_fd):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(versions.os, "fsync", full)
+    with pytest.raises(OSError, match="disk full"):
+        player.run_anyway(game(tmp_path), table)
+    assert sorted(p.name for p in tmp_path.glob("*table*")) == (["table.vbs"] if own else []) + ["table.vpx"]
+    assert not list(tmp_path.glob("*.tmp"))
+    assert not own or sidecar.read_bytes() == SPIKE2.encode()
+
+
+def test_running_the_set_the_table_names_only_sets_the_override_aside(tmp_path, scripts, player):
+    table, sidecar = override_for(tmp_path, scripts, player)
+    player.run_anyway(game(tmp_path, "test_117"), table)
+    assert not sidecar.exists() and (tmp_path / "table.vbs.old").is_file()
+
+
+def test_looking_for_a_replacement_table_moves_nothing(tmp_path, scripts, player):
+    table, sidecar = override_for(tmp_path, scripts, player)
+    missing = Game("test_pro", str(game(tmp_path, "test_117").image), imported_set="test_117",
+                   vpmu_table=str(tmp_path / "gone.vpx"))
+    assert player.replacement_table(missing) == table
+    assert sidecar.exists()

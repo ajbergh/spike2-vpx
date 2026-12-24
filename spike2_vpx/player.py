@@ -599,7 +599,7 @@ class Player:
         found = []
         for path in sorted(Path(game.vpmu_table).parent.glob("*.vpx")):
             try:
-                self.prepare_table(game, path)
+                vpmu.pairing_set(path, game.title, self.known_set(game))  # Look only; move nothing.
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 continue
             found.append(path)
@@ -620,9 +620,8 @@ class Player:
     def version_offer(self, game, path):
         """Why a table needs another version of this game, or None when it pairs as it is."""
         table = file_of_type(path, ".vpx")
-        versions.retire(table, self.known_set(game))
         try:
-            self.prepare_table(game, table)
+            vpmu.pairing_set(table, game.title, self.known_set(game))
         except versions.VersionMismatch as mismatch:
             return mismatch
         return None
@@ -633,7 +632,6 @@ class Player:
         game = self.game_for_set(key)
         if not game:
             raise ValueError(f"The {key} ROM set is no longer there.")
-        versions.retire(table, key)
         prepared = self.prepare_table(game, table)
         self.save(prepared)
         return prepared
@@ -648,10 +646,14 @@ class Player:
         self.save(prepared)
         return prepared, backup
 
-    def prepare_table(self, game, path):
-        """Check that a table loads this game's ROM set and pair it."""
+    def prepare_table(self, game, path, key=None):
+        """Check that a table loads this game's ROM set and pair it.
+
+        An override for another version is set aside only once the table has passed."""
         table = file_of_type(path, ".vpx")
-        vpmu.table_set(table, game.title, self.known_set(game))
+        key = self.known_set(game) if key is None else key
+        if vpmu.pairing_set(table, game.title, key)[1]:
+            versions.retire(table, key)
         return replace(game, vpmu_table=str(table),
                        vpmu_original=game.vpmu_original if str(table) == game.vpmu_table else "")
 
@@ -736,7 +738,7 @@ class Player:
         rom = vpmu.table_set(table, game.title, game.imported_set)
         if platforms.machine(rom.name).get("platform") != "spike2":
             return backglass
-        lcd = cabinet.resolve(layout, monitors).get("lcd")
+        lcd = cabinet.resolve(layout, monitors, require_backglass=False).get("lcd")
         if lcd:
             exe = exe or self.setup.vpx_executable()
             if not exe:
@@ -785,7 +787,9 @@ class Player:
 
     def profiles(self):
         profiles = self.setup.settings.get("display_profiles")
-        return profiles if isinstance(profiles, dict) else {}
+        if not isinstance(profiles, dict):
+            return {}
+        return {name: cabinet.current_choices(layout) for name, layout in profiles.items()}
 
     def save_layout(self, layout, monitors, profile=None):
         if cabinet.LCD_RECT in layout:

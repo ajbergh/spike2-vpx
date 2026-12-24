@@ -1934,18 +1934,26 @@ class PlayerWindow:
 
     def run_anyway(self, game, path, mismatch):
         table = Path(path)
+        side = table.with_suffix(".vbs")
+        backup = side.with_name(side.name + versions.BACKUP)
+        if (side.is_file() and not versions.is_override(side)) or backup.is_file():
+            undo = (f"Your own {side.name} is kept as {backup.name}. To undo, delete the new file "
+                    "and rename that one back.")
+        else:
+            undo = "Delete that file to undo it."
         if not messagebox.askyesno(
                 "Run with another version",
                 f"This table was made for {versions.label(mismatch.requested)}. It usually works with a close "
                 "version, but some lamps, coils or modes can be wrong.\n\n"
                 f"A file named {table.stem}.vbs will be written beside the table, naming "
-                f"{mismatch.wanted}. The table itself is not changed. Delete that file to undo it.\n\nContinue?",
+                f"{mismatch.wanted}. The table itself is not changed. {undo}\n\nContinue?",
                 icon="warning", default="no", parent=self.root):
             return
 
         def done(result):
             prepared, backup = result
-            note = f"{table.stem}.vbs now runs {mismatch.wanted}."
+            note = (f"{side.name} now runs {mismatch.wanted}." if versions.is_override(side)
+                    else f"The table already runs {mismatch.wanted}. The earlier override was set aside.")
             if backup:
                 note += f" Your earlier script was kept as {backup.name}."
             self.paired(prepared, note)

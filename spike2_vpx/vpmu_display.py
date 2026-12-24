@@ -254,7 +254,7 @@ def plan(table, rom, layout, monitors, display_name=None):
     table = Path(table)
     if not table.is_file() or table.suffix.lower() != ".vpx":
         raise ValueError(f"VPMU table is missing: {table}")
-    roles = cabinet.resolve(layout, monitors)
+    roles = cabinet.resolve(layout, monitors, require_backglass=False)
     lcd = roles.get("lcd")
     embedded = layout.get(cabinet.EMBED_RECT, DEFAULT_EMBEDDED)
     if lcd is None:
@@ -293,13 +293,13 @@ def _read(path):
 def backglass_plan(table, layout, monitors):
     """Place the table's B2S backglass with a .res, or take back the one this app wrote."""
     table = Path(table)
-    screen = cabinet.backglass_screen(layout, monitors)
     path = table.with_suffix(".res")
     old = _read(path)
     if old is not None and not cabinet.own_res(old):
         return ()
     wanted = None
-    if screen and table.with_suffix(".directb2s").is_file():
+    if layout.get("backglass") and table.with_suffix(".directb2s").is_file():
+        screen = cabinet.backglass_screen(layout, monitors)
         wanted = cabinet.backglass_res(table, screen, monitors)
     return () if old == wanted else (Change(path, old, wanted),)
 

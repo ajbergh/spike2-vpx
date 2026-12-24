@@ -168,13 +168,15 @@ another version, the app says which set the table needs and which you have:
 
 **Run with** writes a `.vbs` file beside the table, which VPX runs instead of the
 table's own script. The `.vpx` is not changed. A `.vbs` file that was already
-there is renamed to `<table>.vbs.before-version-change`. To undo, delete the new
+there is kept as `<table>.vbs.before-version-change`. To undo, delete the new
 `.vbs` file and give the old one back its name. PuP or other media looked up by
 the table's game name may follow the new name.
 
 The `.vbs` file holds a copy of the script. If you update the table, the app
-stops and asks you to use **Choose table...** again, which sets the old file
-aside as `.vbs.old`. Starting the table outside the app still runs the old copy,
+stops and asks you to use **Choose table...** again. The app also sets an
+override aside when you pair or play the table with a set that the table itself
+asks for. A file set aside is renamed to `.vbs.old`, then `.vbs.old2` and so on.
+Choosing a table that does not pass, or cancelling, changes nothing. Starting the table outside the app still runs the old copy,
 so delete it after an update. Uninstalling the app leaves these files in place.
 
 ## Installed ROMs
