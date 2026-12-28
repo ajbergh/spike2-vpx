@@ -72,11 +72,18 @@ requested set before publishing. Cache hits use source and destination file
 metadata.
 
 The official plugin download pin in `spike2_vpx/standalone.py` is independent
-of the CMake source pin. `spike2_vpx/vpmu_install.py` rechecks the preview
-after staging, locks the selected executable and checks for running VPX
-players. It journals hashes under `standalone/backups` before publishing files.
-Restore uses the same player and profile allowlist and refuses conflicting
-edits. Run `python -m pytest tests/test_vpmu_install.py tests/test_standalone.py -q`
+of the CMake source pin. `PLUGIN_FILES` in `spike2_vpx/standalone.py` lists the
+runtime files a release puts in `plugins/vpmu`, including helper programs,
+Python modules and the nested `mpf/` folder; names with a slash are subfolders.
+`REQUIRED_PLUGIN_FILES` is the core subset every release must contain, so a
+release ZIP from before a newer optional runtime file leaves that file alone.
+`spike2_vpx/vpmu_install.py` rechecks the preview after staging, locks the
+selected executable and checks for running VPX players. It journals full
+destination paths and hashes under `standalone/backups` before publishing
+files, keeps nested backup subfolders, and accepts older flat backup records
+during restore. Restore uses the same player and profile allowlist and refuses
+conflicting edits. Run
+`python -m pytest tests/test_vpmu_install.py tests/test_standalone.py -q`
 for synthetic update, interruption, restore and release metadata coverage.
 Automatic installation is opt-in for one active player. Startup requires fresh
 release metadata and compares every destination to the approved hashes before
@@ -161,7 +168,7 @@ separately before release.
 
 Use **Actions → Windows installer → Run workflow** to build an installer. Leave
 the version field blank to build the version in the repository's `VERSION`
-file, currently `1.0.0-beta2`, or enter another version. The workflow runs the tests,
+file, currently `1.0.1`, or enter another version. The workflow runs the tests,
 builds the installer and smoke-tests the per-user install. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section. To include an
 in-place upgrade, enter an earlier native release tag in

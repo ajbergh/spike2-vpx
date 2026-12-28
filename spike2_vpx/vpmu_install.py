@@ -67,7 +67,7 @@ def automatic_preview(data, exe, args, asset, progress):
         raise ValueError("Choose a supported VPX 10.9 BGFX player.")
     require_complete(data, exe)
     preview = st.verify_vpmu(data, exe, args, asset, progress)
-    if preview.duplicate or any(item.path != exe.parent / st.release_path(item.path.name)
+    if preview.duplicate or any(item.release is None or item.path != exe.parent / item.release
                                 for item in preview.files):
         raise ValueError("Automatic updates require a single player-local installation. Use Verify VPMU.")
     return preview
@@ -111,12 +111,12 @@ def _record(data, exe):
     seen = set()
     for row in record["files"]:
         if (not isinstance(row, dict) or not isinstance(row.get("path"), str)
-                or not {"before", "after"} <= row.keys() or Path(row["path"]).name in seen
+                or not {"before", "after"} <= row.keys() or str(Path(row["path"])).casefold() in seen
                 or not isinstance(row["after"], str)
                 or any(not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)
                        for value in (row["before"], row["after"]) if value is not None)):
             raise ValueError(f"Invalid VPMU backup entry in {root}.")
-        seen.add(Path(row["path"]).name)
+        seen.add(str(Path(row["path"])).casefold())
     return record
 
 
@@ -140,7 +140,18 @@ def _allowed(exe, args):
     return files | {exe.parent / st.MARKER}
 
 
-def _restore(root, record, allowed):
+def _backup_name(path, exe, args):
+    """Where in a backup a destination's bytes are kept. Older records used only the file name."""
+    for root in (exe.parent / "plugins/vpmu", st.preferences(exe, args) / "plugins/vpmu"):
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            continue
+        return relative
+    return Path(path.name)
+
+
+def _restore(root, record, allowed, exe, args):
     backup = _plain(root / record["id"])
     actions = []
     for row in reversed(record["files"]):
@@ -155,7 +166,11 @@ def _restore(root, record, allowed):
             raise ValueError(f"File changed since the update. Preserving {path}.")
         original = None
         if before is not None:
-            original = _plain(backup / path.name).read_bytes()
+            saved = next((backup / name for name in (_backup_name(path, exe, args), Path(path.name))
+                          if (backup / name).is_file()), None)
+            if saved is None:
+                raise ValueError(f"Backup is missing {path.name}.")
+            original = _plain(saved).read_bytes()
             if sha256(original).hexdigest() != before:
                 raise ValueError(f"Backup checksum failed for {path.name}.")
         actions.append((path, before, after, original))
@@ -189,7 +204,7 @@ def restore(data, exe, args, preview):
     with closed_player(exe):
         if restore_preview(data, exe, args) != preview:
             raise ValueError("The backup changed. Review it again.")
-        _restore(_root(data, exe), preview, _allowed(exe, args))
+        _restore(_root(data, exe), preview, _allowed(exe, args), exe, args)
 
 
 def apply(data, exe, args, asset, preview, progress):
@@ -220,7 +235,8 @@ def apply(data, exe, args, asset, preview, progress):
                 stamp.update(vpmu=asset.version, vpmu_sha256=asset.sha256)
                 content = json.dumps(stamp, indent=2).encode()
                 (stage / st.MARKER).write_bytes(content)
-                changes.append(st.FileComparison(marker, sha256(original).hexdigest(), sha256(content).hexdigest()))
+                changes.append(st.FileComparison(marker, sha256(original).hexdigest(), sha256(content).hexdigest(),
+                                                 Path(st.MARKER)))
 
             progress("Backing up VPMU files")
             record = dict(id=uuid4().hex, player=str(exe.resolve()), version=asset.version, files=[])
@@ -231,7 +247,8 @@ def apply(data, exe, args, asset, preview, progress):
                 if path not in allowed or _digest(path) != item.installed_sha256:
                     raise ValueError(f"Unexpected destination or changed file. {path}")
                 if item.installed_sha256 is not None:
-                    saved = backup / path.name
+                    saved = backup / _backup_name(path, exe, args)
+                    saved.parent.mkdir(parents=True, exist_ok=True)
                     saved.write_bytes(path.read_bytes())
                     if _digest(saved) != item.installed_sha256:
                         raise ValueError(f"Backup verification failed for {path}.")
@@ -241,7 +258,9 @@ def apply(data, exe, args, asset, preview, progress):
                 progress("Installing VPMU " + asset.version)
                 for item in changes:
                     path = item.path
-                    source = stage / (st.MARKER if path == marker else st.release_path(path.name))
+                    if path != marker and item.release is None:
+                        raise ValueError(f"Unknown release file for {path}.")
+                    source = stage / (st.MARKER if path == marker else item.release)
                     content = source.read_bytes()
                     if sha256(content).hexdigest() != item.release_sha256 or _digest(path) != item.installed_sha256:
                         raise ValueError(f"File changed during update. {path}")
@@ -255,7 +274,7 @@ def apply(data, exe, args, asset, preview, progress):
                 _save(root, record, "installed")
             except Exception as error:
                 try:
-                    _restore(root, record, allowed)
+                    _restore(root, record, allowed, exe, args)
                 except Exception as recovery:
                     raise RuntimeError(f"Update failed ({error}). Restore VPMU from {backup}. {recovery}") from recovery
                 raise RuntimeError(f"Update failed. Previous files restored. {error}") from error

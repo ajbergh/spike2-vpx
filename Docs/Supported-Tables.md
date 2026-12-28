@@ -40,7 +40,8 @@ pinned VPMU ROM builder.
 | James Bond 007 | Pro `jb007_106`; LE `jb007_106h`; 60th Anniversary LE `jb60_111h` |
 | JAWS | Pro `jaws_102`; LE `jaws_102h` |
 | John Wick | Pro `jw_102`; LE `jw_102h` |
-| Jurassic Park | Pro `jpark_116`; LE `jpark_116h`; Home Edition `jpark_105e` |
+| Beastie Boys (Iron Maiden: Legacy of the Beast 1.16.0 unofficial MOD) | Pro `beastie_116`; LE `beastie_116h` |
+| Jurassic Park | Pro `jpark_116`; LE `jpark_116h`, `jpark_116hc` (director's cut MOD), `jpark_115hc` (custom assets MOD); Home Edition `jpark_105e` |
 | King Kong: Myth of Terror Island | Pro `kkong_101`, `kkong_103`; LE `kkong_097h`, `kkong_100h`, `kkong_101h`, `kkong_103h` |
 | Led Zeppelin | Pro `lz_122`; LE `lz_122h` |
 | The Mandalorian | Pro `mando_145`; LE `mando_145h` |
@@ -50,7 +51,7 @@ pinned VPMU ROM builder.
 | Star Wars | Pro `swars_131`; LE `swars_131h`; Home Edition `swars_110e` |
 | Stranger Things | Pro `stp_113`; LE `stle_112h`, `stle_113h` |
 | Teenage Mutant Ninja Turtles | Pro `tmnt_159`; LE `tmnt_159h` |
-| The Uncanny X-Men | Pro `uxm_098`, `uxm_098c` (Animated Series MOD); LE `uxm_098h`, `uxm_098ch` (Animated Series MOD) |
+| The Uncanny X-Men | Pro `uxm_098`, `uxm_098c` (Animated Series MOD); LE `uxm_098h`, `uxm_098hc` (Animated Series MOD) |
 | Venom | Pro `venom_107`; LE `venom_107h` |
 
 ## Chicago Gaming and Pedretti Gaming
@@ -68,25 +69,39 @@ pinned VPMU ROM builder.
 
 See [Other machines](User-Guide.md#other-machines).
 
-## Spooky, American and Dutch Pinball
+## Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball
 
-These need VPMU 1.3.0 or later; Halloween, Ultraman, The Big Lebowski and Bride
-of Pinbot 2.0 need VPMU 1.4.1. Make their ROM sets with **Add a game** in VPMU,
-then import the ZIP. Their tables load no system script. The Big Lebowski's set
-is about 7 GB, so importing it takes a while.
+These need VPMU 1.3.0 or later. Halloween, Ultraman, The Big Lebowski and Bride
+of Pinbot 2.0 need 1.4.1; Jurassic Park 1.15.0 MOD, the Uncanny X-Men set name,
+Beetlejuice, Texas Chainsaw Massacre, Galactic Tank Force and Looney Tunes need
+1.4.2 to 1.4.3; Labyrinth, Dune, Winchester Mystery House, Alien and Fathom
+Revisited need 1.4.5. Make their ROM sets with **Add a game** in VPMU, then
+import the ZIP. Their tables load no system script. The Big Lebowski's set is
+about 7 GB, so importing it takes a while. In VPMU 1.4.5, Barrels of Fun,
+Pinball Brothers and Haggis Pinball sets are made on Windows only, and Godot
+games and Fathom Revisited ask to download parts VPMU does not ship.
 
-| Game | ROM set |
-| --- | --- |
-| Alice Cooper's Nightmare Castle | `acnc_1105` |
-| The Big Lebowski | `tbl_115` |
-| Bride of Pinbot 2.0 | `bop2_121` |
-| Evil Dead | `evildead_261030` |
-| Halloween | `halloween_119` |
-| Hot Wheels | `hotwheels_211024` |
-| Houdini | `houdini_211025` |
-| Rick and Morty | `rickmorty_230322` |
-| Scooby-Doo, Where Are You! | `scooby_260930` |
-| Ultraman: Kaiju Rumble! | `ultraman_119` |
+| Game | Maker | ROM set |
+| --- | --- | --- |
+| Alice Cooper's Nightmare Castle | Spooky Pinball | `acnc_1105` |
+| Beetlejuice | Spooky Pinball | `beetlejuice_261119` |
+| The Big Lebowski | Dutch Pinball | `tbl_115` |
+| Bride of Pinbot 2.0 | Dutch Pinball | `bop2_121` |
+| Evil Dead | Spooky Pinball | `evildead_261030` |
+| Galactic Tank Force | American Pinball | `tank_260727b` |
+| Halloween | Spooky Pinball | `halloween_119` |
+| Hot Wheels | American Pinball | `hotwheels_211024` |
+| Houdini | American Pinball | `houdini_211025` |
+| Looney Tunes | Spooky Pinball | `looney_261016` |
+| Rick and Morty | Spooky Pinball | `rickmorty_230322` |
+| Scooby-Doo, Where Are You! | Spooky Pinball | `scooby_260930` |
+| Texas Chainsaw Massacre | Spooky Pinball | `tcm_121` |
+| Ultraman: Kaiju Rumble! | Spooky Pinball | `ultraman_119` |
+| Labyrinth | Barrels of Fun | `labyrinth_260130` |
+| Dune | Barrels of Fun | `dune_261117` |
+| Winchester Mystery House | Barrels of Fun | `winchester_261112` |
+| Alien | Pinball Brothers | `alien_40` |
+| Fathom Revisited | Haggis Pinball | `fathomr_240529` |
 
 ## SPIKE 1
 

@@ -3,13 +3,13 @@ project(spike2_vpmu LANGUAGES C CXX)
 include(FetchContent)
 FetchContent_Declare(vpmu
   GIT_REPOSITORY https://github.com/VPMUnleashed/vpmu.git
-  GIT_TAG 99f7001f0f006cbff0e6b85d299d30b4dc15c793
+  GIT_TAG 667c25b39b197d48b6d7c204a04bf85a6df9487b
   SOURCE_SUBDIR no-subproject)
 FetchContent_MakeAvailable(vpmu)
 set(app "${vpmu_SOURCE_DIR}/src/vpmu-app")
 set(ext "${vpmu_SOURCE_DIR}/ext")
 set(sources "${app}/common.cpp" "${app}/sha256.cpp")
-foreach(unit engine machines sets sets_data source inflate64 unity aes msi package pyinstaller)
+foreach(unit engine machines sets sets_data source inflate64 unity aes msi package pyinstaller partclone choices)
   list(APPEND sources "${app}/rombuild/${unit}.cpp")
 endforeach()
 foreach(unit adler32 crc32 inffast inflate inftrees zutil)
@@ -18,8 +18,14 @@ endforeach()
 foreach(unit 7zArcIn 7zBuf 7zCrc 7zCrcOpt 7zDec 7zStream Alloc Bcj2 Bra Bra86 BraIA64 CpuArch Delta Lzma2Dec LzmaDec)
   list(APPEND sources "${ext}/lzma/${unit}.c")
 endforeach()
+# zstd's decoder, as upstream builds it. It reads the partition backups of the installer images.
+foreach(unit common/debug common/entropy_common common/error_private common/fse_decompress common/xxhash common/zstd_common
+             decompress/huf_decompress decompress/zstd_ddict decompress/zstd_decompress decompress/zstd_decompress_block)
+  list(APPEND sources "${ext}/zstd/${unit}.c")
+endforeach()
 add_library(rombuild STATIC ${sources} "${ext}/infback9/infback9.c" "${ext}/infback9/inftree9.c")
-target_include_directories(rombuild PUBLIC "${app}" PRIVATE "${ext}/zlib" "${ext}/infback9" "${ext}/lzma")
+target_include_directories(rombuild PUBLIC "${app}" PRIVATE "${ext}/zlib" "${ext}/infback9" "${ext}/lzma" "${ext}/zstd")
+target_compile_definitions(rombuild PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0)
 target_compile_features(rombuild PUBLIC cxx_std_20)
 target_compile_definitions(rombuild PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 if(MSVC)

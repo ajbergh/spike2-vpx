@@ -226,3 +226,26 @@ def test_player_guard_fails_closed(tmp_path, monkeypatch, output):
         with install.closed_player(exe):
             pytest.fail("unexpected update")
     exe.write_bytes(b"handle released")
+
+
+def test_new_runtime_files_are_installed_journaled_and_restored(player):
+    data, exe, _, asset = player
+    plugin = exe.parent / "plugins/vpmu"
+    nested = plugin / "mpf/vpmu_fast_link/__init__.py"
+    nested.parent.mkdir(parents=True)
+    nested.write_bytes(b"old init")
+    helper = plugin / "spooky_host.exe"
+    helper.write_bytes(b"old host")
+    backup = apply(player)
+    assert (backup / "mpf/vpmu_fast_link/__init__.py").read_bytes() == b"old init"
+    assert (backup / "spooky_host.exe").read_bytes() == b"old host"
+    assert nested.read_bytes() == b"mpf/vpmu_fast_link/__init__.py"
+    assert helper.read_bytes() == b"spooky_host.exe"
+    record = json.loads((backup.parent / "latest.json").read_text())
+    assert str(nested) in {row["path"] for row in record["files"]}
+    assert str(helper) in {row["path"] for row in record["files"]}
+    restore(player)
+    assert nested.read_bytes() == b"old init"
+    assert helper.read_bytes() == b"old host"
+    assert not (plugin / "mpf/vpmu_mpf.py").exists()
+    assert not (plugin / "vpmu_fast_gd.dll").exists()
