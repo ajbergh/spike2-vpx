@@ -255,11 +255,12 @@ installation needs write access to the listed folders.
 - **Verify VPMU** downloads or reuses the release ZIP and compares SHA-256
   hashes with the selected player's plugin files and scripts. It previews what
   a repair would add, replace or keep, and changes nothing.
-- **Install or repair VPMU…** updates the selected player in place. Close all
+- **Install or repair VPMU…** updates the selected player in place, including
+  VPMU's helper programs and nested runtime folders such as `mpf`. Close all
   VPX windows first. The app shows the version and paths before you confirm,
-  backs up changed files, and checks the installed hashes. It leaves your INI,
-  saves, ROMs and other plugins alone. If you cannot write to the player
-  folder, use **Update VPMU in a copy**.
+  backs up changed files with their folder layout, and checks the installed
+  hashes. It leaves your INI, saves, ROMs and other plugins alone. If you
+  cannot write to the player folder, use **Update VPMU in a copy**.
 - **Restore VPMU…** undoes the most recent change for the selected player. It
   stops if a backup fails verification or a file has since been edited. Use it
   before playing again if an update was interrupted.

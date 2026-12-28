@@ -26,7 +26,16 @@ VPMU = payloads.Payload("VPMU", "VPMU-v1.4.5-windows-x64.zip", "v1.4.5",
                         9807690, "1.4.5")
 EXE = "VPinballX_BGFX64.exe"
 MARKER = "spike2-standalone.json"
-PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll")
+# Every file the release ZIP puts in plugins/vpmu. Names with a slash are subfolders of it.
+PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll",
+                "elf_host.exe", "ftd2xx.dll", "ftd2xx32.dll",
+                "pinproc.pyd", "pinproc.pyd.LICENSE.txt",
+                "pinproc.cp314-win_amd64.pyd", "pinproc.cp314-win_amd64.pyd.LICENSE.txt",
+                "proc_host.py", "spooky_host.exe", "vpmu_fast_gd.dll",
+                "mpf/vpmu_fast_link/__init__.py", "mpf/vpmu_fast_link/protocol_vpmu.py",
+                "mpf/vpmu_mpf.py", "mpf/vpmu_mpf_zip.dll", "mpf/vpmu_set_zip.py")
+# Files every release has. A release from before a newer runtime file leaves that file untouched.
+REQUIRED_PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll")
 SYSTEM_SCRIPTS = ("spike2.vbs", "cgc.vbs")
 ANGLE_NOTICE = "ANGLE-NOTICES.txt"
 MODES = ("Disabled", "Floating", "Embedded in playfield")
@@ -280,6 +289,7 @@ class FileComparison:
     path: Path
     installed_sha256: str | None
     release_sha256: str
+    release: Path | None = None  # path in the release ZIP, for the staged source
 
     @property
     def action(self):
@@ -328,7 +338,7 @@ def compare_vpmu(exe, args, reference):
     for name in (*PLUGIN_FILES, *SYSTEM_SCRIPTS, ANGLE_NOTICE):
         expected = reference / release_path(name)
         if not expected.is_file():
-            if name == ANGLE_NOTICE:
+            if name not in REQUIRED_PLUGIN_FILES and name not in SYSTEM_SCRIPTS:
                 continue
             raise ValueError(f"The release ZIP does not contain {name}.")
         actual = plugin / name
@@ -339,7 +349,7 @@ def compare_vpmu(exe, args, reference):
         if actual.exists() and not actual.is_file():
             raise ValueError(f"Expected a file at {actual}. Resolve the path conflict before repair.")
         current = payloads.file_sha256(actual) if actual.is_file() else None
-        files.append(FileComparison(actual, current, payloads.file_sha256(expected)))
+        files.append(FileComparison(actual, current, payloads.file_sha256(expected), release_path(name)))
     return RepairPreview(tuple(files), duplicate)
 
 
