@@ -1,5 +1,5 @@
 {
-  "commit": "99f7001f0f006cbff0e6b85d299d30b4dc15c793",
+  "commit": "667c25b39b197d48b6d7c204a04bf85a6df9487b",
   "sets": {
     "gbust_117h": {
       "platform": "spike1",
@@ -3665,6 +3665,16 @@
       "title": "Jurassic Park LE 1.16.0",
       "files": {}
     },
+    "jpark_116hc": {
+      "platform": "spike2",
+      "title": "Jurassic Park LE 1.16.0, director's cut MOD",
+      "files": {}
+    },
+    "jpark_115hc": {
+      "platform": "spike2",
+      "title": "Jurassic Park LE 1.15.0, custom assets MOD",
+      "files": {}
+    },
     "jpark_116": {
       "platform": "spike2",
       "title": "Jurassic Park Pro 1.16.0",
@@ -3733,6 +3743,16 @@
     "iron_118": {
       "platform": "spike2",
       "title": "Iron Maiden: Legacy of the Beast Pro 1.18.0",
+      "files": {}
+    },
+    "beastie_116h": {
+      "platform": "spike2",
+      "title": "Beastie Boys (Iron Maiden: Legacy of the Beast LE 1.16.0 unofficial MOD)",
+      "files": {}
+    },
+    "beastie_116": {
+      "platform": "spike2",
+      "title": "Beastie Boys (Iron Maiden: Legacy of the Beast Pro 1.16.0 unofficial MOD)",
       "files": {}
     },
     "gotg_115h": {
@@ -3925,7 +3945,7 @@
       "title": "The Uncanny X-Men LE 0.98.0",
       "files": {}
     },
-    "uxm_098ch": {
+    "uxm_098hc": {
       "platform": "spike2",
       "title": "The Uncanny X-Men LE 0.98.0, Animated Series MOD",
       "files": {}
@@ -5438,6 +5458,42 @@
         ]
       }
     },
+    "beetlejuice_261119": {
+      "platform": "spooky",
+      "title": "Beetlejuice (2026.11.19)",
+      "files": {
+        "game/code/uptest/version.txt": [
+          15,
+          412682338
+        ],
+        "game/code/uptest/main.x86_64": [
+          14720,
+          2366221745
+        ],
+        "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll": [
+          2135552,
+          3054103565
+        ]
+      }
+    },
+    "tcm_121": {
+      "platform": "spooky",
+      "title": "Texas Chainsaw Massacre (v1.21)",
+      "files": {
+        "game/code/version.txt": [
+          41,
+          320834138
+        ],
+        "game/code/uptest/main.x86_64": [
+          6272,
+          3960735395
+        ],
+        "game/code/uptest/main_Data/Managed/Assembly-CSharp.dll": [
+          1249280,
+          2202392302
+        ]
+      }
+    },
     "halloween_119": {
       "platform": "spooky",
       "title": "Halloween (v1.19)",
@@ -5570,6 +5626,32 @@
         ]
       }
     },
+    "tank_260727b": {
+      "platform": "proc",
+      "title": "Galactic Tank Force (26.07.27B)",
+      "files": {
+        "game/tank/config/tank.yaml": [
+          53061,
+          2805185772
+        ],
+        "game/tank/config/version.txt": [
+          9,
+          1111682689
+        ],
+        "game/tank/tank_main.py": [
+          34830,
+          675790943
+        ],
+        "game/launcher.py": [
+          363,
+          3589180631
+        ],
+        "game/procgame/game/skeletongame.py": [
+          69530,
+          3440496753
+        ]
+      }
+    },
     "tbl_115": {
       "platform": "proc",
       "title": "The Big Lebowski (1.15)",
@@ -5631,6 +5713,74 @@
         "game/code/pinmame/pinmamep.exe": [
           5711872,
           3846041218
+        ]
+      }
+    },
+    "looney_261016": {
+      "platform": "spooky",
+      "title": "Looney Tunes (2026.10.16)",
+      "files": {
+        "game/main.x86_64": [
+          1837641760,
+          3902842224
+        ],
+        "game/version.txt": [
+          11,
+          1417899599
+        ]
+      }
+    },
+    "labyrinth_260130": {
+      "platform": "fast",
+      "title": "Labyrinth (2026.01.30)",
+      "files": {
+        "GDCraze_linux_20260130.x86_64": [
+          4271247624,
+          2582427932
+        ]
+      }
+    },
+    "dune_261117": {
+      "platform": "fast",
+      "title": "Dune (2026.11.17)",
+      "files": {
+        "dune.pck": [
+          1458339750,
+          2700223575
+        ]
+      }
+    },
+    "winchester_261112": {
+      "platform": "fast",
+      "title": "Winchester Mystery House (2026.11.12)",
+      "files": {
+        "winchester.pck": [
+          1545451276,
+          1792670306
+        ]
+      }
+    },
+    "fathomr_240529": {
+      "platform": "mpf",
+      "title": "Fathom Revisited (2024.05.29)",
+      "files": {
+        "config/variables.yaml": [
+          26163,
+          2398056703
+        ]
+      }
+    },
+    "alien_40": {
+      "platform": "pb",
+      "title": "Alien (4.0)",
+      "files": {
+        "game/root/game/alien/pinprog": [
+          801752,
+          1428782630
+        ],
+        "game/root/game/alien/vidprog": [
+          438296,
+          711461494
         ]
       }
     },

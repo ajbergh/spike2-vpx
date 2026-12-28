@@ -21,9 +21,9 @@ REPOS = {"VPX": "vpinball/vpinball", "VPMU": "VPMUnleashed/vpmu"}
 VPX = payloads.Payload("VPX", "VPinballX_BGFX-10.9.0-7267-6a54969e2-windows-standalone-x64-Release.zip",
                        "v10.9.0-7267-6a54969e2", "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f",
                        122604183, "10.9.0.7267")
-VPMU = payloads.Payload("VPMU", "VPMU-v1.4.1-windows-x64.zip", "v1.4.1",
-                        "7c880c8fe58a25590119cc08a71cd94be0a7bffe5ea6ffc715bf53a886df97c7",
-                        8729752, "1.4.1")
+VPMU = payloads.Payload("VPMU", "VPMU-v1.4.5-windows-x64.zip", "v1.4.5",
+                        "6dfe69dd0f8ca2132934d8bb45cfa95e15fa7665f07b70103fa79dc065d246de",
+                        9807690, "1.4.5")
 EXE = "VPinballX_BGFX64.exe"
 MARKER = "spike2-standalone.json"
 PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll")

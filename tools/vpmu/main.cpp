@@ -44,6 +44,24 @@ static void platforms()
         emit("spooky", spooky_games[i].set, spooky_games[i].title, spooky_games[i].roms);
     for (size_t i = 0; i < proc_game_count; ++i)
         emit("proc", proc_games[i].set, proc_games[i].title, proc_games[i].roms);
+    // A Godot game's set holds its program, or from Dune on the program's unlocked pack alone.
+    auto godot = [&](const char* platform, const FastGame& game, const std::string& folder) {
+        emit(platform, game.set, game.title, {});
+        auto file = [&](const KnownFile& rom) {
+            std::cout << "file\t" << folder << rom.name << '\t' << rom.size << '\t' << rom.crc << '\n';
+        };
+        file(game.lock.pack_at < 0 ? game.program : game.lock.pack);
+        for (const auto& rom : game.roms)
+            file(rom);
+    };
+    for (const auto& game : spooky_godot_games)
+        godot("spooky", game, "game/");
+    for (size_t i = 0; i < fast_game_count; ++i)
+        godot("fast", fast_games[i], "");
+    for (size_t i = 0; i < mpf_game_count; ++i)
+        emit("mpf", mpf_games[i].set, mpf_games[i].title, mpf_games[i].roms);
+    for (size_t i = 0; i < pb_game_count; ++i)
+        emit("pb", pb_games[i].set, pb_games[i].title, pb_games[i].roms);
 #ifdef SPIKE2_VPMU_PEDRETTI_KITS
     for (const auto* kit : pedretti_kits) {
         emit("pedretti", kit->set, kit->title, kit->roms);

@@ -294,17 +294,21 @@ come from [VPX](https://github.com/vpinball/vpinball/releases) and
 ## Other machines
 
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
-American Pinball and Dutch Pinball machines. See [Supported tables](Supported-Tables.md).
+American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers and Haggis
+Pinball machines. See [Supported tables](Supported-Tables.md).
 
-1. Install VPMU as described above. Use VPMU 1.4.1 or later.
+1. Install VPMU as described above. Use VPMU 1.4.5 or later.
 2. Get the ROM set:
    - **Chicago Gaming and Pedretti Gaming:** import an existing VPMU ZIP in
      **Games**, or select the set in **Supported Tables** and click
      **Build ROM set...**. Select the original software, or a Pedretti kit's
      card, game package and updates together, and choose a new ZIP filename.
-   - **Spooky, American and Dutch Pinball:** make the set with **Add a game** in
-     VPMU, which handles their players, Python and passwords. Then import the
-     ZIP in **Games**.
+   - **Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis
+     Pinball:** make the set with **Add a game** in VPMU, which handles their
+     players, Python, updates and passwords. Some games ask to download a part
+     VPMU does not ship, such as Godot or Python packages; 1.4.5 makes Barrels
+     of Fun, Pinball Brothers and Haggis Pinball sets on Windows only. Then
+     import the ZIP in **Games**.
 3. Use **Choose table…** with a ready-made table for that set. Its script must
    create `VPMU.Controller` and name the set, or load the machine's system
    script with a matching `cGameName`.
@@ -452,8 +456,8 @@ dark.
 
 Other games keep your own strip rules. VPMU reports no RGB lights for the
 Medieval Madness, Attack From Mars and Monster Bash remakes, FunHouse 2.0 or
-Whirlwind, and does not say where the lights of the other Spooky, American and
-Dutch Pinball games are.
+Whirlwind, and does not say where the lights of the other Spooky, American,
+Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball games are.
 
 ## Play in VR
 
