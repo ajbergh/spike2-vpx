@@ -35,6 +35,10 @@ BUTTONS = {"start button": r"start button", "tournament start": r"tournament sta
            "launch button": r"(action|launch|lock ?down) button"}
 _ALIASES = {"left flipper": "flipper left", "right flipper": "flipper right",
             "left slingshot": "slingshot left", "right slingshot": "slingshot right",
+            "left sling": "slingshot left", "right sling": "slingshot right",
+            "left pop bumper": "bumper left", "right pop bumper": "bumper right",
+            "center pop bumper": "bumper center", "centre pop bumper": "bumper center",
+            "bottom pop bumper": "bumper center",
             "shaker motor": "shaker", "gear motor": "gear", "fan motor": "fan", "blower": "fan",
             "lockdown button": "launch button", "action button": "launch button",
             "tournament start button": "tournament start"}
@@ -316,7 +320,7 @@ def _channel_condition(lamps, lit):
     numbers = sorted({pixel for pixel in lamps if pixel})
     if not numbers:
         return "0" if lit else "1"
-    joiner = " || " if lit else " && "
+    joiner = " or " if lit else " and "
     op = ">" if lit else "<="
     terms = [f"L{number}{op}{DARK}" for number in numbers]
     return terms[0] if len(terms) == 1 else "(" + joiner.join(terms) + ")"
@@ -340,12 +344,15 @@ class LampZones:
             for mask in range(1, 8):
                 conditions = []
                 for bit, name in ((1, "R"), (2, "G"), (4, "B")):
-                    condition = _channel_condition(channels[name], bool(mask & bit))
-                    if condition == "0":
-                        break
-                    conditions.append(condition)
+                    if not any(channels[name]):
+                        if mask & bit:
+                            break  # this channel has no lamps, so the combination cannot be lit
+                        continue
+                    conditions.append(_channel_condition(channels[name], bool(mask & bit)))
                 else:
-                    condition = conditions[0] if len(conditions) == 1 else "(" + " && ".join(conditions) + ")"
+                    if not conditions:
+                        continue
+                    condition = conditions[0] if len(conditions) == 1 else "(" + " and ".join(conditions) + ")"
                     color = "#" + "".join("FF" if mask & bit else "00" for bit in (1, 2, 4)) + suffix
                     rules.append(f"{condition} {color}{where}")
         return "/".join(rules)

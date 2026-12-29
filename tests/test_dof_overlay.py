@@ -132,9 +132,9 @@ def test_spike2_strips_use_direct_lamp_conditions_without_the_strip_plugin(tmp_p
         out = build(name, **options)
         text = (out / "directoutputconfig/directoutputconfig30.ini").read_text()
         assert "mtlr_105h," in text and "E30000" not in text and "NOBOOL" not in text
-        assert "(L220>48 && L221<=48 && L222<=48) #FF000040 AT0 AH100 AW100" in text
-        assert "(L220<=48 && L221<=48 && L222>48) #0000FF40 AT0 AH100 AW100" in text
-        assert "(L220>48 && L221>48 && L222>48) #FFFFFF40 AT0 AH100 AW100" in text
+        assert "(L220>48 and L221<=48 and L222<=48) #FF000040 AT0 AH100 AW100" in text
+        assert "(L220<=48 and L221<=48 and L222>48) #0000FF40 AT0 AH100 AW100" in text
+        assert "(L220>48 and L221>48 and L222>48) #FFFFFF40 AT0 AH100 AW100" in text
         assert not (out / "lights.txt").exists()
 
 
@@ -306,6 +306,19 @@ def test_ini_bytes_cp1252_does_not_define_survive_the_copy(tmp_path):
     source.write_bytes(b"[Config DOF]\r\n; caf\xe9 \x81\x9d\r\ngame,S48\r\n")
     ini = dof_overlay._read_ini(source)
     assert "\r\n".join(ini.lines).encode(ini.encoding, errors="surrogateescape") + b"\r\n" == source.read_bytes()
+
+
+def test_mechanical_output_role_aliases_cover_common_cabinet_names():
+    assert dof_overlay.output_role("Left Sling") == "slingshot left"
+    assert dof_overlay.output_role("Right Pop Bumper") == "bumper right"
+    assert dof_overlay.output_role("Bottom Pop Bumper") == "bumper center"
+    assert dof_overlay.output_role("Shaker Motor") == "shaker"
+    assert dof_overlay.output_role("Tournament Start Button") == "tournament start"
+
+
+def test_direct_lamp_rules_omit_missing_channels_from_conditions():
+    rules = dof_overlay.LampZones.rules(({"R": 42, "G": 0, "B": 0},), 1, area=False)
+    assert rules == "L42>48 #FF0000"
 
 
 def test_explicit_zero_disables_a_mechanical_output_and_conditions_are_retriggered(tmp_path):
