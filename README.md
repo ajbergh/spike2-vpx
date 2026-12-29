@@ -30,8 +30,9 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   [batch Prepare](Docs/User-Guide.md#prepare-multiple-games). Tables that
   Pinball Asset Decryptor already converted to VPMU pair the same way.
 - Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
-  sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
-  [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
+  optionally [fits a table's cabinet view](Docs/User-Guide.md#fit-a-tables-view-with-auto-pov)
+  with a saved revert, sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9,
+  and plays in [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
 - Drives [cabinet lighting and toys](Docs/User-Guide.md#expression-lighting-and-toys-from-the-game)
   from SPIKE 2 games through DOF, and light strips from Tales of the Arabian
   Nights, Pulp Fiction, Cactus Canyon and

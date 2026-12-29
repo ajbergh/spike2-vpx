@@ -1,0 +1,10 @@
+{
+  "_help": "Per-table corrections, keyed by part of the table folder name (case-insensitive). Keys: bottom_push_px (push the bottom target further off screen), top_margin_px (override the 10 px top margin), bottom_point [x,y,z] (explicit bottom target in VPU), ignore [regex,...] (parts to leave out), include [regex,...] (parts the name filter skips, e.g. 'cabinet', that are really shown), wider (multiply ScaleX, e.g. 1.05), stretch (target stretch, default 0.13), window_top (glass height at the back, VPU).",
+  "_example (not a real table)": {
+    "bottom_push_px": 6,
+    "ignore": [
+      "curtain"
+    ],
+    "wider": 1.05
+  }
+}

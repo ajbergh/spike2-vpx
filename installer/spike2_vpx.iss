@@ -37,6 +37,8 @@ Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#NativeInstallMarker}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__,*.pyc"
 Source: "{#ProjectDir}\spike2_vpx\*.py"; DestDir: "{app}\spike2_vpx"; Flags: ignoreversion
+Source: "{#ProjectDir}\spike2_vpx\pov_fit\*.py"; DestDir: "{app}\spike2_vpx\pov_fit"; Flags: ignoreversion
+Source: "{#ProjectDir}\spike2_vpx\pov_fit\corrections.json"; DestDir: "{app}\spike2_vpx\pov_fit"; Flags: ignoreversion
 Source: "{#ProjectDir}\assets\spike2_vpx.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#ProjectDir}\assets\backglasses\*.png"; DestDir: "{app}\assets\backglasses"; Flags: ignoreversion
 

@@ -8,7 +8,7 @@ import sys
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike2_vpx_setup import APP, Setup  # noqa: E402
-from spike2_vpx import legacy_controller, lights_plugin, vpx  # noqa: E402
+from spike2_vpx import auto_pov, legacy_controller, lights_plugin, vpx  # noqa: E402
 from spike2_vpx.storage import cached_raw_files, native_image_dir, plain_directory  # noqa: E402
 
 
@@ -52,7 +52,10 @@ def remove_owned_tree(path):
 
 
 def remove_player_files(data):
-    for name in ("dof-devices", "downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
+    # Fitted POV values live in each table's .ini: restore saved values before removing their backups.
+    if data.is_dir() and data.resolve() == data:
+        auto_pov.revert_all(data)
+    for name in ("auto-pov", "dof-devices", "downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
         remove_owned_tree(data / name)
     remove_owned_tree(data / "native-tables")
     # Attempt only the named app files. Keep any backups or other files saved here by the user.

@@ -337,8 +337,10 @@ outlines the result before you save.
 The app writes the layout beside the table. Use **Apply VPMU display to paired
 tables** to review and apply it, or let the app do it when you play.
 
-- `<table>.ini`: only the Stern LCD settings are changed. Everything else in the
-  file, such as your point of view, is kept, and no backup copy is made.
+- `<table>.ini`: only the Stern LCD settings are changed during normal play.
+  Everything else in the file, such as your point of view, is kept, and no
+  backup copy is made. The optional **Auto POV…** action changes the point of
+  view only when you run it (see below).
 - `<table>.nix`: the LCD layout. A `.nix` the app did not write is replaced only
   after you confirm, and is backed up beside the table with a `.spike2-backup-`
   suffix.
@@ -346,6 +348,30 @@ tables** to review and apply it, or let the app do it when you play.
 
 VR launches do not update these files, but may still use files left by desktop
 launches. Chicago Gaming and FunHouse tables get the backglass position only.
+
+### Fit a table's view with Auto POV
+
+Select a game with a `.vpx` table, then choose **Auto POV…** under **Prepare
+table**. This is optional: no POV settings change during launch or normal play.
+The action uses the table geometry via `vpxtool.exe` (v0.40.x or compatible)
+and the active VPX profile's `ScreenWidth`, `ScreenHeight`, `ScreenInclination`
+and `ScreenPlayerX/Y/Z` cabinet settings, plus the active playfield monitor
+resolution (including fullscreen). If no `vpxtool.exe` is found, the app asks
+you to select it once and remembers the path. A landscape playfield resolution
+is required.
+
+Review the confirmation, then apply the fit. The app updates only the POV and
+cabinet screen keys in `<table>.ini` and keeps other settings in that file.
+Your previous POV values are saved in the app data folder before the change.
+**Revert POV** restores those saved values; it is available for that table until
+you revert it. If Auto POV cannot read the table or solve a fit, the existing view is kept and
+the reason is shown. The solver is prediction, not a guarantee of every table's
+physical framing, so check the view after applying it.
+
+Auto POV never runs automatically, so launching a game, playing in VR or
+starting VPX outside the app does not trigger it. Because it changes the
+table's `.ini`, VPX uses the fitted view whenever it opens that table until you
+click **Revert POV**. It does not hide table frame objects.
 
 ### Position the Stern LCD
 
