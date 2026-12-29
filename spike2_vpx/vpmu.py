@@ -133,7 +133,10 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
                 if allow_card:
                     return None
                 raise ValueError("Missing or unknown VPMU ROM files.")
-            if len({name.casefold() for name in files}) != len(entries):
+            # Linux guests distinguish case; only SPIKE 2 and the older set kinds fold it.
+            case_sensitive = bool(key and platforms.machine(key).get("platform") == "spike3")
+            if len(files) != len(entries) or (not case_sensitive
+                                            and len({name.casefold() for name in files}) != len(entries)):
                 raise ValueError("Duplicate filenames in VPMU set.")
             if any(i.compress_type != ZIP_STORED or i.flag_bits & 1 for i in entries):
                 raise ValueError("VPMU needs a stored, unencrypted ROM set.")

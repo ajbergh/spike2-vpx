@@ -20,8 +20,13 @@ def write_set(path, folder="demo", executable=b"game", *, lib=True, compression=
 def test_the_bundled_catalog_lists_the_twenty_one_spike3_sets():
     names, snapshot = platforms.data()
     spike3 = {key: row for key, row in snapshot["sets"].items() if row["platform"] == "spike3"}
-    assert len(spike3) == 21
-    assert {"acdr_087h", "fallout_080", "pokemon_087h", "swars_097h", "tfmt_100h", "twdr_093h"} <= set(spike3)
+    assert set(spike3) == {
+        "acdr_087h", "fallout_080h", "fallout_080", "fallout_081",
+        "pokemon_081h", "pokemon_082h", "pokemon_083h", "pokemon_084h",
+        "pokemon_085h", "pokemon_086h", "pokemon_087h", "pokemon_088h", "pokemon_085",
+        "swars_085h", "swars_097h", "swars_098h",
+        "tfmt_086h", "tfmt_087h", "tfmt_100h", "twdr_091h", "twdr_093h",
+    }
     assert names["spike3"] == "Stern SPIKE 3"
     assert platforms.manufacturer("pokemon_087h") == "Stern"
     assert platforms.external("pokemon_087h") and platforms.built_in_vpmu("pokemon_087h")
@@ -76,3 +81,18 @@ def test_spike3_zip_is_recognized_by_collection_scan(tmp_path):
     path = write_set(tmp_path / "swars_098h.zip", folder="star_wars_2025_le", executable=b"unverified")
     item = collection.identify(path, {}, [])
     assert (item.kind, item.rom, item.platform) == ("ROM", "swars_098h", "Stern SPIKE 3")
+
+
+def test_spike3_set_allows_linux_case_distinct_files_and_rejects_exact_duplicates(tmp_path):
+    path = write_set(tmp_path / "swars_098h.zip", folder="star_wars_2025_le", executable=b"unverified")
+    with ZipFile(path, "a") as archive:
+        archive.writestr("lib/modules/xt_DSCP.ko.xz", b"upper")
+        archive.writestr("lib/modules/xt_dscp.ko.xz", b"lower")
+    assert vpmu.inspect_set(path, check_data=False).name == "swars_098h"
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with ZipFile(path, "a") as archive:
+            archive.writestr("lib/modules/xt_dscp.ko.xz", b"duplicate")
+    with pytest.raises(ValueError, match="Duplicate filenames"):
+        vpmu.inspect_set(path, check_data=False)
