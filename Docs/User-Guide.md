@@ -32,7 +32,7 @@ dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
   are needed.
 - **Visual Pinball X 10.9 BGFX x64, build 7092 or later** in the 10.9 family
   (`VPinballX_BGFX64.exe`). VPX 10.8 is not supported.
-- **The VPMU plugin** in that player, 1.4.5 or later recommended. VPMU runs
+- **The VPMU plugin** in that player, 1.4.6 or later recommended. VPMU runs
   the game, its display, sound and saves.
 - **Your own game software**: a Stern SD-card image (`.raw`, or a ZIP holding
   one card) or a prepared VPMU ROM ZIP.
@@ -304,25 +304,26 @@ and caches the answer by the plugin file's hash. A VPMU update can therefore
 add support for a new ROM set automatically.
 
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
-American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers and Haggis
-Pinball machines. An experimental Stern SPIKE 3 build adds 21 more sets; it
+American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers, Heighway
+Pinball and Haggis Pinball machines. An experimental Stern SPIKE 3 build adds 21 more sets; it
 needs a Spike 3-enabled VPMU plugin built from the
 [ajbergh/vpmu spike3-support branch](https://github.com/ajbergh/vpmu/tree/spike3-support),
 not the official VPMU release. This special build disables the app's VPMU repair,
 restore and auto-update controls so the local Spike 3 plugin is kept; copy it into the
 player's `plugins\vpmu` folder manually. See [Supported tables](Supported-Tables.md).
 
-1. Install VPMU as described above. Use VPMU 1.4.5 or later.
+1. Install VPMU as described above. Use VPMU 1.4.6 or later.
 2. Get the ROM set:
    - **Chicago Gaming and Pedretti Gaming:** import an existing VPMU ZIP in
      **Games**, or select the set in **Supported Tables** and click
      **Build ROM set...**. Select the original software, or a Pedretti kit's
      card, game package and updates together, and choose a new ZIP filename.
-   - **Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis
-     Pinball:** make the set with **Add a game** in VPMU, which handles their
+   - **Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Heighway
+     Pinball and Haggis Pinball:** make the set with **Add a game** in VPMU, which handles their
      players, Python, updates and passwords. Some games ask to download a part
-     VPMU does not ship, such as Godot or Python packages; 1.4.5 makes Barrels
-     of Fun, Pinball Brothers and Haggis Pinball sets on Windows only. Then
+     VPMU does not ship, such as Godot or Python packages; 1.4.6 makes Barrels
+     of Fun's Dune and Winchester Mystery House, Pinball Brothers, Heighway
+     Pinball and Haggis Pinball sets on Windows only. Then
      import the ZIP in **Games**.
 3. Use **Choose table…** with a ready-made table for that set. Its script must
    create `VPMU.Controller` and name the set, or load the machine's system
@@ -480,7 +481,8 @@ follows for the strips above.
 Other games keep your own strip rules. VPMU reports no RGB lights for the
 Medieval Madness, Attack From Mars and Monster Bash remakes, FunHouse 2.0 or
 Whirlwind, and does not say where the lights of the other Spooky, American,
-Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball games are.
+Dutch, Barrels of Fun, Pinball Brothers, Heighway Pinball and Haggis Pinball
+games are.
 
 ## Play in VR
 

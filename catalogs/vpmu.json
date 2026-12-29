@@ -1,5 +1,5 @@
 {
-  "commit": "833e74b679ec7b13c60925044eac5fd30a3437ce",
+  "commit": "2d74dba5f8244941c284708876e03d322a9c2445",
   "repository": "https://github.com/ajbergh/vpmu",
   "sets": {
     "gbust_117h": {
@@ -3871,6 +3871,12 @@
       "title": "Batman 66 LE 1.14.0",
       "files": {}
     },
+    "bm66_114s": {
+      "platform": "spike2",
+      "title": "Batman 66 SLE 1.14.0",
+      "files": {},
+      "alias_of": "bm66_114h"
+    },
     "aiq_110h": {
       "platform": "spike2",
       "title": "Avengers: Infinity Quest LE 1.10.0",
@@ -5783,7 +5789,68 @@
           438296,
           711461494
         ]
-      }
+      },
+      "manufacturer": "Pinball Brothers"
+    },
+    "alien_414": {
+      "platform": "pb",
+      "title": "Alien (4.14)",
+      "files": {
+        "game/root/game/alien/pinprog": [
+          5647152,
+          2774537736
+        ],
+        "game/root/game/alien/vidprog": [
+          8779800,
+          2348678434
+        ]
+      },
+      "manufacturer": "Pinball Brothers"
+    },
+    "alienh_14": {
+      "platform": "pb",
+      "title": "Alien (Heighway 1.4)",
+      "files": {
+        "game/root/game/alien/pinprog": [
+          1051624,
+          3671014370
+        ],
+        "game/root/game/alien/vidprog": [
+          4412392,
+          3495549949
+        ]
+      },
+      "manufacturer": "Heighway Pinball"
+    },
+    "alienh_18": {
+      "platform": "pb",
+      "title": "Alien (Heighway 1.8)",
+      "files": {
+        "game/root/game/alien/pinprog": [
+          2102272,
+          308367791
+        ],
+        "game/root/game/alien/vidprog": [
+          5464064,
+          431130985
+        ]
+      },
+      "manufacturer": "Heighway Pinball"
+    },
+    "predator_102": {
+      "platform": "pb",
+      "title": "Predator (1.0.2)",
+      "files": {
+        "game/root/opt/game/pinprog": [
+          3963688,
+          782198039
+        ],
+        "game/root/opt/game/vidprog": [
+          827784,
+          866630214
+        ]
+      },
+      "manufacturer": "Pinball Brothers"
     },
     "acdr_087h": {
       "platform": "spike3",

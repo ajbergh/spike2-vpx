@@ -31,6 +31,16 @@ static void platforms()
     for (size_t i = 0; i < spike2_set_count; ++i) {
         const auto& s = spike2_sets[i];
         emit("spike2", s.set, s.title, {});
+        if (s.also) {
+            std::string text = s.also;
+            const size_t split = text.find(' ');
+            std::string alias = text.substr(0, split);
+            std::string title = split == std::string::npos ? alias : text.substr(split + 1);
+            if (title.size() >= 2 && title.front() == '(' && title.back() == ')')
+                title = title.substr(1, title.size() - 2);
+            emit("spike2", alias.c_str(), title.c_str(), {});
+            std::cout << "alias_of\t" << s.set << "\t0\t0\n";
+        }
     }
     auto cgc = [&](const CgcGame& game) { emit("cgc", game.set, game.title, game.roms); };
     cgc(pulp_fiction);
@@ -60,8 +70,11 @@ static void platforms()
         godot("fast", fast_games[i], "");
     for (size_t i = 0; i < mpf_game_count; ++i)
         emit("mpf", mpf_games[i].set, mpf_games[i].title, mpf_games[i].roms);
-    for (size_t i = 0; i < pb_game_count; ++i)
+    for (size_t i = 0; i < pb_game_count; ++i) {
         emit("pb", pb_games[i].set, pb_games[i].title, pb_games[i].roms);
+        if (pb_games[i].maker)
+            std::cout << "manufacturer\t" << pb_games[i].maker << "\t0\t0\n";
+    }
 #ifdef SPIKE2_VPMU_SPIKE3_SETS
     // Experimental SPIKE 3 sets (ajbergh/vpmu spike3-support): their self-contained root zip holds
     // a game executable whose SHA-256 identifies the release; an empty digest is unverified.

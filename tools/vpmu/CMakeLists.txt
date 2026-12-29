@@ -3,7 +3,7 @@ project(spike2_vpmu LANGUAGES C CXX)
 include(FetchContent)
 FetchContent_Declare(vpmu
   GIT_REPOSITORY https://github.com/ajbergh/vpmu.git
-  GIT_TAG 833e74b679ec7b13c60925044eac5fd30a3437ce
+  GIT_TAG 2d74dba5f8244941c284708876e03d322a9c2445
   SOURCE_SUBDIR no-subproject)
 FetchContent_MakeAvailable(vpmu)
 set(app "${vpmu_SOURCE_DIR}/src/vpmu-app")
@@ -27,7 +27,7 @@ add_library(rombuild STATIC ${sources} "${ext}/infback9/infback9.c" "${ext}/infb
 target_include_directories(rombuild PUBLIC "${app}" PRIVATE "${ext}/zlib" "${ext}/infback9" "${ext}/lzma" "${ext}/zstd")
 target_compile_definitions(rombuild PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0)
 target_compile_features(rombuild PUBLIC cxx_std_20)
-target_compile_definitions(rombuild PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(rombuild PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS VPMU_FAST=1)
 if(MSVC)
   target_compile_options(rombuild PUBLIC /utf-8)
   target_compile_definitions(rombuild PUBLIC UNICODE _UNICODE)

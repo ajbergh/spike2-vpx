@@ -914,3 +914,17 @@ def test_add_table_checks_the_player_before_the_import(player, tmp_path, monkeyp
     with pytest.raises(ValueError, match="VPX & plugins"):
         add_table.review(player, tmp_path / "card.raw", table, Mock())
     prepare.assert_not_called()
+
+
+def test_bm66_sle_alias_uses_the_le_rom_set(tmp_path):
+    if not vpmu.BUILDER.is_file():
+        pytest.skip("Build the VPMU helper first")
+    catalog = vpmu.catalog()
+    assert "bm66_114s" in catalog and catalog["bm66_114s"].alias_of == "bm66_114h"
+    base = catalog["bm66_114h"]
+    table = tmp_path / "batman.vpx"
+    table.touch()
+    script = 'Const cGameName = "bm66_114s"\nLoadVPMALT "", "spike2.vbs", 3.61'
+    table.with_suffix(".vbs").write_text(script)
+    rom = vpmu.table_set(table, base.title, "bm66_114h")
+    assert rom.name == "bm66_114h"

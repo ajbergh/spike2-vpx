@@ -34,6 +34,7 @@ def test_build_catalog_adds_new_spike2_external_and_spike3_sets():
              roms=[{"name": "root/home/pin/pin", "length": 4, "crc": 3}]),
         game("newhaggis_100", "New Haggis (1.00.0)", "fast.c", "Haggis Pinball"),
         game("newgodot_100", "New Barrels (1.00.0)", "fast.c", "Barrels of Fun"),
+        game("newpredator_102", "Predator (1.00.2)", "fast.c", "Pinball Brothers"),
         game("newpokemon_089h", "Pokemon LE (0.89.0, Spike 3 experimental)", "spike3_sets.inc", flags=8),
         game("skip_100", "Unknown (1.0)", "other.c"),
         game("not_a_driver", "Container", "spike2.c", flags=0x4000),
@@ -51,6 +52,7 @@ def test_build_catalog_adds_new_spike2_external_and_spike3_sets():
     assert sets["newcgc_100"]["files"] == {"root/home/pin/pin": [4, 3]}
     assert sets["newhaggis_100"]["platform"] == "mpf"
     assert sets["newgodot_100"]["platform"] == "fast"
+    assert sets["newpredator_102"]["platform"] == "pb"
     assert sets["newpokemon_089h"] == {
         "platform": "spike3", "title": "Pokemon LE (0.89.0)", "files": {},
         "version": "0.89.0", "dynamic": True}

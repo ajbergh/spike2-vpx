@@ -113,7 +113,7 @@ API or cache error falls back silently to the bundled catalog. Tests for this ar
 
 This branch pins `tools/vpmu/CMakeLists.txt` to the
 [ajbergh/vpmu](https://github.com/ajbergh/vpmu/tree/spike3-support) `spike3-support`
-branch commit `833e74b`. The helper exports its 21 experimental sets through
+branch commit `2d74dba`. The helper exports its 21 experimental sets through
 `--platforms`: each `spike3` catalog entry records the set's game executable path and
 SHA-256 digest from `src/spike3/spike3_sets.inc`, plus its version. Rebuild the helper
 and regenerate `catalogs/vpmu.json` as described above. `spike2_vpx/vpmu.py` validates
@@ -126,7 +126,7 @@ Build the Spike 3-enabled plugin locally from the pinned fork source:
 ```powershell
 cmake -S <vpmu-spike3-checkout> -B build\vpmu-spike3 -G "Visual Studio 17 2022" -A x64 `
     -DBUILD_STATIC=OFF -DPINMAME_VPMU=ON -DPINMAME_SPIKE2=ON -DPINMAME_SPIKE3=ON `
-    -DPINMAME_CGC=ON -DPINMAME_SPOOKY=ON -DPINMAME_PROC=ON -DPINMAME_FAST=ON `
+    -DPINMAME_CGC=ON -DPINMAME_SPOOKY=ON -DPINMAME_PROC=ON -DPINMAME_FAST=ON -DPINMAME_PB=ON `
     -DSPIKE2_DYNARMIC_DIR=<dynarmic> -DCGC_DYNARMIC_DIR=<dynarmic>
 cmake --build build\vpmu-spike3 --config Release --target vpmu_plugin --parallel 8
 ```

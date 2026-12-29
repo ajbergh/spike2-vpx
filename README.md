@@ -41,7 +41,7 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
 - [Exports launch scripts](Docs/User-Guide.md#export-a-front-end-launch-script)
   for front ends.
 
-[Chicago Gaming, Pedretti Gaming, and Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball](Docs/User-Guide.md#other-machines)
+[Chicago Gaming, Pedretti Gaming, and Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Heighway Pinball and Haggis Pinball](Docs/User-Guide.md#other-machines)
 machines can use VPMU-ready tables too. Experimental Stern SPIKE 3 support adds 21
 sets with a locally built Spike 3-enabled VPMU plugin, including expression lighting
 for cabinet strips and speaker rings; this special build disables the app's VPMU

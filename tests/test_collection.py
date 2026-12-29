@@ -112,7 +112,7 @@ def test_the_machine_list_covers_the_catalog_and_names_each_maker():
     assert {row.rom for row in rows} == set(platforms.data()[1]["sets"])
     assert {platforms.manufacturer(row.rom) for row in rows} == {
         "Stern", "Chicago Gaming", "Pedretti Gaming", "Spooky Pinball", "American Pinball", "Dutch Pinball",
-        "Barrels of Fun", "Haggis Pinball", "Pinball Brothers"}
+        "Barrels of Fun", "Haggis Pinball", "Pinball Brothers", "Heighway Pinball"}
     assert {row.rom for row in rows if row.platform == "Chicago Gaming"} == {
         "pulpf_102", "pulpf_104", "ccr_115", "ccr_117", "mmr_300", "afmr_100", "mbr_103"}
     assert all("builder only" in row.detail for row in rows if row.platform == "Stern SPIKE 1")

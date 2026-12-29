@@ -23,6 +23,7 @@ class RomSet:
     title: str
     version: str
     files: dict
+    alias_of: str = ""
 
 
 @lru_cache(maxsize=1)
@@ -55,8 +56,6 @@ def catalog():
     extra = platforms.library_roms()
     if not BUILDER.is_file() and not extra:
         raise ValueError("Missing vpmu-rombuilder.exe. Build the VPMU helper as described in Docs/Development.md.")
-    if not extra:
-        return bundled
     merged = dict(bundled)
     for key, row in extra.items():
         if key in merged or not isinstance(row, dict):
@@ -64,6 +63,12 @@ def catalog():
         merged[key] = RomSet(str(row.get("name", key)), str(row.get("title", key)),
                              str(row.get("version", "")),
                              {name: tuple(spec) for name, spec in (row.get("files") or {}).items()})
+    for key, row in platforms.data()[1].get("sets", {}).items():
+        if not row.get("alias_of") or key in merged:
+            continue
+        base = merged.get(row["alias_of"])
+        if base:
+            merged[key] = RomSet(key, base.title, base.version, dict(base.files), alias_of=base.name)
     return merged
 
 
@@ -202,7 +207,7 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
                 if not files["image.bin"][0] or not files.get("boot/zImage", (0,))[0]:
                     raise ValueError("Incomplete VPMU set. Rebuild it from the original card.")
                 matches = [s for s in catalog().values()
-                           if all(files.get(k) == v for k, v in s.files.items())]
+                           if not s.alias_of and all(files.get(k) == v for k, v in s.files.items())]
             if len(matches) != 1:
                 raise ValueError("Unknown or incomplete SPIKE 2 ROM set. Check the VPMU version and CRCs.")
             if expected and matches[0].name != expected:
@@ -296,6 +301,8 @@ def check_script(script, title, imported=""):
                          "conversion, or a direct VPMU.Controller GameName assignment. "
                          "Check for a .vbs override beside the table.")
     rom = catalog().get(name)
+    if rom and rom.alias_of and imported and rom.alias_of == imported:
+        return catalog()[imported]
     if not rom or rom.title != title or (imported and rom.name != imported):
         ours = catalog().get(imported)
         if ours and ours.title == title and versions.same_game(name, imported):

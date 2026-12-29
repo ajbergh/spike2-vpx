@@ -65,7 +65,12 @@ def _source_platform(source, manufacturer):
             return "totan"
         return "cgc"
     if source == "fast.c":
-        return "mpf" if "haggis" in (manufacturer or "").casefold() else "fast"
+        maker = (manufacturer or "").casefold()
+        if "haggis" in maker:
+            return "mpf"
+        if "pinball brothers" in maker:
+            return "pb"
+        return "fast"
     if source == "spooky.c":
         return "spooky"
     if source == "proc.c":

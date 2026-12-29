@@ -30,13 +30,23 @@ def export(builder):
             current["executable"] = {"path": key, "sha256": first}
         elif kind == "version" and sets:
             current["version"] = key
+        elif kind == "manufacturer" and sets:
+            current["manufacturer"] = key
+        elif kind == "alias_of" and sets:
+            current["alias_of"] = key
         else:
             raise ValueError(f"Invalid platform record {line}")
     if not {"gbust_117", "godzilla_117h", "pulpf_102", "fh2_11", "evildead_261030", "totanr_0992", "houdini_211025", "tbl_115"} <= sets.keys():
         raise ValueError("Missing platform data from VPMU")
     if not {"acdr_087h", "pokemon_087h", "tfmt_100h"} <= sets.keys():
         raise ValueError("Missing SPIKE 3 platform data from VPMU")
+    if not {"bm66_114s", "alien_414", "alienh_14", "alienh_18", "predator_102"} <= sets.keys():
+        raise ValueError("Missing VPMU 1.4.6 platform data from VPMU")
     for key, row in sets.items():
+        if "manufacturer" in row and not isinstance(row["manufacturer"], str):
+            raise ValueError(f"Invalid manufacturer for platform entry {key}")
+        if "alias_of" in row and row["alias_of"] not in sets:
+            raise ValueError(f"Invalid alias for platform entry {key}")
         if row["platform"] != "spike3":
             continue
         executable = row.get("executable")

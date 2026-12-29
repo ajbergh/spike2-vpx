@@ -30,7 +30,7 @@ entries and `catalogs/vpmu.json` stay as the offline fallback.
 | --- | --- |
 | Aerosmith | Pro `aero_115`, `aero_116`; LE `aero_115h`, `aero_116h` |
 | Avengers: Infinity Quest | Pro `aiq_112`; LE `aiq_110h`, `aiq_112h` |
-| Batman 66 | LE `bm66_113h`, `bm66_114h` |
+| Batman 66 | LE `bm66_113h`, `bm66_114h`; SLE `bm66_114s` |
 | The Beatles | `beatles_128h`, `beatles_129h` |
 | Black Knight: Sword of Rage | Pro `bksor_119`; LE `bksor_119h` |
 | Deadpool | Pro `dpool_116`; LE `dpool_116h` |
@@ -72,22 +72,28 @@ entries and `catalogs/vpmu.json` stay as the offline fallback.
 
 See [Other machines](User-Guide.md#other-machines).
 
-## Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball
+## Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Heighway Pinball and Haggis Pinball
 
 These need VPMU 1.3.0 or later. Halloween, Ultraman, The Big Lebowski and Bride
 of Pinbot 2.0 need 1.4.1; Jurassic Park 1.15.0 MOD, the Uncanny X-Men set name,
 Beetlejuice, Texas Chainsaw Massacre, Galactic Tank Force and Looney Tunes need
 1.4.2 to 1.4.3; Labyrinth, Dune, Winchester Mystery House, Alien and Fathom
-Revisited need 1.4.5. Make their ROM sets with **Add a game** in VPMU, then
+Revisited need 1.4.5; Batman 66 SLE, Alien 4.14, Heighway Pinball's Alien 1.4
+and 1.8, and Predator need 1.4.6. Make their ROM sets with **Add a game** in VPMU, then
 import the ZIP. Their tables load no system script. The Big Lebowski's set is
-about 7 GB, so importing it takes a while. In VPMU 1.4.5, Barrels of Fun,
-Pinball Brothers and Haggis Pinball sets are made on Windows only, and Godot
-games and Fathom Revisited ask to download parts VPMU does not ship.
+about 7 GB, so importing it takes a while. In VPMU 1.4.6, Barrels of Fun's Dune
+and Winchester Mystery House, Pinball Brothers, Heighway Pinball and Haggis
+Pinball sets are made on Windows only, and Godot games and Fathom Revisited ask
+to download parts VPMU does not ship.
 
 | Game | Maker | ROM set |
 | --- | --- | --- |
 | Alice Cooper's Nightmare Castle | Spooky Pinball | `acnc_1105` |
 | Beetlejuice | Spooky Pinball | `beetlejuice_261119` |
+| Alien | Pinball Brothers | `alien_40`, `alien_414` |
+| Predator | Pinball Brothers | `predator_102` |
+| Alien (Heighway 1.4) | Heighway Pinball | `alienh_14` |
+| Alien (Heighway 1.8) | Heighway Pinball | `alienh_18` |
 | The Big Lebowski | Dutch Pinball | `tbl_115` |
 | Bride of Pinbot 2.0 | Dutch Pinball | `bop2_121` |
 | Evil Dead | Spooky Pinball | `evildead_261030` |
@@ -103,14 +109,13 @@ games and Fathom Revisited ask to download parts VPMU does not ship.
 | Labyrinth | Barrels of Fun | `labyrinth_260130` |
 | Dune | Barrels of Fun | `dune_261117` |
 | Winchester Mystery House | Barrels of Fun | `winchester_261112` |
-| Alien | Pinball Brothers | `alien_40` |
 | Fathom Revisited | Haggis Pinball | `fathomr_240529` |
 
 ## Stern SPIKE 3 (experimental)
 
 These 21 sets are experimental and need a VPMU plugin built with Spike 3 support from
 the [ajbergh/vpmu spike3-support branch](https://github.com/ajbergh/vpmu/tree/spike3-support).
-Official VPMU 1.4.5 releases do not include them. A set is a self-contained stored ZIP of
+Official VPMU 1.4.6 releases do not include them. A set is a self-contained stored ZIP of
 the extracted card filesystem (`games/<title>/...`, `lib/...`, `usr/...`), which VPMU's
 **Add a game** makes from a card folder or secure card, or `scripts/spike3/import_root.py`
 makes from an extracted folder. Import the ZIP in **Games**. Tables must create
