@@ -114,7 +114,9 @@ makes from an extracted folder. Import the ZIP in **Games**. Tables must create
 `VPMU.Controller` and use the set as `GameName`; they load no system script. The app checks
 the ZIP layout, stored/unencrypted format, and the game executable's SHA-256 before
 importing. Releases without a published executable digest must keep their `<set>.zip`
-filename so the app can identify them. This special branch disables the app's VPMU
+filename so the app can identify them. The fork's expression lighting support reports
+the cabinet and speaker WS2812 strips as lamps, so the app's DOF overlay drives the
+cabinet strips and speaker rings. This special branch disables the app's VPMU
 repair, restore and auto-update controls so it cannot replace the locally built Spike 3
 plugin; copy that plugin into the player's `plugins\vpmu` folder manually.
 

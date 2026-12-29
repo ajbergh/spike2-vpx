@@ -12,7 +12,7 @@ import re
 import shutil
 from xml.etree import ElementTree
 
-from spike2_vpx import dof_config
+from spike2_vpx import dof_config, platforms
 from spike2_vpx.spike2_devices import COIL, LED
 
 # The colors the cabinet strip plugin picks between, in the order of a zone's E numbers.
@@ -95,6 +95,23 @@ def _pixel(red, green, blue):
     return ({"R": red, "G": green, "B": blue},)
 
 
+def _pixels(start, count):
+    """Consecutive RGB light callouts: each pixel is R, G, B in the game's manual numbering."""
+    return tuple({"R": start + index * 3, "G": start + index * 3 + 1, "B": start + index * 3 + 2}
+                 for index in range(count))
+
+
+# Spike 3's netbridge WS2812 strips appear as lamps by the game's manual callouts:
+# speaker rings 1000+N (Speaker L 1-20 then Speaker R 1-20) and cabinet strips 1500+N:
+# L-In Upper 1-24, L-In Lower 25-48, R-In Lower 49-72, R-In Upper 73-96, L-Out 97-120,
+# R-Out 121-144. VPMU's spike3-support branch routes the strip frames there.
+SPIKE3_LIGHTING = Lighting(
+    "expression lighting",
+    _pixels(1500, 48) + _pixels(1788, 24),
+    _pixels(1644, 48) + _pixels(1860, 24),
+    _pixels(1000, 40),
+)
+
 # RGB lights of machines outside SPIKE 2, numbered as VPMU 1.4.1's drivers report them (src/cgc, src/wpc).
 # Only lights whose place VPMU documents are listed. A number starting with "s" is a solenoid's.
 MACHINES = {
@@ -112,7 +129,9 @@ ORIGINALS = {"totanr": "totan", "ccr": "cc"}
 
 def follows(rom):
     """The lights listed for a machine outside SPIKE 2, or None."""
-    return MACHINES.get(rom.rsplit("_", 1)[0])
+    if lighting := MACHINES.get(rom.rsplit("_", 1)[0]):
+        return lighting
+    return SPIKE3_LIGHTING if platforms.machine(rom).get("platform") == "spike3" else None
 
 
 def lamp_numbers(rom, devices):

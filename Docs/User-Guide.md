@@ -450,6 +450,7 @@ Canyon (`cc`).
 
 | Game | Side strips | Speaker ring |
 | --- | --- | --- |
+| Stern SPIKE 3 (experimental) | The cabinet's left and right expression light strips | The left and right speaker lights |
 | Tales of the Arabian Nights (Pedretti) | The machine's two side strips | The speaker lights |
 | Pulp Fiction | Left and right playfield GI | Your own rule |
 | Cactus Canyon (remake) | Left and right GI | Your own rule |
@@ -460,6 +461,11 @@ whole length. The table has to take lamp levels (`UseVPMModSol = 2`) for
 brightness and fades. Without that, Pulp Fiction and Cactus Canyon colors are
 shown at full brightness or off, and the Tales of the Arabian Nights strips stay
 dark.
+
+Stern SPIKE 3 strips need the experimental Spike 3-enabled VPMU plugin from
+the ajbergh/vpmu spike3-support branch. Its netbridge WS2812 lights appear as
+lamps 1000-1119 (speaker lights) and 1500-1931 (cabinet strips), which the app
+follows for the strips above.
 
 Other games keep your own strip rules. VPMU reports no RGB lights for the
 Medieval Madness, Attack From Mars and Monster Bash remakes, FunHouse 2.0 or

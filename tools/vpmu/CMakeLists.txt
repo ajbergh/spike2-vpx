@@ -3,7 +3,7 @@ project(spike2_vpmu LANGUAGES C CXX)
 include(FetchContent)
 FetchContent_Declare(vpmu
   GIT_REPOSITORY https://github.com/ajbergh/vpmu.git
-  GIT_TAG baf20a30eff10e542cfc605e1cd20fa95f93a75b
+  GIT_TAG 833e74b679ec7b13c60925044eac5fd30a3437ce
   SOURCE_SUBDIR no-subproject)
 FetchContent_MakeAvailable(vpmu)
 set(app "${vpmu_SOURCE_DIR}/src/vpmu-app")

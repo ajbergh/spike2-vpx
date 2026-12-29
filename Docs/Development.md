@@ -94,7 +94,7 @@ integrity still comes from the verified ZIP.
 
 This branch pins `tools/vpmu/CMakeLists.txt` to the
 [ajbergh/vpmu](https://github.com/ajbergh/vpmu/tree/spike3-support) `spike3-support`
-branch commit `baf20a3`. The helper exports its 21 experimental sets through
+branch commit `833e74b`. The helper exports its 21 experimental sets through
 `--platforms`: each `spike3` catalog entry records the set's game executable path and
 SHA-256 digest from `src/spike3/spike3_sets.inc`, plus its version. Rebuild the helper
 and regenerate `catalogs/vpmu.json` as described above. `spike2_vpx/vpmu.py` validates
@@ -111,6 +111,12 @@ cmake -S <vpmu-spike3-checkout> -B build\vpmu-spike3 -G "Visual Studio 17 2022" 
     -DSPIKE2_DYNARMIC_DIR=<dynarmic> -DCGC_DYNARMIC_DIR=<dynarmic>
 cmake --build build\vpmu-spike3 --config Release --target vpmu_plugin --parallel 8
 ```
+
+The fork routes Spike 3's netbridge WS2812 frames to PinMAME lamps for expression
+lighting: speaker rings on manual callouts 1000-1119 and cabinet strips on 1500-1931.
+`spike2_vpx/dof_overlay.py` maps those fixed ranges to `SPIKE3_LIGHTING` (72 RGB
+pixels per side and 40 speaker pixels), so launch sessions drive Spike 3 strips without
+parsing the game's AArch64 device tables.
 
 The Release folder holds the runtime files to copy into the player's `plugins\vpmu`
 folder (with the ANGLE `libEGL.dll`, `libGLESv2.dll` and `ANGLE-NOTICES.txt`). The

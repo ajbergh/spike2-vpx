@@ -271,3 +271,43 @@ def test_ini_bytes_cp1252_does_not_define_survive_the_copy(tmp_path):
     source.write_bytes(b"[Config DOF]\r\n; caf\xe9 \x81\x9d\r\ngame,S48\r\n")
     ini = dof_overlay._read_ini(source)
     assert "\r\n".join(ini.lines).encode(ini.encoding, errors="surrogateescape") + b"\r\n" == source.read_bytes()
+
+
+def test_spike3_expression_lighting_cabinet_and_speaker_ranges():
+    lights = dof_overlay.follows("pokemon_087h")
+    assert lights is dof_overlay.SPIKE3_LIGHTING
+    assert dof_overlay.follows("acdr_087h") is lights and dof_overlay.follows("tfmt_100h") is lights
+    assert lights.source == "expression lighting"
+    assert len(lights.left) == 72 and len(lights.right) == 72 and len(lights.speaker) == 40
+    assert lights.left[0] == {"R": 1500, "G": 1501, "B": 1502}
+    assert lights.left[47] == {"R": 1641, "G": 1642, "B": 1643}
+    assert lights.left[48] == {"R": 1788, "G": 1789, "B": 1790}
+    assert lights.left[-1] == {"R": 1857, "G": 1858, "B": 1859}
+    assert lights.right[0] == {"R": 1644, "G": 1645, "B": 1646}
+    assert lights.right[-1] == {"R": 1929, "G": 1930, "B": 1931}
+    assert lights.speaker[0] == {"R": 1000, "G": 1001, "B": 1002}
+    assert lights.speaker[-1] == {"R": 1117, "G": 1118, "B": 1119}
+
+
+def test_spike3_session_copy_drives_expression_lighting_strips(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    base.mkdir(parents=True)
+    toys = ["Left Side", "Right Side", "Speaker Ring"]
+    (base / "Cabinet.xml").write_text(
+        "<Cabinet><Toys>" + "".join(f"<LedStrip><Name>{name}</Name></LedStrip>" for name in toys)
+        + "<LedWizEquivalent><LedWizNumber>30</LedWizNumber><Outputs>" + "".join(
+            f"<LedWizEquivalentOutput><OutputName>{name}</OutputName><LedWizEquivalentOutputNumber>{port}"
+            "</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>" for port, name in enumerate(toys, start=1))
+        + "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    (base / "directoutputconfig30.ini").write_text(
+        "[Config DOF]\npokemon_087h," + ",".join("E1 Red" for _ in range(3)) + "\n", encoding="utf-8")
+
+    def unread():
+        raise AssertionError("Spike 3 lighting comes from fixed manual callouts")
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "pokemon_087h", "Pokemon LE (0.87.0)", unread)
+    assert summary == "0 toy and button outputs, 3 light strips from expression lighting"
+    zones = (tmp_path / "out/lights.txt").read_text().splitlines()
+    assert zones[0] == "zone 30000 100 1500,1501,1502 1503,1504,1505 1506,1507,1508"
+    assert zones[-1] == "switched"
+    assert "zone 30384 25 1000,1001,1002 " in zones[-2] and zones[-2].endswith("1117,1118,1119")
