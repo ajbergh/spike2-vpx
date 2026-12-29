@@ -1,5 +1,5 @@
 {
-  "commit": "667c25b39b197d48b6d7c204a04bf85a6df9487b",
+  "commit": "baf20a30eff10e542cfc605e1cd20fa95f93a75b",
   "sets": {
     "gbust_117h": {
       "platform": "spike1",
@@ -5783,6 +5783,216 @@
           711461494
         ]
       }
+    },
+    "acdr_087h": {
+      "platform": "spike3",
+      "title": "AC/DC Remastered (0.87.0)",
+      "files": {},
+      "executable": {
+        "path": "games/ac_dc_remastered/game",
+        "sha256": "58bde587760624b415196b191d2fb6ff4871e1cbafe432e30d55b312af2de335"
+      },
+      "version": "0.87.0"
+    },
+    "fallout_080h": {
+      "platform": "spike3",
+      "title": "Fallout LE (0.80.0)",
+      "files": {},
+      "executable": {
+        "path": "games/fallout_le/game",
+        "sha256": "36df41a3bbb7db87e9be4a96d3f9f12a57a6e36ea73ea894eeb40ffb2fd9cad3"
+      },
+      "version": "0.80.0"
+    },
+    "fallout_080": {
+      "platform": "spike3",
+      "title": "Fallout Pro (0.80.0)",
+      "files": {},
+      "executable": {
+        "path": "games/fallout_pro/game",
+        "sha256": "375a73bcfe562d962fb110d82d6174fb30fc3a41f29e41650ab090989843cb33"
+      },
+      "version": "0.80.0"
+    },
+    "fallout_081": {
+      "platform": "spike3",
+      "title": "Fallout Pro (0.81.0)",
+      "files": {},
+      "executable": {
+        "path": "games/fallout_pro/game",
+        "sha256": "1e14ad809578f7bef92e4dcf2fdef49090c1187b3ac4044413d4b76e52e79de0"
+      },
+      "version": "0.81.0"
+    },
+    "pokemon_081h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.81.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": ""
+      },
+      "version": "0.81.0"
+    },
+    "pokemon_082h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.82.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": ""
+      },
+      "version": "0.82.0"
+    },
+    "pokemon_083h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.83.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": ""
+      },
+      "version": "0.83.0"
+    },
+    "pokemon_084h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.84.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": "cd69efa4d6c4993045bf3580b29f5d586c94fcf8ebb8c259f10332d257ebfeb5"
+      },
+      "version": "0.84.0"
+    },
+    "pokemon_085h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.85.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": "5f8bd90b23c35d15252315b2003fb99d0c5950bca2017a085db49f7b52862293"
+      },
+      "version": "0.85.0"
+    },
+    "pokemon_086h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.86.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": "b1ef1b5585141a24f9997babff0738851807680439954a61b6e491ca7e76d87d"
+      },
+      "version": "0.86.0"
+    },
+    "pokemon_087h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.87.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": "6a4dc203296f533318861b82585348f3514e132457970021742d7393961808cd"
+      },
+      "version": "0.87.0"
+    },
+    "pokemon_088h": {
+      "platform": "spike3",
+      "title": "Pokemon LE (0.88.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_le/game",
+        "sha256": "66af4d79e5afaf0b8307fd3468bc1a57636950fad88a6abb61384a4e1b1aabed"
+      },
+      "version": "0.88.0"
+    },
+    "pokemon_085": {
+      "platform": "spike3",
+      "title": "Pokemon Pro (0.85.0)",
+      "files": {},
+      "executable": {
+        "path": "games/pokemon_pro/game",
+        "sha256": "ee75236ecf4ee3d42a50872439454753fde9e488e09bea9007432c34d67f0118"
+      },
+      "version": "0.85.0"
+    },
+    "swars_085h": {
+      "platform": "spike3",
+      "title": "Star Wars LE (0.85.0)",
+      "files": {},
+      "executable": {
+        "path": "games/star_wars_2025_le/game",
+        "sha256": ""
+      },
+      "version": "0.85.0"
+    },
+    "swars_097h": {
+      "platform": "spike3",
+      "title": "Star Wars LE (0.97.0)",
+      "files": {},
+      "executable": {
+        "path": "games/star_wars_2025_le/game",
+        "sha256": "0e993e9bcda0595c9d7f7b11c23a17d15ab1b1092bd317e57e3ad25c048523f1"
+      },
+      "version": "0.97.0"
+    },
+    "swars_098h": {
+      "platform": "spike3",
+      "title": "Star Wars LE (0.98.0)",
+      "files": {},
+      "executable": {
+        "path": "games/star_wars_2025_le/game",
+        "sha256": ""
+      },
+      "version": "0.98.0"
+    },
+    "tfmt_086h": {
+      "platform": "spike3",
+      "title": "Transformers MTMTE LE (0.86.0)",
+      "files": {},
+      "executable": {
+        "path": "games/transformers_mtmte_le/game",
+        "sha256": ""
+      },
+      "version": "0.86.0"
+    },
+    "tfmt_087h": {
+      "platform": "spike3",
+      "title": "Transformers MTMTE LE (0.87.0)",
+      "files": {},
+      "executable": {
+        "path": "games/transformers_mtmte_le/game",
+        "sha256": ""
+      },
+      "version": "0.87.0"
+    },
+    "twdr_091h": {
+      "platform": "spike3",
+      "title": "Walking Dead Remastered LE (0.91.0)",
+      "files": {},
+      "executable": {
+        "path": "games/walking_dead_remastered_le/game",
+        "sha256": ""
+      },
+      "version": "0.91.0"
+    },
+    "twdr_093h": {
+      "platform": "spike3",
+      "title": "Walking Dead Remastered LE (0.93.0)",
+      "files": {},
+      "executable": {
+        "path": "games/walking_dead_remastered_le/game",
+        "sha256": "007964320a4588dba46b10720356a068cf6b2753ac6b7e38d6ed52e73a15cb99"
+      },
+      "version": "0.93.0"
+    },
+    "tfmt_100h": {
+      "platform": "spike3",
+      "title": "Transformers MTMTE LE (1.00.0)",
+      "files": {},
+      "executable": {
+        "path": "games/transformers_mtmte_le/game",
+        "sha256": "318705ddcc036f8254378ae5b949cf966823016eb0a783996f264fddae62d236"
+      },
+      "version": "1.00.0"
     },
     "whirltc_070": {
       "platform": "pedretti",

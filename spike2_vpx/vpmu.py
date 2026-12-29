@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
 from pathlib import Path
 import os
 import re
@@ -55,9 +56,58 @@ def catalog():
 
 def machine_rom(key):
     row = platforms.machine(key)
-    if not row or not row.get("files"):
+    if not row or (not row.get("files") and row.get("platform") != "spike3"):
         raise ValueError(f"No ROM inventory for {key}.")
-    return RomSet(key, key, "", {name: tuple(spec) for name, spec in row["files"].items()})
+    version = row.get("version", "") if row.get("platform") == "spike3" else ""
+    return RomSet(key, key, version, {name: tuple(spec) for name, spec in row["files"].items()})
+
+
+def _sha256_member(archive, name):
+    digest = hashlib.sha256()
+    with archive.open(name) as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _spike3_key(archive, files, path, expected, check_data):
+    """Identify a self-contained SPIKE 3 root ZIP by its games/<folder>/game executable."""
+    entries = platforms.spike3_sets()
+    wanted = platforms.machine(expected) if expected else {}
+    expected_row = wanted if wanted.get("platform") == "spike3" else {}
+    if not expected_row and not any(name.startswith("games/") for name in files):
+        return ""
+    games = [name for name in files if re.fullmatch(r"games/[a-z0-9_]+/game", name)]
+    if len(games) != 1:
+        raise ValueError("A SPIKE 3 set needs one game filesystem under games/<title>/game.")
+    executable = games[0]
+    if not any(name in files for name in ("lib/ld-linux-aarch64.so.1", "lib64/ld-linux-aarch64.so.1")):
+        raise ValueError("Incomplete SPIKE 3 ROM set. Include its full filesystem with lib/ld-linux-aarch64.so.1.")
+    candidates = {key: row for key, row in entries.items()
+                  if (row.get("executable") or {}).get("path") == executable}
+    if expected_row:
+        if expected not in candidates:
+            raise ValueError(f"This table requires a SPIKE 3 set for {executable}, not {expected}.")
+        candidates = {expected: entries[expected]}
+    if not candidates:
+        raise ValueError("Unknown SPIKE 3 ROM set. Check the VPMU Spike 3 version and game folder.")
+    named = expected or path.stem.casefold()
+    if not check_data:
+        if named in candidates:
+            return named
+        if len(candidates) == 1:
+            return next(iter(candidates))
+        raise ValueError("Name this SPIKE 3 ROM set <set>.zip or verify its game executable.")
+    digest = _sha256_member(archive, executable)
+    matches = [key for key, row in candidates.items()
+               if (row.get("executable") or {}).get("sha256") == digest]
+    if len(matches) == 1:
+        return matches[0]
+    unverified = {key for key, row in candidates.items()
+                  if not (row.get("executable") or {}).get("sha256")}
+    if named in unverified:
+        return named
+    raise ValueError(f"Unknown SPIKE 3 executable version (game SHA-256 {digest}).")
 
 
 def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, check_data=True):
@@ -72,6 +122,8 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
                 return None
             files = {i.filename: (i.file_size, i.CRC) for i in entries}
             key = platforms.identify_zip(files)
+            if not key:
+                key = _spike3_key(archive, files, path, expected, check_data)
             if key:
                 if not platforms.external(key) and not builder_only:
                     raise ValueError("SPIKE 1 supports ROM building only. Playback requires a supported plugin.")

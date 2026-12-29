@@ -62,6 +62,16 @@ static void platforms()
         emit("mpf", mpf_games[i].set, mpf_games[i].title, mpf_games[i].roms);
     for (size_t i = 0; i < pb_game_count; ++i)
         emit("pb", pb_games[i].set, pb_games[i].title, pb_games[i].roms);
+#ifdef SPIKE2_VPMU_SPIKE3_SETS
+    // Experimental SPIKE 3 sets (ajbergh/vpmu spike3-support): their self-contained root zip holds
+    // a game executable whose SHA-256 identifies the release; an empty digest is unverified.
+#define S3_SET(id, title, stem, folder, version, digest, large) \
+    emit("spike3", #id, title " (" version ")", {}); \
+    std::cout << "executable\tgames/" << folder << "/game\t" << digest << "\t0\n"; \
+    std::cout << "version\t" << version << "\t0\t0\n";
+#include "spike3_sets.inc"
+#undef S3_SET
+#endif
 #ifdef SPIKE2_VPMU_PEDRETTI_KITS
     for (const auto* kit : pedretti_kits) {
         emit("pedretti", kit->set, kit->title, kit->roms);

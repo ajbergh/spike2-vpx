@@ -29,6 +29,7 @@ def player(tmp_path, monkeypatch):
                            '[libraries]\nwindows.x64="plugin-vpmu64.dll"')
             package.writestr("release/" + st.release_path(name).as_posix(), content)
     asset = replace(st.VPMU, size=archive.stat().st_size, sha256=sha256(archive.read_bytes()).hexdigest())
+    monkeypatch.setattr(install, "LOCAL_SPIKE3_LOCK", False)
     monkeypatch.setattr(install, "closed_player", lambda _: nullcontext())
     monkeypatch.setattr(st.payloads, "download", Mock(side_effect=AssertionError("unexpected download")))
     return tmp_path, exe, args, asset
@@ -249,3 +250,19 @@ def test_new_runtime_files_are_installed_journaled_and_restored(player):
     assert helper.read_bytes() == b"old host"
     assert not (plugin / "mpf/vpmu_mpf.py").exists()
     assert not (plugin / "vpmu_fast_gd.dll").exists()
+
+
+def test_spike3_build_refuses_to_replace_the_local_vpmu_plugin(monkeypatch):
+    assert install.LOCAL_SPIKE3_LOCK
+    calls = (
+        lambda: install.apply(None, None, None, None, None, None),
+        lambda: install.restore(None, None, None, None),
+        lambda: install.restore_preview(None, None, None),
+        lambda: install.automatic_preview(None, None, None, None, None),
+        lambda: install.authorize(None, None, None, None, None),
+        lambda: install.automatic_update(None, None, None, None, None, None),
+    )
+    for call in calls:
+        with pytest.raises(ValueError, match="locally built VPMU plugin"):
+            call()
+    monkeypatch.setattr(install, "LOCAL_SPIKE3_LOCK", True)

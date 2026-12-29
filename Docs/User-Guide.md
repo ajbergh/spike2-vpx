@@ -297,7 +297,12 @@ come from [VPX](https://github.com/vpinball/vpinball/releases) and
 
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
 American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers and Haggis
-Pinball machines. See [Supported tables](Supported-Tables.md).
+Pinball machines. An experimental Stern SPIKE 3 build adds 21 more sets; it
+needs a Spike 3-enabled VPMU plugin built from the
+[ajbergh/vpmu spike3-support branch](https://github.com/ajbergh/vpmu/tree/spike3-support),
+not the official VPMU release. This special build disables the app's VPMU repair,
+restore and auto-update controls so the local Spike 3 plugin is kept; copy it into the
+player's `plugins\vpmu` folder manually. See [Supported tables](Supported-Tables.md).
 
 1. Install VPMU as described above. Use VPMU 1.4.5 or later.
 2. Get the ROM set:

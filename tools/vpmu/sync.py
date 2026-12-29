@@ -12,16 +12,16 @@ import platform_catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools/vpmu"
-SOURCES = {"vpmu": "VPMUnleashed/vpmu"}
+SOURCES = {"vpmu": ("ajbergh/vpmu", "refs/heads/spike3-support")}
 CMAKE = (TOOLS / "CMakeLists.txt").read_text()
 PINS = {"vpmu": re.search(r"GIT_TAG\s+([a-f0-9]{40})", CMAKE)[1]}
 
 
 def upstream():
     heads = {}
-    for key, repo in SOURCES.items():
+    for key, (repo, ref) in SOURCES.items():
         head = subprocess.check_output(["git", "ls-remote", "--exit-code", f"https://github.com/{repo}.git",
-                                        "HEAD"], timeout=45, text=True).split()[0]
+                                        ref], timeout=45, text=True).split()[0]
         if not re.fullmatch("[0-9a-f]{40}", head):
             raise ValueError(f"Invalid upstream revision for {repo}")
         heads[key] = head

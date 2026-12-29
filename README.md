@@ -42,7 +42,9 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   for front ends.
 
 [Chicago Gaming, Pedretti Gaming, and Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball](Docs/User-Guide.md#other-machines)
-machines can use VPMU-ready tables too. SPIKE 1 supports ROM building only.
+machines can use VPMU-ready tables too. Experimental Stern SPIKE 3 support adds 21
+sets with a locally built Spike 3-enabled VPMU plugin; this special build disables the
+app's VPMU repair/auto-update paths to keep that plugin. SPIKE 1 supports ROM building only.
 
 ## Requirements
 

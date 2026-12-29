@@ -61,7 +61,8 @@ class ReleaseMonitor:
         exe = app.setup.vpx_executable()
         policy = vpmu_install.automatic_policy(app.setup.settings, exe)
         if (self.check.asset and exe and exe == self.startup_player and policy
-                and app.setup.settings.get("check_vpmu_updates", True)):
+                and app.setup.settings.get("check_vpmu_updates", True)
+                and not vpmu_install.LOCAL_SPIKE3_LOCK):
             if app.root.grab_current():
                 self.automatic_result = "Automatic update deferred while a dialog is open."
                 self.display()
@@ -112,6 +113,8 @@ class ReleaseMonitor:
         local = f"Installed {self.installed.version}" if self.installed else "Plugin missing or unreadable"
         if self.installed and not self.installed.available:
             local += " · Plugin DLL missing"
+        elif vpmu_install.LOCAL_SPIKE3_LOCK:
+            local += " · Updates disabled"
         elif self.check.update_available(self.installed):
             local += " · Update available"
         detail = "Checking GitHub…" if self.pending else self.check.summary()
@@ -124,6 +127,8 @@ class ReleaseMonitor:
     def play_hint(self):
         if not self.installed or not self.installed.available:
             return "Check the VPMU installation in Setup → VPX & plugins."
+        if vpmu_install.LOCAL_SPIKE3_LOCK:
+            return "VPX with VPMU (local Spike 3 plugin; VPMU updates are disabled)."
         if self.check.update_available(self.installed):
             if self.check.error:
                 return f"{self.check.error}. Last known VPMU {self.check.version}. You can keep playing."
@@ -267,6 +272,9 @@ class Manager:
             return "Download VPX and VPMU", lambda: self.download(False)
         if self.exe != self.app.setup.vpx_executable():
             return "Use this player", self.activate
+        if vpmu_install.LOCAL_SPIKE3_LOCK:
+            installed = self.inventory.get("vpmu")
+            return ("VPMU is ready" if installed and installed.available else "Local Spike 3 plugin required"), None
         installed, offered = self.inventory.get("vpmu"), self.assets[1].version
         if not installed or not installed.available:
             return "Install VPMU", lambda: self.verify_plugin(repair=True)
@@ -290,6 +298,9 @@ class Manager:
             messagebox.showerror("Startup checks", str(exc), parent=self.win)
 
     def toggle_automatic(self):
+        if vpmu_install.LOCAL_SPIKE3_LOCK:
+            messagebox.showinfo("Automatic VPMU installation", vpmu_install.LOCK_MESSAGE, parent=self.win)
+            return
         setup, exe = self.app.setup, self.exe
         def persist(policy):
             def save(settings):
@@ -333,8 +344,10 @@ class Manager:
         label, action = self.next_step()
         self.next_button.configure(text=label, command=action or "")
         self.next_button.state(["!disabled" if action else "disabled"])
+        lock = "\nVPMU repair, restore and auto-update are disabled in this Spike 3 build; the local plugin is kept." \
+            if vpmu_install.LOCAL_SPIKE3_LOCK else ""
         self.versions.configure(text=f"Downloads   |   VPX {vpx.version} ({source})   |   VPMU {plugin.version} ({origin})"
-                                     f"\n{status}\n{check.summary()}")
+                                     f"\n{status}\n{check.summary()}{lock}")
 
     def select(self, exe):
         self.exe = exe
@@ -344,10 +357,15 @@ class Manager:
         authorized = vpmu_install.automatic_policy(self.app.setup.settings, exe)
         self.automatic.configure(text="Disable auto-install" if authorized else "Auto-install…",
                                  state="normal" if exe and (authorized or exe == active) else "disabled")
+        if vpmu_install.LOCAL_SPIKE3_LOCK:
+            self.automatic.configure(text="Auto-install (disabled)", state="disabled")
         self.choice["values"] = [f"{'Active  |  ' if p == active else ''}VPX {vpx.dotted(vpx.vpx_file_version(p))}"
                                  f"  |  {p.parent.name}" for p in self.players]
         for button in (self.use, self.update, self.verify, self.repair, self.restore, self.load_ini, self.save_button):
             button.state(["!disabled" if exe else "disabled"])
+        if vpmu_install.LOCAL_SPIKE3_LOCK:
+            self.repair.state(["disabled"])
+            self.restore.state(["disabled"])
         if not exe:
             self.version_text()
             self.location.configure(text="Choose a 10.9 BGFX player or download Standalone from the release ZIP.")
@@ -506,6 +524,9 @@ class Manager:
         self.run(work, done, "Checking VPX and VPMU releases...")
 
     def verify_plugin(self, repair=False):
+        if repair and vpmu_install.LOCAL_SPIKE3_LOCK:
+            messagebox.showinfo("Install or repair VPMU", vpmu_install.LOCK_MESSAGE, parent=self.win)
+            return
         if self.needs_refresh():
             return
         asset = self.assets[1]
@@ -537,9 +558,10 @@ class Manager:
                              self.maintenance_done, "Backing up and updating VPMU...")
                 return
             if issues:
+                lock = f"\n\n{vpmu_install.LOCK_MESSAGE}" if vpmu_install.LOCAL_SPIKE3_LOCK else ""
                 messagebox.showwarning(title, f"Repair preview · {preview.summary()}\n\n" + "\n".join(issues)
-                                       + "\n\nNo VPX files changed. Use Update VPMU in a copy for a separate player.",
-                                       parent=self.win)
+                                       + "\n\nNo VPX files changed. Use Update VPMU in a copy for a separate player."
+                                       + lock, parent=self.win)
             else:
                 messagebox.showinfo(title, "Plugin, emulator, dependencies and player scripts match the release. "
                                     "Play compares table-local system scripts with the installed scripts.",
@@ -548,6 +570,9 @@ class Manager:
         self.run(work, done, f"Checking installed files against {asset.filename}...")
 
     def restore_plugin(self):
+        if vpmu_install.LOCAL_SPIKE3_LOCK:
+            messagebox.showinfo("Restore VPMU", vpmu_install.LOCK_MESSAGE, parent=self.win)
+            return
         def done(record):
             lines = [("Restore " if row["before"] is not None else "Remove added file ") + row["path"]
                      for row in record["files"]]

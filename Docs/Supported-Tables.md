@@ -103,6 +103,30 @@ games and Fathom Revisited ask to download parts VPMU does not ship.
 | Alien | Pinball Brothers | `alien_40` |
 | Fathom Revisited | Haggis Pinball | `fathomr_240529` |
 
+## Stern SPIKE 3 (experimental)
+
+These 21 sets are experimental and need a VPMU plugin built with Spike 3 support from
+the [ajbergh/vpmu spike3-support branch](https://github.com/ajbergh/vpmu/tree/spike3-support).
+Official VPMU 1.4.5 releases do not include them. A set is a self-contained stored ZIP of
+the extracted card filesystem (`games/<title>/...`, `lib/...`, `usr/...`), which VPMU's
+**Add a game** makes from a card folder or secure card, or `scripts/spike3/import_root.py`
+makes from an extracted folder. Import the ZIP in **Games**. Tables must create
+`VPMU.Controller` and use the set as `GameName`; they load no system script. The app checks
+the ZIP layout, stored/unencrypted format, and the game executable's SHA-256 before
+importing. Releases without a published executable digest must keep their `<set>.zip`
+filename so the app can identify them. This special branch disables the app's VPMU
+repair, restore and auto-update controls so it cannot replace the locally built Spike 3
+plugin; copy that plugin into the player's `plugins\vpmu` folder manually.
+
+| Game | ROM sets |
+| --- | --- |
+| AC/DC Remastered | `acdr_087h` |
+| Fallout | LE `fallout_080h`; Pro `fallout_080`, `fallout_081` |
+| Pokemon | LE `pokemon_081h`, `pokemon_082h`, `pokemon_083h`, `pokemon_084h`, `pokemon_085h`, `pokemon_086h`, `pokemon_087h`, `pokemon_088h`; Pro `pokemon_085` |
+| Star Wars | LE `swars_085h`, `swars_097h`, `swars_098h` |
+| Transformers MTMTE | LE `tfmt_086h`, `tfmt_087h`, `tfmt_100h` |
+| The Walking Dead Remastered | LE `twdr_091h`, `twdr_093h` |
+
 ## SPIKE 1
 
 SPIKE 1 machines appear in **Supported Tables** marked **(ROM building only)**. The app

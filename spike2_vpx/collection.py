@@ -59,6 +59,14 @@ def identify(path, catalog, titles):
             return Asset("Card ZIP", str(path), title, hint, image_version(Path(raw).name))
         if key := platforms.identify_zip(members):
             return external_asset(path, key, "ZIP metadata")
+        if any(name.startswith("games/") for name in members):
+            try:
+                rom = vpmu.inspect_set(path, allow_card=True, check_data=False)
+            except (OSError, ValueError):
+                rom = None
+            if rom:
+                return external_asset(path, rom.name, "ZIP metadata")
+            return Asset("ROM", str(path), title, "Unknown set")
         if "game" not in members or "image.bin" not in members:
             return None
         matches = [rom for rom in catalog.values() if all(members.get(k) == v for k, v in rom.files.items())]

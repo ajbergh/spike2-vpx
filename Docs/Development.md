@@ -90,6 +90,37 @@ release metadata and compares every destination to the approved hashes before
 applying changes. The stored hashes authorize local file states only. Release
 integrity still comes from the verified ZIP.
 
+### Experimental SPIKE 3 build
+
+This branch pins `tools/vpmu/CMakeLists.txt` to the
+[ajbergh/vpmu](https://github.com/ajbergh/vpmu/tree/spike3-support) `spike3-support`
+branch commit `baf20a3`. The helper exports its 21 experimental sets through
+`--platforms`: each `spike3` catalog entry records the set's game executable path and
+SHA-256 digest from `src/spike3/spike3_sets.inc`, plus its version. Rebuild the helper
+and regenerate `catalogs/vpmu.json` as described above. `spike2_vpx/vpmu.py` validates
+SPIKE 3 root ZIPs (one `games/<title>/game`, the AArch64 loader under `lib` or `lib64`,
+stored/unencrypted, executable digest when known; unverified releases need the set's
+filename). The catalog check tests these fields.
+
+Build the Spike 3-enabled plugin locally from the pinned fork source:
+
+```powershell
+cmake -S <vpmu-spike3-checkout> -B build\vpmu-spike3 -G "Visual Studio 17 2022" -A x64 `
+    -DBUILD_STATIC=OFF -DPINMAME_VPMU=ON -DPINMAME_SPIKE2=ON -DPINMAME_SPIKE3=ON `
+    -DPINMAME_CGC=ON -DPINMAME_SPOOKY=ON -DPINMAME_PROC=ON -DPINMAME_FAST=ON `
+    -DSPIKE2_DYNARMIC_DIR=<dynarmic> -DCGC_DYNARMIC_DIR=<dynarmic>
+cmake --build build\vpmu-spike3 --config Release --target vpmu_plugin --parallel 8
+```
+
+The Release folder holds the runtime files to copy into the player's `plugins\vpmu`
+folder (with the ANGLE `libEGL.dll`, `libGLESv2.dll` and `ANGLE-NOTICES.txt`). The
+fork's `scripts/build-installer.ps1` can also package a local setup with Spike 3
+enabled. Official VPMU releases do not include Spike 3, so this branch locks the
+stock updater: `vpmu_install.LOCAL_SPIKE3_LOCK = True` makes **Install or repair
+VPMU**, **Restore VPMU**, **Auto-install** and startup auto-update refuse before any
+player write, and the UI disables those controls. **Verify VPMU** stays read-only.
+Copy the locally built plugin into the player manually to change VPMU on this branch.
+
 ### ROM import
 
 New imports read `[Plugin.PinMAME] PinMAMEPath` from the VPX 10.9 settings and

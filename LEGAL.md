@@ -19,7 +19,7 @@ license terms.
 ## VPMU ROM builder
 
 The Windows build links the BSD-3-Clause marked ROM builder and helper
-sources from [VPMU](https://github.com/VPMUnleashed/vpmu/tree/v1.4.5/src/vpmu-app)
+sources from [VPMU (spike3-support)](https://github.com/ajbergh/vpmu/tree/baf20a30eff10e542cfc605e1cd20fa95f93a75b/src/vpmu-app)
 with its zlib, infback9, LZMA SDK and zstd dependencies. The installer includes
 the upstream license and third-party notices under licenses/vpmu.
 The VPMU emulator and VPX plugin are not part of the installer. Users install
@@ -74,6 +74,7 @@ This notice was informed by the
 [upstream PAD legal guide](https://github.com/davidvanderburgh/pinball-asset-decryptor/blob/main/docs/guide/legal.md).
 
 The offline machine index catalogs/vpmu.json is derived from the pinned
-[VPMU ROM builder set tables](https://github.com/VPMUnleashed/vpmu/tree/667c25b39b197d48b6d7c204a04bf85a6df9487b/src/vpmu-app/rombuild).
-It includes release names, set identifiers and file metadata. The installer
-carries VPMU's license and notices in licenses/vpmu. No ROMs are included.
+[VPMU ROM builder set tables](https://github.com/ajbergh/vpmu/tree/baf20a30eff10e542cfc605e1cd20fa95f93a75b/src/vpmu-app/rombuild)
+and the experimental [SPIKE 3 set list](https://github.com/ajbergh/vpmu/tree/baf20a30eff10e542cfc605e1cd20fa95f93a75b/src/spike3/spike3_sets.inc).
+It includes release names, set identifiers, file metadata and executable digests. The
+installer carries VPMU's license and notices in licenses/vpmu. No ROMs are included.

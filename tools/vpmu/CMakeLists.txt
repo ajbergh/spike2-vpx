@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.25)
 project(spike2_vpmu LANGUAGES C CXX)
 include(FetchContent)
 FetchContent_Declare(vpmu
-  GIT_REPOSITORY https://github.com/VPMUnleashed/vpmu.git
-  GIT_TAG 667c25b39b197d48b6d7c204a04bf85a6df9487b
+  GIT_REPOSITORY https://github.com/ajbergh/vpmu.git
+  GIT_TAG baf20a30eff10e542cfc605e1cd20fa95f93a75b
   SOURCE_SUBDIR no-subproject)
 FetchContent_MakeAvailable(vpmu)
 set(app "${vpmu_SOURCE_DIR}/src/vpmu-app")
@@ -34,6 +34,10 @@ if(MSVC)
 endif()
 add_executable(vpmu-rombuilder main.cpp)
 target_link_libraries(vpmu-rombuilder PRIVATE rombuild)
+if(EXISTS "${vpmu_SOURCE_DIR}/src/spike3/spike3_sets.inc")
+  target_include_directories(vpmu-rombuilder PRIVATE "${vpmu_SOURCE_DIR}/src/spike3")
+  target_compile_definitions(vpmu-rombuilder PRIVATE SPIKE2_VPMU_SPIKE3_SETS)
+endif()
 file(STRINGS "${app}/rombuild/sets.h" pedretti_api REGEX "extern const PedrettiKit\\* const pedretti_kits")
 if(pedretti_api)
   target_compile_definitions(vpmu-rombuilder PRIVATE SPIKE2_VPMU_PEDRETTI_KITS)

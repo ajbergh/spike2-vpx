@@ -11,7 +11,7 @@ import sys
 from tempfile import NamedTemporaryFile
 from time import sleep
 
-from spike2_vpx import dof_migration, standalone, vpx
+from spike2_vpx import dof_migration, standalone, vpmu_install, vpx
 
 APP = Path(__file__).resolve().parent
 VPX_DEFAULT_DIR = Path(r"C:\vPinball\VisualPinball")
@@ -200,6 +200,8 @@ class Setup:
             return Check("Waiting", "Choose Visual Pinball X first.")
         plugin = standalone.plugins(exe, self.dof_arguments()).get("vpmu")
         if not plugin or not plugin.available:
+            if vpmu_install.LOCAL_SPIKE3_LOCK:
+                return Check("Missing", "Copy the locally built Spike 3 VPMU plugin into this player's plugins\\vpmu folder.")
             return Check("Missing", "Games run on the VPMU plugin. Install it for this player.")
         return Check("Ready", f"VPMU {plugin.version}")
 

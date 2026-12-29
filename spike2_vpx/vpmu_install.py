@@ -12,6 +12,17 @@ from uuid import uuid4
 
 from spike2_vpx import payloads, standalone as st, support, vpx
 
+# This Spike 3 special build ships its VPMU plugin separately (built locally from the fork).
+# Never let the stock updater replace it in the selected player.
+LOCAL_SPIKE3_LOCK = True
+LOCK_MESSAGE = ("This Spike 3 build uses a locally built VPMU plugin. Installing, repairing, "
+                "restoring or automatically updating VPMU is disabled so the local plugin is kept.")
+
+
+def _refuse_locked():
+    if LOCAL_SPIKE3_LOCK:
+        raise ValueError(LOCK_MESSAGE)
+
 
 @contextmanager
 def closed_player(exe):
@@ -63,6 +74,7 @@ def automatic_policy(settings, exe):
 
 def automatic_preview(data, exe, args, asset, progress):
     """Never automatically change shared roaming files or duplicate installations."""
+    _refuse_locked()
     if not vpx.native_player_supported(exe):
         raise ValueError("Choose a supported VPX 10.9 BGFX player.")
     require_complete(data, exe)
@@ -74,6 +86,7 @@ def automatic_preview(data, exe, args, asset, progress):
 
 
 def authorize(data, exe, args, asset, progress):
+    _refuse_locked()
     preview = automatic_preview(data, exe, args, asset, progress)
     if any(item.action == "Replace" for item in preview.files):
         raise ValueError("Review existing file differences with Install or repair VPMU before opting in.")
@@ -82,6 +95,7 @@ def authorize(data, exe, args, asset, progress):
 
 def automatic_update(data, exe, args, check, policy, progress):
     """Only advance reviewed bytes to a freshly verified stable release."""
+    _refuse_locked()
     if not check.asset or check.error or not check.fresh() or check.asset.version != check.version:
         raise ValueError("No fresh VPMU release metadata. Try again online.")
     if not policy or automatic_policy({"vpmu_automatic": policy}, exe) is None:
@@ -190,6 +204,7 @@ def _restore(root, record, allowed, exe, args):
 
 
 def restore_preview(data, exe, args):
+    _refuse_locked()
     record = _record(data, exe)
     if not record or record["state"] == "restored":
         raise ValueError("No VPMU backup is waiting to be restored for this player.")
@@ -201,6 +216,7 @@ def restore_preview(data, exe, args):
 
 
 def restore(data, exe, args, preview):
+    _refuse_locked()
     with closed_player(exe):
         if restore_preview(data, exe, args) != preview:
             raise ValueError("The backup changed. Review it again.")
@@ -209,6 +225,7 @@ def restore(data, exe, args, preview):
 
 def apply(data, exe, args, asset, preview, progress):
     """Recheck the reviewed files, then journal every change before the first write."""
+    _refuse_locked()
     root = _root(data, exe)
     require_complete(data, exe)
     archive = st.fetch(data, asset, progress)

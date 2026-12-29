@@ -46,6 +46,7 @@ def test_stale_release_survives_offline_and_invalid_metadata(monkeypatch):
 def test_startup_monitor_cache_manual_override_and_play_hint(monkeypatch, tmp_path):
     from spike2_vpx import standalone_ui as ui
     from spike2_vpx_setup import Setup
+    monkeypatch.setattr(ui.vpmu_install, "LOCAL_SPIKE3_LOCK", False)
     app = Mock(busy=False, vpmu_player_ready=True)
     app.setup = Setup(tmp_path, log_to_file=False)
     app.setup.vpx_executable = lambda: tmp_path / st.EXE
@@ -84,6 +85,7 @@ def test_startup_automatic_refreshes_cached_version_and_rechecks_player(tmp_path
     from spike2_vpx import standalone_ui as ui
     from spike2_vpx_setup import Setup
 
+    monkeypatch.setattr(ui.vpmu_install, "LOCAL_SPIKE3_LOCK", False)
     app = Mock(busy=False, vpmu_player_ready=True)
     app.setup = Setup(tmp_path, log_to_file=False)
     selected = tmp_path / st.EXE
@@ -308,3 +310,32 @@ def test_failed_player_copy_never_changes_original(tmp_path, monkeypatch):
         st.prepare(tmp_path, exe, st.VPMU, lambda msg: None)
     assert not st.builds(tmp_path)
     assert exe.read_bytes() == b"original"
+
+
+def test_startup_automatic_update_is_blocked_for_spike3_build(tmp_path, monkeypatch):
+    from spike2_vpx import standalone_ui as ui
+    from spike2_vpx_setup import Setup
+
+    app = Mock(busy=False, vpmu_player_ready=True)
+    app.setup = Setup(tmp_path, log_to_file=False)
+    selected = tmp_path / st.EXE
+    app.setup.vpx_executable = Mock(return_value=selected)
+    app.root.grab_current.return_value = None
+    app.player.vpx_arguments.return_value = ""
+    policy = dict(player=str(selected), files={})
+    app.setup.settings.update(vpmu_automatic=policy, vpmu_release_check=dict(version="1.2.7", checked_at=99999))
+    app.setup.save()
+    monkeypatch.setattr(ui.tk, "StringVar", Mock())
+    monkeypatch.setattr(ui, "Thread", lambda target, daemon: Mock(start=target))
+    monkeypatch.setattr(st, "time", lambda: 100000)
+    monkeypatch.setattr(st, "latest_asset", Mock(return_value=st.VPMU))
+    monkeypatch.setattr(st, "plugins", lambda *_: {"vpmu": st.Plugin("VPMU", "1.4.5", tmp_path, True)})
+    monkeypatch.setattr(ui.readiness, "inspect_profile", lambda *_: readiness.Profile())
+    apply = Mock()
+    monkeypatch.setattr(ui.vpmu_install, "automatic_update", apply)
+    monitor = ui.ReleaseMonitor(app)
+    monitor.selected_player()
+    monitor.poll()
+    apply.assert_not_called()
+    app.start.assert_not_called()
+    assert "disabled" in monitor.play_hint()

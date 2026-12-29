@@ -11,9 +11,9 @@ SPIKE2 = "Stern SPIKE 2"
 
 
 SPOOKY = "Spooky, American, Dutch, Barrels of Fun, Pinball Brothers & Haggis Pinball"
-NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "cgc": "Chicago Gaming", "pedretti": "Pedretti Gaming",
-         "totan": "Pedretti Gaming", "spooky": SPOOKY, "proc": SPOOKY, "fast": SPOOKY, "mpf": SPOOKY,
-         "pb": SPOOKY}
+NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "spike3": "Stern SPIKE 3", "cgc": "Chicago Gaming",
+         "pedretti": "Pedretti Gaming", "totan": "Pedretti Gaming", "spooky": SPOOKY, "proc": SPOOKY,
+         "fast": SPOOKY, "mpf": SPOOKY, "pb": SPOOKY}
 
 
 @lru_cache(maxsize=4)
@@ -31,7 +31,7 @@ def manufacturer(key):
         return {"houdini": "American Pinball", "hotwheels": "American Pinball",
                 "tbl": "Dutch Pinball", "bop2": "Dutch Pinball"}.get(prefix, "Spooky Pinball")
     return {"fast": "Barrels of Fun", "mpf": "Haggis Pinball", "pb": "Pinball Brothers",
-            "spike1": "Stern", "spike2": "Stern", "cgc": "Chicago Gaming",
+            "spike1": "Stern", "spike2": "Stern", "spike3": "Stern", "cgc": "Chicago Gaming",
             "pedretti": "Pedretti Gaming", "totan": "Pedretti Gaming"}.get(platform, "Other")
 
 
@@ -45,12 +45,12 @@ def machine(key):
 
 def external(key):
     """A machine outside Stern SPIKE that VPX plays through VPMU."""
-    return machine(key).get("platform") in ("cgc", "pedretti", "totan", "spooky", "proc", "fast", "mpf", "pb")
+    return machine(key).get("platform") in ("cgc", "pedretti", "totan", "spooky", "proc", "fast", "mpf", "pb", "spike3")
 
 
 def built_in_vpmu(key):
     """Sets that VPMU's own Add a game makes: they need its players, Python or the owner's key."""
-    return machine(key).get("platform") in ("spooky", "proc", "fast", "mpf", "pb")
+    return machine(key).get("platform") in ("spooky", "proc", "fast", "mpf", "pb", "spike3")
 
 
 def loader(key):
@@ -62,6 +62,11 @@ def loader(key):
     if key.startswith("whirltc_"):
         return "S11.vbs"
     return "WPC.vbs" if external(key) else "spike2.vbs"
+
+
+def spike3_sets():
+    """The experimental Stern SPIKE 3 sets in the offline catalog."""
+    return {key: row for key, row in data()[1].get("sets", {}).items() if row.get("platform") == "spike3"}
 
 
 def identify_zip(members):

@@ -24,10 +24,23 @@ def export(builder):
             current.setdefault("required", []).append(key)
         elif kind == "file" and sets:
             current["files"][key] = [int(first), int(second)]
+        elif kind == "executable" and sets:
+            current["executable"] = {"path": key, "sha256": first}
+        elif kind == "version" and sets:
+            current["version"] = key
         else:
             raise ValueError(f"Invalid platform record {line}")
     if not {"gbust_117", "godzilla_117h", "pulpf_102", "fh2_11", "evildead_261030", "totanr_0992", "houdini_211025", "tbl_115"} <= sets.keys():
         raise ValueError("Missing platform data from VPMU")
+    for key, row in sets.items():
+        if row["platform"] != "spike3":
+            continue
+        executable = row.get("executable")
+        if (not isinstance(executable, dict)
+                or not re.fullmatch(r"games/[a-z0-9_]+/game", str(executable.get("path", "")))
+                or not re.fullmatch(r"[0-9a-f]{64}|", str(executable.get("sha256", "")))
+                or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(row.get("version", "")))):
+            raise ValueError(f"Invalid SPIKE 3 platform entry {key}")
     return dict(commit=revision, sets=sets)
 
 
