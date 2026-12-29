@@ -3,7 +3,8 @@
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet or VR play.
 
-This guide describes **SPIKE 2 VPX 1.0.1**, which is VPMU-only. See the
+This guide describes **SPIKE 2 VPX 1.1.0**, which is VPMU-only. See the
+[1.1.0 release notes](Release-Notes-1.1.0.md) and, for earlier releases, the
 [1.0.1 release notes](Release-Notes-1.0.1.md). For the earlier beta, see the
 [1.0.0-beta2 release notes](Release-Notes-1.0.0-beta2.md); for the earlier
 dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
@@ -448,21 +449,36 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
 `directoutputconfig*.ini` files in the DOF folder.
 
 - **Side strips** follow the game's Expression Lighting blades, in up to 24
-  parts a side. A game without blades uses its speaker lights. A game with
-  neither keeps your own strip rules. The speaker ring follows the speaker
-  lights, at a quarter of their brightness.
-- **Colors** are red, orange, yellow, green, cyan, blue, purple and white, at
-  the brightness the game gives them, so fades show as fades.
+  parts a side. Continuous numbered blade chains (such as 96 pixels numbered
+  1–96) are split into left and right 48-pixel halves. A game without blades
+  uses its speaker lights. A game with neither keeps your own strip rules. The
+  speaker ring follows the speaker lights, at 25% intensity.
+- **Native DOF strip rules** use VPMU lamp (`L`) events directly and combine
+  red, green and blue channel states into red, green, blue, yellow, cyan,
+  purple and white at fixed intensity. Other machines continue to use the
+  **SPIKE 2 VPX cabinet strips** plugin for their strips.
 - **Flippers, slingshots, pop bumpers, shaker, knocker, gear, fan and cabinet
   buttons** follow the game's own coils and button lamps, for outputs named that
-  way in your configuration. Power and timing come from your existing rule.
+  way in your configuration. Power and timing come from your existing rule,
+  including DOF variables; condition polarity is kept, and an explicit `0` in
+  an existing row keeps that output disabled. A supported output with no
+  authored row gets a default rule.
+- **Matrix words and captions** use the ROM's own lamp states with your
+  installed DOF letter shapes. For example, Metallica's nine letter inserts
+  draw **METALLICA** on the matrix; parenthesized letter inserts and named
+  `EXTRA BALL`/`SHOOT AGAIN`-style lamps drive supported words and captions.
+  The temporary profile copies `DirectOutputShapes.xml` and its bitmap and
+  points the private global configuration at them.
 - Rules in your files for those outputs and strips are replaced in the copy only.
-  All other rules are kept.
+  All other rules are kept by default. On the **DOF** tab, **Generate ROM-only
+  DOF rules for SPIKE 2 games** makes a fresh row from the ROM instead, dropping
+  table aliases, authored effects and table XML patterns from the temporary
+  profile.
 
-The strips are colored by a small VPX plugin, **SPIKE 2 VPX cabinet strips**.
-The app copies it into `plugins\spike2lights` in your VPX preference folder
-when a game first needs it, and enables it only for games started through the
-app. Uninstalling the app removes it.
+For other machines, the **SPIKE 2 VPX cabinet strips** plugin supplies strip
+colors. The app copies it into `plugins\spike2lights` in your VPX preference
+folder when needed and enables it only for those games. Uninstalling the app
+removes it.
 
 Blade lighting needs VPMU 1.2.13 or later; with an older VPMU the side strips follow
 the next source in that list. The log in **Settings** records what
@@ -572,7 +588,10 @@ app. It closes the app's own processes, removes any `Spike2Vpx.Controller`
 registration and UnSpike files left by earlier releases, removes its cabinet
 strip plugin from your VPX preference folders, and removes the app's
 settings and library, logs, cached card images and native saves
-(`%LOCALAPPDATA%\Spike2Vpx\native`). Back up anything you want to keep.
+(`%LOCALAPPDATA%\Spike2Vpx\native`). If Auto POV saved previous table POV
+values, uninstall restores them before removing the Auto POV backups. It also
+removes the installed VPMU library cache (`vpmu-library.json`). Back up
+anything you want to keep.
 
 Your source files, VPX tables, ROM sets and VPMU saves in your PinMAME Folder,
 VPX, and B2S and DOF installations are kept. Other folders in the app data

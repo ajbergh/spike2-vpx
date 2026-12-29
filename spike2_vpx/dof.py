@@ -113,6 +113,28 @@ class DofPage:
         )
         self.refresh_status_button.pack(side="left", padx=(6, 0))
 
+        launch = ttk.LabelFrame(section, text="SPIKE 2 launch rules", padding=8)
+        launch.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        self.rom_only = tk.BooleanVar(value=self.setup.settings.get("dof_rom_only") is True)
+        self.rom_only_check = ttk.Checkbutton(
+            launch, text="Generate ROM-only DOF rules for SPIKE 2 games",
+            variable=self.rom_only, command=self.toggle_rom_only,
+        )
+        self.rom_only_check.pack(anchor="w")
+        ttk.Label(
+            launch,
+            text="Builds a fresh row from the game's ROM lamps and coils instead of keeping authored "
+                 "effects and table aliases in the temporary launch profile. The launch creates its own "
+                 "copy; your DirectOutput files are not changed.",
+            style="Hint.TLabel", wraplength=680, justify="left",
+        ).pack(anchor="w", pady=(4, 0))
+
+    def toggle_rom_only(self):
+        enabled = bool(self.rom_only.get())
+        self.setup.update_settings(lambda settings: (
+            settings.__setitem__("dof_rom_only", enabled) if enabled
+            else settings.pop("dof_rom_only", None), True)[1])
+
     # ------------------------------------------------------------------ state --
 
     def _set_busy(self, busy):

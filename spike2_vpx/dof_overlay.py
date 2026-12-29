@@ -7,12 +7,13 @@ only the private launch profile points at it. Tables, VPX settings and DOF files
 
 import csv
 from dataclasses import dataclass, replace
+import glob
 from pathlib import Path
 import re
 import shutil
 from xml.etree import ElementTree
 
-from spike2_vpx import dof_config
+from spike2_vpx import dof_config, dof_matrix
 from spike2_vpx.spike2_devices import COIL, LED
 
 # The colors the cabinet strip plugin picks between, in the order of a zone's E numbers.
@@ -123,20 +124,33 @@ def lamp_numbers(rom, devices):
             for d in devices]
 
 
+_SIDE_BLADE = re.compile(r"(?i)express\w*\s+lighting\s+([LR])\s+(\d+)\s*$")
+_PLAIN_BLADE = re.compile(r"(?i)express\w*\s+lighting\s+(\d+)\s*$")
+
+
 def lighting(devices, *, blades_fitted=True):
     """The pixels each strip follows: the side blades, else the speaker lights.
 
     A game with neither leaves the user's own strip rules in place. VPMU before 1.2.13 never
-    lights the blade boards (*blades_fitted* false).
+    lights the blade boards (*blades_fitted* false). Continuous numbered blade chains are
+    split into left and right halves.
     """
     lamps = [d for d in devices if d.kind == LED and d.number]
     blades = {"L": [], "R": []}
+    continuous = []
     speaker = []
     for name, channels in pixels(lamps):
-        if match := re.match(r"(?i)express\w* lighting\s+([LR])\s*(\d+)", name):
+        if match := _SIDE_BLADE.fullmatch(name):
             blades[match[1].upper()].append((int(match[2]), channels))
+        elif match := _PLAIN_BLADE.fullmatch(name):
+            continuous.append((int(match[1]), channels))
         elif re.match(r"(?i)speaker\b", name):
             speaker.append(channels)
+    if continuous and not (blades["L"] and blades["R"]) and len(continuous) >= 2 and len(continuous) % 2 == 0:
+        ordered = sorted(continuous, key=lambda item: item[0])
+        half = len(ordered) // 2
+        blades["L"] = ordered[:half]
+        blades["R"] = ordered[half:]
     speaker = tuple(speaker)
     if blades_fitted and blades["L"] and blades["R"]:
         left, right = (tuple(channels for _, channels in sorted(blades[side], key=lambda item: item[0]))
@@ -145,7 +159,6 @@ def lighting(devices, *, blades_fitted=True):
     if speaker:
         return Lighting("speaker lights", speaker, speaker, speaker)
     return Lighting("")
-
 
 class Zones:
     """The parts of strips that the plugin colors. Strips that show the same pixels share them."""
@@ -173,6 +186,45 @@ class Zones:
         return "\n".join(lines) + "\n"
 
 
+def _channel_condition(lamps, lit):
+    numbers = sorted({pixel for pixel in lamps if pixel})
+    if not numbers:
+        return "0" if lit else "1"
+    joiner = " || " if lit else " && "
+    op = ">" if lit else "<="
+    terms = [f"L{number}{op}{DARK}" for number in numbers]
+    return terms[0] if len(terms) == 1 else "(" + joiner.join(terms) + ")"
+
+
+class LampZones:
+    """Direct Native DOF RGB rules using VPMU lamp events instead of synthetic events."""
+
+    @staticmethod
+    def rules(strip, parts, *, area, percent=100):
+        parts = min(parts, len(strip))
+        alpha = round(percent * 255 / 100)
+        suffix = f"{max(0, min(255, alpha)):02X}" if percent != 100 else ""
+        rules = []
+        for part in range(parts):
+            first, last = len(strip) * part // parts, len(strip) * (part + 1) // parts
+            group = strip[first:last]
+            channels = {name: [pixel[name] for pixel in group] for name in "RGB"}
+            top, bottom = 100 - 100 * (part + 1) // parts, 100 - 100 * part // parts
+            where = f" AT{top} AH{bottom - top} AW100" if area else ""
+            for mask in range(1, 8):
+                conditions = []
+                for bit, name in ((1, "R"), (2, "G"), (4, "B")):
+                    condition = _channel_condition(channels[name], bool(mask & bit))
+                    if condition == "0":
+                        break
+                    conditions.append(condition)
+                else:
+                    condition = conditions[0] if len(conditions) == 1 else "(" + " && ".join(conditions) + ")"
+                    color = "#" + "".join("FF" if mask & bit else "00" for bit in (1, 2, 4)) + suffix
+                    rules.append(f"{condition} {color}{where}")
+        return "/".join(rules)
+
+
 @dataclass
 class _Ini:
     path: Path
@@ -181,6 +233,37 @@ class _Ini:
     end: int  # where a row can be added to the config section
     rows: list  # (line index, rom, cells)
     header: list
+    variables: dict
+    table_variables: dict
+
+
+def _parse_table_variables(text, target):
+    pos, text = 0, text.strip()
+    while pos < len(text):
+        while pos < len(text) and text[pos] in " /":
+            pos += 1
+        equals = text.find("=", pos)
+        if equals < 0:
+            break
+        key = text[pos:equals].strip()
+        pos = equals + 1
+        if pos < len(text) and text[pos] == "{":
+            close = text.find("}", pos + 1)
+            if close < 0:
+                break
+            value = text[pos + 1:close]
+            pos = close + 1
+            while pos < len(text) and text[pos] == " ":
+                pos += 1
+            if pos < len(text) and text[pos] == "/":
+                pos += 1
+        else:
+            slash = text.find("/", pos)
+            end = len(text) if slash < 0 else slash
+            value = text[pos:end].strip()
+            pos = end if slash < 0 else slash + 1
+        if key:
+            target[key] = value
 
 
 def _read_ini(path):
@@ -191,23 +274,58 @@ def _read_ini(path):
     except UnicodeDecodeError:
         encoding, text = "cp1252", raw.decode("cp1252", errors="surrogateescape")
     lines = text.splitlines()
-    inside, end, rows, header = False, None, [], []
+    inside, mode, end, rows, header = False, None, None, [], []
+    variables, table_variables = {}, {}
     for index, line in enumerate(lines):
         stripped = line.strip()
         if match := re.match(r"\[([^\]]+)\]", stripped):
-            inside = match[1].strip().casefold() in ("config dof", "config outs")
+            name = match[1].strip().casefold()
+            inside = name in ("config dof", "config outs")
+            mode = ("rows" if inside else "variables" if name == "variables dof"
+                    else "tablevariables" if name == "tablevariables" else None)
             if inside:
                 end = index + 1
             continue
-        if not inside or not stripped:
+        if not stripped or stripped.startswith((";", "#")):
+            continue
+        if mode == "variables" and "=" in stripped:
+            key, value = stripped.split("=", 1)
+            if key.strip():
+                variables[key.strip()] = value.strip()
+            continue
+        if mode == "tablevariables" and "," in stripped:
+            table, rest = stripped.split(",", 1)
+            if table.strip():
+                _parse_table_variables(rest, table_variables.setdefault(table.strip().casefold(), {}))
+            continue
+        if not inside:
             continue
         if re.match(r'#\s*"Rom"\s*,', stripped, re.I):
             header = [field.strip() for field in next(csv.reader([stripped.lstrip("# ")]))][1:]
-        elif not stripped.startswith((";", "#")) and "," in stripped:
+        elif "," in stripped:
             fields = stripped.split(",")
             rows.append((index, fields[0].strip(), [field.strip() for field in fields[1:]]))
             end = index + 1
-    return _Ini(path, lines, encoding, end, rows, header) if end is not None else None
+    return _Ini(path, lines, encoding, end, rows, header, variables, table_variables) if end is not None else None
+
+
+def _resolve_cell(cell, table, ini):
+    if not cell or "@" not in cell:
+        return cell
+
+    def replace(mapping, text):
+        def get(match):
+            name = match[1]
+            if name in mapping:
+                return mapping[name]
+            for key, value in mapping.items():
+                if key.casefold() == name.casefold():
+                    return value
+            return match[0]
+        return re.sub(r"@([^@\r\n]+)@", get, text)
+
+    resolved = replace(ini.table_variables.get((table or "").casefold(), {}), cell)
+    return replace(ini.variables, resolved)
 
 
 def _columns(cabinet, number, ini):
@@ -244,47 +362,110 @@ def _columns(cabinet, number, ini):
 
 
 def _retrigger(cell, trigger, default):
-    """Keep the cell's first setting (power, timing, color) but fire it from *trigger*."""
-    first = cell.split("/")[0].strip()
-    if first in ("", "0") or first.startswith("("):
+    """Keep the cell's first setting (power, timing, color, polarity) but fire it from *trigger*."""
+    first = cell.split("/")[0].strip() if cell else ""
+    if not first:
         return f"{trigger}{default}"
+    if first.startswith("("):
+        depth, closing = 0, None
+        for index, character in enumerate(first):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    closing = index
+                    break
+        if closing is not None:
+            condition, rest = first[:closing + 1], first[closing + 1:].strip()
+            if trigger.startswith("("):
+                new_condition = trigger
+            else:
+                tokens = re.findall(r"(?i)\b[ESLWG]\d+\b", condition)
+                new_condition = (re.sub(rf"\b{re.escape(tokens[0])}\b", trigger, condition, count=1, flags=re.I)
+                                 if tokens else trigger)
+            if rest:
+                return f"{new_condition} {rest}"
+            return new_condition + (default if default.startswith(" ") else f" {default.strip()}" if default else "")
     words = first.split()
-    return " ".join([trigger, *words[1:]]) if re.fullmatch(r"(?i)[ESLWG]\d+(\|[ESLWG]\d+)*", words[0]) else (
-        f"{trigger}{default}")
+    if words and re.fullmatch(r"(?i)[ESLWG]\d+(?:\|[ESLWG]\d+)*", words[0]):
+        options = words[1:]
+    elif words and words[0].upper() in ("ON", "OFF", "1", "B", "BLINK"):
+        options = words[1:]
+    else:
+        options = words
+    if not options and default:
+        return f"{trigger}{default}"
+    return " ".join([trigger, *options])
 
 
 def _toy_cell(role, cell, devices, numbers, rgb):
     """The cell for a mechanical or button output, or None to leave it."""
+    text = (cell or "").strip()
+    if text == "0":
+        return None  # an explicit 0 in an authored row disables this output
     if role in BUTTONS:
         lamps = [d.number for d in devices if d.kind == LED and d.number
                  and re.match(rf"(?i){BUTTONS[role]}", d.name)]
         if not lamps:
             return None
-        lit = "(" + " or ".join(f"(L{n}>{DARK})" for n in sorted(lamps)) + ")"
-        return _retrigger(cell, lit, " #FFFFFF" if rgb else "")
+        lit = "(" + " or ".join(f"L{n}>{DARK}" for n in sorted(lamps)) + ")"
+        return _retrigger(text, lit, " #FFFFFF" if rgb else "")
     number = next((n for name, n in numbers.items() if re.match(rf"(?i)(?:{COILS[role]})", name)), None)
     if number is not None:
-        return _retrigger(cell, f"S{number}", " M70 MAX600" if role == "shaker" else "")
+        return _retrigger(text, f"S{number}", " M70 MAX600" if role == "shaker" else "")
     # Another machine's solenoid number would fire this toy at the wrong moments.
-    return "0" if re.match(r"(?i)S\d", cell) else None
+    return "0" if re.match(r"(?i)S\d", text) else None
 
 
 def _rows_for(ini, names):
     for name in names:
         for _, rom, cells in ini.rows:
             if rom.casefold() == name.casefold():
-                return list(cells)
-    return None
+                return rom, list(cells)
+    return None, None
 
 
-def build(destination, base, rom, title, read_devices, *, blades_fitted=True, strip_plugin=True, log=None):
+def _pattern_path(pattern, folder, variables):
+    raw = (pattern or "").strip()
+    if not raw:
+        return None
+    expanded = re.sub(r"\{([^{}]+)\}", lambda match: variables.get(match[1].casefold(), match[0]), raw)
+    candidate = Path(expanded)
+    if not candidate.is_absolute():
+        candidate = Path(folder) / candidate
+    if any(character in expanded for character in "*?["):
+        matches = [Path(item) for item in glob.glob(str(candidate)) if Path(item).is_file()]
+        return matches[0] if len(matches) == 1 else None
+    return candidate if candidate.is_file() else None
+
+def _shapes_path(source):
+    settings = source / "GlobalConfig_B2SServer.xml"
+    root = dof_config.xml_root(settings) if settings.is_file() else ElementTree.Element("GlobalConfig")
+    variables = {"globalconfigdir": str(source), "bindir": str(source), "dlldir": str(source)}
+    found = _pattern_path(root.findtext("ShapeDefinitionFilePattern", ""), source, variables)
+    if found is None and source.is_dir():
+        found = next((item for item in source.iterdir()
+                      if item.is_file() and item.name.casefold() == "directoutputshapes.xml"), None)
+    return found
+
+
+def _shape_names(path):
+    if path is None or not Path(path).is_file():
+        return set()
+    root = dof_config.xml_root(path)
+    return {node.text.strip().casefold() for node in root.iter("Name") if node is not None and node.text}
+
+
+def build(destination, base, rom, title, read_devices, *, blades_fitted=True, strip_plugin=True,
+          rom_only=False, log=None):
     """Write *destination*/directoutputconfig for one launch of set *rom*.
 
     *base* is the folder holding the user's directoutputconfig folder. Returns a summary, or an
     empty string when there is nothing to drive. *read_devices* returns the game's lights and
     coils, and is only called when there is a cabinet to drive. DirectOutput writes its own log to *log*,
-    which should outlive the launch. Strips are only driven when the *strip_plugin* that colors them
-    is in place; their zones are written to *destination*/lights.txt.
+    which should outlive the launch. SPIKE 2 strips use VPMU lamp conditions directly; external
+    machines still need the strip plugin and write their zones to *destination*/lights.txt.
     """
     source = Path(base) / "directoutputconfig"
     files = dof_config.find_ini_files([source])
@@ -304,10 +485,16 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
 
     target = Path(destination) / "directoutputconfig"
     target.mkdir(parents=True)
-    for extra in source.iterdir():
-        if extra.is_file() and (extra.name.casefold().startswith(("tablemappings.", "directoutputshapes."))):
-            shutil.copyfile(extra, target / extra.name)
-    strips = mechanical = 0
+    if not rom_only:
+        for extra in source.iterdir():
+            if extra.is_file() and extra.name.casefold().startswith("tablemappings."):
+                shutil.copyfile(extra, target / extra.name)
+    variables = {"globalconfigdir": str(source), "bindir": str(source), "dlldir": str(source)}
+    shape_source = _shapes_path(source)
+    matrix_rules, matrix_labels = (dof_matrix.rules(cabinet, devices, rom, title, _shape_names(shape_source))
+                                   if machine is None else ([], []))
+    matrix_panel = dof_matrix.panel(cabinet) if matrix_rules else None
+    strips = mechanical = matrix = 0
     zones = Zones()
     for number, path in files.items():
         copy = Path(shutil.copyfile(path, target / path.name))
@@ -315,12 +502,15 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
         if ini is None:
             continue
         columns = _columns(cabinet, number, ini)
-        cells = _rows_for(ini, donors)
+        source_row, cells = (None, None) if rom_only else _rows_for(ini, donors)
         if cells is None:
             cells = []
+        else:
+            cells = [_resolve_cell(cell, source_row, ini) for cell in cells]
         width = max([len(cells), *(column + 1 for column in columns),
                      *(len(row) for _, _, row in ini.rows)])
-        cells += ["0"] * (width - len(cells))
+        while len(cells) < width:
+            cells.append(None)
         for column, name in columns.items():
             kind = toys.get(name.casefold(), "")
             rgb = bool(re.search(r"rgb|strip", kind))
@@ -331,22 +521,35 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                 if value is not None:
                     mechanical += value != "0"
                     cells[column] = value
-            elif strip_plugin and rgb and (side := strip_role(name)):
+            elif rgb and (side := strip_role(name)):
                 strip = getattr(lights, side)
-                if strip:
+                if strip and (machine is None or strip_plugin):
                     area = kind in ("ledstrip", "ws2811strip")
                     ring = side == "speaker"
-                    cells[column] = zones.rules(strip, SIDE_ZONES if area and not ring else 1, area=area,
-                                                percent=SPEAKER_PERCENT if ring else 100)
+                    if machine is None:
+                        cells[column] = LampZones.rules(strip, SIDE_ZONES if area and not ring else 1,
+                                                        area=area, percent=SPEAKER_PERCENT if ring else 100)
+                    else:
+                        cells[column] = zones.rules(strip, SIDE_ZONES if area and not ring else 1, area=area,
+                                                    percent=SPEAKER_PERCENT if ring else 100)
                     strips += 1
-        row = ",".join([rom, *cells])
+            elif matrix_rules and matrix_panel and name.casefold() == matrix_panel[0].casefold():
+                current = cells[column] or ""
+                existing = [rule for rule in current.split("/") if rule.strip() and rule.strip() != "0"]
+                layers = [int(token[1:]) for rule in existing for token in rule.split()[1:]
+                          if re.fullmatch(r"(?i)L\d+", token)]
+                layer = max(100, len(existing) + len(matrix_rules) + 1, max(layers, default=0) + 1)
+                cells[column] = "/".join([*existing, *(f"{rule} L{layer + index}"
+                                                         for index, rule in enumerate(matrix_rules))])
+                matrix += 1
+        row = ",".join([rom, *("0" if cell is None else cell for cell in cells)])
         own = [index for index, name, _ in ini.rows if name.casefold() == rom.casefold()]
         if own:
             ini.lines[own[0]] = row
         else:
             ini.lines.insert(ini.end, row)
         copy.write_bytes(("\r\n".join(ini.lines) + "\r\n").encode(ini.encoding, errors="surrogateescape"))
-    if not strips and not mechanical:
+    if not strips and not mechanical and not matrix:
         return ""
     if zones.found:
         # The tables of these machines may report their lights as only on or off.
@@ -363,5 +566,32 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
         if child is None:
             child = ElementTree.SubElement(root, tag)
         child.text = str(value)
+    if rom_only:
+        for parent in list(root):
+            if parent.tag.casefold() in ("tableconfigfilepattern", "tableconfigfilepatterns"):
+                root.remove(parent)
+    if shape_source is not None and shape_source.is_file():
+        shapes_root = dof_config.xml_root(shape_source)
+        bitmap = _pattern_path(shapes_root.findtext("BitmapFilePattern", ""), shape_source.parent,
+                               {**variables, "dlldir": str(shape_source.parent)})
+        if bitmap is None:
+            companion = shape_source.with_suffix(".png")
+            bitmap = companion if companion.is_file() else None
+        staged_shapes = target / shape_source.name
+        if bitmap is not None:
+            staged_bitmap = staged_shapes.with_suffix(bitmap.suffix or ".png")
+            shutil.copyfile(bitmap, staged_bitmap)
+            child = shapes_root.find("BitmapFilePattern")
+            if child is None:
+                child = ElementTree.SubElement(shapes_root, "BitmapFilePattern")
+            child.text = str(staged_bitmap)
+        ElementTree.ElementTree(shapes_root).write(staged_shapes, encoding="utf-8", xml_declaration=True)
+        child = root.find("ShapeDefinitionFilePattern")
+        if child is None:
+            child = ElementTree.SubElement(root, "ShapeDefinitionFilePattern")
+        child.text = str(staged_shapes)
     ElementTree.ElementTree(root).write(target / settings.name, encoding="utf-8", xml_declaration=True)
-    return f"{mechanical} toy and button outputs, {strips} light strips from {lights.source or 'no lamps'}"
+    detail = f"{mechanical} toy and button outputs, {strips} light strips from {lights.source or 'no lamps'}"
+    if matrix and matrix_labels:
+        detail += ", matrix " + "/".join(matrix_labels)
+    return detail

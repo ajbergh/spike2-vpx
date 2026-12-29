@@ -1,0 +1,108 @@
+# SPIKE 2 VPX 1.1.0
+
+SPIKE 2 VPX 1.1.0 adds optional **Auto POV** table fitting and automatic
+support for ROM sets reported by the installed VPMU plugin. It remains
+VPMU-only, and the bundled catalog remains the offline fallback.
+
+## Requirements
+
+- Windows 10 version 1809 (build 17763) or later, x64.
+- Visual Pinball X 10.9 BGFX x64, build 7092 or later. VPX 10.8 is not supported.
+- The VPMU plugin in that player, 1.4.5 or later recommended. The app can
+  install or update VPMU.
+- Your own game software or prepared VPMU ROM ZIP, and a ready-made VPMU table
+  for the same game, edition and code version.
+- For Auto POV: a user-supplied `vpxtool.exe` (v0.40.x or compatible). NumPy
+  2.6.0 is bundled with the Windows installer for this feature.
+
+## Changes since 1.0.1
+
+### Added
+
+- **Auto POV…** under **Games → Prepare table** fits a table's cabinet view
+  from the active VPX profile's cabinet dimensions, player position and
+  playfield resolution (including fullscreen). It reads the table geometry
+  through `vpxtool.exe` and changes only the managed `Player` and
+  `TableOverride` POV keys in `<table>.ini`.
+  - Auto POV is strictly opt-in: nothing changes during launch or normal play.
+    It asks for confirmation before applying a fit.
+  - The previous POV values are saved in the app data folder before the table
+    is changed. **Revert POV** restores them, preserves unrelated or
+    user-added `.ini` settings, and removes the `.ini` if Auto POV created it.
+  - A second Auto POV run keeps the original pre-Auto-POV backup. A corrupt or
+    mismatched backup blocks applying a new fit instead of losing the revert.
+  - Uninstall restores saved POV values before removing Auto POV backups.
+  - Add an **Auto POV vpxtool.exe** path in Settings with **Browse…**, or let
+    the app detect a configured/common install or ask once.
+  - Auto POV fits POV settings only. It does not hide table frame objects.
+- **Installed VPMU library discovery.** At startup, after the player or VPMU
+  plugin changes, and for exported front-end launches, the app queries the
+  selected player's `vpmu64.dll` for its supported games and ROM metadata.
+  - Sets a newer VPMU supports are added to **Supported Tables**, ROM
+    inspection and pairing, collection scanning, and import cache validation
+    without waiting for a new SPIKE 2 VPX build.
+  - Bundled catalog entries always take precedence. If the DLL does not expose
+    the API, the query fails or the cache is invalid, the app falls back to the
+    bundled offline catalog.
+  - Results are cached as `vpmu-library.json`, keyed by the plugin DLL SHA-256
+    and the bundled catalog revision. The DLL and its DLL-directory handle are
+    released after each query so VPMU can still be updated while the app stays
+    open.
+  - Dynamic SPIKE 2 and external sets invalidate verified ROM caches when the
+    installed library changes. Uninstall removes the library cache.
+- The Windows installer bundles NumPy 2.6.0, the Auto POV solver files, and
+  their license/legal notices.
+
+### Native DOF fixes
+
+- Continuous 96-pixel Expression Lighting chains are split into left and right
+  48-pixel sides.
+- SPIKE 2 strips use Native DOF rules driven directly by VPMU `L` lamp events
+  (additive red/green/blue combinations at fixed intensity), including speaker
+  RGB and the 25% speaker ring. External machines keep the strip plugin.
+- Mechanical and button outputs keep configured power, pulse timing and DOF
+  variables; condition polarity is preserved, explicit `0` entries remain
+  disabled, and outputs without an authored row are mapped.
+- Matrix words and lamp captions use the ROM's lamp positions/references and
+  installed DOF letter shapes; the shapes XML and bitmap are staged for the
+  launch. A new **Generate ROM-only DOF rules for SPIKE 2 games** option on the
+  DOF tab builds a fresh row and drops table aliases/authored table XML effects
+  from the temporary profile (off by default so existing authored rules are
+  preserved).
+
+## Upgrading
+
+Run the 1.1.0 installer over 1.0.1 or an earlier native installation. Your
+library, settings, cabinet layout, DOF configuration, VPX launch arguments and
+existing table POV settings are kept. Auto POV does not change any table unless
+you run it from the UI.
+
+VPMU 1.4.5 remains the pinned download. If you install a newer VPMU plugin,
+SPIKE 2 VPX 1.1.0 discovers any additional ROM sets it reports at the next
+startup or player/VPMU change. Coming from 0.9.2 or earlier, read the
+[1.0.1 release notes](Release-Notes-1.0.1.md) and
+[Upgrade from an earlier release](User-Guide.md#upgrade-from-an-earlier-release)
+first.
+
+## Known limitations
+
+- The installer is unsigned; verify its SHA-256 checksum before running it.
+  The VPMU download is pinned to a release ZIP and verified by SHA-256.
+- Auto POV requires a user-supplied `vpxtool.exe` and does not support
+  exclusive-fullscreen playfield profiles (`PlayfieldFullScreen = 2`). The
+  solver predicts framing, so verify the result on your cabinet. Frame-object
+  hiding from the separate Auto POV add-on is not included.
+- Runtime VPMU discovery depends on the installed plugin's libpinmame API. If
+  it is unavailable or fails, only the bundled catalog is available. Newly
+  discovered sets still need a matching table and a valid VPMU ROM set; VPMU
+  itself validates the set at launch.
+- The hardware qualification limitations from 1.0.1 still apply. DOF lighting,
+  toys and the cabinet strip plugin still need qualification on real cabinet
+  hardware.
+
+## Downloads
+
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe) ([SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe.sha256))
+
+There is no Linux package. Game software, card images and tables are not
+included.

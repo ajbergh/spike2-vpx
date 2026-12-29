@@ -420,11 +420,14 @@ class Player:
             folder = standalone.vpmu_paths(exe, vpx.split_vpx_arguments(arguments))[0]
             plugin = standalone.read_plugin(folder / "plugin.cfg")
             blades = not plugin or standalone.version_number(plugin.version) >= (1, 2, 13)
-            strip_plugin = self.install_lights(standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
+            spike2 = platforms.machine(rom.name).get("platform") == "spike2"
+            strip_plugin = False if spike2 else self.install_lights(
+                standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
             summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
                                         lambda: spike2_devices.read(
                                             archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
                                         blades_fitted=blades, strip_plugin=strip_plugin,
+                                        rom_only=spike2 and self.setup.settings.get("dof_rom_only") is True,
                                         log=self.setup.data / "logs" / "DirectOutput.log")
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)

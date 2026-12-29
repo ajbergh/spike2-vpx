@@ -6,7 +6,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from spike2_vpx import dof_migration, dof_overlay, spike2_devices, vpmu, vpx
+from spike2_vpx import dof_config, dof_migration, dof_overlay, spike2_devices, vpmu, vpx
 from spike2_vpx.player import Player
 from spike2_vpx.spike2_devices import COIL, LED, Device
 from spike2_vpx_setup import Setup
@@ -30,7 +30,7 @@ def game_program():
     for index in range(16):
         name = names[index] if index < len(names) else f"Spare {index}"
         kind = kinds[index] if index < len(kinds) else 7
-        put(devices + index * 24, 0, 0, index, string_list(index, name), 1, kind)
+        put(devices + index * 24, 0, 0, index, string_list(index, name), index << 16 | 1, kind)
     put(boards, 0, 0, string_list(16, "INVALID"), 0)
     put(boards + 16, 0, 0, string_list(17, "Cabinet"), 2 << 16)
     put(coils + 56 + 32, 1)
@@ -54,11 +54,16 @@ def test_game_program_tables_give_names_and_numbers(tmp_path):
 
     devices = spike2_devices.read(archive, cache)
 
-    assert [(d.kind, d.number, d.name, d.node) for d in devices] == [
-        (COIL, 3, "Left Flipper", 2), (LED, 220, "Speaker 1-R", 2),
-        (LED, 221, "Speaker 1-G", 2), (LED, 222, "Speaker 1-B", 2)]
+    assert [(d.kind, d.number, d.name, d.node, d.position) for d in devices] == [
+        (COIL, 3, "Left Flipper", 2, 1), (LED, 220, "Speaker 1-R", 2, 2),
+        (LED, 221, "Speaker 1-G", 2, 3), (LED, 222, "Speaker 1-B", 2, 4)]
     assert spike2_devices.read(archive, cache) == devices
-    assert len(json.loads(cache.read_bytes())["devices"]) == 4
+    saved = json.loads(cache.read_bytes())
+    assert saved["format"] == spike2_devices.CACHE_FORMAT and len(saved["devices"]) == 4
+    saved["format"] = 1
+    cache.write_bytes(json.dumps(saved).encode())
+    assert spike2_devices.read(archive, cache) == devices
+    assert json.loads(cache.read_bytes())["format"] == spike2_devices.CACHE_FORMAT
 
 
 def lamp(number, name):
@@ -84,6 +89,11 @@ def test_strips_follow_the_blades_else_the_speaker_lights_else_nothing():
     assert older.source == "speaker lights"
     # Playfield inserts and general illumination stay lit too long to stand in for expression lighting.
     assert dof_overlay.lighting(playfield + [lamp(1, "Upper GI 1")]) == dof_overlay.Lighting("")
+    continuous = sum((rgb(1000 + n * 3, f"Expression Lighting {n + 1}") for n in range(96)), [])
+    split = dof_overlay.lighting(continuous)
+    assert split.source == "expression lighting"
+    assert [pixel["R"] for pixel in split.left] == [1000 + n * 3 for n in range(48)]
+    assert [pixel["R"] for pixel in split.right] == [1000 + n * 3 for n in range(48, 96)]
 
 
 def test_strip_parts_get_an_event_per_color_and_share_them():
@@ -102,12 +112,12 @@ def test_strip_parts_get_an_event_per_color_and_share_them():
                             "zone 30016 25 300,301,302 303,304,305\n")
 
 
-def test_strips_are_only_driven_when_their_plugin_is_in_place(tmp_path):
+def test_spike2_strips_use_direct_lamp_conditions_without_the_strip_plugin(tmp_path):
     base = tmp_path / "base/directoutputconfig"
     base.mkdir(parents=True)
     (base / "Cabinet.xml").write_text(
-        "<Cabinet><Toys><LedStrip><Name>Left Side</Name></LedStrip><LedWizEquivalent><LedWizNumber>30"
-        "</LedWizNumber><Outputs><LedWizEquivalentOutput><OutputName>Left Side</OutputName>"
+        "<Cabinet><Toys><LedStrip><Name>Speaker Ring</Name></LedStrip><LedWizEquivalent><LedWizNumber>30"
+        "</LedWizNumber><Outputs><LedWizEquivalentOutput><OutputName>Speaker Ring</OutputName>"
         "<LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
         "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
     (base / "directoutputconfig30.ini").write_text("[Config DOF]\nmtlr_105h,E5 Red\n")
@@ -118,12 +128,37 @@ def test_strips_are_only_driven_when_their_plugin_is_in_place(tmp_path):
                           lambda: devices, **options)
         return tmp_path / out
 
-    out = build("with")
-    assert "mtlr_105h,E30000 #FF0000 AT0 AH100 AW100 NOBOOL/" in (
-        out / "directoutputconfig/directoutputconfig30.ini").read_text()
-    assert (out / "lights.txt").read_text() == "zone 30000 100 220,221,222\n"
-    out = build("without", strip_plugin=False)
-    assert not (out / "lights.txt").exists()
+    for name, options in (("with", {}), ("without", {"strip_plugin": False})):
+        out = build(name, **options)
+        text = (out / "directoutputconfig/directoutputconfig30.ini").read_text()
+        assert "mtlr_105h," in text and "E30000" not in text and "NOBOOL" not in text
+        assert "(L220>48 && L221<=48 && L222<=48) #FF000040 AT0 AH100 AW100" in text
+        assert "(L220<=48 && L221<=48 && L222>48) #0000FF40 AT0 AH100 AW100" in text
+        assert "(L220>48 && L221>48 && L222>48) #FFFFFF40 AT0 AH100 AW100" in text
+        assert not (out / "lights.txt").exists()
+
+
+def test_external_machine_strips_still_need_their_plugin(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    base.mkdir(parents=True)
+    (base / "Cabinet.xml").write_text(
+        "<Cabinet><Toys><LedStrip><Name>Speaker Ring</Name></LedStrip><LedWizEquivalent><LedWizNumber>30"
+        "</LedWizNumber><Outputs><LedWizEquivalentOutput><OutputName>Speaker Ring</OutputName>"
+        "<LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\ntotanr_0992,E5 Red\n")
+
+    def unread():
+        raise AssertionError("only a SPIKE 2 game has a program to read")
+
+    dof_overlay.build(tmp_path / "with", tmp_path / "base", "totanr_0992", "Tales", unread)
+    out = tmp_path / "with/directoutputconfig/directoutputconfig30.ini"
+    assert "E30000 #FF0000" in out.read_text()
+    assert (tmp_path / "with/lights.txt").is_file()
+    dof_overlay.build(tmp_path / "without", tmp_path / "base", "totanr_0992", "Tales", unread,
+                      strip_plugin=False)
+    assert "E30000" not in (tmp_path / "without/directoutputconfig/directoutputconfig30.ini").read_text()
+    assert not (tmp_path / "without/lights.txt").exists()
 
 
 def test_foo_fighters_speaker_lights_are_where_vpmu_puts_them():
@@ -271,3 +306,133 @@ def test_ini_bytes_cp1252_does_not_define_survive_the_copy(tmp_path):
     source.write_bytes(b"[Config DOF]\r\n; caf\xe9 \x81\x9d\r\ngame,S48\r\n")
     ini = dof_overlay._read_ini(source)
     assert "\r\n".join(ini.lines).encode(ini.encoding, errors="surrogateescape") + b"\r\n" == source.read_bytes()
+
+
+def test_explicit_zero_disables_a_mechanical_output_and_conditions_are_retriggered(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet(base, ["Flipper Left", "Start Button"])
+    (base / "directoutputconfig30.ini").write_text(
+        "[Config DOF]\nmtlr_105h,0,(L5>48) #00FF00\n")
+    devices = [Device(COIL, 3, "Left Flipper", 8, 1), Device(LED, 7, "Start Button", 8, 2)]
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "metallica_spike",
+                                lambda: devices)
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("mtlr_105h,")).split(",")
+    assert row[1] == "0"  # explicit 0 in the authored row stays disabled
+    assert row[2] == "(L7>48) #00FF00"
+    assert summary.startswith("1 toy")
+
+
+def test_dof_variables_and_condition_polarity_are_preserved_for_mechanical_outputs(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet(base, ["Flipper Left", "Start Button"])
+    (base / "directoutputconfig30.ini").write_text(
+        "[TableVariables]\nmetallica_spike, trig=(S9=0)/ pulse={M250}/ strength=I35/\n"
+        "[Variables DOF]\ncolor=#FFFFFF\n"
+        "[Config DOF]\nmetallica_spike,@trig@ @pulse@ @strength@,(L5>48) @color@\n")
+    devices = [Device(COIL, 3, "Left Flipper", 8, 1), Device(LED, 7, "Start Button", 8, 2)]
+
+    dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "metallica_spike",
+                      lambda: devices)
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("mtlr_105h,")).split(",")
+    assert row[1] == "(S3=0) M250 I35"  # polarity and resolved timing/power are kept
+    assert row[2] == "(L7>48) #FFFFFF"
+
+
+def test_shapes_and_their_bitmap_are_staged_for_the_session(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet(base, ["Flipper Left"])
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\nother,E1\n")
+    shapes = base / "Shapes"
+    shapes.mkdir()
+    (shapes / "Letters.png").write_bytes(b"png")
+    (shapes / "Letters.xml").write_text(
+        "<DirectOutputShapes><BitmapFilePattern>Letters.png</BitmapFilePattern>"
+        "<Shape><Name>LetterM</Name></Shape></DirectOutputShapes>", encoding="utf-8")
+    (base / "GlobalConfig_B2SServer.xml").write_text(
+        "<GlobalConfig><ShapeDefinitionFilePattern>{GlobalConfigDir}\\Shapes\\Letters.xml"
+        "</ShapeDefinitionFilePattern></GlobalConfig>", encoding="utf-8")
+
+    dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "metallica_spike",
+                      lambda: [Device(COIL, 3, "Left Flipper", 8, 1)])
+
+    target = tmp_path / "out/directoutputconfig"
+    settings = dof_config.xml_root(target / "GlobalConfig_B2SServer.xml")
+    assert settings.findtext("ShapeDefinitionFilePattern") == str(target / "Letters.xml")
+    staged_shapes = dof_config.xml_root(target / "Letters.xml")
+    assert staged_shapes.findtext("BitmapFilePattern") == str(target / "Letters.png")
+    assert (target / "Letters.png").read_bytes() == b"png"
+
+
+def matrix_cabinet(folder, width=32):
+    folder.mkdir(parents=True)
+    (folder / "Cabinet.xml").write_text(
+        "<Cabinet><Toys><LedStrip><Name>Matrix</Name><Width>{0}</Width><Height>8</Height></LedStrip>"
+        "<LedWizEquivalent><LedWizNumber>30</LedWizNumber><Outputs><LedWizEquivalentOutput>"
+        "<OutputName>Matrix</OutputName><LedWizEquivalentOutputNumber>1</LedWizEquivalentOutputNumber>"
+        "</LedWizEquivalentOutput></Outputs></LedWizEquivalent></Toys></Cabinet>".format(width),
+        encoding="utf-8")
+    (folder / "directoutputconfig30.ini").write_text("[Config DOF]\nother,E1\n", encoding="utf-8")
+    letters = "".join(f"<Shape><Name>Letter{letter}</Name></Shape>" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    (folder / "DirectOutputShapes.xml").write_text(
+        f"<DirectOutputShapes><BitmapFilePattern>DirectOutputShapes.png</BitmapFilePattern>{letters}</DirectOutputShapes>",
+        encoding="utf-8")
+    (folder / "DirectOutputShapes.png").write_bytes(b"png")
+
+
+def test_matrix_progress_letters_use_the_rom_lamp_references(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    matrix_cabinet(base)
+    devices = [Device(LED, 300 + index, f"Loop {index}", 9, index, 46 + index) for index in range(9)]
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "metallica_spike",
+                                lambda: devices)
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("mtlr_105h,")).split(",")
+    assert "matrix METALLICA" in summary
+    assert row[1].count("SHPLetter") == 9
+    assert "L300 #FFBF00 AT0 AH100" in row[1] and "SHPLetterM" in row[1]
+    assert "L308 #FFBF00 AT0 AH100" in row[1] and "SHPLetterA" in row[1]
+
+
+def test_matrix_named_word_and_caption_lamp_rules(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    matrix_cabinet(base)
+    word = "DEMODOG"
+    devices = [Device(LED, 400 + index, f"{word[:index]}({letter}){word[index + 1:]}", 8, index)
+               for index, letter in enumerate(word)]
+    devices.append(Device(LED, 500, "EXTRA BALL", 8, 10))
+
+    dof_overlay.build(tmp_path / "out", tmp_path / "base", "stle_113h", "stranger_things_le",
+                      lambda: devices)
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("stle_113h,")).split(",")
+    assert row[1].count("SHPLetter") == len(word) + len("EXTRABALL")
+    for index, letter in enumerate(word):
+        assert f"L{400 + index} #FFFFFF AT0 AH100" in row[1] and f"SHPLetter{letter}" in row[1]
+    assert "L500 #70FF94 AT0 AH100" in row[1] and "SHPLetterE" in row[1]
+
+
+def test_rom_only_profile_starts_from_scratch_and_drops_table_aliases(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet(base, ["Flipper Left", "Flashers"])
+    (base / "directoutputconfig30.ini").write_text(
+        "[Config DOF]\nmetallica_spike,S9 M100,E20 Red\n")
+    (base / "tablemappings.xml").write_text("<TableMapping/>")
+    (base / "GlobalConfig_B2SServer.xml").write_text(
+        "<GlobalConfig><TableConfigFilePatterns><FilePattern>tablemappings.xml</FilePattern>"
+        "</TableConfigFilePatterns></GlobalConfig>")
+    devices = [Device(COIL, 3, "Left Flipper", 8, 1)]
+
+    dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "metallica_spike",
+                      lambda: devices, rom_only=True)
+
+    target = tmp_path / "out/directoutputconfig"
+    row = next(line for line in (target / "directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("mtlr_105h,")).split(",")
+    assert row[1] == "S3" and row[2] == "0"  # fresh row, no borrowed alias effects
+    assert not (target / "tablemappings.xml").exists()
+    assert not dof_config.xml_root(target / "GlobalConfig_B2SServer.xml").findall(
+        "./TableConfigFilePatterns/FilePattern")
