@@ -57,7 +57,10 @@ patch, apply it with the patch author's tool first.
    [VPX releases page](https://github.com/vpinball/vpinball/releases) and
    extract the whole ZIP, or use [Get VPX + plugins](#vpx-and-plugins).
 3. On the **VPMU plugin** row, select **Install VPMU…**, then the **Install
-   VPMU** button in the [VPX and plugins](#vpx-and-plugins) window.
+   VPMU** button in the [VPX and plugins](#vpx-and-plugins) window. On this
+   experimental SPIKE 3 build the in-app VPMU repair and auto-update controls
+   are disabled: copy the locally built Spike 3 plugin into the player's
+   `plugins\vpmu` folder instead.
 4. On the **ROM folder** row, select **Open VPX**. Open the **PinMAME** plugin settings and set **PinMAME Folder** to
    your existing VPinMAME directory (the one that holds `roms`). Save and close
    VPX. The app reads this setting on every new import and saves ROM sets in
@@ -461,11 +464,13 @@ Canyon (`cc`).
 | Cactus Canyon (remake) | Left and right GI | Your own rule |
 | Rick and Morty | Your own rule | The speaker lights |
 
-VPMU reports one color for each of these, so a strip shows one color along its
-whole length. The table has to take lamp levels (`UseVPMModSol = 2`) for
-brightness and fades. Without that, Pulp Fiction and Cactus Canyon colors are
-shown at full brightness or off, and the Tales of the Arabian Nights strips stay
-dark.
+For Tales of the Arabian Nights, Pulp Fiction, Cactus Canyon and Rick and
+Morty, VPMU reports one color for each output, so a strip shows one color along
+its whole length. Stern SPIKE 3 reports individual pixels, so its strips can
+show up to 24 zones a side. The table has to take lamp levels
+(`UseVPMModSol = 2`) for brightness and fades. Without that, Pulp Fiction and
+Cactus Canyon colors are shown at full brightness or off, and the Tales of the
+Arabian Nights strips stay dark.
 
 Stern SPIKE 3 strips need the experimental Spike 3-enabled VPMU plugin from
 the ajbergh/vpmu spike3-support branch. Its netbridge WS2812 lights appear as

@@ -16,7 +16,8 @@ _RULES = (
     (r"PinMAME|Choose (a )?VPX 10\.9|Choose Visual Pinball|Choose a VPX player",
      "Setup is not finished.", "setup"),
     (r"CRC|Unknown or incomplete|Incomplete .*set|Missing or unknown VPMU|stored, unencrypted|"
-     r"Unable to extract|Duplicate filenames",
+     r"Unable to extract|Duplicate filenames|Unknown SPIKE 3|SPIKE 3 set needs|SPIKE 3 ROM set needs|"
+     r"Name this SPIKE 3|unsafe entry name",
      "This game software is damaged, or is not a version VPMU knows. Download it again, "
      "or choose the original card image.", "software"),
     (r"Import a ZIP containing", "This ZIP does not hold game software.", "software"),

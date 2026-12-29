@@ -116,6 +116,8 @@ def test_the_machine_list_covers_the_catalog_and_names_each_maker():
     assert {row.rom for row in rows if row.platform == "Chicago Gaming"} == {
         "pulpf_102", "pulpf_104", "ccr_115", "ccr_117", "mmr_300", "afmr_100", "mbr_103"}
     assert all("builder only" in row.detail for row in rows if row.platform == "Stern SPIKE 1")
+    snapshot = platforms.data()[1]
+    assert all(row.link.startswith(f"{snapshot['repository']}/tree/{snapshot['commit']}") for row in rows)
 
 
 @pytest.mark.parametrize("key,loader", [("afmr_100", "WPC"), ("fh2_11", "wpc"), ("pulpf_102", "cgc"),

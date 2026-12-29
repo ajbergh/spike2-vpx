@@ -49,10 +49,12 @@ def _catalog(builder, modified):
 
 
 def catalog():
-    if not BUILDER.is_file():
-        raise ValueError("Missing vpmu-rombuilder.exe. Build the VPMU helper as described in Docs/Development.md.")
-    bundled = _catalog(BUILDER, BUILDER.stat().st_mtime_ns)
+    bundled = {}
+    if BUILDER.is_file():
+        bundled = _catalog(BUILDER, BUILDER.stat().st_mtime_ns)
     extra = platforms.library_roms()
+    if not BUILDER.is_file() and not extra:
+        raise ValueError("Missing vpmu-rombuilder.exe. Build the VPMU helper as described in Docs/Development.md.")
     if not extra:
         return bundled
     merged = dict(bundled)
@@ -73,26 +75,57 @@ def machine_rom(key):
     return RomSet(key, key, version, {name: tuple(spec) for name, spec in row["files"].items()})
 
 
-def _sha256_member(archive, name):
+def _sha256_member(archive, member):
     digest = hashlib.sha256()
-    with archive.open(name) as source:
+    with archive.open(member) as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def _spike3_key(archive, files, path, expected, check_data):
+def _spike3_name(raw, directory):
+    """Validate a Spike 3 ZIP member like vpmu's spike3_set.cpp valid_entry_name/guest_path."""
+    name = raw
+    while name.startswith("./"):
+        name = name[2:]
+    if directory and name.endswith("/"):
+        name = name[:-1]
+    if (not name or len(name) > 0xFFFF or name.startswith("/") or "\\" in name or ":" in name
+            or any(part in ("", ".", "..") for part in name.split("/"))):
+        raise ValueError(f"SPIKE 3 ROM set has an unsafe entry name: {raw!r}.")
+    return name
+
+
+def _spike3_key(archive, infos, path, expected, check_data):
     """Identify a self-contained SPIKE 3 root ZIP by its games/<folder>/game executable."""
     entries = platforms.spike3_sets()
     wanted = platforms.machine(expected) if expected else {}
     expected_row = wanted if wanted.get("platform") == "spike3" else {}
-    if not expected_row and not any(name.startswith("games/") for name in files):
+    named = (expected or path.stem).casefold()
+
+    def strip(name):
+        while name.startswith("./"):
+            name = name[2:]
+        return name
+
+    looks = bool(expected_row) or named in entries or any(
+        strip(info.filename).startswith("games/") for info in infos)
+    if not looks:
         return ""
-    games = [name for name in files if re.fullmatch(r"games/[a-z0-9_]+/game", name)]
+    members = {}
+    for info in infos:
+        directory = info.is_dir() or info.filename.endswith("/")
+        name = _spike3_name(info.filename, directory)
+        if directory:
+            continue
+        if name in members:
+            raise ValueError("Duplicate filenames in VPMU set.")
+        members[name] = info
+    games = [name for name in members if re.fullmatch(r"games/[a-z0-9_]+/game", name)]
     if len(games) != 1:
         raise ValueError("A SPIKE 3 set needs one game filesystem under games/<title>/game.")
     executable = games[0]
-    if not any(name in files for name in ("lib/ld-linux-aarch64.so.1", "lib64/ld-linux-aarch64.so.1")):
+    if not any(name in members for name in ("lib/ld-linux-aarch64.so.1", "lib64/ld-linux-aarch64.so.1")):
         raise ValueError("Incomplete SPIKE 3 ROM set. Include its full filesystem with lib/ld-linux-aarch64.so.1.")
     def executable_path(row):
         return (row.get("executable") or {}).get("path", "")
@@ -100,19 +133,20 @@ def _spike3_key(archive, files, path, expected, check_data):
     candidates = {key: row for key, row in entries.items()
                   if not executable_path(row) or executable_path(row) == executable}
     if expected_row:
+        if expected not in entries:
+            raise ValueError(f"This table requires {expected}, but this is a SPIKE 3 set for {executable}.")
         if expected not in candidates:
-            raise ValueError(f"This table requires a SPIKE 3 set for {executable}, not {expected}.")
+            raise ValueError(f"This table requires {expected}, but this is a SPIKE 3 set for {executable}.")
         candidates = {expected: entries[expected]}
     if not candidates:
         raise ValueError("Unknown SPIKE 3 ROM set. Check the VPMU Spike 3 version and game folder.")
-    named = expected or path.stem.casefold()
     if not check_data:
         if named in candidates:
             return named
         if len(candidates) == 1:
             return next(iter(candidates))
         raise ValueError("Name this SPIKE 3 ROM set <set>.zip or verify its game executable.")
-    digest = _sha256_member(archive, executable)
+    digest = _sha256_member(archive, members[executable])
     matches = [key for key, row in candidates.items()
                if (row.get("executable") or {}).get("sha256") == digest]
     if len(matches) == 1:
@@ -129,15 +163,17 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
 
     check_data=False reads only the ZIP directory, for listing sets without reading their data.
     """
+    path = Path(path)
     try:
         with ZipFile(path) as archive:
-            entries = [i for i in archive.infolist() if not i.is_dir()]
+            infos = archive.infolist()
+            entries = [i for i in infos if not i.is_dir()]
             if allow_card and any(i.filename.lower().endswith(".raw") for i in entries):
                 return None
             files = {i.filename: (i.file_size, i.CRC) for i in entries}
             key = platforms.identify_zip(files)
             if not key:
-                key = _spike3_key(archive, files, path, expected, check_data)
+                key = _spike3_key(archive, infos, path, expected, check_data)
             if not key:
                 named = path.stem.casefold()
                 row = platforms.machine(named)
@@ -154,9 +190,9 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
                     return None
                 raise ValueError("Missing or unknown VPMU ROM files.")
             # Linux guests distinguish case; only SPIKE 2 and the older set kinds fold it.
-            case_sensitive = bool(key and platforms.machine(key).get("platform") == "spike3")
-            if len(files) != len(entries) or (not case_sensitive
-                                            and len({name.casefold() for name in files}) != len(entries)):
+            spike3 = bool(key and platforms.machine(key).get("platform") == "spike3")
+            if not spike3 and (len(files) != len(entries)
+                               or len({name.casefold() for name in files}) != len(entries)):
                 raise ValueError("Duplicate filenames in VPMU set.")
             if any(i.compress_type != ZIP_STORED or i.flag_bits & 1 for i in entries):
                 raise ValueError("VPMU needs a stored, unencrypted ROM set.")
@@ -380,20 +416,34 @@ def signature(path):
     return [str(path.resolve()), info.st_size, info.st_mtime_ns, info.st_ino]
 
 
+def cache_builder():
+    """The builder signature plus the installed VPMU catalog source when dynamic sets are active."""
+    builder = signature(BUILDER) if BUILDER.is_file() else None
+    source = platforms.library_source()
+    if source and platforms.library_roms():
+        return [builder, source]
+    return builder
+
+
 def prepare(image, home, rom, imported, progress, cache, *, title=None, origin=None):
     """Publish only after the builder output matches this table's exact set."""
     # Temporary raw paths change on each import. Cache against the original download.
     staged_image = signature(image)
     source = signature(origin) if origin else staged_image
-    builder = signature(BUILDER) if BUILDER.is_file() else None
+    builder = cache_builder()
     # Without a native card probe the builder identifies both title and revision.
     candidates = [rom] if rom else [s for s in catalog().values() if title is None or s.title == title]
     if not candidates:
         raise ValueError(f"No VPMU set for {title}.")
     for item in candidates:
         target = home / "roms" / (item.name + ".zip")
-        if target.is_file() and cache.get(str(target)) == [source, signature(target), builder]:
-            return item
+        if target.is_file():
+            record = cache.get(str(target))
+            target_signature = signature(target)
+            if (isinstance(record, list) and len(record) == 3 and record[2] == builder
+                    and record[1] == target_signature
+                    and (record[0] == source or target.samefile(image))):
+                return item
 
     progress("Checking VPMU ROMs", False)
     home.mkdir(parents=True, exist_ok=True)

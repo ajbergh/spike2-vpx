@@ -279,8 +279,10 @@ def test_spike3_expression_lighting_cabinet_and_speaker_ranges():
     assert dof_overlay.follows("acdr_087h") is lights and dof_overlay.follows("tfmt_100h") is lights
     assert lights.source == "expression lighting"
     assert len(lights.left) == 72 and len(lights.right) == 72 and len(lights.speaker) == 40
-    assert lights.left[0] == {"R": 1500, "G": 1501, "B": 1502}
-    assert lights.left[47] == {"R": 1641, "G": 1642, "B": 1643}
+    assert lights.left[0] == {"R": 1572, "G": 1573, "B": 1574}
+    assert lights.left[23] == {"R": 1641, "G": 1642, "B": 1643}
+    assert lights.left[24] == {"R": 1500, "G": 1501, "B": 1502}
+    assert lights.left[47] == {"R": 1569, "G": 1570, "B": 1571}
     assert lights.left[48] == {"R": 1788, "G": 1789, "B": 1790}
     assert lights.left[-1] == {"R": 1857, "G": 1858, "B": 1859}
     assert lights.right[0] == {"R": 1644, "G": 1645, "B": 1646}
@@ -308,6 +310,6 @@ def test_spike3_session_copy_drives_expression_lighting_strips(tmp_path):
     summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "pokemon_087h", "Pokemon LE (0.87.0)", unread)
     assert summary == "0 toy and button outputs, 3 light strips from expression lighting"
     zones = (tmp_path / "out/lights.txt").read_text().splitlines()
-    assert zones[0] == "zone 30000 100 1500,1501,1502 1503,1504,1505 1506,1507,1508"
+    assert zones[0] == "zone 30000 100 1572,1573,1574 1575,1576,1577 1578,1579,1580"
     assert zones[-1] == "switched"
     assert "zone 30384 25 1000,1001,1002 " in zones[-2] and zones[-2].endswith("1117,1118,1119")

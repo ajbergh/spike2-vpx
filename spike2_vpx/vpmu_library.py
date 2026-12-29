@@ -16,9 +16,11 @@ import re
 from spike2_vpx import platforms, standalone, support, vpx
 
 CACHE_NAME = "vpmu-library.json"
+CACHE_VERSION = 1
 _NOT_A_DRIVER = 0x4000
-_DLL_DIRS = []
+_DLL_DIRS = {}
 _ACTIVE = None
+_ACTIVE_STAT = None
 
 
 class _Config(ctypes.Structure):
@@ -168,8 +170,8 @@ def query_dll(path):
     if os.name != "nt":
         raise OSError("VPMU library queries require Windows.")
     directory = str(Path(path).parent)
-    if hasattr(os, "add_dll_directory"):
-        _DLL_DIRS.append(os.add_dll_directory(directory))
+    if hasattr(os, "add_dll_directory") and directory not in _DLL_DIRS:
+        _DLL_DIRS[directory] = os.add_dll_directory(directory)
     library = ctypes.CDLL(str(path))
     for symbol in ("PinmameSetConfig", "PinmameGetGames", "PinmameGetGameSourceFile", "PinmameGetGameRoms"):
         if not hasattr(library, symbol):
@@ -227,21 +229,67 @@ def _cache_path(setup):
     return Path(setup.data) / CACHE_NAME
 
 
-def _load_cache(path, digest):
+def _valid_files(files):
+    if not isinstance(files, dict):
+        return False
+    for name, spec in files.items():
+        if (not isinstance(name, str) or not name or not isinstance(spec, (list, tuple)) or len(spec) != 2
+                or not all(type(value) is int and 0 <= value <= 0xFFFFFFFF for value in spec)):
+            return False
+    return True
+
+
+def _valid_platform_row(key, row):
+    return (bool(re.fullmatch(r"[a-z0-9_]+", key)) and isinstance(row, dict)
+            and row.get("platform") in platforms.NAMES
+            and isinstance(row.get("title"), str) and bool(row["title"].strip())
+            and _valid_files(row.get("files"))
+            and isinstance(row.get("version", ""), str)
+            and isinstance(row.get("manufacturer", ""), str)
+            and isinstance(row.get("dynamic", False), bool))
+
+
+def _valid_rom_row(key, row):
+    return (bool(re.fullmatch(r"[a-z0-9_]+", key)) and isinstance(row, dict)
+            and row.get("name") == key and isinstance(row.get("title"), str)
+            and isinstance(row.get("version", ""), str) and _valid_files(row.get("files")))
+
+
+def _valid_cache(data, digest):
+    if (not isinstance(data, dict) or data.get("version") != CACHE_VERSION
+            or not isinstance(data.get("source"), dict)
+            or not re.fullmatch(r"[0-9a-f]{64}", str(data["source"].get("sha256", "")))
+            or data["source"]["sha256"] != digest
+            or not isinstance(data.get("platforms"), dict) or not isinstance(data.get("roms"), dict)):
+        return False
+    return (all(_valid_platform_row(key, row) for key, row in data["platforms"].items())
+            and all(_valid_rom_row(key, row) for key, row in data["roms"].items()))
+
+
+def _stat_identity(dll):
+    info = Path(dll).stat()
+    return (os.path.normcase(str(Path(dll).resolve())), info.st_size, info.st_mtime_ns)
+
+
+def _load_cache(path, digest=None, identity=None):
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return None
-    if (not isinstance(data, dict) or not isinstance(data.get("source"), dict)
-            or data["source"].get("sha256") != digest
-            or not isinstance(data.get("platforms"), dict) or not isinstance(data.get("roms"), dict)):
+    if digest is None:
+        source = data.get("source") if isinstance(data, dict) else None
+        if not isinstance(source, dict) or (source.get("dll"), source.get("size"), source.get("mtime_ns")) != identity:
+            return None
+        digest = source.get("sha256")
+    if not isinstance(digest, str) or not _valid_cache(data, digest):
         return None
     return data
 
 
 def _deactivate():
-    global _ACTIVE
+    global _ACTIVE, _ACTIVE_STAT
     _ACTIVE = None
+    _ACTIVE_STAT = None
     platforms.set_library_catalog({}, {}, None)
 
 
@@ -260,14 +308,22 @@ def refresh(setup, *, query=None):
         _deactivate()
         return False
     try:
-        digest = _digest(dll)
+        identity = _stat_identity(dll)
     except OSError:
         _deactivate()
         return False
-    global _ACTIVE
-    if _ACTIVE == digest:
+    global _ACTIVE, _ACTIVE_STAT
+    if (_ACTIVE_STAT == identity and platforms.library_source() == _ACTIVE):
         return True
-    cached = _load_cache(_cache_path(setup), digest)
+    cached = _load_cache(_cache_path(setup), identity=identity)
+    digest = None
+    if cached is None:
+        try:
+            digest = _digest(dll)
+        except OSError:
+            _deactivate()
+            return False
+        cached = _load_cache(_cache_path(setup), digest=digest)
     if cached is None:
         try:
             games = (query or query_dll)(dll)
@@ -279,13 +335,19 @@ def refresh(setup, *, query=None):
                 pass
             _deactivate()
             return False
-        cached = {"source": {"dll": str(dll), "sha256": digest, "version": version}, **catalog}
+        if digest is None:
+            digest = _digest(dll)
+        cached = {"version": CACHE_VERSION,
+                  "source": {"dll": identity[0], "size": identity[1], "mtime_ns": identity[2],
+                             "sha256": digest, "version": version}, **catalog}
         try:
             support.atomic_write(_cache_path(setup), json.dumps(cached, indent=2).encode())
         except OSError:
             pass
+    digest = cached["source"]["sha256"]
     platforms.set_library_catalog(cached["platforms"], cached["roms"], digest)
     _ACTIVE = digest
+    _ACTIVE_STAT = identity
     return True
 
 

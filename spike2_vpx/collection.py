@@ -92,7 +92,10 @@ def identify(path, catalog, titles):
 
 def scan(roots, titles, progress, *, exclude=None):
     """Never extract archives, execute scripts, follow junctions, or write inside a scan root."""
-    catalog = vpmu.catalog() if vpmu.BUILDER.is_file() else {}
+    try:
+        catalog = vpmu.catalog()
+    except (OSError, ValueError):
+        catalog = {}
     titles = sorted({words(t).replace(" ", "_") for t in titles} | {rom.title for rom in catalog.values()})
     found, errors, visited = [], [], set()
 
@@ -153,7 +156,7 @@ def cache_path(game, settings):
             path = Path(filename)
             if Path(record[0][0]) != Path(game.image).resolve():
                 continue
-            if record == [vpmu.signature(Path(game.image)), vpmu.signature(path), vpmu.signature(vpmu.BUILDER)]:
+            if record == [vpmu.signature(Path(game.image)), vpmu.signature(path), vpmu.cache_builder()]:
                 return path
         except (OSError, TypeError, IndexError, KeyError, ValueError):
             continue

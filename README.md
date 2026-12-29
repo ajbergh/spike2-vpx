@@ -52,7 +52,9 @@ repair/auto-update paths to keep that plugin. SPIKE 1 supports ROM building only
 - Windows 10 version 1809 (build 17763) or later, x64.
 - Visual Pinball X **10.9 BGFX x64, build 7092 or later**. VPX 10.8 is not
   supported.
-- The VPMU plugin in that player. The app can install it.
+- The VPMU plugin in that player. On this experimental SPIKE 3 build, copy the
+  locally built Spike 3 plugin into `plugins\vpmu`; the app disables in-app
+  VPMU install/repair and automatic updates.
 - Your own Stern SD-card image and a ready-made VPMU table. The app does not
   convert or patch tables.
 
@@ -63,7 +65,8 @@ but need a VPMU table. See [Upgrade](Docs/User-Guide.md#upgrade-from-an-earlier-
 
 1. Install SPIKE 2 VPX and open it. In **Setup**, open the **Visual Pinball X**
    list, select **Browse for VPX…** and pick `VPinballX_BGFX64.exe`.
-2. On the **VPMU plugin** row, select **Install VPMU…**.
+2. Copy the locally built VPMU plugin into the player's `plugins\vpmu` folder
+   (this experimental SPIKE 3 build disables the in-app VPMU installer).
 3. In VPX, open the **PinMAME** plugin settings, set **PinMAME Folder** to your
    VPinMAME folder, then save and close VPX.
 4. In **Games**, select **Add game…** and choose your game software and the

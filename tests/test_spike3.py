@@ -96,3 +96,49 @@ def test_spike3_set_allows_linux_case_distinct_files_and_rejects_exact_duplicate
             archive.writestr("lib/modules/xt_dscp.ko.xz", b"duplicate")
     with pytest.raises(ValueError, match="Duplicate filenames"):
         vpmu.inspect_set(path, check_data=False)
+
+
+def test_spike3_validation_matches_vpmu_path_rules(tmp_path):
+    from spike2_vpx import advice
+
+    path = write_set(tmp_path / "swars_098h.zip", folder="star_wars_2025_le", executable=b"unverified")
+    assert vpmu.inspect_set(str(path), check_data=False).name == "swars_098h"
+
+    with ZipFile(path, "a") as archive:
+        archive.writestr("./games/star_wars_2025_le/game", b"unverified")
+    with pytest.raises(ValueError, match="Duplicate filenames"):
+        vpmu.inspect_set(path, check_data=False)
+
+    for unsafe in ("../evil", "C:/x", "/abs", "a//b", "games/../x"):
+        bad = write_set(tmp_path / ("unsafe_" + str(abs(hash(unsafe))) + ".zip"), folder="star_wars_2025_le",
+                        executable=b"unverified")
+        with ZipFile(bad, "a") as archive:
+            archive.writestr(unsafe, b"bad")
+        with pytest.raises(ValueError, match="unsafe entry name"):
+            vpmu.inspect_set(bad, check_data=False)
+
+    dotted = tmp_path / "dotted" / "swars_098h.zip"
+    dotted.parent.mkdir()
+    with ZipFile(dotted, "w") as archive:
+        archive.writestr("./games/star_wars_2025_le/game", b"unverified")
+        archive.writestr("./lib/ld-linux-aarch64.so.1", b"loader")
+    assert vpmu.inspect_set(dotted, check_data=False).name == "swars_098h"
+
+    missing = tmp_path / "swars_098h_missing.zip"
+    with ZipFile(missing, "w") as archive:
+        archive.writestr("lib/ld-linux-aarch64.so.1", b"loader")
+    missing_case = tmp_path / "missing_case" / "swars_098h.zip"
+    missing_case.parent.mkdir()
+    missing_case.write_bytes(missing.read_bytes())
+    with pytest.raises(ValueError, match="needs one game filesystem"):
+        vpmu.inspect_set(missing_case, check_data=False)
+
+    mismatch = write_set(tmp_path / "pokemon.zip", folder="pokemon_le", executable=b"game")
+    with pytest.raises(ValueError, match=r"This table requires swars_098h, but this is a SPIKE 3 set for games/pokemon_le/game"):
+        vpmu.inspect_set(mismatch, "swars_098h", check_data=False)
+
+    for error in ("Unknown SPIKE 3 executable version (game SHA-256 abc).",
+                  "A SPIKE 3 set needs one game filesystem under games/<title>/game.",
+                  "Name this SPIKE 3 ROM set <set>.zip or verify its game executable."):
+        assert advice.explain(error)[1] == "software"
+    assert advice.explain("This table requires swars_098h, but this is a SPIKE 3 set.")[1] == "table"

@@ -16,16 +16,17 @@ class Listing:
     rom: str = ""
 
 
-def platform_listings(folder=platforms.CATALOGS):
+def platform_listings(folder=None):
     """A listing for each ROM set in the offline VPMU catalog."""
     rows = []
-    names, vpmu = platforms.data(folder)
+    names, vpmu = platforms.data(platforms.CATALOGS if folder is None else folder)
     for rom, entry in vpmu.get("sets", {}).items():
         key = entry["platform"]
         status = {"spike1": "ROM builder only", "spike2": "SPIKE 2 VPX"}.get(key, "VPX + VPMU")
         if platforms.external(rom) and platforms.loader(rom):
             status += f"  |  Requires {platforms.loader(rom)}"
-        base = f"https://github.com/VPMUnleashed/vpmu/tree/{vpmu['commit']}"
+        repository = str(vpmu.get("repository") or "https://github.com/VPMUnleashed/vpmu").rstrip("/")
+        base = f"{repository}/tree/{vpmu['commit']}"
         link = base + ("/src/vpmu-app/rombuild" if key == "spike1" else "#supported-machines")
         rows.append(Listing("VPMU", entry["title"], names[key], f"{rom}  |  {status}", link, names[key], rom))
     return rows

@@ -105,9 +105,10 @@ def _pixels(start, count):
 # speaker rings 1000+N (Speaker L 1-20 then Speaker R 1-20) and cabinet strips 1500+N:
 # L-In Upper 1-24, L-In Lower 25-48, R-In Lower 49-72, R-In Upper 73-96, L-Out 97-120,
 # R-Out 121-144. VPMU's spike3-support branch routes the strip frames there.
+# Lighting pixels are bottom-first: left and right both put Lower before Upper, then Out.
 SPIKE3_LIGHTING = Lighting(
     "expression lighting",
-    _pixels(1500, 48) + _pixels(1788, 24),
+    _pixels(1572, 24) + _pixels(1500, 24) + _pixels(1788, 24),
     _pixels(1644, 48) + _pixels(1860, 24),
     _pixels(1000, 40),
 )

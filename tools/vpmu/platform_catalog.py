@@ -11,7 +11,9 @@ OUTPUT = ROOT / "catalogs/vpmu.json"
 
 
 def export(builder):
-    revision = re.search(r"GIT_TAG\s+([a-f0-9]{40})", (ROOT / "tools/vpmu/CMakeLists.txt").read_text())[1]
+    cmake = (ROOT / "tools/vpmu/CMakeLists.txt").read_text()
+    revision = re.search(r"GIT_TAG\s+([a-f0-9]{40})", cmake)[1]
+    repository = re.search(r"GIT_REPOSITORY\s+(\S+)", cmake)[1].removesuffix(".git")
     lines = subprocess.check_output([builder, "--platforms"], encoding="utf-8").splitlines()
     sets = {}
     for line in lines:
@@ -32,6 +34,8 @@ def export(builder):
             raise ValueError(f"Invalid platform record {line}")
     if not {"gbust_117", "godzilla_117h", "pulpf_102", "fh2_11", "evildead_261030", "totanr_0992", "houdini_211025", "tbl_115"} <= sets.keys():
         raise ValueError("Missing platform data from VPMU")
+    if not {"acdr_087h", "pokemon_087h", "tfmt_100h"} <= sets.keys():
+        raise ValueError("Missing SPIKE 3 platform data from VPMU")
     for key, row in sets.items():
         if row["platform"] != "spike3":
             continue
@@ -41,7 +45,7 @@ def export(builder):
                 or not re.fullmatch(r"[0-9a-f]{64}|", str(executable.get("sha256", "")))
                 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(row.get("version", "")))):
             raise ValueError(f"Invalid SPIKE 3 platform entry {key}")
-    return dict(commit=revision, sets=sets)
+    return dict(commit=revision, repository=repository, sets=sets)
 
 
 if __name__ == "__main__":

@@ -175,7 +175,8 @@ class Manager:
         downloads = ttk.Frame(pane)
         downloads.grid(row=4, sticky="ew", pady=8)
         ttk.Button(downloads, text="Check releases", command=self.check).pack(side="left")
-        ttk.Button(downloads, text="Get VPX + plugins", command=lambda: self.download(False)).pack(side="left", padx=6)
+        self.get_vpx = ttk.Button(downloads, text="Get VPX + plugins", command=lambda: self.download(False))
+        self.get_vpx.pack(side="left", padx=6)
         self.update = ttk.Button(downloads, text="Update VPMU in a copy", command=lambda: self.download(True))
         self.update.pack(side="left")
         self.verify = ttk.Button(downloads, text="Verify VPMU", command=self.verify_plugin)
@@ -298,10 +299,10 @@ class Manager:
             messagebox.showerror("Startup checks", str(exc), parent=self.win)
 
     def toggle_automatic(self):
-        if vpmu_install.LOCAL_SPIKE3_LOCK:
+        setup, exe = self.app.setup, self.exe
+        if vpmu_install.LOCAL_SPIKE3_LOCK and not vpmu_install.automatic_policy(setup.settings, exe):
             messagebox.showinfo("Automatic VPMU installation", vpmu_install.LOCK_MESSAGE, parent=self.win)
             return
-        setup, exe = self.app.setup, self.exe
         def persist(policy):
             def save(settings):
                 if policy:
@@ -358,14 +359,20 @@ class Manager:
         self.automatic.configure(text="Disable auto-install" if authorized else "Auto-install…",
                                  state="normal" if exe and (authorized or exe == active) else "disabled")
         if vpmu_install.LOCAL_SPIKE3_LOCK:
-            self.automatic.configure(text="Auto-install (disabled)", state="disabled")
+            if authorized:
+                self.automatic.configure(text="Disable auto-install", state="normal")
+            else:
+                self.automatic.configure(text="Auto-install (disabled)", state="disabled")
         self.choice["values"] = [f"{'Active  |  ' if p == active else ''}VPX {vpx.dotted(vpx.vpx_file_version(p))}"
                                  f"  |  {p.parent.name}" for p in self.players]
         for button in (self.use, self.update, self.verify, self.repair, self.restore, self.load_ini, self.save_button):
             button.state(["!disabled" if exe else "disabled"])
         if vpmu_install.LOCAL_SPIKE3_LOCK:
             self.repair.state(["disabled"])
-            self.restore.state(["disabled"])
+            self.update.state(["disabled"])
+            self.get_vpx.state(["disabled"])
+            self.restore.state(["!disabled" if exe and vpmu_install.has_pending_backup(self.data, exe)
+                                else "disabled"])
         if not exe:
             self.version_text()
             self.location.configure(text="Choose a 10.9 BGFX player or download Standalone from the release ZIP.")
@@ -570,7 +577,7 @@ class Manager:
         self.run(work, done, f"Checking installed files against {asset.filename}...")
 
     def restore_plugin(self):
-        if vpmu_install.LOCAL_SPIKE3_LOCK:
+        if vpmu_install.LOCAL_SPIKE3_LOCK and not vpmu_install.has_pending_backup(self.data, self.exe):
             messagebox.showinfo("Restore VPMU", vpmu_install.LOCK_MESSAGE, parent=self.win)
             return
         def done(record):
@@ -606,6 +613,9 @@ class Manager:
         return False
 
     def download(self, keep):
+        if vpmu_install.LOCAL_SPIKE3_LOCK:
+            messagebox.showinfo("VPMU update", vpmu_install.LOCK_MESSAGE, parent=self.win)
+            return
         if self.needs_refresh():
             return
         player, plugin = self.assets

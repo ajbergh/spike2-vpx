@@ -266,3 +266,24 @@ def test_spike3_build_refuses_to_replace_the_local_vpmu_plugin(monkeypatch):
         with pytest.raises(ValueError, match="locally built VPMU plugin"):
             call()
     monkeypatch.setattr(install, "LOCAL_SPIKE3_LOCK", True)
+
+
+def test_spike3_lock_allows_recovering_only_a_pending_backup(player, monkeypatch):
+    data, exe, args, _ = player
+    plugin = exe.parent / "plugins/vpmu"
+    plugin.mkdir(parents=True)
+    (plugin / "plugin.cfg").write_bytes(b"broken")
+    backup = apply(player)
+    assert backup is not None
+    monkeypatch.setattr(install, "LOCAL_SPIKE3_LOCK", True)
+    with pytest.raises(ValueError, match="locally built VPMU plugin"):
+        install.restore_preview(data, exe, args)
+    journal = backup.parent / "latest.json"
+    record = json.loads(journal.read_text())
+    record["state"] = "pending"
+    journal.write_text(json.dumps(record))
+    assert install.has_pending_backup(data, exe)
+    preview = install.restore_preview(data, exe, args)
+    install.restore(data, exe, args, preview)
+    assert (plugin / "plugin.cfg").read_bytes() == b"broken"
+    assert not install.has_pending_backup(data, exe)

@@ -17,8 +17,8 @@ NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "spike3": "Stern SPIKE 3",
 
 
 @lru_cache(maxsize=4)
-def _bundled(folder=CATALOGS):
-    path = folder / "vpmu.json"
+def _bundled(folder):
+    path = Path(folder) / "vpmu.json"
     return NAMES, json.loads(path.read_bytes()) if path.is_file() else {}
 
 
@@ -50,8 +50,9 @@ def library_source():
     return _LIBRARY["source"]
 
 
-def data(folder=CATALOGS):
+def data(folder=None):
     """Return the platform display names and the VPMU set catalog."""
+    folder = CATALOGS if folder is None else Path(folder)
     names, snapshot = _bundled(folder)
     if folder == CATALOGS and _LIBRARY["merged"] is not None:
         return names, _LIBRARY["merged"]

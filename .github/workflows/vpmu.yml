@@ -16,12 +16,19 @@ on:
       - 'spike2_vpx/standalone.py'
       - 'spike2_vpx/standalone_ui.py'
       - 'spike2_vpx/vpmu.py'
+      - 'spike2_vpx/vpmu_library.py'
+      - 'spike2_vpx/vpmu_install.py'
       - 'spike2_vpx/dof_overlay.py'
       - 'spike2_vpx/lights_plugin.py'
+      - 'spike2_vpx/launch.py'
+      - 'spike2_vpx_setup.py'
       - 'tests/test_dof_overlay.py'
       - 'tests/test_lights_plugin.py'
-      - 'spike2_vpx/player.py'
+      - 'tests/test_spike3.py'
       - 'tests/test_vpmu.py'
+      - 'tests/test_vpmu_install.py'
+      - 'tests/test_vpmu_library.py'
+      - 'spike2_vpx/player.py'
       - '.github/workflows/vpmu.yml'
 
 permissions:
@@ -72,4 +79,4 @@ jobs:
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --check
       - if: matrix.source == 'upstream'
         run: python tools/vpmu/platform_catalog.py vpmu-rombuilder.exe --upstream
-      - run: python -m pytest tests/test_vpmu.py tests/test_spike3.py tests/test_collection.py tests/test_multiplatform.py tests/test_standalone.py tests/test_dof_overlay.py tests/test_lights_plugin.py -q
+      - run: python -m pytest tests/test_vpmu.py tests/test_vpmu_library.py tests/test_spike3.py tests/test_collection.py tests/test_multiplatform.py tests/test_standalone.py tests/test_vpmu_install.py tests/test_dof_overlay.py tests/test_lights_plugin.py -q

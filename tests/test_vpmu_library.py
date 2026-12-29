@@ -195,3 +195,50 @@ def test_real_installed_vpmu_library_query_when_available(tmp_path, monkeypatch)
     assert cache["source"]["sha256"] == digest
     assert all(row["platform"] in platforms.NAMES for row in cache["platforms"].values())
     assert set(platforms.bundled_sets()) <= set(platforms.data()[1]["sets"])
+
+
+def test_malformed_cache_is_rejected_and_requeried(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    dll = tmp_path / "plugins/vpmu/vpmu64.dll"
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"dll bytes")
+    setup = Mock(data=data, log=Mock())
+    setup.vpx_executable.return_value = tmp_path / "VPX.exe"
+    setup.dof_arguments.return_value = ""
+    monkeypatch.setattr(vpmu_library, "plugin_dll", lambda *_: (dll, "1.0"))
+    digest = vpmu_library._digest(dll)
+    bad = {"version": vpmu_library.CACHE_VERSION,
+           "source": {"dll": str(dll.resolve()), "size": dll.stat().st_size,
+                      "mtime_ns": dll.stat().st_mtime_ns, "sha256": digest, "version": "1.0"},
+           "platforms": {"bad_100": "not-a-row"}, "roms": {"badspike2": {"files": "bad"}}}
+    (data / vpmu_library.CACHE_NAME).write_text(json.dumps(bad))
+    calls = []
+    def query(path):
+        calls.append(path)
+        return [game("fixed_100", "Fixed (1.00.0)", "spike2.c",
+                     roms=[{"name": "game", "length": 1, "crc": 1}])]
+    assert vpmu_library.refresh(setup, query=query)
+    assert len(calls) == 1
+    assert platforms.machine("fixed_100")["platform"] == "spike2"
+    fixed = json.loads((data / vpmu_library.CACHE_NAME).read_text())
+    assert fixed["version"] == vpmu_library.CACHE_VERSION and "fixed_100" in fixed["platforms"]
+
+
+def test_imported_set_prepare_reuses_verified_cache_without_rehashing(tmp_path, monkeypatch):
+    source = tmp_path / "swars_098h.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("games/star_wars_2025_le/game", b"unverified")
+        archive.writestr("lib/ld-linux-aarch64.so.1", b"loader")
+    rom = vpmu.machine_rom("swars_098h")
+    home = tmp_path / "home"
+    cache = {}
+    monkeypatch.setattr(vpmu, "BUILDER", tmp_path / "missing-builder")
+    assert vpmu.prepare(source, home, rom, rom.name, Mock(), cache) == rom
+    target = home / "roms" / "swars_098h.zip"
+    original = vpmu.inspect_set
+    def counted(path, *args, **kwargs):
+        raise AssertionError("verified imported set was re-read")
+    monkeypatch.setattr(vpmu, "inspect_set", counted)
+    assert vpmu.prepare(target, home, rom, rom.name, Mock(), cache) == rom
+    monkeypatch.setattr(vpmu, "inspect_set", original)

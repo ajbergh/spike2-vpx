@@ -142,9 +142,11 @@ folder (with the ANGLE `libEGL.dll`, `libGLESv2.dll` and `ANGLE-NOTICES.txt`). T
 fork's `scripts/build-installer.ps1` can also package a local setup with Spike 3
 enabled. Official VPMU releases do not include Spike 3, so this branch locks the
 stock updater: `vpmu_install.LOCAL_SPIKE3_LOCK = True` makes **Install or repair
-VPMU**, **Restore VPMU**, **Auto-install** and startup auto-update refuse before any
-player write, and the UI disables those controls. **Verify VPMU** stays read-only.
-Copy the locally built plugin into the player manually to change VPMU on this branch.
+VPMU**, **Auto-install**, **Restore VPMU** (except recovery of an interrupted
+`pending` backup), **Get VPX + plugins** and **Update VPMU in a copy** refuse before
+any player write. The UI disables those controls and allows disabling an existing
+auto-install policy; **Verify VPMU** stays read-only. Copy the locally built plugin
+into the player manually to change VPMU on this branch.
 
 ### ROM import
 
@@ -172,10 +174,10 @@ mismatched set, a renamed ZIP and an exported launcher.
 
 ## Review upstream changes and stage catalogs
 
-Run `python tools/vpmu/sync.py --check` to compare upstream VPMU HEAD with the
-pin. A scheduled or manually dispatched workflow performs this check alongside
-the compatibility tests. A new revision requires review. Nothing is pushed or
-installed.
+Run `python tools/vpmu/sync.py --check` to compare the configured fork branch
+(`ajbergh/vpmu` `refs/heads/spike3-support`) with the pin. A scheduled or
+manually dispatched workflow performs this check alongside the compatibility
+tests. A new revision requires review. Nothing is pushed or installed.
 
 ```powershell
 python tools/vpmu/sync.py --stage .venv/review-next

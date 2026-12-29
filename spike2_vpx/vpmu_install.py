@@ -16,7 +16,8 @@ from spike2_vpx import payloads, standalone as st, support, vpx
 # Never let the stock updater replace it in the selected player.
 LOCAL_SPIKE3_LOCK = True
 LOCK_MESSAGE = ("This Spike 3 build uses a locally built VPMU plugin. Installing, repairing, "
-                "restoring or automatically updating VPMU is disabled so the local plugin is kept.")
+                "restoring or automatically updating VPMU is disabled so the local plugin is kept. "
+                "An interrupted earlier update can still be restored.")
 
 
 def _refuse_locked():
@@ -109,6 +110,14 @@ def automatic_update(data, exe, args, check, policy, progress):
     if any(item.action != "Keep" for item in preview.files):
         apply(data, exe, args, check.asset, preview, progress)
     return dict(player=str(exe), files={str(i.path): i.release_sha256 for i in preview.files})
+
+
+def has_pending_backup(data, exe):
+    try:
+        record = _record(data, exe)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    return bool(record and record.get("state") == "pending")
 
 
 def _record(data, exe):
@@ -204,8 +213,15 @@ def _restore(root, record, allowed, exe, args):
 
 
 def restore_preview(data, exe, args):
-    _refuse_locked()
-    record = _record(data, exe)
+    if LOCAL_SPIKE3_LOCK:
+        try:
+            record = _record(data, exe)
+        except (OSError, ValueError, TypeError, AttributeError):
+            record = None
+        if not record or record.get("state") != "pending":
+            raise ValueError(LOCK_MESSAGE)
+    else:
+        record = _record(data, exe)
     if not record or record["state"] == "restored":
         raise ValueError("No VPMU backup is waiting to be restored for this player.")
     allowed = _allowed(exe, args)
@@ -216,7 +232,8 @@ def restore_preview(data, exe, args):
 
 
 def restore(data, exe, args, preview):
-    _refuse_locked()
+    if LOCAL_SPIKE3_LOCK and (not isinstance(preview, dict) or preview.get("state") != "pending"):
+        raise ValueError(LOCK_MESSAGE)
     with closed_player(exe):
         if restore_preview(data, exe, args) != preview:
             raise ValueError("The backup changed. Review it again.")
