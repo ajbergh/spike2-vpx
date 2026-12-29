@@ -90,6 +90,25 @@ release metadata and compares every destination to the approved hashes before
 applying changes. The stored hashes authorize local file states only. Release
 integrity still comes from the verified ZIP.
 
+### Installed VPMU library discovery
+
+At startup (and after the player or VPMU plugin changes), `spike2_vpx/vpmu_library.py`
+loads the selected player's `vpmu64.dll` with `ctypes` and calls its libpinmame
+API: `PinmameSetConfig` (a zeroed config, no callbacks), `PinmameGetGames`,
+`PinmameGetGameSourceFile` and `PinmameGetGameRoms`. Games the bundled catalog does
+not know are added in memory to `platforms.data()` (platform from the driver source
+file, title and version from the description) and, for SPIKE 2 sets, to
+`vpmu.catalog()` with the ROM names, sizes and CRCs from `PinmameGetGameRoms`. Bundled
+entries always win, and `catalogs/vpmu.json` remains the offline fallback.
+
+The result is cached as `vpmu-library.json` in the app data folder, keyed by the
+SHA-256 of the installed `vpmu64.dll`, so unchanged plugins need no repeated query.
+Unknown games with a driver but no ROM list (new Barrels of Fun, Haggis Pinball,
+Pinball Brothers or SPIKE 3 sets) are accepted only as `<set>.zip` with the stored,
+unencrypted layout; VPMU itself checks the executable or pack at launch. Any DLL,
+API or cache error falls back silently to the bundled catalog. Tests for this are in
+`tests/test_vpmu_library.py`.
+
 ### Experimental SPIKE 3 build
 
 This branch pins `tools/vpmu/CMakeLists.txt` to the

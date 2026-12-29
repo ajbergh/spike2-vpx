@@ -14,11 +14,16 @@ if __package__ in (None, ""):
 
 
 def play(card, table, title=None, *, vpx_arguments=None, vr=None):
+    from spike2_vpx import vpmu_library
     from spike2_vpx.player import Game, Player, matches_saved_path
     from spike2_vpx_setup import Setup
 
     setup = Setup()
     try:
+        try:
+            vpmu_library.refresh(setup)
+        except (OSError, ValueError, RuntimeError):
+            setup.log.warning("Could not read the installed VPMU library catalog.", exc_info=True)
         player = Player(setup)
         # Exported pairings follow the library, including later changes to the saved set.
         game = next((row for row in player.library()

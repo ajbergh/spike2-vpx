@@ -21,7 +21,10 @@ been published or tested for it.
 ## Stern SPIKE 2 ROM sets
 
 These come from the offline catalog (`catalogs/vpmu.json`), derived from the
-pinned VPMU ROM builder.
+pinned VPMU ROM builder. At startup the app also queries the installed VPMU
+plugin's library API and adds any ROM sets a newer VPMU supports, so a VPMU
+update can add new sets without waiting for a new SPIKE 2 VPX build. Bundled
+entries and `catalogs/vpmu.json` stay as the offline fallback.
 
 | Game | ROM sets |
 | --- | --- |

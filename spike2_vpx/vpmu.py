@@ -51,14 +51,25 @@ def _catalog(builder, modified):
 def catalog():
     if not BUILDER.is_file():
         raise ValueError("Missing vpmu-rombuilder.exe. Build the VPMU helper as described in Docs/Development.md.")
-    return _catalog(BUILDER, BUILDER.stat().st_mtime_ns)
+    bundled = _catalog(BUILDER, BUILDER.stat().st_mtime_ns)
+    extra = platforms.library_roms()
+    if not extra:
+        return bundled
+    merged = dict(bundled)
+    for key, row in extra.items():
+        if key in merged or not isinstance(row, dict):
+            continue
+        merged[key] = RomSet(str(row.get("name", key)), str(row.get("title", key)),
+                             str(row.get("version", "")),
+                             {name: tuple(spec) for name, spec in (row.get("files") or {}).items()})
+    return merged
 
 
 def machine_rom(key):
     row = platforms.machine(key)
-    if not row or (not row.get("files") and row.get("platform") != "spike3"):
+    if not row or (not row.get("files") and row.get("platform") != "spike3" and not row.get("dynamic")):
         raise ValueError(f"No ROM inventory for {key}.")
-    version = row.get("version", "") if row.get("platform") == "spike3" else ""
+    version = row.get("version", "")
     return RomSet(key, key, version, {name: tuple(spec) for name, spec in row["files"].items()})
 
 
@@ -83,8 +94,11 @@ def _spike3_key(archive, files, path, expected, check_data):
     executable = games[0]
     if not any(name in files for name in ("lib/ld-linux-aarch64.so.1", "lib64/ld-linux-aarch64.so.1")):
         raise ValueError("Incomplete SPIKE 3 ROM set. Include its full filesystem with lib/ld-linux-aarch64.so.1.")
+    def executable_path(row):
+        return (row.get("executable") or {}).get("path", "")
+
     candidates = {key: row for key, row in entries.items()
-                  if (row.get("executable") or {}).get("path") == executable}
+                  if not executable_path(row) or executable_path(row) == executable}
     if expected_row:
         if expected not in candidates:
             raise ValueError(f"This table requires a SPIKE 3 set for {executable}, not {expected}.")
@@ -124,6 +138,12 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
             key = platforms.identify_zip(files)
             if not key:
                 key = _spike3_key(archive, files, path, expected, check_data)
+            if not key:
+                named = path.stem.casefold()
+                row = platforms.machine(named)
+                if (row.get("dynamic") and not row.get("files") and row.get("platform") != "spike3"
+                        and platforms.external(named)):
+                    key = named
             if key:
                 if not platforms.external(key) and not builder_only:
                     raise ValueError("SPIKE 1 supports ROM building only. Playback requires a supported plugin.")

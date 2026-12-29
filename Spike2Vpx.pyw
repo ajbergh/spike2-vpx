@@ -17,7 +17,8 @@ import webbrowser
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
 from spike2_vpx import (add_table_ui, advice, backglass, batch_ui, cabinet, collection, community, dof,
-                        platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display, vpx)
+                        platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display,
+                        vpmu_library, vpx)
 
 
 LAUNCH_STAGES = ("Checking files", "Opening VPX with VPMU")
@@ -1701,7 +1702,18 @@ class PlayerWindow:
         return {path: file_exists(path) for path in paths}
 
     def refresh_vpmu(self):
+        try:
+            vpmu_library.refresh(self.setup)
+        except (OSError, ValueError, RuntimeError):
+            self.setup.log.warning("Could not refresh the VPMU library catalog.", exc_info=True)
         self.releases.selected_player()
+        if hasattr(self, "table_platform") and hasattr(self, "catalog"):
+            self.machines = community.platform_listings()
+            values = platforms.manufacturers()
+            if self.table_platform.get() not in values:
+                self.table_platform.current(0)
+            self.table_platform.configure(values=values)
+            self.filter_supported_tables()
         self.reload_library(self.game)
         self.update_buttons()
 
@@ -2151,6 +2163,10 @@ def main():
                 messagebox.showinfo("SPIKE 2 VPX", "SPIKE 2 VPX is already open.", parent=root)
                 return
             setup.settings = setup._read_settings()
+            try:
+                vpmu_library.refresh(setup)
+            except (OSError, ValueError, RuntimeError):
+                setup.log.warning("Could not read the installed VPMU library catalog.", exc_info=True)
             PlayerWindow(root, setup)
             root.deiconify()
             root.mainloop()

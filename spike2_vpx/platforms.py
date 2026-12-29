@@ -17,15 +17,53 @@ NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "spike3": "Stern SPIKE 3",
 
 
 @lru_cache(maxsize=4)
-def data(folder=CATALOGS):
-    """Return the platform display names and the VPMU set catalog."""
+def _bundled(folder=CATALOGS):
     path = folder / "vpmu.json"
     return NAMES, json.loads(path.read_bytes()) if path.is_file() else {}
 
 
+_LIBRARY = {"platforms": {}, "roms": {}, "source": None, "merged": None}
+
+
+def bundled_sets():
+    """The sets shipped in catalogs/vpmu.json, without any runtime VPMU library additions."""
+    return _bundled(CATALOGS)[1].get("sets", {})
+
+
+def set_library_catalog(platform_sets, rom_sets, source):
+    """Add sets discovered from the installed VPMU library; bundled entries stay authoritative."""
+    platform_sets = dict(platform_sets) if isinstance(platform_sets, dict) else {}
+    rom_sets = dict(rom_sets) if isinstance(rom_sets, dict) else {}
+    names, snapshot = _bundled(CATALOGS)
+    merged = None
+    if platform_sets:
+        merged = {**snapshot, "sets": {**platform_sets, **snapshot.get("sets", {})}}
+    _LIBRARY.update(platforms=platform_sets, roms=rom_sets, source=source, merged=merged)
+
+
+def library_roms():
+    """ROM catalog additions from the installed VPMU library, keyed by set name."""
+    return dict(_LIBRARY["roms"])
+
+
+def library_source():
+    return _LIBRARY["source"]
+
+
+def data(folder=CATALOGS):
+    """Return the platform display names and the VPMU set catalog."""
+    names, snapshot = _bundled(folder)
+    if folder == CATALOGS and _LIBRARY["merged"] is not None:
+        return names, _LIBRARY["merged"]
+    return names, snapshot
+
+
 def manufacturer(key):
     """Who made the machine. The catalog's platforms group several makers together."""
-    platform = machine(key).get("platform", "")
+    row = machine(key)
+    if isinstance(row.get("manufacturer"), str) and row["manufacturer"]:
+        return row["manufacturer"]
+    platform = row.get("platform", "")
     if platform in ("spooky", "proc"):
         prefix = key.split("_")[0]
         return {"houdini": "American Pinball", "hotwheels": "American Pinball",
