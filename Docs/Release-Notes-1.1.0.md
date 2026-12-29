@@ -57,6 +57,11 @@ VPMU-only, and the bundled catalog remains the offline fallback.
 
 - Continuous 96-pixel Expression Lighting chains are split into left and right
   48-pixel sides.
+- Classic SPIKE 2 tables without Expression Lighting lamps (Batman 66,
+  Aerosmith, Guardians of the Galaxy, Iron Maiden, The Beatles, The Munsters,
+  Black Knight: Sword of Rage, Stranger Things, Teenage Mutant Ninja Turtles,
+  Avengers: Infinity Quest and The Mandalorian) generate temporary cabinet and
+  speaker lighting from their playfield RGB lights or named table lamps.
 - SPIKE 2 strips use Native DOF rules driven directly by VPMU `L` lamp events
   (additive red/green/blue combinations at fixed intensity), including speaker
   RGB and the 25% speaker ring. External machines keep the strip plugin.

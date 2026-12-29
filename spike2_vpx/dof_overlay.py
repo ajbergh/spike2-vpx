@@ -23,7 +23,7 @@ SIDE_ZONES = 24  # parts of a side strip: the blades' 48 pixels in pairs
 SPEAKER_PERCENT = 25  # the speaker ring at full level is far brighter than the strips
 # A button lamp below this is dark: VPMU gives each lamp a level from 0 to 255.
 DARK = 48
-_CHANNEL = re.compile(r"^(.*?)(?:\s*-\s*|\s+)(R|G|B|RED|GRN|GREEN|BLU|BLUE)$", re.I)
+_CHANNEL = re.compile(r"^(.*?)(?:\s*[-_]\s*|\s+)(R|G|B|RED|GRN|GREEN|BLU|BLUE)$", re.I)
 
 # Cabinet output name -> the game's coil, or the lamps of its button.
 COILS = {"flipper left": r"left flipper$", "flipper right": r"right flipper$",
@@ -126,9 +126,132 @@ def lamp_numbers(rom, devices):
 
 _SIDE_BLADE = re.compile(r"(?i)express\w*\s+lighting\s+([LR])\s+(\d+)\s*$")
 _PLAIN_BLADE = re.compile(r"(?i)express\w*\s+lighting\s+(\d+)\s*$")
+# Classic SPIKE 2 titles that shipped before Stern's Expression Lighting lamps. Their
+# playfield RGB inserts or named lamps are used to build temporary cabinet lighting.
+FALLBACK_GAMES = frozenset({
+    "bm66", "aero", "gotg", "iron", "beastie", "beatles", "munsters", "bksor", "stle", "stp",
+    "tmnt", "aiq", "mando",
+})
+_COLOR_WORDS = (
+    (("red",), "R"), (("green", "grn"), "G"), (("blue", "blu"), "B"),
+    (("yellow", "yel"), "RG"), (("cyan",), "GB"),
+    (("purple", "violet", "vio", "magenta", "pink"), "RB"),
+    (("amber", "orange", "org"), "RG"), (("white", "wht", "gi"), "RGB"),
+)
+_COLOR_CYCLE = ("RGB", "R", "G", "B", "RG", "GB", "RB")
 
 
-def lighting(devices, *, blades_fitted=True):
+def _fallback_enabled(rom, title):
+    base = (rom or "").casefold().rsplit("_", 1)[0]
+    if base in FALLBACK_GAMES:
+        return True
+    words = " ".join(re.findall(r"[a-z0-9]+", (title or "").casefold()))
+    return any(word in words for word in (
+        "batman 66", "aerosmith", "guardians of the galaxy", "iron maiden", "beatles",
+        "munsters", "black knight", "stranger things", "turtles", "avengers", "mandalorian"))
+
+
+def _is_speaker(name):
+    return bool(re.search(r"(?i)\bspeaker\b", name or ""))
+
+
+def _lamp_side(name):
+    # Attached parenthesized letters (BEAT(L)EMANIA, FOU(R)) are insert annotations, not
+    # sides. Standalone (L)/(R) tokens remain side cues (e.g. U/P TARGET 1 (L)).
+    cleaned = re.sub(r"(?<=\w)\([^)]*\)", " ", name or "")
+    cleaned = re.sub(r"\((?!L\)|R\))[^)]*\)", " ", cleaned, flags=re.I)
+    plain = " ".join(re.findall(r"[a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", cleaned).casefold()))
+    words = set(plain.split())
+    if _is_speaker(cleaned) or words & {"express", "expression", "expressive", "topper",
+                                         "backpanel", "backglass"}:
+        return ""
+    left = "left" in words or bool(re.search(r"(^|[\s_-])l([\s_-]|$)", plain))
+    right = "right" in words or bool(re.search(r"(^|[\s_-])r([\s_-]|$)", plain))
+    if left and not right:
+        return "left"
+    if right and not left:
+        return "right"
+    return ""
+
+
+def _named_pixel(device, index):
+    upper = (device.name or "").upper()
+    channels = ""
+    for names, mask in _COLOR_WORDS:
+        if any(re.search(rf"(?<![A-Z0-9]){re.escape(word.upper())}(?![A-Z0-9])", upper) for word in names):
+            channels = mask
+            break
+    if not channels:
+        channels = _COLOR_CYCLE[index % len(_COLOR_CYCLE)]
+    return {channel: device.number if channel in channels else 0 for channel in "RGB"}
+
+
+def _auxiliary_light(name):
+    return bool(re.search(r"(?i)\b(?:action button|lockdown button|topper|backpanel|shooter illum)", name or ""))
+
+
+def _fallback_lighting(devices, rom, title):
+    if not _fallback_enabled(rom, title):
+        return Lighting("")
+    lamps = [d for d in devices if d.kind == LED and d.number]
+    complete = pixels(lamps)
+    used = {number for _, channels in complete for number in channels.values()}
+    centered, left_rgb, right_rgb = [], [], []
+    for name, channels in complete:
+        side = _lamp_side(name)
+        if side == "left":
+            left_rgb.append(channels)
+        elif side == "right":
+            right_rgb.append(channels)
+        else:
+            centered.append(channels)
+    unused = list({d.number: d for d in reversed(lamps) if d.number not in used}.values())[::-1]
+    speaker_single = [_named_pixel(d, index) for index, d in enumerate(unused) if _is_speaker(d.name)]
+    left_single = [_named_pixel(d, index) for index, d in enumerate(unused) if _lamp_side(d.name) == "left"]
+    right_single = [_named_pixel(d, index) for index, d in enumerate(unused) if _lamp_side(d.name) == "right"]
+    center_single = [_named_pixel(d, index) for index, d in enumerate(unused)
+                     if not _is_speaker(d.name) and not _lamp_side(d.name)
+                     and re.search(r"(?i)\b(?:center|centre|gi|flash|bumper|jackpot|target)\b", d.name)]
+    if left_rgb and right_rgb:
+        left, right = left_rgb, right_rgb
+        source = "playfield RGB lights"
+    elif left_rgb or right_rgb:
+        left = left_rgb or right_rgb
+        right = right_rgb or left_rgb
+        source = "playfield RGB lights"
+    elif left_single and right_single:
+        left, right = left_single, right_single
+        source = "playfield lamps"
+    elif left_single or right_single:
+        left = left_single or right_single
+        right = right_single or left_single
+        source = "playfield lamps"
+    else:
+        split = centered[: max(1, len(centered) // 2)]
+        right = centered[max(1, len(centered) // 2):] or split
+        left = split or right
+        source = "playfield RGB lights"
+    if not (left or right):
+        return Lighting("")
+    playfield_complete = [channels for name, channels in complete if not _auxiliary_light(name)]
+    center_rgb = [channels for name, channels in complete
+                  if not _lamp_side(name) and not _auxiliary_light(name)]
+    if speaker_single:
+        speaker = tuple(speaker_single)
+    elif len(center_rgb) >= 3:
+        speaker = tuple(center_rgb)
+    elif playfield_complete:
+        speaker = tuple(playfield_complete)
+    elif center_rgb:
+        speaker = tuple(center_rgb)
+    elif center_single:
+        speaker = tuple(center_single)
+    else:
+        speaker = tuple(left + right)
+    return Lighting(source, tuple(left), tuple(right), speaker)
+
+
+def lighting(devices, *, blades_fitted=True, rom="", title=""):
     """The pixels each strip follows: the side blades, else the speaker lights.
 
     A game with neither leaves the user's own strip rules in place. VPMU before 1.2.13 never
@@ -144,7 +267,7 @@ def lighting(devices, *, blades_fitted=True):
             blades[match[1].upper()].append((int(match[2]), channels))
         elif match := _PLAIN_BLADE.fullmatch(name):
             continuous.append((int(match[1]), channels))
-        elif re.match(r"(?i)speaker\b", name):
+        elif _is_speaker(name):
             speaker.append(channels)
     if continuous and not (blades["L"] and blades["R"]) and len(continuous) >= 2 and len(continuous) % 2 == 0:
         ordered = sorted(continuous, key=lambda item: item[0])
@@ -158,6 +281,9 @@ def lighting(devices, *, blades_fitted=True):
         return Lighting("expression lighting", left, right, speaker)
     if speaker:
         return Lighting("speaker lights", speaker, speaker, speaker)
+    fallback = _fallback_lighting(devices, rom, title)
+    if fallback.source:
+        return fallback
     return Lighting("")
 
 class Zones:
@@ -478,7 +604,7 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     machine = follows(rom)
     devices = [] if machine else lamp_numbers(rom, read_devices())
     numbers = solenoids(devices)
-    lights = machine or lighting(devices, blades_fitted=blades_fitted)
+    lights = machine or lighting(devices, blades_fitted=blades_fitted, rom=rom, title=title)
     # The set's own row, else the user's row for this game, whose other effects are kept.
     prefix = rom.rsplit("_", 1)[0]
     donors = (rom, title, prefix, *([ORIGINALS[prefix]] if prefix in ORIGINALS else []))

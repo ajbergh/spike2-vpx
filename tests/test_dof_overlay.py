@@ -436,3 +436,38 @@ def test_rom_only_profile_starts_from_scratch_and_drops_table_aliases(tmp_path):
     assert not (target / "tablemappings.xml").exists()
     assert not dof_config.xml_root(target / "GlobalConfig_B2SServer.xml").findall(
         "./TableConfigFilePatterns/FilePattern")
+
+
+def test_classic_tables_derive_expression_lighting_from_playfield_lamps():
+    rgb_devices = (rgb(100, "Left Ramp Arrow") + rgb(200, "Right Ramp Arrow")
+                   + rgb(300, "Center Orbit") + rgb(310, "Center Ramp") + rgb(320, "Center Loop"))
+    lights = dof_overlay.lighting(rgb_devices, rom="bm66_113h", title="Batman 66")
+    assert lights.source == "playfield RGB lights"
+    assert [pixel["R"] for pixel in lights.left] == [100]
+    assert [pixel["R"] for pixel in lights.right] == [200]
+    assert [pixel["R"] for pixel in lights.speaker] == [300, 310, 320]
+    assert dof_overlay.lighting(rgb_devices, rom="godzilla_117h", title="Godzilla") == dof_overlay.Lighting("")
+
+    single = [lamp(10, "Left Ramp Arrow"), lamp(11, "Left Loop Flash"),
+              lamp(20, "Right Ramp Arrow"), lamp(21, "Right Loop Flash")]
+    fallback = dof_overlay.lighting(single, rom="beatles_128h", title="The Beatles")
+    assert fallback.source == "playfield lamps"
+    assert [any(10 in pixel.values() for pixel in fallback.left)] == [True]
+    assert [any(20 in pixel.values() for pixel in fallback.right)] == [True]
+    assert fallback.speaker
+
+
+def test_fallback_ignores_parenthesized_letters_and_uses_speaker_lamps():
+    devices = [lamp(10, "Left Ramp Arrow"), lamp(20, "Right Ramp Arrow"),
+               lamp(30, "Left Speaker 1"), lamp(31, "Right Speaker 2"),
+               lamp(40, "FOU(R)"), lamp(41, "BEAT(L)EMANIA"), lamp(42, "Left GI-Vio(x9)"),
+               lamp(43, "U/P TARGET 1 (L)"), lamp(44, "U/P TARGET 5 (R)")]
+    fallback = dof_overlay.lighting(devices, rom="bm66_114h", title="Batman 66")
+    left = {number for pixel in fallback.left for number in pixel.values() if number}
+    right = {number for pixel in fallback.right for number in pixel.values() if number}
+    speaker = {number for pixel in fallback.speaker for number in pixel.values() if number}
+    assert 10 in left and 42 in left and 43 in left and 40 not in left and 41 not in left
+    assert 20 in right and 44 in right and 40 not in right and 41 not in right
+    assert speaker == {30, 31}
+    violet = next(pixel for pixel in fallback.left if 42 in pixel.values())
+    assert violet["R"] == violet["B"] == 42 and violet["G"] == 0

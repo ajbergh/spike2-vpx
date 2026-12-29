@@ -457,6 +457,18 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   red, green and blue channel states into red, green, blue, yellow, cyan,
   purple and white at fixed intensity. Other machines continue to use the
   **SPIKE 2 VPX cabinet strips** plugin for their strips.
+- **Classic tables without Expression Lighting lamps** derive temporary
+  cabinet and speaker lighting from the game's own playfield LED codes. For
+  Batman 66, Aerosmith, Guardians of the Galaxy, Iron Maiden, The Beatles, The
+  Munsters, Black Knight: Sword of Rage, Stranger Things, Teenage Mutant Ninja
+  Turtles, Avengers: Infinity Quest and The Mandalorian, playfield RGB lights
+  on the left and right drive the side strips. Named speaker lamps are preferred
+  for the speaker ring; otherwise center/playfield RGB lights or center lamps are
+  used. If a table has no playfield RGB groups, named left/right lamps are used
+  with their color words (or a rotating palette). Parenthesized letter inserts
+  such as `BEAT(L)EMANIA` are not mistaken for left/right cues. Games with real
+  Expression Lighting or speaker lights use those first; other games keep their
+  own strip rules.
 - **Flippers, slingshots, pop bumpers, shaker, knocker, gear, fan and cabinet
   buttons** follow the game's own coils and button lamps, for outputs named that
   way in your configuration. Power and timing come from your existing rule,
