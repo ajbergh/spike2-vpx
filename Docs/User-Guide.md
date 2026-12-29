@@ -295,6 +295,12 @@ come from [VPX](https://github.com/vpinball/vpinball/releases) and
 
 ## Other machines
 
+**Supported Tables** also lists sets reported by your installed VPMU plugin.
+At startup and after VPMU changes, the app queries `vpmu64.dll` for its game
+and ROM definitions and caches the answer by the plugin file's hash. A VPMU
+update can therefore add support for a new ROM set automatically while the
+bundled catalog stays available offline.
+
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
 American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers and Haggis
 Pinball machines. See [Supported tables](Supported-Tables.md).

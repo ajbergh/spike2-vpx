@@ -18,6 +18,13 @@ script loads the game through VPMU and names a set your game software builds.
 A listing in either place means the set is known. It does not mean a table has
 been published or tested for it.
 
+At startup, and after the player or VPMU plugin changes, the app also asks the
+installed `vpmu64.dll` for the sets it supports. New sets reported by a newer
+VPMU are added to **Supported Tables** and to the app's ROM handling without
+waiting for a new SPIKE 2 VPX build. The query result is cached by the plugin
+file's SHA-256; bundled catalog entries and `catalogs/vpmu.json` remain the
+offline fallback.
+
 ## Stern SPIKE 2 ROM sets
 
 These come from the offline catalog (`catalogs/vpmu.json`), derived from the

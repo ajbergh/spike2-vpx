@@ -252,3 +252,11 @@ def test_uninstall_keeps_the_settings_when_the_strip_plugin_is_in_use(tmp_path, 
     with pytest.raises(PermissionError):
         uninstall.uninstall()
     steps.player_files.assert_not_called()
+
+
+def test_uninstall_removes_the_vpmu_library_cache(tmp_path):
+    data = tmp_path / "Spike2Vpx"
+    data.mkdir()
+    (data / "vpmu-library.json").write_text("{}", encoding="utf-8")
+    uninstall.remove_player_files(data)
+    assert not data.exists()

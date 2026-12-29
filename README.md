@@ -29,6 +29,8 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   [Add game](Docs/User-Guide.md#add-a-game) or many at once with
   [batch Prepare](Docs/User-Guide.md#prepare-multiple-games). Tables that
   Pinball Asset Decryptor already converted to VPMU pair the same way.
+- Picks up new ROM sets from the installed VPMU plugin, so a newer VPMU can
+  add support without waiting for a new SPIKE 2 VPX build.
 - Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
   optionally [fits a table's cabinet view](Docs/User-Guide.md#fit-a-tables-view-with-auto-pov)
   with a saved revert, sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9,
