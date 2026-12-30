@@ -396,8 +396,7 @@ def apply(data, table, ini_path, vpxtool, *, playfield_size=None, python=None, l
             backup.unlink(missing_ok=True)
         raise
     stretch = result.get("stretch")
-    axis = result.get("stretch_axis") or "none"
-    detail = (f"stretch axis {axis}" + (f", extra scale {stretch * 100:.1f}%" if isinstance(stretch, (int, float)) else "")
+    detail = ((f"sideways scale {stretch * 100:+.1f}%" if isinstance(stretch, (int, float)) else "sideways scale n/a")
               + f"; unused space {result.get('unused_px')}")
     _log(log, "info", f"Auto POV applied to {table.name}: {detail}")
     for note in result.get("notices") or ():

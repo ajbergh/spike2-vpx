@@ -369,7 +369,10 @@ and `ScreenPlayerX/Y/Z` cabinet settings, plus the active playfield monitor
 resolution (including fullscreen). If no `vpxtool.exe` is found, the app asks
 you to select it once and remembers the path. Portrait/vertical cabinet monitors
 are supported; the active resolution is normalized to its long and short edges.
-A square playfield resolution is not supported.
+A square playfield resolution is not supported. The fit frames the playfield's
+back toys, side walls and apron or lockdown target so the view fills the cabinet
+screen across playfield aspect ratios; empty borders can still show where a
+table hides its cabinet geometry.
 
 Review the confirmation, then apply the fit. The app updates only the POV and
 cabinet screen keys in `<table>.ini` and keeps other settings in that file.

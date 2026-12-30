@@ -287,28 +287,47 @@ def find_targets(parts, tab, corr):
     return t
 
 
-def place(tab, cab, v, t, top_margin, bottom_px):
+def _hull_yz(pts):
+    """Convex hull of (y, z) points. In the cabinet frame screen v is independent of x,
+    so the extreme screen rows of a point set are hull vertices."""
+    if len(pts) <= 4:
+        return pts
+    yz = np.unique(np.round(pts[:, 1:3], 4), axis=0)
+    if len(yz) <= 3:
+        return pts[:len(yz)]
+    ordered = sorted(map(tuple, yz))
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in ordered:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(ordered):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    hull = np.array(lower[:-1] + upper[:-1], dtype=float)
+    return np.c_[np.zeros(len(hull)), hull]
+
+
+def place(tab, cab, v, bottom_pts, bottom_mode, top_pts, top_margin, bottom_px):
     """For a given zoom (scale_y) and glass, solve vofs so the bottom target sits at the bottom;
     return (view, top_v) where top_v is the screen row of the highest toy."""
     H = cab.res_long
 
     def bottom_v(vofs):
-        vv = P.project(tab, cab, P.View(1.0, v.scale_y, vofs, 0, v.window_top, v.window_bot), t.bottom_pts)[:, 1]
-        return vv.min() if t.bottom_mode == "lockdown" else vv.max()
+        vv = P.project(tab, cab, P.View(1.0, v.scale_y, vofs, 0, v.window_top, v.window_bot), bottom_pts)[:, 1]
+        return vv.min() if bottom_mode == "lockdown" else vv.max()
 
     target = H + bottom_px
-    lo, hi = -200.0, 200.0
-    b_lo, b_hi = bottom_v(lo), bottom_v(hi)
-    sign = 1 if b_hi > b_lo else -1
-    for _ in range(60):
-        mid = 0.5 * (lo + hi)
-        if (bottom_v(mid) - target) * sign > 0:
-            hi = mid
-        else:
-            lo = mid
-    vofs = 0.5 * (lo + hi)
+    # Screen v moves linearly with vofs, so two samples solve it directly instead of 60 bisections.
+    b0, b1 = bottom_v(0.0), bottom_v(1.0)
+    vofs = 0.0 if abs(b1 - b0) < 1e-12 else (target - b0) / (b1 - b0)
     vw = P.View(1.0, v.scale_y, vofs, 0, v.window_top, v.window_bot)
-    top_v = P.project(tab, cab, vw, t.top_pts)[:, 1].min()
+    top_v = P.project(tab, cab, vw, top_pts)[:, 1].min()
     return vw, top_v
 
 
@@ -317,18 +336,22 @@ def solve(tab, cab, t, corr):
     bottom_px = C.BOTTOM_OVERSHOOT_PX + corr.get("bottom_push_px", 0)
     wtop = corr.get("window_top", t.wall_back_z)
     target_stretch = corr.get("stretch", 0.13)
+    top_pts = _hull_yz(t.top_pts)
+    bottom_pts = _hull_yz(t.bottom_pts)
 
     def solve_zoom(wbot):
         lo, hi = 0.5, 2.5
-        for _ in range(50):
+        for _ in range(40):
             sy = 0.5 * (lo + hi)
-            vw, top_v = place(tab, cab, P.View(1, sy, 0, 0, wtop, wbot), t, top_margin, bottom_px)
+            vw, top_v = place(tab, cab, P.View(1, sy, 0, 0, wtop, wbot), bottom_pts, t.bottom_mode,
+                              top_pts, top_margin, bottom_px)
             if top_v < top_margin:      # toy off the top -> zoom out
                 hi = sy
             else:
                 lo = sy
         sy = 0.5 * (lo + hi)
-        vw, top_v = place(tab, cab, P.View(1, sy, 0, 0, wtop, wbot), t, top_margin, bottom_px)
+        vw, top_v = place(tab, cab, P.View(1, sy, 0, 0, wtop, wbot), bottom_pts, t.bottom_mode,
+                          top_pts, top_margin, bottom_px)
         # Leave any trim that shares the frame with the highest toy. Zooming past
         # this solution to hide a cap would also crop the playable geometry.
         return vw, top_v
@@ -359,7 +382,7 @@ def solve(tab, cab, t, corr):
     if t.side_mode == "playfield-edge":
         sx = min(max(sx, vw.scale_y * 0.92), vw.scale_y * 1.13)
     sx *= corr.get("wider", 1.0)
-    view = P.View(sx, vw.scale_y, vw.vofs, 0.0, wtop, wbot)
+    view = P.View(float(sx), float(vw.scale_y), float(vw.vofs), 0.0, float(wtop), float(wbot))
     return view, {"top_v": float(top_v), "stretch": float(sx / vw.scale_y - 1)}
 
 
@@ -535,9 +558,11 @@ def run(arg):
     tab = table_dims(src)
     corr = load_corrections(vpx.parent.name)
     types, hidden, hidden_cols = table_meta(src, work)
-    loaded = G.load_gltf(export(src, work))
+    include = corr.get("include", [])
+    loaded = G.load_gltf(export(src, work),
+                         skip=lambda name: item_of(name, types) in hidden or G.skipped(name, include))
     # what the cabinet can show: not hidden by the script (VR collections), not skipped by name
-    visible = [(n, p) for n, p in loaded if item_of(n, types) not in hidden and not G.skipped(n, corr.get("include", []))]
+    visible = [(n, p) for n, p in loaded if item_of(n, types) not in hidden and not G.skipped(n, include)]
     # what may set a target: no flashers (flat images, transparent when unlit), lights, triggers...
     parts = [(n, p) for n, p in visible if types.get(item_of(n, types)) not in TARGET_SKIP_TYPES]
     if not parts:
@@ -546,18 +571,28 @@ def run(arg):
     points = playfield_points(parts, tab, corr.get("ignore", []))
     if not len(points) or not np.isfinite(points).all():
         raise ValueError("The extracted playfield contains invalid coordinates.")
+    targets_ok = True
     try:
         t = find_targets(parts, tab, corr)
     except (ValueError, IndexError, ZeroDivisionError, FloatingPointError):
         t = playfield_only_targets(points, tab)
+        targets_ok = False
     if not len(t.bottom_pts) or not len(t.top_pts) or not len(getattr(t, "side_pts", [])):
         t = playfield_only_targets(points, tab)
+        targets_ok = False
     glass_top = corr.get("window_top", t.wall_back_z)
     glass_bottom = min(t.wall_front_z, glass_top * 0.5)
-    fit = fit_playfield(tab, cab, P.View(window_top=glass_top, window_bot=glass_bottom), points)
-    if fit is None:
-        raise ValueError("The extracted playfield could not fit within the cabinet view limits.")
-    (uniform, _, _), (view, low, high) = fit
+    view, target_info = None, None
+    if targets_ok:
+        try:
+            view, target_info = solve(tab, cab, t, corr)
+        except (ValueError, IndexError, ZeroDivisionError, FloatingPointError):
+            view, target_info = None, None
+    if view is None:
+        fit = fit_playfield(tab, cab, P.View(window_top=glass_top, window_bot=glass_bottom), points)
+        if fit is None:
+            raise ValueError("The extracted playfield could not fit within the cabinet view limits.")
+        (uniform, _, _), (view, low, high) = fit
     # where things land, for the report
     uv_b = P.project(tab, cab, view, t.bottom_pts)[:, 1]
     edges = edge_report(tab, cab, view, visible, types, t)
@@ -566,19 +601,32 @@ def run(arg):
         if r["in_front_of_bottom"] and r["width_pct"] >= 30 and not r["bottom_target"]:
             notices.append(f"bottom: {r['part']} ({r['type']}, {r['width_pct']}% wide) is in front of the bottom "
                             f"target and on screen at rows {r['rows']}")
+    top_uv = P.project(tab, cab, view, t.top_pts)
+    top_index = np.argmin(top_uv[:, 1])
+    if target_info is not None:
+        top_v = target_info["top_v"]
+        stretch = target_info["stretch"]
+        stretch_axis = "width" if stretch >= 0 else "length"
+        screen = np.array([cab.res_short, cab.res_long])
+        playfield_uv = P.project(tab, cab, view, points)
+        unused = np.maximum(0.0, screen - (playfield_uv.max(axis=0) - playfield_uv.min(axis=0)))
+        unused_px = unused.round(1).tolist()
+    else:
+        top_v = float(low[1])
+        stretch = float(max(view.scale_x, view.scale_y) / uniform.scale_x - 1.0)
+        stretch_axis = "width" if view.scale_x > uniform.scale_x else "length" if view.scale_y > uniform.scale_y else None
+        unused_px = (np.array([cab.res_short, cab.res_long]) - (high - low)).round(1).tolist()
     res = {
         "vpx": str(vpx), "table": tab.__dict__, "corrections": corr,
         "screen_cm": [C.SCREEN_W_CM, C.SCREEN_H_CM],
         "hidden_collections": hidden_cols, "hidden_parts": len(loaded) - len(visible),
         "bottom_mode": t.bottom_mode, "bottom_parts": t.bottom_parts, "side_mode": t.side_mode,
         "wall_parts": t.wall_parts, "caps": t.caps,
-        "top_point": t.top_pts[np.argmin(P.project(tab, cab, view, t.top_pts)[:, 1])].round(1).tolist(),
-        "top_part": parts_name_at(parts, t.top_pts[np.argmin(P.project(tab, cab, view, t.top_pts)[:, 1])]),
+        "top_point": t.top_pts[top_index].round(1).tolist(),
+        "top_part": parts_name_at(parts, t.top_pts[top_index]),
         "wall_back_z": t.wall_back_z, "wall_front_z": t.wall_front_z,
-        "view": view.__dict__, "ini": view.ini(), "top_v": float(low[1]),
-        "stretch_axis": "width" if view.scale_x > uniform.scale_x else "length" if view.scale_y > uniform.scale_y else None,
-        "stretch": max(view.scale_x, view.scale_y) / uniform.scale_x - 1.0,
-        "unused_px": (np.array([cab.res_short, cab.res_long]) - (high - low)).round(1).tolist(),
+        "view": view.__dict__, "ini": view.ini(), "top_v": top_v,
+        "stretch_axis": stretch_axis, "stretch": stretch, "unused_px": unused_px,
         "bottom_v": float(uv_b.min() if t.bottom_mode == "lockdown" else uv_b.max()),
         "warnings": warnings, "notices": notices, "edges": edges,
     }

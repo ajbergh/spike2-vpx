@@ -25,7 +25,9 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   through `vpxtool.exe` and changes only the managed `Player` and
   `TableOverride` POV keys in `<table>.ini`.
   - Auto POV is strictly opt-in: nothing changes during launch or normal play.
-    It asks for confirmation before applying a fit.
+    It asks for confirmation before applying a fit. It frames the playfield's
+    back toys, side walls and apron/lockdown target to fill landscape, portrait
+    and ultrawide cabinet resolutions instead of leaving empty frame borders.
   - The previous POV values are saved in the app data folder before the table
     is changed. **Revert POV** restores them, preserves unrelated or
     user-added `.ini` settings, and removes the `.ini` if Auto POV created it.

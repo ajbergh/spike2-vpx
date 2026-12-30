@@ -50,28 +50,66 @@ def _trs(node):
     return M
 
 
-def _fill(tris, R, step=8.0, max_rounds=12):
-    """Extra sample points inside large triangles, so big flat panels (a back wall cap, an apron)
-    are seen everywhere, not just at their few corner vertices. tris: (n, 3, 3) local coords."""
+def _sample_triangles(tris, step=8.0):
+    """Points inside large triangles for the 8 VPU surface grid.
+
+    Samples triangle edges in 3D and a coarse grid in table X/Y (vpx x/y) instead of
+    recursively subdividing triangles. Recursive subdivision exploded on long, skinny
+    cabinet walls (a single 42x2255 VPU rail produced >500k redundant points), which made
+    large tables exceed the Auto POV worker timeout. tris: (n, 3, 3) world vpx coords.
+    """
+    if len(tris) == 0:
+        return np.zeros((0, 3))
     out = []
-    scale = max(np.linalg.norm(R, axis=0).max(), 1e-9)
-    for _ in range(max_rounds):
-        if len(tris) == 0:
-            break
-        e = np.max(np.linalg.norm(tris - np.roll(tris, 1, axis=1), axis=2), axis=1) * scale
-        big = tris[e > step]
-        if len(big) == 0:
-            break
-        a, b, c = big[:, 0], big[:, 1], big[:, 2]
-        ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
-        out += [ab, bc, ca]
-        tris = np.concatenate([np.stack(s, 1) for s in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
-        if len(tris) > 4_000_000:   # safety valve
-            break
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    for u, v in ((a, b), (b, c), (c, a)):
+        d = v - u
+        length = np.linalg.norm(d, axis=1)
+        counts = np.ceil(length / step).astype(np.int64) - 1
+        for n in np.unique(counts[counts > 0]):
+            m = counts == n
+            t = np.arange(1, int(n) + 1, dtype=float) / (int(n) + 1)
+            pts = u[m][:, None, :] + d[m][:, None, :] * t[None, :, None]
+            out.append(pts.reshape(-1, 3))
+
+    xy_area = 0.5 * np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
+                           - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
+    max_edge_xy = np.maximum.reduce([
+        np.linalg.norm((b - a)[:, :2], axis=1),
+        np.linalg.norm((c - b)[:, :2], axis=1),
+        np.linalg.norm((a - c)[:, :2], axis=1)])
+    altitude = np.divide(2 * xy_area, max_edge_xy, out=np.zeros_like(xy_area), where=max_edge_xy > 0)
+    for i in np.flatnonzero((altitude >= step * 0.49) & (xy_area > step * step * 0.25)):
+        A, B, C = a[i], b[i], c[i]
+        xmin, xmax = min(A[0], B[0], C[0]), max(A[0], B[0], C[0])
+        ymin, ymax = min(A[1], B[1], C[1]), max(A[1], B[1], C[1])
+        den = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])
+        if abs(den) < 1e-9:
+            continue
+        xs = np.arange(np.ceil(xmin / step) * step, xmax + 1e-9, step)
+        ys = np.arange(np.ceil(ymin / step) * step, ymax + 1e-9, step)
+        if len(xs) == 0 or len(ys) == 0:
+            continue
+        count = len(xs) * len(ys)
+        if count > 100_000:
+            stride = max(1, int(np.sqrt(count / 100_000)) + 1)
+            xs, ys = xs[::stride], ys[::stride]
+        X, Y = np.meshgrid(xs, ys, indexing="ij")
+        w1 = ((X - A[0]) * (C[1] - A[1]) - (Y - A[1]) * (C[0] - A[0])) / den
+        w2 = ((B[0] - A[0]) * (Y - A[1]) - (B[1] - A[1]) * (X - A[0])) / den
+        w0 = 1 - w1 - w2
+        inside = (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9)
+        if not inside.any():
+            continue
+        z = w0[inside] * A[2] + w1[inside] * B[2] + w2[inside] * C[2]
+        out.append(np.c_[X[inside], Y[inside], z])
     return np.vstack(out) if out else np.zeros((0, 3))
 
 
-def load_gltf(gltf_path):
+def load_gltf(gltf_path, skip=None):
+    """Load visible geometry. *skip(name)* marks parts that need no interior sampling
+    (hidden VR collections, skipped names); their vertices are still loaded so counts
+    and bounds stay available."""
     gltf_path = Path(gltf_path)
     g = json.loads(gltf_path.read_text(encoding="utf-8"))
     bufs = [np.fromfile(gltf_path.parent / b["uri"], dtype=np.uint8) for b in g["buffers"]]
@@ -99,16 +137,27 @@ def load_gltf(gltf_path):
         name = node.get("name", f"node{ni}")
         if "mesh" in node and not SKIP_LOAD.search(name):
             pts = []
+            sample = not (skip is not None and skip(name))
             for prim in g["meshes"][node["mesh"]]["primitives"]:
                 p = accessor(prim["attributes"]["POSITION"])
-                pts.append(p)
-                if "indices" in prim and prim.get("mode", 4) == 4:
-                    tri = accessor(prim["indices"]).astype(np.int64).reshape(-1, 3)
-                    pts.append(_fill(p[tri], M[:3, :3]))
-            p = np.vstack(pts)
-            p = (np.c_[p, np.ones(len(p))] @ M.T)[:, :3]
-            # gltf (x, up, tableY) -> vpx (x, tableY, up), reduced to the highest/lowest point per cell
-            parts.append((name, _reduce(np.c_[p[:, 0], p[:, 2], p[:, 1]])))
+                world = (np.c_[p, np.ones(len(p))] @ M.T)[:, :3]
+                # gltf (x, up, tableY) -> vpx (x, tableY, up)
+                vpx = np.c_[world[:, 0], world[:, 2], world[:, 1]]
+                pts.append(vpx)
+                if sample and "indices" in prim and prim.get("mode", 4) == 4:
+                    z = vpx[:, 2]
+                    # Flat playfield inserts add no surface extrema; skip their huge grids.
+                    if not (z.max() <= 5.0 and z.max() - z.min() <= 2.0):
+                        tri = accessor(prim["indices"]).astype(np.int64).reshape(-1, 3)
+                        tv = vpx[tri]
+                        edges = np.maximum.reduce([
+                            np.linalg.norm(tv[:, 1] - tv[:, 0], axis=1),
+                            np.linalg.norm(tv[:, 2] - tv[:, 1], axis=1),
+                            np.linalg.norm(tv[:, 0] - tv[:, 2], axis=1)])
+                        big = tv[edges > 8.0]
+                        if len(big):
+                            pts.append(_sample_triangles(big))
+            parts.append((name, _reduce(np.vstack(pts))))
         for c in node.get("children", []):
             walk(c, M)
 
