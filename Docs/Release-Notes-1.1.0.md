@@ -79,6 +79,10 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   fades, including speaker RGB and the 25% speaker ring. A direct Native DOF
   `L`-event condition fallback with a 120 ms fade is used if the strip plugin
   cannot be installed.
+- DOF rows with empty RGB outputs (written as three `0` cells by the DOF Config
+  Tool) now align every strip and toy with its real cabinet output, and filling
+  an empty RGB output collapses its two filler cells so later outputs do not
+  shift.
 - Mechanical and button outputs keep configured power, pulse timing and DOF
   variables; condition polarity is preserved, explicit `0` entries remain
   disabled, and outputs without an authored row are mapped.

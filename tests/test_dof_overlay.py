@@ -602,6 +602,94 @@ def test_non_classic_spike2_ambient_includes_rgb_groups_and_plain_named_lamps():
     assert numbers == {100, 101, 102, 200, 201, 202, 400, 401}
 
 
+def _ledwiz_strip_cabinet(folder, toys):
+    folder.mkdir(parents=True, exist_ok=True)
+    toy_xml = "".join(
+        f"<LedStrip><Name>{name}</Name><OutputControllerName>Teensy</OutputControllerName>"
+        f"<Width>1</Width><Height>48</Height></LedStrip>" for name, _ in toys)
+    outputs = "".join(
+        f"<LedWizEquivalentOutput><OutputName>{name}</OutputName>"
+        f"<LedWizEquivalentOutputNumber>{port}</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        for name, port in toys)
+    path = folder / "Cabinet.xml"
+    path.write_text(
+        "<Cabinet><OutputControllers><TeensyStripController><Name>Teensy</Name>"
+        "</TeensyStripController></OutputControllers><Toys>" + toy_xml
+        + "<LedWizEquivalent><LedWizNumber>30</LedWizNumber><Outputs>" + outputs
+        + "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    return path
+
+
+def test_issue97_empty_rgb_outputs_keep_later_columns_aligned(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    toys = [
+        ("Back Flash Left", 1), ("Strobe", 4), ("Back Flash Right", 7),
+        ("PF Left", 10), ("PF Rear", 13), ("PF Right", 16),
+        ("Undercab Five", 19), ("Undercab", 22), ("TheMatrix", 25),
+    ]
+    cabinet_path = _ledwiz_strip_cabinet(base, toys)
+    original = "mtlr_105h,RGB,0,0,0,RGB,RGB,RGB,RGB,RGB,RGB,RGB"
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\n" + original + "\n", encoding="utf-8")
+    cells = original.split(",")[1:]
+    ini = dof_overlay._read_ini(base / "directoutputconfig30.ini")
+    cabinet = dof_config.xml_root(cabinet_path)
+    expected = {
+        0: "Back Flash Left", 1: "Strobe", 4: "Back Flash Right",
+        5: "PF Left", 6: "PF Rear", 7: "PF Right",
+        8: "Undercab Five", 9: "Undercab", 10: "TheMatrix",
+    }
+
+    slots = dof_overlay._row_slots(cabinet, 30, cells)
+
+    assert {index: name for index, (name, _) in slots.items()} == expected
+    assert slots[1] == ("Strobe", [2, 3])
+    assert all(not extras for index, (_, extras) in slots.items() if index != 1)
+    assert dof_overlay._columns(cabinet, 30, ini) == expected
+    assert dof_overlay._columns(cabinet, 30, ini, cells) == expected
+
+    devices = rgb(300, "Expression Lighting L 1") + rgb(400, "Expression Lighting R 1")
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "Metallica Remastered",
+                                lambda: devices)
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("mtlr_105h,"))
+    staged = row.split(",")[1:]
+
+    assert summary == "0 toy and button outputs, 7 light strips from expression lighting"
+    assert len(staged) == 11
+    assert staged[1:4] == ["0", "0", "0"]  # empty Strobe output is still three zero cells
+    assert staged[10] == "RGB"  # TheMatrix stays on the last configured output
+    assert staged[0] != staged[4]  # left and right strips are different rules
+    assert staged[5] == staged[0]  # PF Left lands on the left-strip cell
+    assert staged[7] == staged[4]  # PF Right lands on the right-strip cell
+    assert staged[6] == staged[8] == staged[9]  # PF Rear and undercab ambient cells
+
+
+def test_issue97_filling_an_empty_rgb_output_drops_its_filler_cells(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet_path = _ledwiz_strip_cabinet(base, [("Left Side", 1), ("Right Side", 4), ("Undercab", 7)])
+    original = "bm66_114h,0,0,0,RGB,RGB"
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\n" + original + "\n", encoding="utf-8")
+    cells = original.split(",")[1:]
+    slots = dof_overlay._row_slots(dof_config.xml_root(cabinet_path), 30, cells)
+    assert slots == {
+        0: ("Left Side", [1, 2]),
+        3: ("Right Side", []),
+        4: ("Undercab", []),
+    }
+
+    devices = rgb(300, "Expression Lighting L 1") + rgb(400, "Expression Lighting R 1")
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "bm66_114h", "Batman 66",
+                                lambda: devices)
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("bm66_114h,"))
+    staged = row.split(",")[1:]
+
+    assert summary == "0 toy and button outputs, 3 light strips from expression lighting"
+    assert len(staged) == 3
+    assert all(cell.startswith("E") for cell in staged)
+    assert staged[0] != staged[1]
+
+
 def test_ini_header_is_read_despite_comments_and_variable_sections(tmp_path):
     path = tmp_path / "directoutputconfig30.ini"
     path.write_text("[Variables DOF]\n# pulse=100\n[Config DOF]\n# \"Rom\", \"Flipper Left\", \"Right Side\"\n"

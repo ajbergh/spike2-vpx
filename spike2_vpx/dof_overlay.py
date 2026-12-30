@@ -491,8 +491,57 @@ def _resolve_cell(cell, table, ini):
     return replace(ini.variables, resolved)
 
 
-def _columns(cabinet, number, ini):
+def _row_slots(cabinet, number, cells):
+    """{first cell index: (output name, filler cell indices)} for one row, or None.
+
+    Some DOF Config Tool rows write a filled RGB output as one cell but an empty
+    RGB output as three "0" cells (one per channel). When walking outputs that
+    occupy three controller ports (for example 1, 4, 7, ...), a row can only be
+    aligned by counting an empty RGB output as three cells. The filler indices
+    are the two extra "0" cells that must be removed when that output is filled,
+    so later outputs do not shift.
+    """
+    rgb = {(toy.findtext("Name") or "").strip().casefold() for toy in cabinet.findall("./Toys/*")
+           if re.search(r"(?i)rgb|strip", toy.tag)}
+    for node in cabinet.findall("./Toys/LedWizEquivalent"):
+        if (node.findtext("LedWizNumber") or "").strip() != str(number):
+            continue
+        names = {}
+        for entry in node.findall("./Outputs/LedWizEquivalentOutput"):
+            port = (entry.findtext("LedWizEquivalentOutputNumber") or "").strip()
+            name = (entry.findtext("OutputName") or "").strip()
+            if port.isdigit() and name:
+                names.setdefault(int(port), name)
+        if not names or not any(name.casefold() in rgb for name in names.values()):
+            return None
+        slots, index, port, last = {}, 0, 1, max(names)
+        while port <= last:
+            name = names.get(port)
+            if name and name.casefold() in rgb:
+                empty = all(index + offset < len(cells) and cells[index + offset].strip() == "0"
+                            for offset in range(3))
+                slots[index] = (name, [index + 1, index + 2] if empty else [])
+                index += 3 if empty else 1
+                port += 3
+            else:
+                if name:
+                    slots[index] = (name, [])
+                index += 1
+                port += 1
+        # Dense layouts (one controller port per toy, including tests/synthetic cabinets)
+        # do not follow the 3-port RGB stride. Leave those to the legacy mapper.
+        if not slots or {name for name, _ in slots.values()} != set(names.values()):
+            return None
+        return slots
+    return None
+
+
+def _columns(cabinet, number, ini, cells=None):
     """{cell index: output name} for one controller's INI, from the cabinet's LedWiz mapping."""
+    rows = [cells] if cells is not None else [row_cells for _, _, row_cells in ini.rows]
+    for row_cells in rows:
+        if (slots := _row_slots(cabinet, number, row_cells)) is not None:
+            return {index: name for index, (name, _) in slots.items()}
     width = max((len(cells) for _, _, cells in ini.rows), default=len(ini.header))
     rgb = {(toy.findtext("Name") or "").strip().casefold() for toy in cabinet.findall("./Toys/*")
            if re.search(r"(?i)rgb|strip", toy.tag)}
@@ -688,12 +737,18 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
         ini = _read_ini(copy)
         if ini is None:
             continue
-        columns = _columns(cabinet, number, ini)
         source_row, cells = (None, None) if rom_only else _rows_for(ini, donors)
         if cells is None:
             cells = []
         else:
             cells = [_resolve_cell(cell, source_row, ini) for cell in cells]
+        slots = _row_slots(cabinet, number, cells)
+        if slots is not None:
+            columns = {index: name for index, (name, _) in slots.items()}
+            fillers = {index: extra for index, (_, extra) in slots.items() if extra}
+        else:
+            columns = _columns(cabinet, number, ini)
+            fillers = {}
         width = max([len(cells), *(column + 1 for column in columns),
                      *(len(row) for _, _, row in ini.rows)])
         while len(cells) < width:
@@ -729,6 +784,13 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                     else:
                         cells[column] = zones.rules(strip, parts, area=area, percent=percent)
                     strips += 1
+        # A filled empty RGB output now takes its three controller outputs in one cell:
+        # drop the two extra "0" filler cells so every later output stays aligned.
+        if fillers:
+            drop = {extra for column, extras in fillers.items()
+                    if cells[column] and cells[column].strip() != "0" for extra in extras}
+            if drop:
+                cells = [cell for index, cell in enumerate(cells) if index not in drop]
         row = ",".join([rom, *("0" if cell is None else cell for cell in cells)])
         own = [index for index, name, _ in ini.rows if name.casefold() == rom.casefold()]
         if own:
