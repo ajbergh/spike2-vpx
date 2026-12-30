@@ -421,7 +421,7 @@ class Player:
             plugin = standalone.read_plugin(folder / "plugin.cfg")
             blades = not plugin or standalone.version_number(plugin.version) >= (1, 2, 13)
             spike2 = platforms.machine(rom.name).get("platform") == "spike2"
-            strip_plugin = False if spike2 else self.install_lights(
+            strip_plugin = self.install_lights(
                 standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
             summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
                                         lambda: spike2_devices.read(

@@ -62,9 +62,10 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   Black Knight: Sword of Rage, Stranger Things, Teenage Mutant Ninja Turtles,
   Avengers: Infinity Quest and The Mandalorian) generate temporary cabinet and
   speaker lighting from their playfield RGB lights or named table lamps.
-- SPIKE 2 strips use Native DOF rules driven directly by VPMU `L` lamp events
-  (additive red/green/blue combinations at fixed intensity), including speaker
-  RGB and the 25% speaker ring. External machines keep the strip plugin.
+- SPIKE 2 strips keep the plugin-driven brightness scaling for smooth lamp-level
+  fades, including speaker RGB and the 25% speaker ring. A direct Native DOF
+  `L`-event condition fallback with a 120 ms fade is used if the strip plugin
+  cannot be installed.
 - Mechanical and button outputs keep configured power, pulse timing and DOF
   variables; condition polarity is preserved, explicit `0` entries remain
   disabled, and outputs without an authored row are mapped.

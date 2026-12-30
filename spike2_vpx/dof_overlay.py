@@ -354,7 +354,7 @@ class LampZones:
                         continue
                     condition = conditions[0] if len(conditions) == 1 else "(" + " and ".join(conditions) + ")"
                     color = "#" + "".join("FF" if mask & bit else "00" for bit in (1, 2, 4)) + suffix
-                    rules.append(f"{condition} {color}{where}")
+                    rules.append(f"{condition} {color}{where} F120")
         return "/".join(rules)
 
 
@@ -659,7 +659,7 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                 if strip and (machine is None or strip_plugin):
                     area = kind in ("ledstrip", "ws2811strip")
                     ring = side == "speaker"
-                    if machine is None:
+                    if machine is None and not strip_plugin:
                         cells[column] = LampZones.rules(strip, SIDE_ZONES if area and not ring else 1,
                                                         area=area, percent=SPEAKER_PERCENT if ring else 100)
                     else:

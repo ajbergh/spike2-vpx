@@ -453,10 +453,10 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   1–96) are split into left and right 48-pixel halves. A game without blades
   uses its speaker lights. A game with neither keeps your own strip rules. The
   speaker ring follows the speaker lights, at 25% intensity.
-- **Native DOF strip rules** use VPMU lamp (`L`) events directly and combine
-  red, green and blue channel states into red, green, blue, yellow, cyan,
-  purple and white at fixed intensity. Other machines continue to use the
-  **SPIKE 2 VPX cabinet strips** plugin for their strips.
+- **Smooth strip brightness and fades** use the **SPIKE 2 VPX cabinet strips**
+  plugin, which reads the game's lamp levels and sends brightness-scaled DOF
+  events. If the plugin cannot be installed, direct Native DOF rules use VPMU
+  lamp (`L`) conditions as a fallback with a short 120 ms fade.
 - **Classic tables without Expression Lighting lamps** derive temporary
   cabinet and speaker lighting from the game's own playfield LED codes. For
   Batman 66, Aerosmith, Guardians of the Galaxy, Iron Maiden, The Beatles, The
@@ -487,10 +487,9 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   table aliases, authored effects and table XML patterns from the temporary
   profile.
 
-For other machines, the **SPIKE 2 VPX cabinet strips** plugin supplies strip
-colors. The app copies it into `plugins\spike2lights` in your VPX preference
-folder when needed and enables it only for those games. Uninstalling the app
-removes it.
+The app copies the **SPIKE 2 VPX cabinet strips** plugin into
+`plugins\spike2lights` in your VPX preference folder when needed and enables it
+only for games started through the app. Uninstalling the app removes it.
 
 Blade lighting needs VPMU 1.2.13 or later; with an older VPMU the side strips follow
 the next source in that list. The log in **Settings** records what

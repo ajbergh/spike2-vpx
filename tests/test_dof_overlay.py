@@ -112,7 +112,7 @@ def test_strip_parts_get_an_event_per_color_and_share_them():
                             "zone 30016 25 300,301,302 303,304,305\n")
 
 
-def test_spike2_strips_use_direct_lamp_conditions_without_the_strip_plugin(tmp_path):
+def test_spike2_strips_keep_faded_plugin_zones_with_direct_lamp_fallback(tmp_path):
     base = tmp_path / "base/directoutputconfig"
     base.mkdir(parents=True)
     (base / "Cabinet.xml").write_text(
@@ -128,14 +128,18 @@ def test_spike2_strips_use_direct_lamp_conditions_without_the_strip_plugin(tmp_p
                           lambda: devices, **options)
         return tmp_path / out
 
-    for name, options in (("with", {}), ("without", {"strip_plugin": False})):
-        out = build(name, **options)
-        text = (out / "directoutputconfig/directoutputconfig30.ini").read_text()
-        assert "mtlr_105h," in text and "E30000" not in text and "NOBOOL" not in text
-        assert "(L220>48 and L221<=48 and L222<=48) #FF000040 AT0 AH100 AW100" in text
-        assert "(L220<=48 and L221<=48 and L222>48) #0000FF40 AT0 AH100 AW100" in text
-        assert "(L220>48 and L221>48 and L222>48) #FFFFFF40 AT0 AH100 AW100" in text
-        assert not (out / "lights.txt").exists()
+    out = build("with")
+    text = (out / "directoutputconfig/directoutputconfig30.ini").read_text()
+    assert "mtlr_105h,E30000 #FF0000 AT0 AH100 AW100 NOBOOL/" in text
+    assert (out / "lights.txt").read_text() == "zone 30000 25 220,221,222\n"
+
+    out = build("without", strip_plugin=False)
+    text = (out / "directoutputconfig/directoutputconfig30.ini").read_text()
+    assert "mtlr_105h," in text and "E30000" not in text and "NOBOOL" not in text
+    assert "(L220>48 and L221<=48 and L222<=48) #FF000040 AT0 AH100 AW100 F120" in text
+    assert "(L220<=48 and L221<=48 and L222>48) #0000FF40 AT0 AH100 AW100 F120" in text
+    assert "(L220>48 and L221>48 and L222>48) #FFFFFF40 AT0 AH100 AW100 F120" in text
+    assert not (out / "lights.txt").exists()
 
 
 def test_external_machine_strips_still_need_their_plugin(tmp_path):
@@ -318,7 +322,7 @@ def test_mechanical_output_role_aliases_cover_common_cabinet_names():
 
 def test_direct_lamp_rules_omit_missing_channels_from_conditions():
     rules = dof_overlay.LampZones.rules(({"R": 42, "G": 0, "B": 0},), 1, area=False)
-    assert rules == "L42>48 #FF0000"
+    assert rules == "L42>48 #FF0000 F120"
 
 
 def test_explicit_zero_disables_a_mechanical_output_and_conditions_are_retriggered(tmp_path):
