@@ -40,9 +40,13 @@ def find_vpxtool(settings):
     candidates.append(COMMON_VPXTOOL)
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        found = sorted((Path(local) / "VPXTableTools").glob("*/vpxtool.exe"),
-                       key=lambda path: path.stat().st_mtime_ns, reverse=True)
-        candidates.extend(found)
+        found = []
+        for path in (Path(local) / "VPXTableTools").glob("*/vpxtool.exe"):
+            try:
+                found.append((path.stat().st_mtime_ns, path))
+            except OSError:
+                continue
+        candidates.extend(path for _, path in sorted(found, reverse=True))
     for name in ("vpxtool.exe", "vpxtool"):
         if executable := shutil.which(name):
             candidates.append(Path(executable))
@@ -92,7 +96,7 @@ def cabinet(ini_path, playfield=None):
                 width, height = int(playfield[0]), int(playfield[1])
             except (TypeError, ValueError, IndexError) as exc:
                 raise ValueError("The active playfield resolution is invalid.") from exc
-    except (configparser.Error, KeyError, ValueError) as exc:
+    except (configparser.Error, KeyError, TypeError, OverflowError, ValueError) as exc:
         if isinstance(exc, ValueError) and str(exc).startswith((
                 "Set the cabinet", "Exclusive fullscreen", "Auto POV needs", "The active playfield")):
             raise
@@ -297,7 +301,7 @@ def _prune_sections(raw, sections):
                         break
                     end += 1
                 block = lines[index + 1:end]
-                if not any("=" in line and not line.strip().startswith((";", "#")) for line in block):
+                if not any(line.strip() for line in block):
                     while out and not out[-1].strip():
                         out.pop()
                     index = end
@@ -309,7 +313,7 @@ def _prune_sections(raw, sections):
 
 def _has_values(raw):
     _, _, lines = _decode_ini(raw)
-    return any("=" in line and not line.strip().startswith((";", "#")) for line in lines)
+    return any(line.strip() for line in lines)
 
 
 def _backup_record(data, table):
@@ -319,10 +323,29 @@ def _backup_record(data, table):
     except (OSError, ValueError) as exc:
         raise ValueError("The saved Auto POV backup is unreadable. Revert it again or restore the table .ini manually.") from exc
     recorded = record.get("table") if isinstance(record, dict) else None
+    before = record.get("before") if isinstance(record, dict) else None
+    sections = record.get("sections") if isinstance(record, dict) else None
+    valid_before = (isinstance(before, dict)
+                    and all(isinstance(section, str) and isinstance(keys, dict)
+                            and all(isinstance(key, str) and (value is None or isinstance(value, str))
+                                    for key, value in keys.items())
+                            for section, keys in before.items()))
+    valid_sections = (isinstance(sections, dict)
+                      and all(isinstance(section, str) and type(present) is bool
+                              for section, present in sections.items()))
     if (not isinstance(recorded, str) or _table_key(recorded) != _table_key(table)
-            or not isinstance(record.get("before"), dict)):
-        raise ValueError("The saved Auto POV backup does not match this table.")
+            or not valid_before or not valid_sections or type(record.get("existed")) is not bool):
+        raise ValueError("The saved Auto POV backup is unreadable or does not match this table.")
     return record
+
+
+def _unchanged(table_ini, existed, raw):
+    try:
+        if table_ini.is_symlink() or table_ini.exists() != existed:
+            return False
+        return not existed or table_ini.read_bytes() == raw
+    except OSError:
+        return False
 
 
 def apply(data, table, ini_path, vpxtool, *, playfield_size=None, python=None, log=None):
@@ -339,9 +362,7 @@ def apply(data, table, ini_path, vpxtool, *, playfield_size=None, python=None, l
     result = solve(table, vpxtool, physical, python=python)
     if result.get("warnings"):
         raise ValueError("Auto POV kept the existing view: " + "; ".join(map(str, result["warnings"])))
-    now_exists = table_ini.exists()
-    if (existed and (not now_exists or table_ini.is_symlink() or table_ini.read_bytes() != before_bytes)
-            or not existed and (now_exists or table_ini.is_symlink())):
+    if not _unchanged(table_ini, existed, before_bytes):
         raise ValueError("The table settings changed while Auto POV was running. Try again.")
     width, height, tilt, eye_x, eye_y, eye_z, _, _ = physical
     updates = {
@@ -366,6 +387,8 @@ def apply(data, table, ini_path, vpxtool, *, playfield_size=None, python=None, l
         support.atomic_write(backup, json.dumps(record, indent=2).encode("utf-8"))
         created_backup = True
     updated = _update_ini(before_bytes, updates)
+    if not _unchanged(table_ini, existed, before_bytes):
+        raise ValueError("The table settings changed before Auto POV could write them. Try again.")
     try:
         support.atomic_write(table_ini, updated)
     except OSError:
@@ -391,11 +414,14 @@ def revert(data, table, *, log=None):
     table_ini = table.with_suffix(".ini")
     if table_ini.is_symlink() or (table_ini.exists() and not table_ini.is_file()):
         raise ValueError(f"Refusing to replace non-regular table settings: {table_ini}")
-    current = table_ini.read_bytes() if table_ini.exists() else b""
+    current_exists = table_ini.exists()
+    current = table_ini.read_bytes() if current_exists else b""
     updates = {section: {key: value for key, value in keys.items()} for section, keys in record["before"].items()}
     updated = _update_ini(current, updates)
     missing_sections = [section for section, present in (record.get("sections") or {}).items() if not present]
     updated = _prune_sections(updated, missing_sections)
+    if not _unchanged(table_ini, current_exists, current):
+        raise ValueError("The table settings changed before Auto POV could revert them. Try again.")
     if not record.get("existed") and not _has_values(updated):
         if table_ini.exists():
             table_ini.unlink()
@@ -423,6 +449,6 @@ def revert_all(data, *, log=None):
                 raise ValueError("the table is missing")
             revert(data, candidate, log=log)
             restored.append(str(candidate))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             _log(log, "warning", f"Auto POV could not restore {backup.name}: {exc}")
     return restored

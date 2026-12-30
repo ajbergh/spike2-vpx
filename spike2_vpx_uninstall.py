@@ -53,9 +53,14 @@ def remove_owned_tree(path):
 
 def remove_player_files(data):
     # Fitted POV values live in each table's .ini: restore saved values before removing their backups.
+    preserve_backups = False
     if data.is_dir() and data.resolve() == data:
         auto_pov.revert_all(data)
+        folder = data / "auto-pov"
+        preserve_backups = folder.is_dir() and any(folder.iterdir())
     for name in ("auto-pov", "dof-devices", "downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
+        if name == "auto-pov" and preserve_backups:
+            continue
         remove_owned_tree(data / name)
     remove_owned_tree(data / "native-tables")
     # Attempt only the named app files. Keep any backups or other files saved here by the user.

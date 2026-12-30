@@ -419,7 +419,13 @@ def _read_ini(path):
             if inside:
                 end = index + 1
             continue
-        if not stripped or stripped.startswith((";", "#")):
+        if not stripped:
+            continue
+        if stripped.startswith((";", "#")):
+            if inside:
+                match = re.match(r'#\s*"Rom"\s*,', stripped, re.I)
+                if match:
+                    header = [field.strip() for field in next(csv.reader([stripped.lstrip("# ")], skipinitialspace=True))][1:]
             continue
         if mode == "variables" and "=" in stripped:
             key, value = stripped.split("=", 1)
@@ -433,9 +439,7 @@ def _read_ini(path):
             continue
         if not inside:
             continue
-        if re.match(r'#\s*"Rom"\s*,', stripped, re.I):
-            header = [field.strip() for field in next(csv.reader([stripped.lstrip("# ")]))][1:]
-        elif "," in stripped:
+        if "," in stripped:
             fields = stripped.split(",")
             rows.append((index, fields[0].strip(), [field.strip() for field in fields[1:]]))
             end = index + 1
@@ -494,7 +498,21 @@ def _columns(cabinet, number, ini):
     return dict(enumerate(ini.header))
 
 
-def _retrigger(cell, trigger, default):
+def _condition_inverted(condition):
+    tokens = list(dict.fromkeys(re.findall(r"(?i)\b[ESLWG]\d+\b", condition)))
+    if not tokens:
+        return False
+    for token in tokens:
+        if re.search(rf"(?i)\bNOT\s*\(?\s*{re.escape(token)}\b", condition):
+            return True
+    positive = any(re.search(rf"(?i)\b{re.escape(token)}\s*(?:>|>=|=\s*(?:1|TRUE))", condition)
+                   for token in tokens)
+    negative = any(re.search(rf"(?i)\b{re.escape(token)}\s*(?:<=?|=?\s*(?:0|FALSE))", condition)
+                   for token in tokens)
+    return negative and not positive
+
+
+def _retrigger(cell, trigger, default, *, inverse=None):
     """Keep the cell's first setting (power, timing, color, polarity) but fire it from *trigger*."""
     first = cell.split("/")[0].strip() if cell else ""
     if not first:
@@ -512,11 +530,10 @@ def _retrigger(cell, trigger, default):
         if closing is not None:
             condition, rest = first[:closing + 1], first[closing + 1:].strip()
             if trigger.startswith("("):
-                new_condition = trigger
+                new_condition = (inverse or f"(NOT {trigger})") if _condition_inverted(condition) else trigger
             else:
                 tokens = re.findall(r"(?i)\b[ESLWG]\d+\b", condition)
-                new_condition = (re.sub(rf"\b{re.escape(tokens[0])}\b", trigger, condition, count=1, flags=re.I)
-                                 if tokens else trigger)
+                new_condition = re.sub(r"(?i)\b[ESLWG]\d+\b", lambda _: trigger, condition) if tokens else trigger
             if rest:
                 return f"{new_condition} {rest}"
             return new_condition + (default if default.startswith(" ") else f" {default.strip()}" if default else "")
@@ -543,7 +560,8 @@ def _toy_cell(role, cell, devices, numbers, rgb):
         if not lamps:
             return None
         lit = "(" + " or ".join(f"L{n}>{DARK}" for n in sorted(lamps)) + ")"
-        return _retrigger(text, lit, " #FFFFFF" if rgb else "")
+        dark = "(" + " and ".join(f"L{n}<={DARK}" for n in sorted(lamps)) + ")"
+        return _retrigger(text, lit, " #FFFFFF" if rgb else "", inverse=dark)
     number = next((n for name, n in numbers.items() if re.match(rf"(?i)(?:{COILS[role]})", name)), None)
     if number is not None:
         return _retrigger(text, f"S{number}", " M70 MAX600" if role == "shaker" else "")
@@ -559,24 +577,33 @@ def _rows_for(ini, names):
     return None, None
 
 
-def _pattern_path(pattern, folder, variables):
+def _pattern_matches(pattern, folder, variables):
     raw = (pattern or "").strip()
     if not raw:
-        return None
+        return []
     expanded = re.sub(r"\{([^{}]+)\}", lambda match: variables.get(match[1].casefold(), match[0]), raw)
     candidate = Path(expanded)
     if not candidate.is_absolute():
         candidate = Path(folder) / candidate
     if any(character in expanded for character in "*?["):
-        matches = [Path(item) for item in glob.glob(str(candidate)) if Path(item).is_file()]
-        return matches[0] if len(matches) == 1 else None
-    return candidate if candidate.is_file() else None
+        return sorted(Path(item) for item in glob.glob(str(candidate)) if Path(item).is_file())
+    return [candidate] if candidate.is_file() else []
 
-def _shapes_path(source):
+
+def _pattern_path(pattern, folder, variables):
+    matches = _pattern_matches(pattern, folder, variables)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _dof_variables(source, base):
+    root = Path(base).parent if Path(base).name.casefold() in ("x86", "x64") else Path(base)
+    return {"globalconfigdir": str(source), "bindir": str(base), "dlldir": str(root)}
+
+
+def _shapes_path(source, base):
     settings = source / "GlobalConfig_B2SServer.xml"
     root = dof_config.xml_root(settings) if settings.is_file() else ElementTree.Element("GlobalConfig")
-    variables = {"globalconfigdir": str(source), "bindir": str(source), "dlldir": str(source)}
-    found = _pattern_path(root.findtext("ShapeDefinitionFilePattern", ""), source, variables)
+    found = _pattern_path(root.findtext("ShapeDefinitionFilePattern", ""), source, _dof_variables(source, base))
     if found is None and source.is_dir():
         found = next((item for item in source.iterdir()
                       if item.is_file() and item.name.casefold() == "directoutputshapes.xml"), None)
@@ -597,8 +624,9 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     *base* is the folder holding the user's directoutputconfig folder. Returns a summary, or an
     empty string when there is nothing to drive. *read_devices* returns the game's lights and
     coils, and is only called when there is a cabinet to drive. DirectOutput writes its own log to *log*,
-    which should outlive the launch. SPIKE 2 strips use VPMU lamp conditions directly; external
-    machines still need the strip plugin and write their zones to *destination*/lights.txt.
+    which should outlive the launch. SPIKE 2 strips use the strip plugin's brightness-scaled
+    zones by default (direct VPMU lamp conditions are the fallback when it is unavailable);
+    external machines require the strip plugin and write their zones to *destination*/lights.txt.
     """
     source = Path(base) / "directoutputconfig"
     files = dof_config.find_ini_files([source])
@@ -622,8 +650,8 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
         for extra in source.iterdir():
             if extra.is_file() and extra.name.casefold().startswith("tablemappings."):
                 shutil.copyfile(extra, target / extra.name)
-    variables = {"globalconfigdir": str(source), "bindir": str(source), "dlldir": str(source)}
-    shape_source = _shapes_path(source)
+    variables = _dof_variables(source, base)
+    shape_source = _shapes_path(source, base)
     matrix_rules, matrix_labels = (dof_matrix.rules(cabinet, devices, rom, title, _shape_names(shape_source))
                                    if machine is None else ([], []))
     matrix_panel = dof_matrix.panel(cabinet) if matrix_rules else None
@@ -705,19 +733,40 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                 root.remove(parent)
     if shape_source is not None and shape_source.is_file():
         shapes_root = dof_config.xml_root(shape_source)
-        bitmap = _pattern_path(shapes_root.findtext("BitmapFilePattern", ""), shape_source.parent,
-                               {**variables, "dlldir": str(shape_source.parent)})
-        if bitmap is None:
-            companion = shape_source.with_suffix(".png")
-            bitmap = companion if companion.is_file() else None
+        shape_vars = {**variables, "dlldir": str(shape_source.parent)}
+        asset_tags = ("BitmapFilePattern", "FileName", "Bitmap", "BitmapFile")
         staged_shapes = target / shape_source.name
-        if bitmap is not None:
-            staged_bitmap = staged_shapes.with_suffix(bitmap.suffix or ".png")
-            shutil.copyfile(bitmap, staged_bitmap)
-            child = shapes_root.find("BitmapFilePattern")
-            if child is None:
-                child = ElementTree.SubElement(shapes_root, "BitmapFilePattern")
-            child.text = str(staged_bitmap)
+        staged_any = False
+        for node in shapes_root.iter():
+            local = node.tag.rsplit("}", 1)[-1]
+            if local not in asset_tags or not (node.text or "").strip():
+                continue
+            raw = node.text.strip()
+            matches = _pattern_matches(raw, shape_source.parent, shape_vars)
+            if not matches:
+                continue
+            for match in matches:
+                if match.suffix.casefold() not in (".png", ".bmp", ".jpg", ".jpeg", ".gif"):
+                    continue
+                target_file = target / match.name
+                if match.resolve() != target_file.resolve():
+                    shutil.copyfile(match, target_file)
+                staged_any = True
+            usable = [match for match in matches if match.suffix.casefold() in (".png", ".bmp", ".jpg", ".jpeg", ".gif")]
+            if len(usable) == 1:
+                node.text = str(target / usable[0].name)
+            elif usable:
+                node.text = str(target / Path(raw.replace("\\", "/")).name)
+        if not staged_any:
+            companion = shape_source.with_suffix(".png")
+            if companion.is_file():
+                staged_bitmap = target / companion.name
+                shutil.copyfile(companion, staged_bitmap)
+                child = shapes_root.find("BitmapFilePattern")
+                if child is None:
+                    child = ElementTree.SubElement(shapes_root, "BitmapFilePattern")
+                child.text = str(staged_bitmap)
+                staged_any = True
         ElementTree.ElementTree(shapes_root).write(staged_shapes, encoding="utf-8", xml_declaration=True)
         child = root.find("ShapeDefinitionFilePattern")
         if child is None:

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import pytest
 
-from spike2_vpx import auto_pov
+from spike2_vpx import auto_pov, cabinet
 
 
 PROFILE = """[Player]
@@ -73,6 +73,9 @@ def test_cabinet_reads_profile(tmp_path):
     "[Player]\nScreenWidth = 40\nScreenHeight = 70\nScreenInclination = 0\n"
     "ScreenPlayerX = 0\nScreenPlayerY = 0\nScreenPlayerZ = 0\n"
     "PlayfieldWidth = 1000\nPlayfieldHeight = 1000\n",
+    "[Player]\nScreenWidth = 70\nScreenHeight = 40\nScreenInclination = 0\n"
+    "ScreenPlayerX = 0\nScreenPlayerY = 0\nScreenPlayerZ = 0\n"
+    "PlayfieldWidth = 1e400\nPlayfieldHeight = 2160\n",
 ])
 def test_cabinet_rejects_missing_or_unsupported_profile(tmp_path, text):
     path = tmp_path / "profile.ini"
@@ -238,3 +241,49 @@ def test_revert_all_restores_every_saved_table(tmp_path, data, profile, monkeypa
     for table in tables:
         assert table.with_suffix(".ini").read_text() == "[TableOverride]\nViewCabMode = 1\n"
         assert not auto_pov.has_backup(data, table)
+
+
+def test_revert_preserves_user_comments_and_empty_sections_in_created_ini(
+        tmp_path, data, table, profile, monkeypatch):
+    monkeypatch.setattr(auto_pov, "solve", lambda *args, **kwargs: RESULT)
+    vpxtool = tmp_path / "vpxtool.exe"
+    vpxtool.write_bytes(b"")
+    auto_pov.apply(data, table, profile, vpxtool)
+    ini = table.with_suffix(".ini")
+    ini.write_text(ini.read_text(encoding="utf-8") + "\n[Custom]\n; keep this note\n", encoding="utf-8")
+    auto_pov.revert(data, table)
+    assert ini.is_file()
+    restored = ini.read_text(encoding="utf-8")
+    assert "[Custom]" in restored and "; keep this note" in restored
+    assert "ViewCabMode" not in restored and "CabinetAutofitMode" not in restored
+
+
+def test_malformed_backup_is_rejected_and_revert_all_continues(tmp_path, data, table):
+    backup = auto_pov._backup_path(data, table)
+    backup.parent.mkdir(parents=True)
+    backup.write_text(json.dumps({
+        "table": str(table.resolve()), "ini": str(table.with_suffix(".ini")), "existed": True,
+        "sections": {"Player": True, "TableOverride": False},
+        "before": {"Player": "not-a-mapping", "TableOverride": {}},
+    }), encoding="utf-8")
+    with pytest.raises(ValueError):
+        auto_pov.revert(data, table)
+    assert auto_pov.revert_all(data) == []
+    assert backup.is_file()
+
+
+def test_save_preferences_failure_restores_saved_arguments(tmp_path, monkeypatch):
+    from spike2_vpx.player import Player
+    from spike2_vpx_setup import Setup
+    setup = Setup(tmp_path / "data", log_to_file=False)
+    setup.settings = {"vpx_arguments": "-old", "games": []}
+    player = Player(setup)
+    monkeypatch.setattr(setup, "save", lambda **_: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        player.save_preferences("-new")
+    assert setup.settings["vpx_arguments"] == "-old"
+
+
+def test_malformed_saved_embedded_rect_is_dropped():
+    assert "vpmu_embedded_rect" not in cabinet.saved_layout(
+        {"cabinet_layout": {"lcd": "windowed", "vpmu_embedded_rect": {"rx": 0}}}, [])

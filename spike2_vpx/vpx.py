@@ -4,6 +4,7 @@ import json
 import mmap
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import re
 import struct
 import sys
@@ -214,9 +215,23 @@ def vpx_ini_set(keys, section="Player", path=None):
         for k, v in keys.items():
             if k not in seen and v is not None:
                 out.append("%s = %s" % (k, v))
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding=encoding, errors="surrogateescape", newline=newline) as file:
-        file.write("\n".join(out))
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    text = "\n".join(out)
+    if newline == "\r\n":
+        text = text.replace("\n", "\r\n")
+    data = text.encode(encoding, errors="surrogateescape")
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=target.parent, delete=False) as file:
+            temporary = Path(file.name)
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return path
 
 

@@ -260,3 +260,14 @@ def test_uninstall_removes_the_vpmu_library_cache(tmp_path):
     (data / "vpmu-library.json").write_text("{}", encoding="utf-8")
     uninstall.remove_player_files(data)
     assert not data.exists()
+
+
+def test_uninstall_preserves_a_failed_auto_pov_backup(tmp_path):
+    data = tmp_path / "Spike2Vpx"
+    backup = data / "auto-pov" / "corrupt.json"
+    backup.parent.mkdir(parents=True)
+    backup.write_text("{not json", encoding="utf-8")
+    (data / "setup.json").write_text("{}", encoding="utf-8")
+    uninstall.remove_player_files(data)
+    assert backup.is_file()
+    assert not (data / "setup.json").exists()

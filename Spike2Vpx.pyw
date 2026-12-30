@@ -735,8 +735,9 @@ class PlayerWindow:
         self.vpmu_display_cache = {}
         self.vpmu_preview_note = ttk.Label(self.vpmu_editor, style="Hint.TLabel", wraplength=440)
         self.vpmu_preview_note.grid(row=4, column=0, columnspan=4, sticky="w")
-        ttk.Button(page, text="Apply VPMU display to paired tables",
-                   command=self.apply_vpmu_displays).grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.apply_vpmu_button = ttk.Button(page, text="Apply VPMU display to paired tables",
+                                            command=self.apply_vpmu_displays)
+        self.apply_vpmu_button.grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.overlays = []
         self.overlay_timer = None
         # The Cabinet page is not visible at startup. Its preview launches a VPX/SDL
@@ -770,8 +771,11 @@ class PlayerWindow:
         defaults = {"rx": 0, "ry": 0, "w": 1024, "h": 576}
         for key, value in self.lcd_pixels.items():
             value.set((rect or {}).get(key, defaults[key]))
+        embedded = layout.get(cabinet.EMBED_RECT)
+        if not isinstance(embedded, dict):
+            embedded = vpmu_display.DEFAULT_EMBEDDED
         for key, value in self.embedded_pixels.items():
-            value.set(layout.get(cabinet.EMBED_RECT, vpmu_display.DEFAULT_EMBEDDED)[key])
+            value.set(embedded.get(key, vpmu_display.DEFAULT_EMBEDDED[key]))
         self.screen_choices = {}
         for role, variable in self.screen_vars.items():
             choices = {cabinet.DEFAULTS[role]: ""}
@@ -943,6 +947,8 @@ class PlayerWindow:
         self.check_layout()
 
     def apply_vpmu_displays(self):
+        if self.busy:
+            return
         if self.layout_unsaved():
             messagebox.showerror("Apply VPMU display", "Save the display layout before applying it.",
                                  parent=self.root)
@@ -1263,6 +1269,7 @@ class PlayerWindow:
             (self.table_button, self.game is not None),
             (self.remove_button, self.game is not None and self.game in self.saved),
             (self.play_button, True),
+            (self.apply_vpmu_button, True),
             (self.backglass_button, has_table and not Path(self.game.vpmu_table).with_suffix(".directb2s").is_file()),
             (self.auto_pov_button, has_table and Path(self.game.vpmu_table).suffix.casefold() == ".vpx"),
             (self.revert_pov_button, has_table and auto_pov.has_backup(self.setup.data, self.game.vpmu_table)),
@@ -2264,9 +2271,22 @@ class PlayerWindow:
     def save_layout(self):
         self.refresh_screens()
         try:
-            self.player.save_layout(self.selected_layout(), self.screens, self.profile.get())
-        except (OSError, ValueError) as exc:
+            layout = self.selected_layout()
+            roles = cabinet.resolve(layout, self.screens)
+            if "lcd" not in roles and cabinet.EMBED_RECT in layout:
+                rect = cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])
+                if self.vpmu_geometry is not None:
+                    width, height = self.vpmu_geometry[:2]
+                else:
+                    (width, height), _ = self.vpmu_playfield_size()
+                if rect["rx"] + rect["w"] > width or rect["ry"] + rect["h"] > height:
+                    raise ValueError(
+                        f"The embedded LCD ({rect['w']} × {rect['h']} at {rect['rx']}, {rect['ry']}) "
+                        f"must fit inside the {width} × {height} playfield.")
+            self.player.save_layout(layout, self.screens, self.profile.get())
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             messagebox.showerror("Save display layout", str(exc), parent=self.root)
+            self.cabinet_unsaved.show(self.layout_unsaved())
         else:
             self.summary.configure(text=f"{self.profile.get()} display profile saved and active.")
             self.check_layout()
@@ -2307,6 +2327,7 @@ class PlayerWindow:
             self.setup.update_settings(save_tool)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Save settings", str(exc), parent=self.root)
+            self.check_settings()
         else:
             self.summary.configure(text="Settings saved.")
             self.check_settings()

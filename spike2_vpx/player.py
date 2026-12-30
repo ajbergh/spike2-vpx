@@ -456,7 +456,7 @@ class Player:
             folder = standalone.vpmu_paths(exe, vpx.split_vpx_arguments(arguments))[0]
             plugin = standalone.read_plugin(folder / "plugin.cfg")
             blades = not plugin or standalone.version_number(plugin.version) >= (1, 2, 13)
-            spike2 = platforms.machine(rom.name).get("platform") == "spike2"
+            spike2 = dof_overlay.follows(rom.name) is None
             strip_plugin = self.install_lights(
                 standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
             summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
@@ -834,7 +834,8 @@ class Player:
         profiles = self.setup.settings.get("display_profiles")
         if not isinstance(profiles, dict):
             return {}
-        return {name: cabinet.current_choices(layout) for name, layout in profiles.items()}
+        return {name: cabinet.current_choices(layout) for name, layout in profiles.items()
+                if isinstance(name, str) and isinstance(layout, dict)}
 
     def save_layout(self, layout, monitors, profile=None):
         if cabinet.LCD_RECT in layout:
@@ -842,12 +843,18 @@ class Player:
         if cabinet.EMBED_RECT in layout:
             layout = {**layout, cabinet.EMBED_RECT: cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])}
         cabinet.resolve(layout, monitors)
-        self.setup.settings.pop("lcd_monitor", None)
-        self.setup.settings["cabinet_layout"] = layout
+        previous = self.setup.settings
+        candidate = {key: value for key, value in previous.items() if key != "lcd_monitor"}
+        candidate["cabinet_layout"] = layout
         if profile:
-            self.setup.settings["display_profiles"] = {**self.profiles(), profile: layout}
-            self.setup.settings["display_profile"] = profile
-        self.setup.save()
+            candidate["display_profiles"] = {**self.profiles(), profile: layout}
+            candidate["display_profile"] = profile
+        self.setup.settings = candidate
+        try:
+            self.setup.save()
+        except OSError:
+            self.setup.settings = previous
+            raise
 
     def vpx_arguments(self):
         """Read the saved custom argument line, defaulting to empty for non-string settings."""
@@ -856,8 +863,13 @@ class Player:
 
     def save_preferences(self, vpx_arguments, *, preserve_play_history=True):
         vpx.split_vpx_arguments(vpx_arguments)
-        self.setup.settings["vpx_arguments"] = vpx_arguments
-        self.setup.save(preserve_play_history=preserve_play_history)
+        previous = self.setup.settings
+        self.setup.settings = {**previous, "vpx_arguments": vpx_arguments}
+        try:
+            self.setup.save(preserve_play_history=preserve_play_history)
+        except OSError:
+            self.setup.settings = previous
+            raise
 
     def restore(self, data):
         previous = self.setup.settings.copy()

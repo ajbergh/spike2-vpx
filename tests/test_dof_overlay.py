@@ -488,3 +488,35 @@ def test_fallback_ignores_parenthesized_letters_and_uses_speaker_lamps():
     assert speaker == {30, 31}
     violet = next(pixel for pixel in fallback.left if 42 in pixel.values())
     assert violet["R"] == violet["B"] == 42 and violet["G"] == 0
+
+
+def test_ini_header_is_read_despite_comments_and_variable_sections(tmp_path):
+    path = tmp_path / "directoutputconfig30.ini"
+    path.write_text("[Variables DOF]\n# pulse=100\n[Config DOF]\n# \"Rom\", \"Flipper Left\", \"Right Side\"\n"
+                    "game,S3,E4\n", encoding="utf-8")
+    ini = dof_overlay._read_ini(path)
+    assert ini.header == ["Flipper Left", "Right Side"]
+    assert dof_overlay._retrigger("(S9=0 or S10=0) M100", "S3", "") == "(S3=0 or S3=0) M100"
+    assert dof_overlay._retrigger("(L5=0) #00FF00", "(L7>48)", " #FFFFFF", inverse="(L7<=48)") == "(L7<=48) #00FF00"
+    assert ini.variables == {}
+    assert ini.rows == [(4, "game", ["S3", "E4"])]
+
+
+def test_per_shape_bitmap_reference_is_staged_and_rewritten(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet(base, ["Flipper Left"])
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\nother,E1\n")
+    assets = base / "Assets"
+    assets.mkdir()
+    (assets / "letter.png").write_bytes(b"png")
+    (base / "DirectOutputShapes.xml").write_text(
+        "<DirectOutputShapes><Shape><Name>LetterA</Name><Bitmap>Assets/letter.png</Bitmap></Shape>"
+        "</DirectOutputShapes>", encoding="utf-8")
+
+    dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "metallica_spike",
+                      lambda: [Device(COIL, 3, "Left Flipper", 8, 1)])
+
+    target = tmp_path / "out/directoutputconfig"
+    assert (target / "letter.png").read_bytes() == b"png"
+    shapes = dof_config.xml_root(target / "DirectOutputShapes.xml")
+    assert shapes.findtext("./Shape/Bitmap") == str(target / "letter.png")
