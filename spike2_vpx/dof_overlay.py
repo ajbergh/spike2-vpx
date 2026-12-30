@@ -491,7 +491,7 @@ def _resolve_cell(cell, table, ini):
     return replace(ini.variables, resolved)
 
 
-def _row_slots(cabinet, number, cells):
+def _row_slots(cabinet, number, cells, *, fresh=False):
     """{first cell index: (output name, filler cell indices)} for one row, or None.
 
     Some DOF Config Tool rows write a filled RGB output as one cell but an empty
@@ -499,7 +499,8 @@ def _row_slots(cabinet, number, cells):
     occupy three controller ports (for example 1, 4, 7, ...), a row can only be
     aligned by counting an empty RGB output as three cells. The filler indices
     are the two extra "0" cells that must be removed when that output is filled,
-    so later outputs do not shift.
+    so later outputs do not shift. A *fresh* row starts with every RGB output
+    empty, so each one initially gets those three cells.
     """
     rgb = {(toy.findtext("Name") or "").strip().casefold() for toy in cabinet.findall("./Toys/*")
            if re.search(r"(?i)rgb|strip", toy.tag)}
@@ -518,8 +519,9 @@ def _row_slots(cabinet, number, cells):
         while port <= last:
             name = names.get(port)
             if name and name.casefold() in rgb:
-                empty = all(index + offset < len(cells) and cells[index + offset].strip() == "0"
-                            for offset in range(3))
+                empty = fresh or all(index + offset < len(cells)
+                                     and cells[index + offset].strip() == "0"
+                                     for offset in range(3))
                 slots[index] = (name, [index + 1, index + 2] if empty else [])
                 index += 3 if empty else 1
                 port += 3
@@ -738,14 +740,18 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
         if ini is None:
             continue
         source_row, cells = (None, None) if rom_only else _rows_for(ini, donors)
+        fresh = cells is None
         if cells is None:
             cells = []
         else:
             cells = [_resolve_cell(cell, source_row, ini) for cell in cells]
-        slots = _row_slots(cabinet, number, cells)
+        slots = _row_slots(cabinet, number, cells, fresh=fresh)
         if slots is not None:
             columns = {index: name for index, (name, _) in slots.items()}
             fillers = {index: extra for index, (_, extra) in slots.items() if extra}
+            if fresh:
+                last = max([*columns, *(extra for extras in fillers.values() for extra in extras)], default=-1)
+                cells = ["0"] * (last + 1)
         else:
             columns = _columns(cabinet, number, ini)
             fillers = {}

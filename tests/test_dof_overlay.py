@@ -690,6 +690,36 @@ def test_issue97_filling_an_empty_rgb_output_drops_its_filler_cells(tmp_path):
     assert staged[0] != staged[1]
 
 
+def test_issue97_rom_only_fresh_row_keeps_empty_rgb_filler_cells(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    toys = [
+        ("Back Flash Left", 1), ("Strobe", 4), ("Back Flash Right", 7),
+        ("PF Left", 10), ("PF Rear", 13), ("PF Right", 16),
+        ("Undercab Five", 19), ("Undercab", 22), ("TheMatrix", 25),
+    ]
+    _ledwiz_strip_cabinet(base, toys)
+    (base / "directoutputconfig30.ini").write_text(
+        "[Config DOF]\nother,RGB,RGB\n", encoding="utf-8")
+    devices = rgb(300, "Expression Lighting L 1") + rgb(400, "Expression Lighting R 1")
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "Metallica Remastered",
+                                lambda: devices, rom_only=True)
+
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("mtlr_105h,"))
+    staged = row.split(",")[1:]
+    assert summary == "0 toy and button outputs, 7 light strips from expression lighting"
+    # Strobe and TheMatrix have no rule, so each keeps three zero filler cells.
+    assert len(staged) == 13
+    assert staged[1:4] == ["0", "0", "0"]
+    assert staged[10:13] == ["0", "0", "0"]
+    assert all(staged[index].startswith("E") for index in (0, 4, 5, 6, 7, 8, 9))
+    assert staged[0] != staged[4]
+    assert staged[5] == staged[0]
+    assert staged[7] == staged[4]
+    assert staged[6] == staged[8] == staged[9]
+
+
 def test_ini_header_is_read_despite_comments_and_variable_sections(tmp_path):
     path = tmp_path / "directoutputconfig30.ini"
     path.write_text("[Variables DOF]\n# pulse=100\n[Config DOF]\n# \"Rom\", \"Flipper Left\", \"Right Side\"\n"
