@@ -313,6 +313,33 @@ def launch_args(exe, args, ini, temporary, home, vr):
     return [str(exe), *vpx.strip_ini_args(args), "-Ini", str(target)]
 
 
+def save_launch_settings(ini, staged, before):
+    """Merge settings VPX changed during play back into the real profile.
+
+    Launcher-owned keys in the staged profile are temporary overrides and are
+    deliberately excluded, so input mappings and other UI changes persist.
+    """
+    after = vpx.vpx_ini_values(staged)
+    ignored = {
+        ("plugin.vpmu", "pinmamepath"), ("plugin.spike2lcd", "enable"),
+        ("plugin.spike2lights", "enable"), ("plugin.spike2lights", "zones"),
+        ("playervr", "asktoturnon"), ("plugin.dof", "dofpath"),
+    }
+    changes = {}
+    for key, (section, name, value) in after.items():
+        if key in ignored:
+            continue
+        old = before.get(key)
+        if old is None or old[2] != value:
+            changes.setdefault(section, {})[name] = value
+    for key, (section, name, _) in before.items():
+        if key in ignored or key in after:
+            continue
+        changes.setdefault(section, {})[name] = None
+    if changes:
+        vpx.vpx_ini_merge(changes, path=ini)
+
+
 def build(image, work, progress):
     output = work / "output"
     output.mkdir()

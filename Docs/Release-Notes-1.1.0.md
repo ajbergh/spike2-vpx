@@ -79,6 +79,12 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   from the temporary profile (off by default so existing authored rules are
   preserved).
 
+### Changed
+
+- VPX settings changed during play, including controller input mappings, are
+  merged back into the active launch profile when the game exits instead of
+  being discarded with the temporary launch INI.
+
 ### Startup improvements
 
 - The Cabinet page no longer probes VPX/SDL displays while the window is opening;

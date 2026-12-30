@@ -820,9 +820,15 @@ class Player:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
             if not platforms.external(rom.name) or dof_overlay.follows(rom.name):
                 self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"))
+            staged_ini = Path(temporary) / "VPinballX.ini"
+            before_settings = vpx.vpx_ini_values(staged_ini)
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
                 progress("Playing in Visual Pinball X with VPMU", True)
                 result = process.wait()
+            try:
+                vpmu.save_launch_settings(ini, staged_ini, before_settings)
+            except (OSError, ValueError):
+                self.setup.log.warning("Could not save VPX settings changed during play", exc_info=True)
         if not result:
             try:
                 self.record_played(game)

@@ -177,45 +177,63 @@ def vpx_ini_set(keys, section="Player", path=None):
     """Set `keys` in a section of Visual Pinball's ini (`Key = Value` lines
     under `[Section]`), keeping everything else as it is. A value of None
     removes the key's line, as vpx_ini_get reports a key that has none."""
+    return vpx_ini_merge({section: keys}, path=path)
+
+
+def vpx_ini_merge(changes, path=None):
+    """Apply edits for one or more sections, preserving comments and line endings."""
     path = path or vpx_ini_path()
+    target = Path(path)
     newline, encoding = "\n", "utf-8"
     try:
-        with open(path, "rb") as file:
-            raw = file.read()
-        # Written back as it was found: VPX writes CRLF, and a BOM if it had one.
+        raw = target.read_bytes()
         newline = "\r\n" if b"\r\n" in raw else "\n"
         encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
         lines = raw.decode("utf-8-sig", errors="surrogateescape").replace("\r\n", "\n").split("\n")
     except OSError:
         lines = []
-    out, in_sect, seen, done = [], False, set(), False
-    for ln in lines:
-        s = ln.strip()
-        if s.startswith("[") and s.endswith("]"):
-            if in_sect and not done:
-                for k, v in keys.items():
-                    if k not in seen and v is not None:
-                        out.append("%s = %s" % (k, v))
-                done = True
-            in_sect = s[1:-1].lower() == section.lower()
-            out.append(ln)
+    wanted = {}
+    for section, keys in changes.items():
+        if not isinstance(keys, dict):
             continue
-        if in_sect and "=" in s:
-            k = s.split("=", 1)[0].strip()
-            for want in keys:
-                if k.lower() == want.lower():
-                    ln = None if keys[want] is None else "%s = %s" % (want, keys[want])
-                    seen.add(want)
-        if ln is not None:
-            out.append(ln)
-    if not any(ln.strip().lower() == "[%s]" % section.lower() for ln in out):
-        out += ["[%s]" % section]
-        in_sect = True
-    if in_sect and not done:
-        for k, v in keys.items():
-            if k not in seen and v is not None:
-                out.append("%s = %s" % (k, v))
-    target = Path(path)
+        wanted[section.casefold()] = (
+            section, {key.casefold(): (key, value) for key, value in keys.items()})
+    out, current, found, seen = [], None, set(), set()
+
+    def finish():
+        if current not in wanted:
+            return
+        _, keys = wanted[current]
+        for folded, (key, value) in keys.items():
+            if (current, folded) not in seen and value is not None:
+                out.append(f"{key} = {value}")
+                seen.add((current, folded))
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            finish()
+            current = stripped[1:-1].strip().casefold()
+            found.add(current)
+            out.append(line)
+            continue
+        if current in wanted and "=" in stripped:
+            key = stripped.split("=", 1)[0].strip()
+            folded = key.casefold()
+            if folded in wanted[current][1]:
+                seen.add((current, folded))
+                value = wanted[current][1][folded][1]
+                if value is None:
+                    continue
+                line = f"{wanted[current][1][folded][0]} = {value}"
+        out.append(line)
+    finish()
+    for folded, (section, keys) in wanted.items():
+        if folded in found:
+            continue
+        missing = [f"{key} = {value}" for key, value in keys.values() if value is not None]
+        if missing:
+            out.extend([f"[{section}]", *missing])
     target.parent.mkdir(parents=True, exist_ok=True)
     text = "\n".join(out)
     if newline == "\r\n":

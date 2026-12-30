@@ -914,3 +914,26 @@ def test_add_table_checks_the_player_before_the_import(player, tmp_path, monkeyp
     with pytest.raises(ValueError, match="VPX & plugins"):
         add_table.review(player, tmp_path / "card.raw", table, Mock())
     prepare.assert_not_called()
+
+
+def test_vpx_settings_changed_during_play_merge_back_without_launcher_overrides(tmp_path):
+    source = tmp_path / "VPinballX.ini"
+    source.write_text(
+        "[Player]\nLFlipKey = 42\n\n[Plugin.VPMU]\nPinMAMEPath = old-home\n\n"
+        "[Plugin.DOF]\nDOFPath = old-dof\n\n[PlayerVR]\nAskToTurnOn = 1\n",
+        encoding="utf-8")
+    staged = tmp_path / "staged.ini"
+    staged.write_text(
+        "[Player]\nLFlipKey = 42\n\n[Plugin.VPMU]\nPinMAMEPath = temporary-home\n\n"
+        "[Plugin.DOF]\nDOFPath = temporary-dof\n\n[PlayerVR]\nAskToTurnOn = 2\n",
+        encoding="utf-8")
+    before = vpx.vpx_ini_values(staged)
+    staged.write_text(
+        "[Player]\nLFlipKey = 99\n\n[Plugin.VPMU]\nPinMAMEPath = temporary-home\n\n"
+        "[Plugin.DOF]\nDOFPath = temporary-dof\n\n[PlayerVR]\nAskToTurnOn = 2\n\n"
+        "[Controller]\nMapping.LeftFlipper = Joy1\n", encoding="utf-8")
+    vpmu.save_launch_settings(source, staged, before)
+    result = source.read_text(encoding="utf-8")
+    assert "LFlipKey = 99" in result and "Mapping.LeftFlipper = Joy1" in result
+    assert "PinMAMEPath = old-home" in result and "DOFPath = old-dof" in result
+    assert "AskToTurnOn = 1" in result
