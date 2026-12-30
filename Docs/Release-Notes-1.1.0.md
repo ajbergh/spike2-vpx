@@ -37,6 +37,9 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   - Add an **Auto POV vpxtool.exe** path in Settings with **Browse…**, or let
     the app detect a configured/common install or ask once.
   - Auto POV fits POV settings only. It does not hide table frame objects.
+  - **Auto POV is experimental.** Its geometry prediction needs community feedback
+    across more tables, cabinet dimensions and playfield resolutions; please report
+    framing issues with the table and resolution used.
 - **Installed VPMU library discovery.** At startup, after the player or VPMU
   plugin changes, and for exported front-end launches, the app queries the
   selected player's `vpmu64.dll` for its supported games and ROM metadata.
