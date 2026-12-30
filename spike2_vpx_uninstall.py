@@ -8,7 +8,7 @@ import sys
 # Bundled Python's isolated search path does not include the script directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spike2_vpx_setup import APP, Setup  # noqa: E402
-from spike2_vpx import legacy_controller, lights_plugin, vpx  # noqa: E402
+from spike2_vpx import auto_pov, legacy_controller, lights_plugin, vpx  # noqa: E402
 from spike2_vpx.storage import cached_raw_files, native_image_dir, plain_directory  # noqa: E402
 
 
@@ -52,14 +52,23 @@ def remove_owned_tree(path):
 
 
 def remove_player_files(data):
-    for name in ("dof-devices", "downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
+    # Fitted POV values live in each table's .ini: restore saved values before removing their backups.
+    preserve_backups = False
+    if data.is_dir() and data.resolve() == data:
+        auto_pov.revert_all(data)
+        folder = data / "auto-pov"
+        preserve_backups = folder.is_dir() and any(folder.iterdir())
+    for name in ("auto-pov", "dof-devices", "downloads", "images", "lighting-scans", "logs", "rig-board", "native"):
+        if name == "auto-pov" and preserve_backups:
+            continue
         remove_owned_tree(data / name)
     remove_owned_tree(data / "native-tables")
     # Attempt only the named app files. Keep any backups or other files saved here by the user.
     if data.is_dir():
         if data.resolve() != data:
             raise RuntimeError(f"Uninstall cannot safely clean the redirected folder {data}.")
-        for name in ("audio.json", "settings.lock", "setup.json", "setup.lock", "vpx.json", "vpx.json.tmp"):
+        for name in ("audio.json", "installed-roms.json", "settings.lock", "setup.json", "setup.lock",
+                     "vpx.json", "vpx.json.tmp", "vpmu-library.json"):
             (data / name).unlink(missing_ok=True)
         if next(data.iterdir(), None) is None:
             data.rmdir()

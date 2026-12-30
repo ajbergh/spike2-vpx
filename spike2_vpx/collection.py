@@ -42,7 +42,7 @@ def external_asset(path, key, evidence):
     names, snapshot = platforms.data()
     entry = snapshot["sets"][key]
     return Asset("ROM" if path.suffix.lower() == ".zip" else "VPX", str(path), entry["title"],
-                 evidence, rom=key, platform=names[entry["platform"]])
+                 evidence, version=entry.get("version", ""), rom=key, platform=names[entry["platform"]])
 
 
 def identify(path, catalog, titles):
@@ -59,9 +59,13 @@ def identify(path, catalog, titles):
             return Asset("Card ZIP", str(path), title, hint, image_version(Path(raw).name))
         if key := platforms.identify_zip(members):
             return external_asset(path, key, "ZIP metadata")
+        named = path.stem.casefold()
+        row = platforms.machine(named)
+        if row.get("dynamic"):
+            return external_asset(path, named, "ZIP filename")
         if "game" not in members or "image.bin" not in members:
             return None
-        matches = [rom for rom in catalog.values() if all(members.get(k) == v for k, v in rom.files.items())]
+        matches = [rom for rom in catalog.values() if platforms.zip_matches(members, rom.files)]
         if len(matches) == 1:
             rom = matches[0]
             return Asset("ROM", str(path), rom.title, "ZIP metadata", rom.version, rom.name)
@@ -84,7 +88,10 @@ def identify(path, catalog, titles):
 
 def scan(roots, titles, progress, *, exclude=None):
     """Never extract archives, execute scripts, follow junctions, or write inside a scan root."""
-    catalog = vpmu.catalog() if vpmu.BUILDER.is_file() else {}
+    try:
+        catalog = vpmu.catalog()
+    except (OSError, ValueError):
+        catalog = {}
     titles = sorted({words(t).replace(" ", "_") for t in titles} | {rom.title for rom in catalog.values()})
     found, errors, visited = [], [], set()
 
@@ -145,7 +152,7 @@ def cache_path(game, settings):
             path = Path(filename)
             if Path(record[0][0]) != Path(game.image).resolve():
                 continue
-            if record == [vpmu.signature(Path(game.image)), vpmu.signature(path), vpmu.signature(vpmu.BUILDER)]:
+            if record == [vpmu.signature(Path(game.image)), vpmu.signature(path), vpmu.cache_builder()]:
                 return path
         except (OSError, TypeError, IndexError, KeyError, ValueError):
             continue

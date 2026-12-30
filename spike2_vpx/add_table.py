@@ -48,7 +48,10 @@ def review(player, image, table, progress, expected="", expected_game=""):
     table = file_of_type(table, ".vpx")
     require_player(player)
     saved = next((row for row in player.library() if Path(row.image) == Path(image)), None)
-    game, _ = player.prepare_image(image, saved, progress=progress)
+    if expected:
+        game, _ = player.prepare_image(image, saved, progress=progress, expected_set=expected)
+    else:
+        game, _ = player.prepare_image(image, saved, progress=progress)
     if expected_game and game.name != expected_game:
         raise ValueError(f"The catalog selection requires {expected_game}. The image contains {game.name}.")
     old = existing_pairing(player, game)

@@ -48,16 +48,48 @@ def _catalog(builder, modified):
 
 
 def catalog():
-    if not BUILDER.is_file():
+    bundled = {}
+    if BUILDER.is_file():
+        bundled = _catalog(BUILDER, BUILDER.stat().st_mtime_ns)
+    extra = platforms.library_roms()
+    if not BUILDER.is_file() and not extra:
         raise ValueError("Missing vpmu-rombuilder.exe. Build the VPMU helper as described in Docs/Development.md.")
-    return _catalog(BUILDER, BUILDER.stat().st_mtime_ns)
+    if not extra:
+        return bundled
+    merged = dict(bundled)
+    for key, row in extra.items():
+        if key in merged or not isinstance(row, dict):
+            continue
+        merged[key] = RomSet(str(row.get("name", key)), str(row.get("title", key)),
+                             str(row.get("version", "")),
+                             {name: tuple(spec) for name, spec in (row.get("files") or {}).items()})
+    return merged
 
 
 def machine_rom(key):
     row = platforms.machine(key)
-    if not row or not row.get("files"):
+    if not row or (not row.get("files") and not row.get("dynamic")):
         raise ValueError(f"No ROM inventory for {key}.")
-    return RomSet(key, key, "", {name: tuple(spec) for name, spec in row["files"].items()})
+    version = row.get("version", "") if row.get("dynamic") else ""
+    return RomSet(key, key, version, {name: tuple(spec) for name, spec in row["files"].items()})
+
+
+def _dynamic_rom(key, *, builder_only=False):
+    """A set reported by the installed VPMU library; VPMU owns its validation."""
+    row = platforms.machine(key)
+    if not row or not row.get("dynamic"):
+        return None
+    platform = row.get("platform")
+    if platform == "spike1":
+        if not builder_only:
+            raise ValueError("SPIKE 1 supports ROM building only. Playback requires a supported plugin.")
+        return machine_rom(key)
+    if platforms.external(key):
+        return machine_rom(key)
+    rom = catalog().get(key)
+    if rom:
+        return rom
+    return RomSet(key, str(row.get("title", key)), str(row.get("version", "")), {})
 
 
 def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, check_data=True):
@@ -65,15 +97,49 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
 
     check_data=False reads only the ZIP directory, for listing sets without reading their data.
     """
+    path = Path(path)
     try:
         with ZipFile(path) as archive:
             entries = [i for i in archive.infolist() if not i.is_dir()]
             if allow_card and any(i.filename.lower().endswith(".raw") for i in entries):
                 return None
             files = {i.filename: (i.file_size, i.CRC) for i in entries}
+            expected_key = expected.casefold() if expected else ""
+            if expected_key and platforms.machine(expected_key).get("dynamic"):
+                rom = _dynamic_rom(expected_key, builder_only=builder_only)
+                if rom is not None:
+                    return rom
+            named = path.stem.casefold()
+            row = platforms.machine(named)
+            if row.get("dynamic"):
+                if expected_key and expected_key != named:
+                    raise ValueError(f"This table requires {expected}, but the image contains {named}.")
+                rom = _dynamic_rom(named, builder_only=builder_only)
+                if rom is not None:
+                    return rom
             key = platforms.identify_zip(files)
+            if key and platforms.machine(key).get("dynamic"):
+                if expected_key and expected_key != key.casefold():
+                    raise ValueError(f"This table requires {expected}, but the image contains {key}.")
+                rom = _dynamic_rom(key, builder_only=builder_only)
+                if rom is not None:
+                    return rom
+            if not key:
+                try:
+                    dynamic = [(name, rom) for name, rom in catalog().items()
+                               if platforms.machine(name).get("dynamic")
+                               and rom.files and platforms.zip_matches(files, rom.files)]
+                except (OSError, ValueError):
+                    dynamic = []
+                if len(dynamic) == 1:
+                    name, _ = dynamic[0]
+                    if expected_key and expected_key != name.casefold():
+                        raise ValueError(f"This table requires {expected}, but the image contains {name}.")
+                    rom = _dynamic_rom(name, builder_only=builder_only)
+                    if rom is not None:
+                        return rom
             if key:
-                if not platforms.external(key) and not builder_only:
+                if platforms.machine(key).get("platform") == "spike1" and not builder_only:
                     raise ValueError("SPIKE 1 supports ROM building only. Playback requires a supported plugin.")
                 if any(not files.get(name, (0,))[0] for name in platforms.machine(key).get("required", ())):
                     raise ValueError(f"Incomplete {key} set. Rebuild it with the kit card and packages.")
@@ -90,8 +156,7 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
             else:
                 if not files["image.bin"][0] or not files.get("boot/zImage", (0,))[0]:
                     raise ValueError("Incomplete VPMU set. Rebuild it from the original card.")
-                matches = [s for s in catalog().values()
-                           if all(files.get(k) == v for k, v in s.files.items())]
+                matches = [s for s in catalog().values() if platforms.zip_matches(files, s.files)]
             if len(matches) != 1:
                 raise ValueError("Unknown or incomplete SPIKE 2 ROM set. Check the VPMU version and CRCs.")
             if expected and matches[0].name != expected:
@@ -185,6 +250,8 @@ def check_script(script, title, imported=""):
                          "conversion, or a direct VPMU.Controller GameName assignment. "
                          "Check for a .vbs override beside the table.")
     rom = catalog().get(name)
+    if rom is None and platforms.machine(name).get("dynamic") and platforms.machine(name).get("platform") == "spike2":
+        rom = _dynamic_rom(name)
     if not rom or rom.title != title or (imported and rom.name != imported):
         ours = catalog().get(imported)
         if ours and ours.title == title and versions.same_game(name, imported):
@@ -246,6 +313,33 @@ def launch_args(exe, args, ini, temporary, home, vr):
     return [str(exe), *vpx.strip_ini_args(args), "-Ini", str(target)]
 
 
+def save_launch_settings(ini, staged, before):
+    """Merge settings VPX changed during play back into the real profile.
+
+    Launcher-owned keys in the staged profile are temporary overrides and are
+    deliberately excluded, so input mappings and other UI changes persist.
+    """
+    after = vpx.vpx_ini_values(staged)
+    ignored = {
+        ("plugin.vpmu", "pinmamepath"), ("plugin.spike2lcd", "enable"),
+        ("plugin.spike2lights", "enable"), ("plugin.spike2lights", "zones"),
+        ("playervr", "asktoturnon"), ("plugin.dof", "dofpath"),
+    }
+    changes = {}
+    for key, (section, name, value) in after.items():
+        if key in ignored:
+            continue
+        old = before.get(key)
+        if old is None or old[2] != value:
+            changes.setdefault(section, {})[name] = value
+    for key, (section, name, _) in before.items():
+        if key in ignored or key in after:
+            continue
+        changes.setdefault(section, {})[name] = None
+    if changes:
+        vpx.vpx_ini_merge(changes, path=ini)
+
+
 def build(image, work, progress):
     output = work / "output"
     output.mkdir()
@@ -305,20 +399,34 @@ def signature(path):
     return [str(path.resolve()), info.st_size, info.st_mtime_ns, info.st_ino]
 
 
+def cache_builder():
+    """The builder signature plus the installed VPMU catalog source when dynamic sets are active."""
+    builder = signature(BUILDER) if BUILDER.is_file() else None
+    source = platforms.library_source()
+    if source and platforms.library_active():
+        return [builder, source]
+    return builder
+
+
 def prepare(image, home, rom, imported, progress, cache, *, title=None, origin=None):
     """Publish only after the builder output matches this table's exact set."""
     # Temporary raw paths change on each import. Cache against the original download.
     staged_image = signature(image)
     source = signature(origin) if origin else staged_image
-    builder = signature(BUILDER) if BUILDER.is_file() else None
+    builder = cache_builder()
     # Without a native card probe the builder identifies both title and revision.
     candidates = [rom] if rom else [s for s in catalog().values() if title is None or s.title == title]
     if not candidates:
         raise ValueError(f"No VPMU set for {title}.")
     for item in candidates:
         target = home / "roms" / (item.name + ".zip")
-        if target.is_file() and cache.get(str(target)) == [source, signature(target), builder]:
-            return item
+        if target.is_file():
+            record = cache.get(str(target))
+            target_signature = signature(target)
+            if (isinstance(record, list) and len(record) == 3 and record[2] == builder
+                    and record[1] == target_signature
+                    and (record[0] == source or target.samefile(image))):
+                return item
 
     progress("Checking VPMU ROMs", False)
     home.mkdir(parents=True, exist_ok=True)

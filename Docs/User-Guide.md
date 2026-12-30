@@ -3,7 +3,8 @@
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet or VR play.
 
-This guide describes **SPIKE 2 VPX 1.0.1**, which is VPMU-only. See the
+This guide describes **SPIKE 2 VPX 1.1.0**, which is VPMU-only. See the
+[1.1.0 release notes](Release-Notes-1.1.0.md) and, for earlier releases, the
 [1.0.1 release notes](Release-Notes-1.0.1.md). For the earlier beta, see the
 [1.0.0-beta2 release notes](Release-Notes-1.0.0-beta2.md); for the earlier
 dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
@@ -295,6 +296,15 @@ come from [VPX](https://github.com/vpinball/vpinball/releases) and
 
 ## Other machines
 
+**Supported Tables** also lists sets reported by your installed VPMU plugin.
+At startup and after VPMU changes, the app queries `vpmu64.dll` for its game
+and ROM definitions and caches the answer by the plugin file's hash. A VPMU
+update can therefore add support for a new ROM set automatically while the
+bundled catalog stays available offline. For sets reported by the installed
+VPMU library, the app trusts VPMU's support and ROM validation instead of
+rechecking the older bundled file inventory; VPMU validates the set when the
+game starts.
+
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
 American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers and Haggis
 Pinball machines. See [Supported tables](Supported-Tables.md).
@@ -337,8 +347,10 @@ outlines the result before you save.
 The app writes the layout beside the table. Use **Apply VPMU display to paired
 tables** to review and apply it, or let the app do it when you play.
 
-- `<table>.ini`: only the Stern LCD settings are changed. Everything else in the
-  file, such as your point of view, is kept, and no backup copy is made.
+- `<table>.ini`: only the Stern LCD and table-local B2S backglass screen
+  settings are changed during normal play. Everything else in the file, such as
+  your point of view, is kept, and no backup copy is made. The optional **Auto
+  POV…** action changes the point of view only when you run it (see below).
 - `<table>.nix`: the LCD layout. A `.nix` the app did not write is replaced only
   after you confirm, and is backed up beside the table with a `.spike2-backup-`
   suffix.
@@ -346,6 +358,34 @@ tables** to review and apply it, or let the app do it when you play.
 
 VR launches do not update these files, but may still use files left by desktop
 launches. Chicago Gaming and FunHouse tables get the backglass position only.
+
+### Fit a table's view with Auto POV
+
+Select a game with a `.vpx` table, then choose **Auto POV…** under **Prepare
+table**. This is optional: no POV settings change during launch or normal play.
+The action uses the table geometry via `vpxtool.exe` (v0.40.x or compatible)
+and the active VPX profile's `ScreenWidth`, `ScreenHeight`, `ScreenInclination`
+and `ScreenPlayerX/Y/Z` cabinet settings, plus the active playfield monitor
+resolution (including fullscreen). If no `vpxtool.exe` is found, the app asks
+you to select it once and remembers the path. Portrait/vertical cabinet monitors
+are supported; the active resolution is normalized to its long and short edges.
+A square playfield resolution is not supported. The fit frames the playfield's
+back toys, side walls and apron or lockdown target so the view fills the cabinet
+screen across playfield aspect ratios; empty borders can still show where a
+table hides its cabinet geometry.
+
+Review the confirmation, then apply the fit. The app updates only the POV and
+cabinet screen keys in `<table>.ini` and keeps other settings in that file.
+Your previous POV values are saved in the app data folder before the change.
+**Revert POV** restores those saved values; it is available for that table until
+you revert it. If Auto POV cannot read the table or solve a fit, the existing view is kept and
+the reason is shown. The solver is prediction, not a guarantee of every table's
+physical framing, so check the view after applying it.
+
+Auto POV never runs automatically, so launching a game, playing in VR or
+starting VPX outside the app does not trigger it. Because it changes the
+table's `.ini`, VPX uses the fitted view whenever it opens that table until you
+click **Revert POV**. It does not hide table frame objects.
 
 ### Position the Stern LCD
 
@@ -379,14 +419,17 @@ To show the backglass on a cabinet screen:
 3. In **Cabinet**, choose a screen under **B2S backglass screen** and select
    **Save display layout**.
 
-When you play or apply the layout, the app writes `<table>.res`, which tells B2S
-Server to fill that screen with the backglass. Other values come from the
-`ScreenRes.txt` in the table folder, or else from the one in the B2S Server
-folder. Choose **B2S default** to have the app remove the `.res` it wrote. A
-`.res` you made yourself is never changed.
+When you play or apply the layout, the app writes two table-local files:
+- `<table>.ini` gets a `[Backglass]` override so the B2S/B2S Pro plugin built
+  into VPX shows that table's `.directb2s` on the chosen screen. Your global VPX
+  backglass settings are not changed, so tables outside SPIKE 2 VPX keep the
+  global default.
+- `<table>.res` tells B2S Server to fill the same screen with the backglass.
+  Other values come from the `ScreenRes.txt` in the table folder, or else from
+  the one in the B2S Server folder.
 
-The `.res` file is read by B2S Server only. If you use the B2S plugin built into
-VPX instead, position the backglass in VPX's own settings.
+Choose **B2S default** to have the app remove the backglass overrides it wrote.
+A `.res` you made yourself is never changed.
 
 ## Cabinet light strips through DOF
 
@@ -404,7 +447,10 @@ For a cabinet with an existing DirectOutput setup:
 
 The import copies your configuration into
 `%APPDATA%\VPinballX\10.9\directoutputconfig\` and leaves the original
-DirectOutput files unchanged. See the
+DirectOutput files unchanged. The **Detected DOF cabinet** panel on the DOF tab
+lists the configured toys and shows the detected left/right strips, speaker
+rings, topper, backboard and undercab lighting on a simple cabinet diagram;
+select a toy to highlight its position and controller. See the
 [DOF setup and migration guide](DOF-Migration-Guide.md) for backups, rollback
 and troubleshooting.
 
@@ -416,21 +462,57 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
 `directoutputconfig*.ini` files in the DOF folder.
 
 - **Side strips** follow the game's Expression Lighting blades, in up to 24
-  parts a side. A game without blades uses its speaker lights. A game with
-  neither keeps your own strip rules. The speaker ring follows the speaker
-  lights, at a quarter of their brightness.
-- **Colors** are red, orange, yellow, green, cyan, blue, purple and white, at
-  the brightness the game gives them, so fades show as fades.
+  parts a side. Continuous numbered blade chains (such as 96 pixels numbered
+  1–96) are split into left and right 48-pixel halves. A game without blades
+  uses its speaker lights. A game with neither keeps your own strip rules. The
+  speaker ring follows the speaker lights, at 25% intensity; an addressable ring
+  is split into zones like the side strips.
+- **Other addressable strips** named undercab, topper, backboard, rear, apron
+  or any other strip name follow the same show on every SPIKE 2 table. Left or
+  right names follow that side's lighting; the other strips use the combined
+  playfield show. On tables without Expression Lighting or speaker lights, the
+  side strips keep your rules while undercab/topper/backboard strips still
+  follow the table's playfield RGB lights and named lamps. Matrix and flasher
+  outputs keep their own rules.
+- **Smooth strip brightness and fades** use the **SPIKE 2 VPX cabinet strips**
+  plugin, which reads the game's lamp levels and sends brightness-scaled DOF
+  events. If the plugin cannot be installed, direct Native DOF rules use VPMU
+  lamp (`L`) conditions as a fallback with a short 120 ms fade.
+- **Classic tables without Expression Lighting lamps** derive temporary
+  cabinet and speaker lighting from the game's own playfield LED codes. For
+  Batman 66, Aerosmith, Guardians of the Galaxy, Iron Maiden, The Beatles, The
+  Munsters, Black Knight: Sword of Rage, Stranger Things, Teenage Mutant Ninja
+  Turtles, Avengers: Infinity Quest and The Mandalorian, playfield RGB lights
+  on the left and right drive the side strips. Named speaker lamps are preferred
+  for the speaker ring; otherwise center/playfield RGB lights or center lamps are
+  used. If a table has no playfield RGB groups, named left/right lamps are used
+  with their color words (or a rotating palette). Any leftover playfield RGB
+  groups and named lamps feed the ambient undercab/topper/backboard strips, so
+  all of the table's addressable outputs share the show. Parenthesized letter
+  inserts such as `BEAT(L)EMANIA` are not mistaken for left/right cues. Games
+  with real Expression Lighting or speaker lights use those first; other games
+  keep their own strip rules.
 - **Flippers, slingshots, pop bumpers, shaker, knocker, gear, fan and cabinet
   buttons** follow the game's own coils and button lamps, for outputs named that
-  way in your configuration. Power and timing come from your existing rule.
+  way in your configuration. Power and timing come from your existing rule,
+  including DOF variables; condition polarity is kept, and an explicit `0` in
+  an existing row keeps that output disabled. A supported output with no
+  authored row gets a default rule.
+- **Matrix words and captions** use the ROM's own lamp states with your
+  installed DOF letter shapes. For example, Metallica's nine letter inserts
+  draw **METALLICA** on the matrix; parenthesized letter inserts and named
+  `EXTRA BALL`/`SHOOT AGAIN`-style lamps drive supported words and captions.
+  The temporary profile copies `DirectOutputShapes.xml` and its bitmap and
+  points the private global configuration at them.
 - Rules in your files for those outputs and strips are replaced in the copy only.
-  All other rules are kept.
+  All other rules are kept by default. On the **DOF** tab, **Generate ROM-only
+  DOF rules for SPIKE 2 games** makes a fresh row from the ROM instead, dropping
+  table aliases, authored effects and table XML patterns from the temporary
+  profile.
 
-The strips are colored by a small VPX plugin, **SPIKE 2 VPX cabinet strips**.
-The app copies it into `plugins\spike2lights` in your VPX preference folder
-when a game first needs it, and enables it only for games started through the
-app. Uninstalling the app removes it.
+The app copies the **SPIKE 2 VPX cabinet strips** plugin into
+`plugins\spike2lights` in your VPX preference folder when needed and enables it
+only for games started through the app. Uninstalling the app removes it.
 
 Blade lighting needs VPMU 1.2.13 or later; with an older VPMU the side strips follow
 the next source in that list. The log in **Settings** records what
@@ -540,7 +622,10 @@ app. It closes the app's own processes, removes any `Spike2Vpx.Controller`
 registration and UnSpike files left by earlier releases, removes its cabinet
 strip plugin from your VPX preference folders, and removes the app's
 settings and library, logs, cached card images and native saves
-(`%LOCALAPPDATA%\Spike2Vpx\native`). Back up anything you want to keep.
+(`%LOCALAPPDATA%\Spike2Vpx\native`). If Auto POV saved previous table POV
+values, uninstall restores them before removing the Auto POV backups. It also
+removes the installed VPMU library cache (`vpmu-library.json`). Back up
+anything you want to keep.
 
 Your source files, VPX tables, ROM sets and VPMU saves in your PinMAME Folder,
 VPX, and B2S and DOF installations are kept. Other folders in the app data

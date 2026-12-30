@@ -72,7 +72,7 @@ if ($LASTEXITCODE -ne 0) { throw "SPIKE 2 Python dependencies could not be stage
 
 $pth = Join-Path $pythonDir ("python" + $version.Replace(".", "") + "._pth")
 @(".", "DLLs", "Lib", "Lib\site-packages", "..", "import site") | Set-Content -LiteralPath $pth -Encoding ASCII
-& (Join-Path $pythonDir "python.exe") -c "import pythoncom,win32com.client,olefile,tkinter; tkinter.Tcl().eval('info patchlevel')"
+& (Join-Path $pythonDir "python.exe") -c "import pythoncom,win32com.client,olefile,numpy,tkinter; tkinter.Tcl().eval('info patchlevel')"
 if ($LASTEXITCODE -ne 0) { throw "The standalone Python bundle failed its import check." }
 
 $output = Join-Path $PSScriptRoot "Output"

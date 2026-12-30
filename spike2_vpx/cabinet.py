@@ -214,9 +214,16 @@ def resolve(layout, monitors, *, require_backglass=True):
 def saved_layout(settings, monitors):
     layout = settings.get("cabinet_layout")
     if isinstance(layout, dict):
-        return {role: value for role, value in current_choices(layout).items()
-                if (role in (*ROLES, *RESERVED) and isinstance(value, str))
-                or (role in (LCD_RECT, EMBED_RECT) and isinstance(value, dict))}
+        result = {}
+        for role, value in current_choices(layout).items():
+            if role in (*ROLES, *RESERVED) and isinstance(value, str):
+                result[role] = value
+            elif role in (LCD_RECT, EMBED_RECT) and isinstance(value, dict):
+                try:
+                    result[role] = lcd_rectangle(value)
+                except ValueError:
+                    continue
+        return result
     # Preserve the LCD-only setting from previous app versions.
     legacy = settings.get("lcd_monitor")
     if legacy:

@@ -16,8 +16,9 @@ import webbrowser
 
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
-from spike2_vpx import (add_table_ui, advice, backglass, batch_ui, cabinet, collection, community, dof,
-                        platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display, vpx)
+from spike2_vpx import (add_table_ui, advice, auto_pov, backglass, batch_ui, cabinet, collection, community, dof,
+                        platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display,
+                        vpmu_library, vpx)
 
 
 LAUNCH_STAGES = ("Checking files", "Opening VPX with VPMU")
@@ -325,6 +326,14 @@ class PlayerWindow:
         self.table_button.pack(side="left")
         self.backglass_button = ttk.Button(pairing, text="Attach backglass…", command=self.attach_backglass)
         self.backglass_button.pack(side="left", padx=(8, 0))
+        pov = ttk.Frame(table)
+        pov.pack(fill="x", pady=(8, 0))
+        self.auto_pov_button = ttk.Button(pov, text="Auto POV…", command=self.auto_pov)
+        self.auto_pov_button.pack(side="left")
+        self.revert_pov_button = ttk.Button(pov, text="Revert POV", command=self.revert_pov)
+        self.revert_pov_button.pack(side="left", padx=(8, 0))
+        self.pov_hint = ttk.Label(table, style="Hint.TLabel", wraplength=420, justify="left")
+        self.pov_hint.pack(anchor="w", pady=(6, 0))
 
         self.game_actions = actions = ttk.Frame(detail)
         actions.pack(fill="x", pady=(4, 8), before=image)
@@ -726,11 +735,14 @@ class PlayerWindow:
         self.vpmu_display_cache = {}
         self.vpmu_preview_note = ttk.Label(self.vpmu_editor, style="Hint.TLabel", wraplength=440)
         self.vpmu_preview_note.grid(row=4, column=0, columnspan=4, sticky="w")
-        ttk.Button(page, text="Apply VPMU display to paired tables",
-                   command=self.apply_vpmu_displays).grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.apply_vpmu_button = ttk.Button(page, text="Apply VPMU display to paired tables",
+                                            command=self.apply_vpmu_displays)
+        self.apply_vpmu_button.grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.overlays = []
         self.overlay_timer = None
-        self.set_screen_choices(self.player.layout(self.screens))
+        # The Cabinet page is not visible at startup. Its preview launches a VPX/SDL
+        # helper process, so fill the controls now and draw it when the tab opens.
+        self.set_screen_choices(self.player.layout(self.screens), draw=False)
 
     def selected_layout(self):
         layout = {role: self.screen_choices[role][variable.get()]
@@ -750,7 +762,7 @@ class PlayerWindow:
         layout.update(self.reserved_screens)
         return {role: key for role, key in layout.items() if key}
 
-    def set_screen_choices(self, layout):
+    def set_screen_choices(self, layout, *, draw=True):
         self.reserved_screens = {role: layout[role] for role in cabinet.RESERVED if role in layout}
         windowed = layout.get("lcd") == cabinet.WINDOWED_LCD
         rect = layout.get(cabinet.LCD_RECT)
@@ -759,8 +771,11 @@ class PlayerWindow:
         defaults = {"rx": 0, "ry": 0, "w": 1024, "h": 576}
         for key, value in self.lcd_pixels.items():
             value.set((rect or {}).get(key, defaults[key]))
+        embedded = layout.get(cabinet.EMBED_RECT)
+        if not isinstance(embedded, dict):
+            embedded = vpmu_display.DEFAULT_EMBEDDED
         for key, value in self.embedded_pixels.items():
-            value.set(layout.get(cabinet.EMBED_RECT, vpmu_display.DEFAULT_EMBEDDED)[key])
+            value.set(embedded.get(key, vpmu_display.DEFAULT_EMBEDDED[key]))
         self.screen_choices = {}
         for role, variable in self.screen_vars.items():
             choices = {cabinet.DEFAULTS[role]: ""}
@@ -777,7 +792,8 @@ class PlayerWindow:
             self.screen_choices[role] = choices
             self.screen_boxes[role].configure(values=list(choices))
             variable.set(selected)
-        self.check_layout()
+        if draw:
+            self.check_layout()
 
     def layout_unsaved(self):
         layout, saved = self.selected_layout(), self.player.layout(self.screens)
@@ -831,8 +847,8 @@ class PlayerWindow:
             else:
                 text = "No spare screen is available. VPX will render the Stern LCD inside the table."
             if "backglass" in roles:
-                text += (f" B2S Server will show each table's .directb2s on "
-                         f"{cabinet.screen_name(roles['backglass'])}.")
+                text += (f" Each table's .directb2s will be shown on "
+                         f"{cabinet.screen_name(roles['backglass'])} by VPX's B2S plugin and B2S Server.")
             self.cabinet_hint.configure(text=text)
 
     def vpmu_playfield_size(self):
@@ -931,6 +947,8 @@ class PlayerWindow:
         self.check_layout()
 
     def apply_vpmu_displays(self):
+        if self.busy:
+            return
         if self.layout_unsaved():
             messagebox.showerror("Apply VPMU display", "Save the display layout before applying it.",
                                  parent=self.root)
@@ -1083,6 +1101,8 @@ class PlayerWindow:
         page = self.settings_page
         page.columnconfigure(1, weight=1)
         self.vpx_arguments = tk.StringVar(value=self.player.vpx_arguments())
+        self.auto_pov_vpxtool = tk.StringVar(
+            value=str(self.setup.settings.get(auto_pov.VPXTOOL_SETTING, "") or ""))
         ttk.Label(page, text="VPX launch arguments", style="Section.TLabel").grid(
             row=0, column=0, sticky="w", pady=10)
         ttk.Entry(page, textvariable=self.vpx_arguments).grid(row=0, column=1, sticky="ew", padx=16)
@@ -1090,17 +1110,29 @@ class PlayerWindow:
                   text='Optional extra options passed to VPX for every game, such as -c1 "Cabinet A". '
                        "Leave empty unless a table or your setup needs one.").grid(
                            row=1, column=1, sticky="w", padx=16)
+        ttk.Label(page, text="Auto POV vpxtool.exe", style="Section.TLabel").grid(
+            row=2, column=0, sticky="w", pady=10)
+        tool_row = ttk.Frame(page)
+        tool_row.grid(row=2, column=1, sticky="ew", padx=16)
+        tool_row.columnconfigure(0, weight=1)
+        ttk.Entry(tool_row, textvariable=self.auto_pov_vpxtool).grid(row=0, column=0, sticky="ew")
+        ttk.Button(tool_row, text="Browse…", command=self.choose_vpxtool).grid(row=0, column=1, padx=(8, 0))
+        ttk.Label(page, style="Hint.TLabel", wraplength=500, justify="left",
+                  text="Optional helper for Auto POV. Leave empty to detect it automatically. "
+                       "Choose vpxtool.exe v0.40.x or compatible.").grid(
+                           row=3, column=1, sticky="w", padx=16)
         self.save_options = ttk.Button(page, text="Save settings", command=self.save_settings)
-        self.save_options.grid(row=2, column=0, sticky="w", pady=(12, 20))
+        self.save_options.grid(row=4, column=0, sticky="w", pady=(12, 20))
         self.settings_unsaved = UnsavedNote(page, self.revert_settings)
-        self.settings_unsaved.frame.grid(row=2, column=1, sticky="w", padx=16, pady=(12, 20))
+        self.settings_unsaved.frame.grid(row=4, column=1, sticky="w", padx=16, pady=(12, 20))
         self.vpx_arguments.trace_add("write", lambda *_: self.check_settings())
-        ttk.Separator(page).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(0, 12))
-        ttk.Button(page, text="Open logs", command=self.open_logs).grid(row=4, column=0, sticky="w")
-        ttk.Separator(page).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(16, 12))
-        ttk.Label(page, text="Library and support", style="Section.TLabel").grid(row=6, column=0, sticky="w")
+        self.auto_pov_vpxtool.trace_add("write", lambda *_: self.check_settings())
+        ttk.Separator(page).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        ttk.Button(page, text="Open logs", command=self.open_logs).grid(row=6, column=0, sticky="w")
+        ttk.Separator(page).grid(row=7, column=0, columnspan=2, sticky="ew", pady=(16, 12))
+        ttk.Label(page, text="Library and support", style="Section.TLabel").grid(row=8, column=0, sticky="w")
         actions = ttk.Frame(page)
-        actions.grid(row=7, column=0, columnspan=2, sticky="w", pady=8)
+        actions.grid(row=9, column=0, columnspan=2, sticky="w", pady=8)
         self.backup_button = ttk.Button(actions, text="Back up library…", command=self.backup_library)
         self.backup_button.pack(side="left")
         self.restore_button = ttk.Button(actions, text="Restore backup…", command=self.restore_library)
@@ -1137,6 +1169,7 @@ class PlayerWindow:
             messagebox.showerror("Restore backup", str(exc), parent=self.root)
             return
         self.vpx_arguments.set(self.player.vpx_arguments())
+        self.auto_pov_vpxtool.set(str(self.setup.settings.get(auto_pov.VPXTOOL_SETTING, "") or ""))
         self.profile.set(self.setup.settings.get("display_profile", "Desktop"))
         self.set_screen_choices(self.player.layout(self.screens))
         self.library_filter.set("All games")
@@ -1236,7 +1269,10 @@ class PlayerWindow:
             (self.table_button, self.game is not None),
             (self.remove_button, self.game is not None and self.game in self.saved),
             (self.play_button, True),
+            (self.apply_vpmu_button, True),
             (self.backglass_button, has_table and not Path(self.game.vpmu_table).with_suffix(".directb2s").is_file()),
+            (self.auto_pov_button, has_table and Path(self.game.vpmu_table).suffix.casefold() == ".vpx"),
+            (self.revert_pov_button, has_table and auto_pov.has_backup(self.setup.data, self.game.vpmu_table)),
             (self.export_button, has_table and self.vpmu_player_ready and Path(self.game.image).is_file()),
             (self.refresh, True),
             (self.standalone_button, True), (self.save_options, True), (self.save_cabinet, True),
@@ -1496,6 +1532,12 @@ class PlayerWindow:
         self.game_facts.configure(text="  ·  ".join(facts))
         self.cabinet_facts.configure(text="\n".join(facts))
         self.file_details.configure(text="\n".join(paths))
+        has_pov = game and game.vpmu_table and auto_pov.has_backup(self.setup.data, game.vpmu_table)
+        self.pov_hint.configure(text=(
+            "Auto POV changed this table's view; Revert POV restores the saved settings."
+            if has_pov else
+            "Auto POV is optional and only runs when you click it. Revert POV restores a saved view."
+            if game and game.vpmu_table else "Choose a table to use Auto POV."))
         self.show_preview(game)
         self.update_buttons()
 
@@ -1533,6 +1575,86 @@ class PlayerWindow:
             if preview := photo_preview(self.root, data, width, height):
                 label.image = preview
                 label.configure(image=preview)
+
+    def auto_pov(self):
+        if self.busy:
+            return
+        try:
+            if not self.game or not self.game.vpmu_table:
+                raise ValueError("Choose a table first.")
+            table = Path(self.game.vpmu_table)
+            if not table.is_file() or table.suffix.casefold() != ".vpx":
+                raise ValueError("Choose an existing .vpx table first.")
+            ini_path = auto_pov.profile_ini(self.setup, self.player.vpx_arguments())
+            playfield, _ = self.vpmu_playfield_size()
+            vpxtool = auto_pov.find_vpxtool(self.setup.settings)
+            if vpxtool is None:
+                chosen = filedialog.askopenfilename(
+                    parent=self.root, title="Select vpxtool.exe",
+                    filetypes=[("vpxtool", "vpxtool.exe"), ("Programs", "*.exe")])
+                if not chosen:
+                    return
+                vpxtool = Path(chosen)
+                if not vpxtool.is_file() or vpxtool.name.casefold() != "vpxtool.exe":
+                    raise ValueError("Choose vpxtool.exe for Auto POV.")
+                self.setup.update_settings(
+                    lambda settings: settings.__setitem__(auto_pov.VPXTOOL_SETTING, str(vpxtool)) or True)
+                if hasattr(self, "auto_pov_vpxtool"):
+                    self.auto_pov_vpxtool.set(str(vpxtool))
+            if not messagebox.askokcancel(
+                    "Auto POV",
+                    f"Fit this table's cabinet view from your VPX cabinet profile?\n\n{table.name}\n\n"
+                    "This changes the table's .ini POV settings. Your previous POV is saved and Revert POV restores it.",
+                    parent=self.root, default="cancel"):
+                return
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            messagebox.showerror("Auto POV", str(exc), parent=self.root)
+            return
+
+        def work():
+            return auto_pov.apply(self.setup.data, table, ini_path, vpxtool,
+                                  playfield_size=playfield, log=self.setup.log)
+
+        def done(summary):
+            self.summary.configure(text="Auto POV applied. " + summary["summary"])
+            self.show_game(self.game)
+
+        def failed(error):
+            self.summary.configure(text=str(error))
+            messagebox.showerror("Auto POV", str(error), parent=self.root)
+
+        self.start(work, done, f"Fitting the view for {table.name}…", failed=failed)
+
+    def revert_pov(self):
+        if self.busy:
+            return
+        try:
+            if not self.game or not self.game.vpmu_table:
+                raise ValueError("Choose a table first.")
+            table = Path(self.game.vpmu_table)
+            if not auto_pov.has_backup(self.setup.data, table):
+                raise ValueError("There is no saved Auto POV backup for this table.")
+            if not messagebox.askokcancel(
+                    "Revert POV",
+                    f"Restore the POV settings saved before Auto POV changed {table.name}?",
+                    parent=self.root, default="cancel"):
+                return
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Revert POV", str(exc), parent=self.root)
+            return
+
+        def work():
+            return auto_pov.revert(self.setup.data, table, log=self.setup.log)
+
+        def done(summary):
+            self.summary.configure(text=f"Revert POV restored the previous settings for {table.name}.")
+            self.show_game(self.game)
+
+        def failed(error):
+            self.summary.configure(text=str(error))
+            messagebox.showerror("Revert POV", str(error), parent=self.root)
+
+        self.start(work, done, f"Restoring the saved view for {table.name}…", failed=failed)
 
     def toggle_details(self):
         self.details_open = not self.details_open
@@ -1687,6 +1809,10 @@ class PlayerWindow:
         """
         def run():
             try:
+                try:
+                    vpmu_library.refresh(self.setup)
+                except (OSError, ValueError, RuntimeError):
+                    self.setup.log.warning("Could not refresh the VPMU library catalog.", exc_info=True)
                 return work()
             finally:
                 self.installed = self.player.installed_games()
@@ -1700,13 +1826,50 @@ class PlayerWindow:
         paths = {path for game in games for path in (game.image, game.vpmu_table) if path}
         return {path: file_exists(path) for path in paths}
 
+    def refresh_catalog_ui(self):
+        if hasattr(self, "table_platform") and hasattr(self, "catalog"):
+            self.machines = community.platform_listings()
+            values = platforms.manufacturers()
+            current = self.table_platform.get()
+            self.table_platform.configure(values=values)
+            if current not in values:
+                self.table_platform.current(0)
+            self.filter_supported_tables()
+
     def refresh_vpmu(self):
-        self.releases.selected_player()
-        self.reload_library(self.game)
-        self.update_buttons()
+        if getattr(self, "busy", False):
+            if not getattr(self, "refresh_vpmu_pending", False):
+                self.refresh_vpmu_pending = True
+
+                def retry():
+                    self.refresh_vpmu_pending = False
+                    self.refresh_vpmu()
+
+                self.root.after(120, retry)
+            return
+        previous = self.summary.cget("text")
+        message = "Refreshing the VPMU library…"
+
+        def work():
+            try:
+                vpmu_library.refresh(self.setup)
+            except (OSError, ValueError, RuntimeError):
+                self.setup.log.warning("Could not refresh the VPMU library catalog.", exc_info=True)
+            return True
+
+        def done(_):
+            self.releases.selected_player()
+            self.refresh_catalog_ui()
+            self.reload_library(self.game)
+            self.update_buttons()
+            if self.summary.cget("text") == message:
+                self.summary.configure(text=previous)
+
+        self.start(work, done, message)
 
     def show_checks(self, checks, *, prompt_vpx=True, stay_on_setup=False):
         self.checks = checks
+        self.refresh_catalog_ui()
         self.vpmu_player_ready = vpx.native_player_supported(self.setup.vpx_executable())
         self.releases.selected_player()
         self.refresh_vpx_choices()
@@ -2108,29 +2271,81 @@ class PlayerWindow:
     def save_layout(self):
         self.refresh_screens()
         try:
-            self.player.save_layout(self.selected_layout(), self.screens, self.profile.get())
-        except (OSError, ValueError) as exc:
+            layout = self.selected_layout()
+            roles = cabinet.resolve(layout, self.screens)
+            if "lcd" not in roles and cabinet.EMBED_RECT in layout:
+                rect = cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])
+                if self.vpmu_geometry is not None:
+                    width, height = self.vpmu_geometry[:2]
+                else:
+                    (width, height), _ = self.vpmu_playfield_size()
+                if rect["rx"] + rect["w"] > width or rect["ry"] + rect["h"] > height:
+                    raise ValueError(
+                        f"The embedded LCD ({rect['w']} × {rect['h']} at {rect['rx']}, {rect['ry']}) "
+                        f"must fit inside the {width} × {height} playfield.")
+            self.player.save_layout(layout, self.screens, self.profile.get())
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             messagebox.showerror("Save display layout", str(exc), parent=self.root)
+            self.cabinet_unsaved.show(self.layout_unsaved())
         else:
             self.summary.configure(text=f"{self.profile.get()} display profile saved and active.")
             self.check_layout()
         self.update_buttons()
 
+    def choose_vpxtool(self):
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Select vpxtool.exe",
+            filetypes=[("vpxtool", "vpxtool.exe"), ("Programs", "*.exe")])
+        if not path:
+            return
+        chosen = Path(path)
+        if not chosen.is_file() or chosen.name.casefold() != "vpxtool.exe":
+            messagebox.showerror("Auto POV", "Choose vpxtool.exe.", parent=self.root)
+        else:
+            self.auto_pov_vpxtool.set(str(chosen))
+
     def save_settings(self):
+        tool = self.auto_pov_vpxtool.get().strip()
+        if tool and (Path(tool).name.casefold() != "vpxtool.exe" or not Path(tool).is_file()):
+            messagebox.showerror("Save settings", "Choose a valid vpxtool.exe or leave the Auto POV path empty.",
+                                 parent=self.root)
+            return
         try:
             self.player.save_preferences(self.vpx_arguments.get())
+
+            def save_tool(settings):
+                if tool:
+                    if settings.get(auto_pov.VPXTOOL_SETTING) == tool:
+                        return False
+                    settings[auto_pov.VPXTOOL_SETTING] = tool
+                elif auto_pov.VPXTOOL_SETTING in settings:
+                    settings.pop(auto_pov.VPXTOOL_SETTING)
+                else:
+                    return False
+                return True
+
+            self.setup.update_settings(save_tool)
         except (OSError, ValueError) as exc:
             messagebox.showerror("Save settings", str(exc), parent=self.root)
+            self.check_settings()
         else:
             self.summary.configure(text="Settings saved.")
             self.check_settings()
             self.refresh_vpmu()
 
     def check_settings(self):
-        self.settings_unsaved.show(self.vpx_arguments.get() != self.player.vpx_arguments())
+        tool_changed = False
+        variable = getattr(self, "auto_pov_vpxtool", None)
+        if isinstance(variable, tk.StringVar):
+            stored = str(self.setup.settings.get(auto_pov.VPXTOOL_SETTING, "") or "").strip()
+            tool_changed = variable.get().strip() != stored
+        self.settings_unsaved.show(
+            self.vpx_arguments.get() != self.player.vpx_arguments() or tool_changed)
 
     def revert_settings(self):
         self.vpx_arguments.set(self.player.vpx_arguments())
+        self.auto_pov_vpxtool.set(
+            str(self.setup.settings.get(auto_pov.VPXTOOL_SETTING, "") or ""))
 
 
 def main():

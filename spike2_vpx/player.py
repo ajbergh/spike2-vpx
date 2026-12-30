@@ -394,8 +394,38 @@ class Player:
             archives = sorted(p for p in roms.iterdir() if p.suffix.casefold() == ".zip" and p.is_file())
         except (OSError, ValueError):
             return []
+        signature = []
+        for path in archives:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            signature.append([path.name, info.st_size, info.st_mtime_ns])
+        cache_path = self.setup.data / "installed-roms.json"
+        try:
+            catalog_key = vpmu.cache_builder()
+        except (OSError, ValueError):
+            catalog_key = None
+        cache_key = {
+            "version": 1, "folder": str(roms.resolve()), "files": signature,
+            "app": support.app_version(), "catalog": catalog_key,
+            "library": platforms.library_source(),
+        }
+        try:
+            saved = json.loads(cache_path.read_text(encoding="utf-8"))
+            if saved.get("key") == cache_key:
+                games = [game_from_row(row) for row in saved.get("games", [])]
+                if all(games):
+                    return games
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        # VPX loads a set by its ZIP file name. Skip unrelated archives (cards,
+        # other emulators, old downloads) without opening them.
+        known = {key.casefold() for key in platforms.data()[1].get("sets", {})}
         games = []
         for path in archives:
+            if path.stem.casefold() not in known:
+                continue
             try:
                 # Launch verifies the data. Reading every image here would take minutes.
                 rom = vpmu.inspect_set(path, allow_card=True, check_data=False)
@@ -405,6 +435,12 @@ class Player:
             # VPX loads a set by its file name, so a renamed ZIP is not installed.
             if rom and path.stem.casefold() == rom.name:
                 games.append(Game(rom.title, str(path), imported_set=rom.name, image_version=rom.version))
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            support.atomic_write(cache_path, json.dumps(
+                {"key": cache_key, "games": [asdict(game) for game in games]}, indent=2).encode("utf-8"))
+        except OSError:
+            pass
         return games
 
     def prepare_dof(self, temporary, exe, arguments, rom, archive):
@@ -420,11 +456,14 @@ class Player:
             folder = standalone.vpmu_paths(exe, vpx.split_vpx_arguments(arguments))[0]
             plugin = standalone.read_plugin(folder / "plugin.cfg")
             blades = not plugin or standalone.version_number(plugin.version) >= (1, 2, 13)
-            strip_plugin = self.install_lights(standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
+            spike2 = dof_overlay.follows(rom.name) is None
+            strip_plugin = self.install_lights(
+                standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
             summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
                                         lambda: spike2_devices.read(
                                             archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
                                         blades_fitted=blades, strip_plugin=strip_plugin,
+                                        rom_only=spike2 and self.setup.settings.get("dof_rom_only") is True,
                                         log=self.setup.data / "logs" / "DirectOutput.log")
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
@@ -464,10 +503,12 @@ class Player:
             return image.parent.parent
         return self.setup.data / "vpmu/pinmame"
 
-    def prepare_image(self, path, expected=None, *, progress=None):
+    def prepare_image(self, path, expected=None, *, progress=None, expected_set=""):
         """Prepare a canonical ROM before saving or reviewing a new pairing."""
         # Rechecking a saved pairing or relinking a legacy card isn't a new import.
         if expected and (not expected.imported_set or matches_saved_path(path, expected.image)):
+            if expected_set:
+                return self.read_source(path, expected, progress=progress, expected_set=expected_set)
             return self.read_source(path, expected, progress=progress)
         home = self.import_home()
         report = progress or (lambda message: None)
@@ -490,7 +531,9 @@ class Player:
 
         if source.suffix.lower() != ".zip":
             game = prepare_card(source)
-        elif rom := vpmu.inspect_set(source, allow_card=True):
+        elif rom := vpmu.inspect_set(
+                source, allow_card=True,
+                expected=expected_set if expected_set and platforms.machine(expected_set).get("dynamic") else None):
             game = prepared(rom)
             self._prepare_rom(source, home, rom, rom.name, notify, rom.title)
         else:
@@ -499,10 +542,12 @@ class Player:
             raise ValueError("The source changed during import. Try again.")
         return game, f"Saved ROM at {game.image}"
 
-    def read_source(self, path, expected=None, *, progress=None):
+    def read_source(self, path, expected=None, *, progress=None, expected_set=""):
         if Path(path).suffix.casefold() == ".zip":
             source = file_of_type(path, ".zip")
-            if rom := vpmu.inspect_set(source, allow_card=True):
+            expected_trusted = (expected_set if expected_set
+                                and platforms.machine(expected_set).get("dynamic") else None)
+            if rom := vpmu.inspect_set(source, allow_card=True, expected=expected_trusted):
                 game = Game(rom.title, str(source), image_version=rom.version, imported_set=rom.name)
                 self.check_image_title(game, expected)
                 return game, "VPMU ROM set verified."
@@ -731,22 +776,35 @@ class Player:
         table = file_of_type(game.vpmu_table, ".vpx")
         monitors = vpx.monitors() if monitors is None else monitors
         layout = self.layout(monitors) if layout is None else layout
+        backglass_screen = None
+        if layout.get("backglass") and table.with_suffix(".directb2s").is_file():
+            backglass_screen = cabinet.backglass_screen(layout, monitors)
+        displays = {}
+
+        def display_for(screen):
+            key = cabinet.screen_key(screen)
+            if key not in displays:
+                player_exe = exe or self.setup.vpx_executable()
+                if not player_exe:
+                    raise ValueError("Choose a VPX player in Setup before configuring a VPMU screen.")
+                displays[key] = vpmu_display.vpx_display(player_exe, screen)
+            return displays[key]
+
         # Every platform's backglass is placed. Only SPIKE 2 has the Stern LCD files.
-        backglass = vpmu_display.backglass_plan(table, layout, monitors)
         if platform and platform != "spike2":
-            return backglass
+            display = display_for(backglass_screen) if backglass_screen is not None else None
+            return vpmu_display.backglass_plan(table, layout, monitors, display)
         rom = vpmu.table_set(table, game.title, game.imported_set)
         if platforms.machine(rom.name).get("platform") != "spike2":
-            return backglass
+            display = display_for(backglass_screen) if backglass_screen is not None else None
+            return vpmu_display.backglass_plan(table, layout, monitors, display)
         lcd = cabinet.resolve(layout, monitors, require_backglass=False).get("lcd")
-        if lcd:
-            exe = exe or self.setup.vpx_executable()
-            if not exe:
-                raise ValueError("Choose a VPX player in Setup before configuring a VPMU screen.")
-            display = vpmu_display.vpx_display(exe, lcd)
-        else:
-            display = None
-        return (*vpmu_display.plan(table, rom.name, layout, monitors, display), *backglass)
+        display = display_for(lcd) if lcd else None
+        backglass_display = display_for(backglass_screen) if backglass_screen is not None else None
+        return (*vpmu_display.plan(table, rom.name, layout, monitors, display,
+                                   backglass_screen=backglass_screen,
+                                   backglass_display=backglass_display),
+                *vpmu_display.backglass_res_plan(table, layout, monitors))
 
     def _play(self, game, progress, arguments, vr, display_changes=None):
         vr = self.setup.vr_wanted() if vr is None else vr
@@ -775,9 +833,15 @@ class Player:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
             if not platforms.external(rom.name) or dof_overlay.follows(rom.name):
                 self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"))
+            staged_ini = Path(temporary) / "VPinballX.ini"
+            before_settings = vpx.vpx_ini_values(staged_ini)
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
                 progress("Playing in Visual Pinball X with VPMU", True)
                 result = process.wait()
+            try:
+                vpmu.save_launch_settings(ini, staged_ini, before_settings)
+            except (OSError, ValueError):
+                self.setup.log.warning("Could not save VPX settings changed during play", exc_info=True)
         if not result:
             try:
                 self.record_played(game)
@@ -789,7 +853,8 @@ class Player:
         profiles = self.setup.settings.get("display_profiles")
         if not isinstance(profiles, dict):
             return {}
-        return {name: cabinet.current_choices(layout) for name, layout in profiles.items()}
+        return {name: cabinet.current_choices(layout) for name, layout in profiles.items()
+                if isinstance(name, str) and isinstance(layout, dict)}
 
     def save_layout(self, layout, monitors, profile=None):
         if cabinet.LCD_RECT in layout:
@@ -797,12 +862,18 @@ class Player:
         if cabinet.EMBED_RECT in layout:
             layout = {**layout, cabinet.EMBED_RECT: cabinet.lcd_rectangle(layout[cabinet.EMBED_RECT])}
         cabinet.resolve(layout, monitors)
-        self.setup.settings.pop("lcd_monitor", None)
-        self.setup.settings["cabinet_layout"] = layout
+        previous = self.setup.settings
+        candidate = {key: value for key, value in previous.items() if key != "lcd_monitor"}
+        candidate["cabinet_layout"] = layout
         if profile:
-            self.setup.settings["display_profiles"] = {**self.profiles(), profile: layout}
-            self.setup.settings["display_profile"] = profile
-        self.setup.save()
+            candidate["display_profiles"] = {**self.profiles(), profile: layout}
+            candidate["display_profile"] = profile
+        self.setup.settings = candidate
+        try:
+            self.setup.save()
+        except OSError:
+            self.setup.settings = previous
+            raise
 
     def vpx_arguments(self):
         """Read the saved custom argument line, defaulting to empty for non-string settings."""
@@ -811,8 +882,13 @@ class Player:
 
     def save_preferences(self, vpx_arguments, *, preserve_play_history=True):
         vpx.split_vpx_arguments(vpx_arguments)
-        self.setup.settings["vpx_arguments"] = vpx_arguments
-        self.setup.save(preserve_play_history=preserve_play_history)
+        previous = self.setup.settings
+        self.setup.settings = {**previous, "vpx_arguments": vpx_arguments}
+        try:
+            self.setup.save(preserve_play_history=preserve_play_history)
+        except OSError:
+            self.setup.settings = previous
+            raise
 
     def restore(self, data):
         previous = self.setup.settings.copy()

@@ -32,8 +32,14 @@ color math follows
 Pinball X plugin headers carried in the pinned VPMU source, which are licensed
 GPLv3 or later, so the built plugin is distributed under those terms.
 
-The installer also bundles Python with Tcl/Tk (with its license file), pywin32
-and olefile, each under its own license terms.
+The installer also bundles Python with Tcl/Tk (with its license file), pywin32,
+olefile and NumPy, each under its own license terms. NumPy is distributed under
+the BSD-3-Clause license; its license file is included in the installed package.
+
+The optional Auto POV geometry fitting uses the solver modules in
+`spike2_vpx/pov_fit` and requires a user-supplied `vpxtool.exe`. Auto POV
+reads the selected table and VPX profile, and changes a table's `.ini` POV
+settings only when the user runs the Auto POV action.
 
 ## Game images and tables
 

@@ -33,6 +33,31 @@ def test_uninstall_removes_local_data_and_keeps_user_files(tmp_path):
     assert list(data.iterdir()) == [backup]
 
 
+def test_uninstall_restores_auto_pov_backups_before_removing_data(tmp_path, monkeypatch):
+    from spike2_vpx import auto_pov
+
+    data = tmp_path / "Spike2Vpx"
+    data.mkdir()
+    table = tmp_path / "game.vpx"
+    table.write_bytes(b"table")
+    ini = table.with_suffix(".ini")
+    ini.write_text("[TableOverride]\nViewCabMode = 1\n")
+    profile = tmp_path / "VPinballX.ini"
+    profile.write_text("[Player]\nScreenWidth = 70\nScreenHeight = 40\nScreenInclination = 0\n"
+                       "ScreenPlayerX = 0\nScreenPlayerY = 0\nScreenPlayerZ = 30\n")
+    tool = tmp_path / "vpxtool.exe"
+    tool.write_bytes(b"")
+    monkeypatch.setattr(auto_pov, "solve", lambda *args, **kwargs: {
+        "ini": {key: "1" for key in auto_pov.POV_KEYS[auto_pov.POV_SECTION]},
+        "warnings": [], "notices": [], "stretch_axis": None, "stretch": 0, "unused_px": [],
+    })
+    auto_pov.apply(data, table, profile, tool)
+    assert ini.read_text() != "[TableOverride]\nViewCabMode = 1\n"
+    uninstall.remove_player_files(data)
+    assert ini.read_text() == "[TableOverride]\nViewCabMode = 1\n"
+    assert not data.exists()
+
+
 def test_uninstall_retires_the_old_controller_and_the_card_cache(tmp_path):
     parent = tmp_path / "Custom Cache"
     cache = parent / "SPIKE2-VPX-SD-Cache"
@@ -227,3 +252,22 @@ def test_uninstall_keeps_the_settings_when_the_strip_plugin_is_in_use(tmp_path, 
     with pytest.raises(PermissionError):
         uninstall.uninstall()
     steps.player_files.assert_not_called()
+
+
+def test_uninstall_removes_the_vpmu_library_cache(tmp_path):
+    data = tmp_path / "Spike2Vpx"
+    data.mkdir()
+    (data / "vpmu-library.json").write_text("{}", encoding="utf-8")
+    uninstall.remove_player_files(data)
+    assert not data.exists()
+
+
+def test_uninstall_preserves_a_failed_auto_pov_backup(tmp_path):
+    data = tmp_path / "Spike2Vpx"
+    backup = data / "auto-pov" / "corrupt.json"
+    backup.parent.mkdir(parents=True)
+    backup.write_text("{not json", encoding="utf-8")
+    (data / "setup.json").write_text("{}", encoding="utf-8")
+    uninstall.remove_player_files(data)
+    assert backup.is_file()
+    assert not (data / "setup.json").exists()

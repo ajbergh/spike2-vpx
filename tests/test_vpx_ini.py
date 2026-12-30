@@ -18,6 +18,19 @@ class IniLineEndingsTest(unittest.TestCase):
                 vpx.vpx_ini_set({"CapturePUP": 1}, path=str(path))
                 self.assertEqual(path.read_bytes(), raw.replace(b"CapturePUP = 0", b"CapturePUP = 1"))
 
+    def test_a_bare_relative_path_creates_a_new_profile(self):
+        from tempfile import TemporaryDirectory
+        import os
+        with TemporaryDirectory() as folder:
+            previous = os.getcwd()
+            os.chdir(folder)
+            try:
+                vpx.vpx_ini_set({"Enable": 1}, section="Plugin.VPMU", path="VPinballX.ini")
+                raw = (Path(folder) / "VPinballX.ini").read_bytes()
+            finally:
+                os.chdir(previous)
+        self.assertEqual(raw, b"[Plugin.VPMU]\nEnable = 1")
+
     def test_a_new_key_and_section_use_them_too(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "VPinballX.ini"

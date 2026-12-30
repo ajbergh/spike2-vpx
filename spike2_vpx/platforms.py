@@ -17,19 +17,65 @@ NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "cgc": "Chicago Gaming", "
 
 
 @lru_cache(maxsize=4)
-def data(folder=CATALOGS):
-    """Return the platform display names and the VPMU set catalog."""
-    path = folder / "vpmu.json"
+def _bundled(folder):
+    path = Path(folder) / "vpmu.json"
     return NAMES, json.loads(path.read_bytes()) if path.is_file() else {}
+
+
+_LIBRARY = {"platforms": {}, "roms": {}, "source": None, "merged": None}
+
+
+def bundled_sets():
+    """The sets shipped in catalogs/vpmu.json, without any runtime VPMU library additions."""
+    return _bundled(CATALOGS)[1].get("sets", {})
+
+
+def set_library_catalog(platform_sets, rom_sets, source):
+    """Add sets discovered from the installed VPMU library; bundled entries stay authoritative."""
+    platform_sets = dict(platform_sets) if isinstance(platform_sets, dict) else {}
+    rom_sets = dict(rom_sets) if isinstance(rom_sets, dict) else {}
+    names, snapshot = _bundled(CATALOGS)
+    merged = None
+    if platform_sets:
+        merged = {**snapshot, "sets": {**platform_sets, **snapshot.get("sets", {})}}
+    _LIBRARY.update(platforms=platform_sets, roms=rom_sets, source=source, merged=merged)
+
+
+def library_roms():
+    """ROM catalog additions from the installed VPMU library, keyed by set name."""
+    return dict(_LIBRARY["roms"])
+
+
+def library_source():
+    return _LIBRARY["source"]
+
+
+def library_active():
+    """Whether the runtime overlay currently adds any sets or ROM rows."""
+    return bool(_LIBRARY["source"] and (_LIBRARY["platforms"] or _LIBRARY["roms"]))
+
+
+def data(folder=None):
+    """Return the platform display names and the VPMU set catalog."""
+    folder = CATALOGS if folder is None else Path(folder)
+    names, snapshot = _bundled(folder)
+    if folder == CATALOGS and _LIBRARY["merged"] is not None:
+        return names, _LIBRARY["merged"]
+    return names, snapshot
 
 
 def manufacturer(key):
     """Who made the machine. The catalog's platforms group several makers together."""
-    platform = machine(key).get("platform", "")
+    row = machine(key)
+    if isinstance(row.get("manufacturer"), str) and row["manufacturer"]:
+        return row["manufacturer"]
+    platform = row.get("platform", "")
     if platform in ("spooky", "proc"):
         prefix = key.split("_")[0]
         return {"houdini": "American Pinball", "hotwheels": "American Pinball",
                 "tbl": "Dutch Pinball", "bop2": "Dutch Pinball"}.get(prefix, "Spooky Pinball")
+    if platform == "pb" and key.startswith("alienh_"):
+        return "Heighway Pinball"
     return {"fast": "Barrels of Fun", "mpf": "Haggis Pinball", "pb": "Pinball Brothers",
             "spike1": "Stern", "spike2": "Stern", "cgc": "Chicago Gaming",
             "pedretti": "Pedretti Gaming", "totan": "Pedretti Gaming"}.get(platform, "Other")
@@ -64,13 +110,29 @@ def loader(key):
     return "WPC.vbs" if external(key) else "spike2.vbs"
 
 
+def zip_matches(members, expected):
+    """Whether ZIP sizes/CRCs match expected files; a zero expected CRC is unknown."""
+    for name, spec in expected.items():
+        actual = members.get(name)
+        if actual is None:
+            return False
+        try:
+            length, checksum = actual
+            want_length, want_checksum = spec
+        except (TypeError, ValueError):
+            return False
+        if length != want_length or (want_checksum and checksum != want_checksum):
+            return False
+    return True
+
+
 def identify_zip(members):
     # Only the ZIP directory is inspected. Import checks remain independent.
     _, vpmu = data()
     matches = []
     for key, row in vpmu.get("sets", {}).items():
         files = row["files"]
-        if files and all(members.get(name) == tuple(spec) for name, spec in files.items()):
+        if files and zip_matches(members, files):
             matches.append(key)
     return matches[0] if len(matches) == 1 else ""
 

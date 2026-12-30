@@ -825,26 +825,107 @@ def test_backglass_res_is_written_and_taken_back(tmp_path, monkeypatch):
     monkeypatch.setattr(cabinet, "b2s_dirs", lambda: [])
     table = tmp_path / "table.vpx"
     table.touch()
-    res = table.with_suffix(".res")
+    res, ini = table.with_suffix(".res"), table.with_suffix(".ini")
     layout = {"backglass": "DISPLAY2"}
-    assert vpmu_display.backglass_plan(table, layout, SCREENS) == ()  # No .directb2s yet.
+    display = "B2S [3840, 0]"
+    assert vpmu_display.backglass_plan(table, layout, SCREENS, display) == ()  # No .directb2s yet.
     table.with_suffix(".directb2s").touch()
     (tmp_path / "ScreenRes.txt").write_text("# V2\n3840\n2160\n800\n600\n1\n10\n10\n400\n100\n5\n6\n0\n")
-    vpmu_display.apply(vpmu_display.backglass_plan(table, layout, SCREENS))
+    changes = vpmu_display.backglass_plan(table, layout, SCREENS, display)
+    assert {change.path for change in changes} == {res, ini}
+    vpmu_display.apply(changes)
     text = res.read_bytes().decode()
     assert text.startswith(cabinet.RES_MARK + "\r\n# V2\r\n")
     assert cabinet.parse_screenres(text) == ["3840", "2160", "1920", "1080", "@3840", "0", "0",
                                             "400", "100", "5", "6", "0"]
-    assert vpmu_display.backglass_plan(table, layout, SCREENS) == ()
+    override = ini.read_text(encoding="utf-8")
+    assert override == ("[Backglass]\nBackglassOutput = 1\nBackglassFullScreen = 1\n"
+                        "BackglassDisplay = B2S [3840, 0]\nBackglassWndX = 0\nBackglassWndY = 0\n"
+                        "BackglassWidth = 1920\nBackglassHeight = 1080\n")
+    assert vpmu_display.backglass_plan(table, layout, SCREENS, display) == ()
     removal = vpmu_display.backglass_plan(table, {}, SCREENS)
-    assert removal[0].after is None and not removal[0].replaces
-    assert vpmu_display.apply(removal) == [] and not res.exists()
+    assert {change.path for change in removal} == {res, ini}
+    assert all(change.after is None and not change.replaces for change in removal)
+    assert vpmu_display.apply(removal) == [] and not res.exists() and not ini.exists()
     # A .res an earlier release wrote is still this app's; anyone else's is left alone.
     res.write_text(cabinet.OLD_RES_MARKS[0] + "\n1\n")
-    assert vpmu_display.backglass_plan(table, layout, SCREENS)
+    assert {change.path for change in vpmu_display.backglass_plan(table, layout, SCREENS, display)} == {res, ini}
+    vpmu_display.apply(vpmu_display.backglass_plan(table, layout, SCREENS, display))
     res.write_text("3840\n")
-    assert vpmu_display.backglass_plan(table, layout, SCREENS) == ()
-    assert vpmu_display.backglass_plan(table, {}, SCREENS) == ()
+    assert vpmu_display.backglass_plan(table, layout, SCREENS, display) == ()
+    assert cabinet.parse_screenres(res.read_text()) == ["3840"]
+    changes = vpmu_display.backglass_plan(table, {}, SCREENS)
+    assert {change.path for change in changes} == {ini} and changes[0].after is None
+    vpmu_display.apply(changes)
+    assert res.read_text() == "3840\n" and not ini.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
+def test_spike2_backglass_override_merges_with_scoreview_and_is_taken_back(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    table.with_suffix(".directb2s").touch()
+    ini = table.with_suffix(".ini")
+    layout = {"lcd": cabinet.WINDOWED_LCD, "backglass": "DISPLAY2"}
+    changes = vpmu_display.plan(
+        table, "dpool_116h", layout, SCREENS,
+        backglass_screen=SCREENS[1], backglass_display="B2S [3840, 0]")
+    ini_change = next(change for change in changes if change.path == ini)
+    assert b"ScoreViewOutput = 2" in ini_change.after
+    assert b"BackglassOutput = 1" in ini_change.after
+    assert b"BackglassDisplay = B2S [3840, 0]" in ini_change.after
+    assert b"BackglassWidth = 1920" in ini_change.after
+    vpmu_display.apply(changes)
+    assert vpmu_display.plan(
+        table, "dpool_116h", layout, SCREENS,
+        backglass_screen=SCREENS[1], backglass_display="B2S [3840, 0]") == ()
+    removal = vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, SCREENS)
+    assert len(removal) == 1 and removal[0].path == ini
+    vpmu_display.apply(removal)
+    text = ini.read_text(encoding="utf-8")
+    assert "[Backglass]" not in text and "BackglassOutput" not in text
+    assert "ScoreViewOutput = 2" in text and "[Plugin.Nixie]" in text
+    assert vpmu_display.plan(table, "dpool_116h", {"lcd": cabinet.WINDOWED_LCD}, SCREENS) == ()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows exclusive file sharing")
+def test_table_backglass_override_preserves_other_table_settings(tmp_path):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    table.with_suffix(".directb2s").touch()
+    ini = table.with_suffix(".ini")
+    ini.write_bytes(b"\xef\xbb\xbf[TableOverride]\r\nViewCabMode = 2\r\n"
+                    b"[Backglass]\r\nBackglassRotation = 90\r\nBackglassDisplay = User [-1, 0]\r\n")
+    layout = {"backglass": "DISPLAY2"}
+    changes = vpmu_display.backglass_plan(table, layout, SCREENS, "B2S [3840, 0]")
+    table_change = next(change for change in changes if change.path == ini)
+    assert table_change.before.startswith(b"\xef\xbb\xbf")
+    assert b"BackglassRotation = 90\r\n" in table_change.after
+    assert b"BackglassDisplay = B2S [3840, 0]\r\n" in table_change.after
+    assert b"ViewCabMode = 2\r\n" in table_change.after
+    assert table_change.after.count(b"[Backglass]") == 1
+    vpmu_display.apply(changes)
+    vpmu_display.apply(vpmu_display.backglass_plan(table, {}, SCREENS))
+    text = ini.read_text(encoding="utf-8-sig")
+    assert "ViewCabMode = 2" in text and "BackglassRotation = 90" in text
+    assert "BackglassDisplay" not in text and "BackglassOutput" not in text
+
+
+def test_player_backglass_plan_passes_vpx_display_override(player, tmp_path, monkeypatch, rom):
+    table = tmp_path / "table.vpx"
+    table.touch()
+    table.with_suffix(".directb2s").touch()
+    game = Game(rom.title, str(tmp_path / "rom.zip"), imported_set=rom.name, vpmu_table=str(table))
+    monkeypatch.setattr(vpmu, "table_set", lambda *_: rom)
+    monkeypatch.setattr(vpmu_display, "vpx_display",
+                        lambda exe, screen: f"VPX Screen {screen['n']} [{screen['x']}, {screen['y']}]")
+    layout = {"lcd": cabinet.WINDOWED_LCD, "backglass": cabinet.screen_key(SCREENS[2])}
+    changes = player.vpmu_display_plan(game, vr=False, layout=layout, monitors=SCREENS)
+    ini_change = next(change for change in changes if change.path == table.with_suffix(".ini"))
+    text = ini_change.after.decode("utf-8")
+    assert "BackglassDisplay = VPX Screen 3 [5760, 0]" in text
+    assert "BackglassWidth = 1366" in text and "BackglassHeight = 768" in text
+    assert any(change.path == table.with_suffix(".res") for change in changes)
 
 
 def test_failed_update_restores_a_removed_res(tmp_path, monkeypatch):
@@ -914,3 +995,26 @@ def test_add_table_checks_the_player_before_the_import(player, tmp_path, monkeyp
     with pytest.raises(ValueError, match="VPX & plugins"):
         add_table.review(player, tmp_path / "card.raw", table, Mock())
     prepare.assert_not_called()
+
+
+def test_vpx_settings_changed_during_play_merge_back_without_launcher_overrides(tmp_path):
+    source = tmp_path / "VPinballX.ini"
+    source.write_text(
+        "[Player]\nLFlipKey = 42\n\n[Plugin.VPMU]\nPinMAMEPath = old-home\n\n"
+        "[Plugin.DOF]\nDOFPath = old-dof\n\n[PlayerVR]\nAskToTurnOn = 1\n",
+        encoding="utf-8")
+    staged = tmp_path / "staged.ini"
+    staged.write_text(
+        "[Player]\nLFlipKey = 42\n\n[Plugin.VPMU]\nPinMAMEPath = temporary-home\n\n"
+        "[Plugin.DOF]\nDOFPath = temporary-dof\n\n[PlayerVR]\nAskToTurnOn = 2\n",
+        encoding="utf-8")
+    before = vpx.vpx_ini_values(staged)
+    staged.write_text(
+        "[Player]\nLFlipKey = 99\n\n[Plugin.VPMU]\nPinMAMEPath = temporary-home\n\n"
+        "[Plugin.DOF]\nDOFPath = temporary-dof\n\n[PlayerVR]\nAskToTurnOn = 2\n\n"
+        "[Controller]\nMapping.LeftFlipper = Joy1\n", encoding="utf-8")
+    vpmu.save_launch_settings(source, staged, before)
+    result = source.read_text(encoding="utf-8")
+    assert "LFlipKey = 99" in result and "Mapping.LeftFlipper = Joy1" in result
+    assert "PinMAMEPath = old-home" in result and "DOFPath = old-dof" in result
+    assert "AskToTurnOn = 1" in result

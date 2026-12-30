@@ -80,3 +80,26 @@ def test_library_lists_an_installed_set_until_it_has_an_entry():
     assert missing.unpaired == [found]
     gone = readiness.Library((), {}, readiness.Profile(), lambda _: False, installed=[found])
     assert not gone.unpaired and not gone.installed
+
+
+def test_installed_games_cache_avoids_reopening_unchanged_roms(tmp_path):
+    player = Player(Setup(tmp_path / "data", log_to_file=False))
+    roms = tmp_path / "roms"
+    good = write_zip(roms / "dpool_116.zip", FILES)
+    calls = []
+    original = vpmu.inspect_set
+
+    def counted(path, *args, **kwargs):
+        calls.append(path)
+        return original(path, *args, **kwargs)
+
+    with patch.object(player, "import_home", return_value=tmp_path), \
+            patch.object(vpmu, "catalog", return_value={ROM.name: ROM}), \
+            patch.object(vpmu, "inspect_set", side_effect=counted):
+        first = player.installed_games()
+        second = player.installed_games()
+        write_zip(good, FILES, compression=ZIP_DEFLATED)
+        third = player.installed_games()
+    assert first == second == [Game("deadpool_pro", str(good), imported_set="dpool_116", image_version="1.16.0")]
+    assert len(calls) == 2 and third == []
+    assert (tmp_path / "data" / "installed-roms.json").is_file()

@@ -5,15 +5,15 @@ VPMU ROM set from your own game software, pairs it with a ready-made VPMU
 table and starts both in VPX. The [VPMU](https://github.com/VPMUnleashed/vpmu)
 plugin inside VPX runs the game, its display and its sound.
 
-## SPIKE 2 VPX 1.0.1
+## SPIKE 2 VPX 1.1.0
 
-[Release notes](Docs/Release-Notes-1.0.1.md)
+[Release notes](Docs/Release-Notes-1.1.0.md)
 
-SPIKE 2 VPX 1.0.1 runs games only through VPMU. Read the release notes,
+SPIKE 2 VPX 1.1.0 runs games only through VPMU. Read the release notes,
 including the known limitations, before you upgrade.
 
-- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.0.1/SPIKE2-VPX-Setup-1.0.1-x64.exe)
-- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.0.1/SPIKE2-VPX-Setup-1.0.1-x64.exe.sha256)
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe)
+- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe.sha256)
 
 The installer is unsigned. Verify its checksum before you run it.
 
@@ -29,9 +29,12 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   [Add game](Docs/User-Guide.md#add-a-game) or many at once with
   [batch Prepare](Docs/User-Guide.md#prepare-multiple-games). Tables that
   Pinball Asset Decryptor already converted to VPMU pair the same way.
+- Picks up new ROM sets from the installed VPMU plugin, so a newer VPMU can
+  add support without waiting for a new SPIKE 2 VPX build.
 - Places the Stern LCD on a [cabinet screen](Docs/User-Guide.md#cabinet-displays),
-  sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9, and plays in
-  [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
+  optionally [fits a table's cabinet view](Docs/User-Guide.md#fit-a-tables-view-with-auto-pov)
+  with a saved revert, sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9,
+  and plays in [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
 - Drives [cabinet lighting and toys](Docs/User-Guide.md#expression-lighting-and-toys-from-the-game)
   from SPIKE 2 games through DOF, and light strips from Tales of the Arabian
   Nights, Pulp Fiction, Cactus Canyon and

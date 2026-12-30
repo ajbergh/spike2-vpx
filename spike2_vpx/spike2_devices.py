@@ -16,6 +16,7 @@ import zlib
 from spike2_vpx import support
 
 COIL, LED = "coil", "led"
+CACHE_FORMAT = 2
 # Device record layouts by SDK: entry size, name word, board/position word, type word, type numbers.
 _LAYOUTS = (
     (24, 3, 4, 5, {2: COIL, 4: LED, 7: "switch"}),
@@ -33,6 +34,7 @@ class Device:
     name: str
     node: int
     order: int  # position in the game's own coil or light table
+    position: int = 0  # channel/position on the board (node/index), for matrix/board layout
 
 
 class _Memory:
@@ -121,8 +123,9 @@ def _parse(data):
     for index in range(device_table[1]):
         row = memory.words(device_table[0] + index * size, size // 4) or [0] * (size // 4)
         board = row[where] & 0xffff
+        position = (row[where] >> 16) & 0xffff
         highest_board = max(highest_board, board)
-        devices.append((types.get(row[kind] & 0xffff), memory.name(row[name]), board, row[2]))
+        devices.append((types.get(row[kind] & 0xffff), memory.name(row[name]), board, position))
 
     boards = []
     for entries, count, entry in tables:
@@ -164,12 +167,13 @@ def _parse(data):
     coils = packed if len(packed) > len(apart) else apart
 
     result = []
-    for index, (which, label, board, _) in enumerate(devices):
+    for index, (which, label, board, position) in enumerate(devices):
         table = lights if which == LED else coils if which == COIL else None
         if table is None or index not in table:
             continue
         number, order = table[index]
-        result.append(Device(which, number, label, boards[board] if board < len(boards) else 0, order))
+        result.append(Device(which, number, label, boards[board] if board < len(boards) else 0,
+                             order, position))
     return result
 
 
@@ -183,10 +187,11 @@ def read(path, cache=None):
     if cache is not None:
         try:
             saved = json.loads(Path(cache).read_bytes())
-            if saved["source"] == stamp:
+            if (saved["format"] == CACHE_FORMAT and saved["source"] == stamp
+                    and all(isinstance(row, list) and len(row) == 6 for row in saved["devices"])):
                 return [Device(*row) for row in saved["devices"]]
         except (OSError, ValueError, TypeError, KeyError):
-            pass  # missing or damaged: read the program again
+            pass  # missing, damaged or older format: read the program again
     try:
         with ZipFile(path) as archive:
             data = archive.read("game")
@@ -196,5 +201,5 @@ def read(path, cache=None):
     if cache is not None:
         Path(cache).parent.mkdir(parents=True, exist_ok=True)
         support.atomic_write(Path(cache), json.dumps(
-            {"source": stamp, "devices": [astuple(device) for device in devices]}).encode())
+            {"format": CACHE_FORMAT, "source": stamp, "devices": [astuple(device) for device in devices]}).encode())
     return devices

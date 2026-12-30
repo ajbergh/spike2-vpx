@@ -90,6 +90,31 @@ release metadata and compares every destination to the approved hashes before
 applying changes. The stored hashes authorize local file states only. Release
 integrity still comes from the verified ZIP.
 
+### Installed VPMU library discovery
+
+At startup (and after the player or VPMU plugin changes), `spike2_vpx/vpmu_library.py`
+loads the selected player's `vpmu64.dll` with `ctypes` and calls its libpinmame
+API: `PinmameSetConfig` (a config with no callbacks), `PinmameGetGames`,
+`PinmameGetGameSourceFile` and `PinmameGetGameRoms`. Games the bundled catalog does
+not know are added in memory to `platforms.data()` (platform from the driver source
+file, title and version from the description) and, for SPIKE 2 sets, to
+`vpmu.catalog()` with the ROM names, sizes and CRCs from `PinmameGetGameRoms`. Bundled
+entries always win, and `catalogs/vpmu.json` remains the offline fallback.
+
+The result is cached as `vpmu-library.json` in the app data folder, keyed by the
+SHA-256 of the installed `vpmu64.dll` and the bundled catalog revision, so unchanged
+plugins need no repeated query and a different bundled catalog re-queries the plugin.
+The DLL handle and its DLL-directory registration are closed after each query so
+VPMU can still be updated while the app is open. Unknown external games with a driver
+but no ROM list (new Barrels of Fun, Haggis Pinball or Pinball Brothers sets) are
+accepted only as `<set>.zip` with the stored, unencrypted layout; VPMU itself checks
+the game files at launch. A zero expected ROM checksum means only the file length is
+checked. Any DLL, API or cache error falls back to the bundled catalog. Cache
+invalidation is included in the VPMU builder signature for every dynamic overlay set,
+including external-only additions, so verified ROM imports are rechecked when the
+installed library changes. Tests for this are in `tests/test_vpmu_library.py`; set
+`SPIKE2_VPMU_DLL` to run the live query test against a real plugin DLL.
+
 ### ROM import
 
 New imports read `[Plugin.PinMAME] PinMAMEPath` from the VPX 10.9 settings and
@@ -168,7 +193,7 @@ separately before release.
 
 Use **Actions → Windows installer → Run workflow** to build an installer. Leave
 the version field blank to build the version in the repository's `VERSION`
-file, currently `1.0.1`, or enter another version. The workflow runs the tests,
+file, currently `1.1.0`, or enter another version. The workflow runs the tests,
 builds the installer and smoke-tests the per-user install. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section. To include an
 in-place upgrade, enter an earlier native release tag in
