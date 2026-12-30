@@ -307,3 +307,47 @@ def test_real_installed_vpmu_library_query_when_available(tmp_path, monkeypatch)
     assert cache["source"]["sha256"] == digest
     assert all(row["platform"] in platforms.NAMES for row in cache["platforms"].values())
     assert set(platforms.bundled_sets()) <= set(platforms.data()[1]["sets"])
+
+
+def test_runtime_discovered_sets_trust_vpmu_validation(tmp_path, monkeypatch):
+    from spike2_vpx.player import Player
+    from spike2_vpx_setup import Setup
+
+    overlay = {
+        "platforms": {
+            "fresh_100": {"platform": "spike2", "title": "Fresh (1.00.0)", "files": {},
+                          "version": "1.00.0", "dynamic": True},
+            "predator_102": {"platform": "pb", "title": "Predator (1.0.2)", "files": {},
+                             "version": "1.0.2", "dynamic": True, "manufacturer": "Pinball Brothers"},
+        },
+        "roms": {
+            "fresh_100": {"name": "fresh_100", "title": "Fresh (1.00.0)", "version": "1.00.0",
+                          "files": {"game": [4, 1], "image.bin": [5, 2], "boot/zImage": [6, 3]}},
+        },
+    }
+    platforms.set_library_catalog(overlay["platforms"], overlay["roms"], "test")
+    monkeypatch.setattr(vpmu, "BUILDER", tmp_path / "missing-builder")
+
+    # Deliberately wrong contents, compressed entries and a renamed file: VPMU owns validation
+    # for sets reported by its installed library.
+    source = tmp_path / "unrelated-download.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("anything.bin", b"not the catalog CRC", compress_type=8)
+    assert vpmu.inspect_set(source, expected="predator_102").name == "predator_102"
+    assert vpmu.inspect_set(source, expected="fresh_100").title == "Fresh (1.00.0)"
+    assert vpmu.inspect_set(source, expected="fresh_100").version == "1.00.0"
+
+    named = tmp_path / "predator_102.zip"
+    with ZipFile(named, "w") as archive:
+        archive.writestr("game/root/opt/game/pinprog", b"wrong", compress_type=8)
+    assert vpmu.inspect_set(named).name == "predator_102"
+    assert collection.identify(named, vpmu.catalog(), []).rom == "predator_102"
+
+    setup = Setup(tmp_path / "data", log_to_file=False)
+    player = Player(setup)
+    home = tmp_path / "pinmame"
+    home.mkdir()
+    monkeypatch.setattr(player, "import_home", lambda: home)
+    game, _ = player.prepare_image(source, progress=None, expected_set="predator_102")
+    assert (game.imported_set, game.title) == ("predator_102", "predator_102")
+    assert Path(game.image).is_file()

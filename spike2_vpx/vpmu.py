@@ -74,6 +74,24 @@ def machine_rom(key):
     return RomSet(key, key, version, {name: tuple(spec) for name, spec in row["files"].items()})
 
 
+def _dynamic_rom(key, *, builder_only=False):
+    """A set reported by the installed VPMU library; VPMU owns its validation."""
+    row = platforms.machine(key)
+    if not row or not row.get("dynamic"):
+        return None
+    platform = row.get("platform")
+    if platform == "spike1":
+        if not builder_only:
+            raise ValueError("SPIKE 1 supports ROM building only. Playback requires a supported plugin.")
+        return machine_rom(key)
+    if platforms.external(key):
+        return machine_rom(key)
+    rom = catalog().get(key)
+    if rom:
+        return rom
+    return RomSet(key, str(row.get("title", key)), str(row.get("version", "")), {})
+
+
 def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, check_data=True):
     """Identify by the ROMs themselves, including renamed ZIPs. Never extract members.
 
@@ -86,14 +104,42 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
             if allow_card and any(i.filename.lower().endswith(".raw") for i in entries):
                 return None
             files = {i.filename: (i.file_size, i.CRC) for i in entries}
+            expected_key = expected.casefold() if expected else ""
+            if expected_key and platforms.machine(expected_key).get("dynamic"):
+                rom = _dynamic_rom(expected_key, builder_only=builder_only)
+                if rom is not None:
+                    return rom
+            named = path.stem.casefold()
+            row = platforms.machine(named)
+            if row.get("dynamic"):
+                if expected_key and expected_key != named:
+                    raise ValueError(f"This table requires {expected}, but the image contains {named}.")
+                rom = _dynamic_rom(named, builder_only=builder_only)
+                if rom is not None:
+                    return rom
             key = platforms.identify_zip(files)
+            if key and platforms.machine(key).get("dynamic"):
+                if expected_key and expected_key != key.casefold():
+                    raise ValueError(f"This table requires {expected}, but the image contains {key}.")
+                rom = _dynamic_rom(key, builder_only=builder_only)
+                if rom is not None:
+                    return rom
             if not key:
-                named = path.stem.casefold()
-                row = platforms.machine(named)
-                if (row.get("dynamic") and not row.get("files") and platforms.external(named)):
-                    key = named
+                try:
+                    dynamic = [(name, rom) for name, rom in catalog().items()
+                               if platforms.machine(name).get("dynamic")
+                               and rom.files and platforms.zip_matches(files, rom.files)]
+                except (OSError, ValueError):
+                    dynamic = []
+                if len(dynamic) == 1:
+                    name, _ = dynamic[0]
+                    if expected_key and expected_key != name.casefold():
+                        raise ValueError(f"This table requires {expected}, but the image contains {name}.")
+                    rom = _dynamic_rom(name, builder_only=builder_only)
+                    if rom is not None:
+                        return rom
             if key:
-                if not platforms.external(key) and not builder_only:
+                if platforms.machine(key).get("platform") == "spike1" and not builder_only:
                     raise ValueError("SPIKE 1 supports ROM building only. Playback requires a supported plugin.")
                 if any(not files.get(name, (0,))[0] for name in platforms.machine(key).get("required", ())):
                     raise ValueError(f"Incomplete {key} set. Rebuild it with the kit card and packages.")
@@ -204,6 +250,8 @@ def check_script(script, title, imported=""):
                          "conversion, or a direct VPMU.Controller GameName assignment. "
                          "Check for a .vbs override beside the table.")
     rom = catalog().get(name)
+    if rom is None and platforms.machine(name).get("dynamic") and platforms.machine(name).get("platform") == "spike2":
+        rom = _dynamic_rom(name)
     if not rom or rom.title != title or (imported and rom.name != imported):
         ours = catalog().get(imported)
         if ours and ours.title == title and versions.same_game(name, imported):

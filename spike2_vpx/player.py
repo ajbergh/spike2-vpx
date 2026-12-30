@@ -467,10 +467,12 @@ class Player:
             return image.parent.parent
         return self.setup.data / "vpmu/pinmame"
 
-    def prepare_image(self, path, expected=None, *, progress=None):
+    def prepare_image(self, path, expected=None, *, progress=None, expected_set=""):
         """Prepare a canonical ROM before saving or reviewing a new pairing."""
         # Rechecking a saved pairing or relinking a legacy card isn't a new import.
         if expected and (not expected.imported_set or matches_saved_path(path, expected.image)):
+            if expected_set:
+                return self.read_source(path, expected, progress=progress, expected_set=expected_set)
             return self.read_source(path, expected, progress=progress)
         home = self.import_home()
         report = progress or (lambda message: None)
@@ -493,7 +495,9 @@ class Player:
 
         if source.suffix.lower() != ".zip":
             game = prepare_card(source)
-        elif rom := vpmu.inspect_set(source, allow_card=True):
+        elif rom := vpmu.inspect_set(
+                source, allow_card=True,
+                expected=expected_set if expected_set and platforms.machine(expected_set).get("dynamic") else None):
             game = prepared(rom)
             self._prepare_rom(source, home, rom, rom.name, notify, rom.title)
         else:
@@ -502,10 +506,12 @@ class Player:
             raise ValueError("The source changed during import. Try again.")
         return game, f"Saved ROM at {game.image}"
 
-    def read_source(self, path, expected=None, *, progress=None):
+    def read_source(self, path, expected=None, *, progress=None, expected_set=""):
         if Path(path).suffix.casefold() == ".zip":
             source = file_of_type(path, ".zip")
-            if rom := vpmu.inspect_set(source, allow_card=True):
+            expected_trusted = (expected_set if expected_set
+                                and platforms.machine(expected_set).get("dynamic") else None)
+            if rom := vpmu.inspect_set(source, allow_card=True, expected=expected_trusted):
                 game = Game(rom.title, str(source), image_version=rom.version, imported_set=rom.name)
                 self.check_image_title(game, expected)
                 return game, "VPMU ROM set verified."

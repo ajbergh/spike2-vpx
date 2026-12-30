@@ -42,7 +42,7 @@ def external_asset(path, key, evidence):
     names, snapshot = platforms.data()
     entry = snapshot["sets"][key]
     return Asset("ROM" if path.suffix.lower() == ".zip" else "VPX", str(path), entry["title"],
-                 evidence, rom=key, platform=names[entry["platform"]])
+                 evidence, version=entry.get("version", ""), rom=key, platform=names[entry["platform"]])
 
 
 def identify(path, catalog, titles):
@@ -61,7 +61,7 @@ def identify(path, catalog, titles):
             return external_asset(path, key, "ZIP metadata")
         named = path.stem.casefold()
         row = platforms.machine(named)
-        if row.get("dynamic") and not row.get("files") and platforms.external(named):
+        if row.get("dynamic"):
             return external_asset(path, named, "ZIP filename")
         if "game" not in members or "image.bin" not in members:
             return None

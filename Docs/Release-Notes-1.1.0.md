@@ -48,6 +48,9 @@ VPMU-only, and the bundled catalog remains the offline fallback.
     and the bundled catalog revision. The DLL and its DLL-directory handle are
     released after each query so VPMU can still be updated while the app stays
     open.
+  - Sets reported by the installed VPMU library are trusted for ROM validation
+    instead of being rejected by the older bundled file/CRC inventory; VPMU
+    validates them at launch.
   - Dynamic SPIKE 2 and external sets invalidate verified ROM caches when the
     installed library changes. Uninstall removes the library cache.
 - The Windows installer bundles NumPy 2.6.0, the Auto POV solver files, and

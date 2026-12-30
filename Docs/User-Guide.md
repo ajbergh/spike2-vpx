@@ -300,7 +300,10 @@ come from [VPX](https://github.com/vpinball/vpinball/releases) and
 At startup and after VPMU changes, the app queries `vpmu64.dll` for its game
 and ROM definitions and caches the answer by the plugin file's hash. A VPMU
 update can therefore add support for a new ROM set automatically while the
-bundled catalog stays available offline.
+bundled catalog stays available offline. For sets reported by the installed
+VPMU library, the app trusts VPMU's support and ROM validation instead of
+rechecking the older bundled file inventory; VPMU validates the set when the
+game starts.
 
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
 American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers and Haggis
