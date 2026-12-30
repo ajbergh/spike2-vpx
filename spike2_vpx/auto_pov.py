@@ -99,9 +99,11 @@ def cabinet(ini_path, playfield=None):
         raise ValueError("The VPX cabinet dimensions or playfield resolution are invalid.") from exc
     if not all(map(math.isfinite, values)) or min(values[0], values[1], values[5], width, height) <= 0:
         raise ValueError("The VPX cabinet dimensions or playfield resolution are invalid.")
-    if width <= height:
-        raise ValueError("Auto POV needs a landscape playfield resolution.")
-    return values + [width, height]
+    if width == height:
+        raise ValueError("Auto POV needs a landscape or portrait (non-square) playfield resolution.")
+    # VPX reports portrait/vertical cabinet monitors as (width < height); the solver's
+    # RES_LONG/RES_SHORT are the long and short edges of the rotated playfield.
+    return values + [max(width, height), min(width, height)]
 
 
 def _log(log, level, message):

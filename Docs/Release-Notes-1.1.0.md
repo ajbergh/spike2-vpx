@@ -21,7 +21,7 @@ VPMU-only, and the bundled catalog remains the offline fallback.
 
 - **Auto POV…** under **Games → Prepare table** fits a table's cabinet view
   from the active VPX profile's cabinet dimensions, player position and
-  playfield resolution (including fullscreen). It reads the table geometry
+  playfield resolution (including fullscreen and portrait/vertical monitors). It reads the table geometry
   through `vpxtool.exe` and changes only the managed `Player` and
   `TableOverride` POV keys in `<table>.ini`.
   - Auto POV is strictly opt-in: nothing changes during launch or normal play.

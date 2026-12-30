@@ -364,8 +364,9 @@ The action uses the table geometry via `vpxtool.exe` (v0.40.x or compatible)
 and the active VPX profile's `ScreenWidth`, `ScreenHeight`, `ScreenInclination`
 and `ScreenPlayerX/Y/Z` cabinet settings, plus the active playfield monitor
 resolution (including fullscreen). If no `vpxtool.exe` is found, the app asks
-you to select it once and remembers the path. A landscape playfield resolution
-is required.
+you to select it once and remembers the path. Portrait/vertical cabinet monitors
+are supported; the active resolution is normalized to its long and short edges.
+A square playfield resolution is not supported.
 
 Review the confirmation, then apply the fit. The app updates only the POV and
 cabinet screen keys in `<table>.ini` and keeps other settings in that file.

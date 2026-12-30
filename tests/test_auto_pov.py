@@ -53,6 +53,10 @@ def test_cabinet_reads_profile(tmp_path):
     path.write_text(PROFILE)
     assert auto_pov.cabinet(path) == [70.0, 40.0, 6.0, 0.0, -35.0, 30.0, 3840, 2160]
     assert auto_pov.cabinet(path, playfield=(3440, 1440)) == [70.0, 40.0, 6.0, 0.0, -35.0, 30.0, 3440, 1440]
+    assert auto_pov.cabinet(path, playfield=(2160, 3840)) == [70.0, 40.0, 6.0, 0.0, -35.0, 30.0, 3840, 2160]
+    path.write_text(PROFILE.replace("PlayfieldWidth = 3840", "PlayfieldWidth = 2160")
+                    .replace("PlayfieldHeight = 2160", "PlayfieldHeight = 3840"))
+    assert auto_pov.cabinet(path)[-2:] == [3840, 2160]
     path.write_text(PROFILE.replace("PlayfieldHeight = 2160", "PlayfieldFullScreen = 1"))
     with pytest.raises(ValueError, match="active playfield"):
         auto_pov.cabinet(path)
@@ -67,7 +71,8 @@ def test_cabinet_reads_profile(tmp_path):
     "[Player]\nScreenWidth = nope\nScreenHeight = 40\nScreenInclination = 0\n"
     "ScreenPlayerX = 0\nScreenPlayerY = 0\nScreenPlayerZ = 0\n",
     "[Player]\nScreenWidth = 40\nScreenHeight = 70\nScreenInclination = 0\n"
-    "ScreenPlayerX = 0\nScreenPlayerY = 0\nScreenPlayerZ = 0\n",
+    "ScreenPlayerX = 0\nScreenPlayerY = 0\nScreenPlayerZ = 0\n"
+    "PlayfieldWidth = 1000\nPlayfieldHeight = 1000\n",
 ])
 def test_cabinet_rejects_missing_or_unsupported_profile(tmp_path, text):
     path = tmp_path / "profile.ini"
