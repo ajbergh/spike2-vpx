@@ -776,22 +776,35 @@ class Player:
         table = file_of_type(game.vpmu_table, ".vpx")
         monitors = vpx.monitors() if monitors is None else monitors
         layout = self.layout(monitors) if layout is None else layout
+        backglass_screen = None
+        if layout.get("backglass") and table.with_suffix(".directb2s").is_file():
+            backglass_screen = cabinet.backglass_screen(layout, monitors)
+        displays = {}
+
+        def display_for(screen):
+            key = cabinet.screen_key(screen)
+            if key not in displays:
+                player_exe = exe or self.setup.vpx_executable()
+                if not player_exe:
+                    raise ValueError("Choose a VPX player in Setup before configuring a VPMU screen.")
+                displays[key] = vpmu_display.vpx_display(player_exe, screen)
+            return displays[key]
+
         # Every platform's backglass is placed. Only SPIKE 2 has the Stern LCD files.
-        backglass = vpmu_display.backglass_plan(table, layout, monitors)
         if platform and platform != "spike2":
-            return backglass
+            display = display_for(backglass_screen) if backglass_screen is not None else None
+            return vpmu_display.backglass_plan(table, layout, monitors, display)
         rom = vpmu.table_set(table, game.title, game.imported_set)
         if platforms.machine(rom.name).get("platform") != "spike2":
-            return backglass
+            display = display_for(backglass_screen) if backglass_screen is not None else None
+            return vpmu_display.backglass_plan(table, layout, monitors, display)
         lcd = cabinet.resolve(layout, monitors, require_backglass=False).get("lcd")
-        if lcd:
-            exe = exe or self.setup.vpx_executable()
-            if not exe:
-                raise ValueError("Choose a VPX player in Setup before configuring a VPMU screen.")
-            display = vpmu_display.vpx_display(exe, lcd)
-        else:
-            display = None
-        return (*vpmu_display.plan(table, rom.name, layout, monitors, display), *backglass)
+        display = display_for(lcd) if lcd else None
+        backglass_display = display_for(backglass_screen) if backglass_screen is not None else None
+        return (*vpmu_display.plan(table, rom.name, layout, monitors, display,
+                                   backglass_screen=backglass_screen,
+                                   backglass_display=backglass_display),
+                *vpmu_display.backglass_res_plan(table, layout, monitors))
 
     def _play(self, game, progress, arguments, vr, display_changes=None):
         vr = self.setup.vr_wanted() if vr is None else vr

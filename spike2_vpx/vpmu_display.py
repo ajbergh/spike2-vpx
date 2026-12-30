@@ -16,6 +16,9 @@ from spike2_vpx import cabinet, platforms
 SMALL_LCD = {"jb60_111h", "jpark_105e", "swars_110e"}
 NIX_MARK = b"# SPIKE 2 VPX VPMU primary LCD"
 DEFAULT_EMBEDDED = {"rx": 0, "ry": 0, "w": 640, "h": 360}
+BACKGLASS_SECTION = "Backglass"
+BACKGLASS_KEYS = ("BackglassOutput", "BackglassFullScreen", "BackglassDisplay",
+                  "BackglassWndX", "BackglassWndY", "BackglassWidth", "BackglassHeight")
 
 
 def playfield_size(settings, monitor):
@@ -220,6 +223,71 @@ def merge_ini(current, expected):
     return bom + (newline.join(out) + newline).encode("utf-8", errors="surrogateescape")
 
 
+def _decode_ini(current):
+    bom = b"\xef\xbb\xbf" if current.startswith(b"\xef\xbb\xbf") else b""
+    newline = "\r\n" if b"\r\n" in current else "\n"
+    lines = current[len(bom):].decode("utf-8", errors="surrogateescape").split("\n")
+    lines = [line.removesuffix("\r") for line in lines]
+    if lines and lines[-1] == "":
+        lines.pop()
+    return bom, newline, lines
+
+
+def _encode_ini(bom, newline, lines):
+    if not lines or all(not line.strip() for line in lines):
+        return b""
+    return bom + (newline.join(lines) + newline).encode("utf-8", errors="surrogateescape")
+
+
+def remove_ini_keys(current, section, keys):
+    """Remove managed keys from a section, keeping unrelated text and formatting."""
+    bom, newline, lines = _decode_ini(current)
+    wanted_section = section.casefold()
+    wanted = {key.casefold() for key in keys}
+    blocks, header, body = [], None, []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            blocks.append((header, body))
+            header, body = line, []
+        else:
+            body.append(line)
+    blocks.append((header, body))
+    changed, out = False, []
+    for header, body in blocks:
+        if header is not None and header[1:-1].strip().casefold() == wanted_section:
+            kept, removed = [], False
+            for line in body:
+                stripped = line.strip()
+                if (stripped and not stripped.startswith((";", "#")) and "=" in stripped
+                        and stripped.split("=", 1)[0].strip().casefold() in wanted):
+                    changed = removed = True
+                    continue
+                kept.append(line)
+            if removed and all(not line.strip() for line in kept):
+                continue
+            body = kept
+        if header is not None:
+            out.append(header)
+        out.extend(body)
+    return _encode_ini(bom, newline, out) if changed else current
+
+
+def backglass_ini(screen, display_name):
+    """Table-local VPX [Backglass] override selecting *screen* for this table only."""
+    if (not isinstance(display_name, str) or not display_name.strip()
+            or any(char in display_name for char in "\x00\r\n")):
+        raise ValueError("Cannot identify the selected backglass screen in VPX. Refresh screens and try again.")
+    return (f"[{BACKGLASS_SECTION}]\n"
+            "BackglassOutput = 1\n"
+            "BackglassFullScreen = 1\n"
+            f"BackglassDisplay = {display_name.strip()}\n"
+            "BackglassWndX = 0\n"
+            "BackglassWndY = 0\n"
+            f"BackglassWidth = {int(screen['w'])}\n"
+            f"BackglassHeight = {int(screen['h'])}\n").encode("utf-8")
+
+
 def ini_matches(current, expected):
     """Compare managed VPX values without treating formatting as a layout change."""
     def parse(data):
@@ -249,7 +317,7 @@ def ini_matches(current, expected):
         return False
 
 
-def plan(table, rom, layout, monitors, display_name=None):
+def plan(table, rom, layout, monitors, display_name=None, *, backglass_screen=None, backglass_display=None):
     """Describe exact writes without changing files."""
     table = Path(table)
     if not table.is_file() or table.suffix.lower() != ".vpx":
@@ -272,13 +340,24 @@ def plan(table, rom, layout, monitors, display_name=None):
            f"ScoreViewWndX = {rect['rx']}\nScoreViewWndY = {rect['ry']}\n"
            f"ScoreViewWidth = {rect['w']}\nScoreViewHeight = {rect['h']}\n"
            f"ScoreViewRotation = 0\nPriority.Nixie = 7\nPriority.B2S = 3\n").encode("utf-8")
+    if backglass_screen is not None:
+        ini += b"\n" + backglass_ini(backglass_screen, backglass_display)
     changes = []
     for path, content in ((table.with_suffix(".ini"), ini), (table.with_suffix(".nix"), nix(rom))):
         old = _read(path)
         if old is not None and path.suffix == ".ini":
-            if ini_matches(old, content):
-                continue
-            content = merge_ini(old, content)
+            if backglass_screen is not None:
+                if ini_matches(old, content):
+                    continue
+                content = merge_ini(old, content)
+            else:
+                base = remove_ini_keys(old, BACKGLASS_SECTION, BACKGLASS_KEYS)
+                if ini_matches(base, content):
+                    if base == old:
+                        continue
+                    content = base
+                else:
+                    content = merge_ini(base, content)
         if old != content:
             changes.append(Change(path, old, content))
     return tuple(changes)
@@ -290,8 +369,8 @@ def _read(path):
     return path.read_bytes() if path.exists() else None
 
 
-def backglass_plan(table, layout, monitors):
-    """Place the table's B2S backglass with a .res, or take back the one this app wrote."""
+def backglass_res_plan(table, layout, monitors):
+    """Place the table's B2S Server .res, or take back the one this app wrote."""
     table = Path(table)
     path = table.with_suffix(".res")
     old = _read(path)
@@ -302,6 +381,37 @@ def backglass_plan(table, layout, monitors):
         screen = cabinet.backglass_screen(layout, monitors)
         wanted = cabinet.backglass_res(table, screen, monitors)
     return () if old == wanted else (Change(path, old, wanted),)
+
+
+def backglass_ini_plan(table, layout, monitors, display_name=None):
+    """Override VPX's global B2S screen in this table's .ini, or take it back."""
+    table = Path(table)
+    path = table.with_suffix(".ini")
+    old = _read(path)
+    target = None
+    if layout.get("backglass") and table.with_suffix(".directb2s").is_file():
+        screen = cabinet.backglass_screen(layout, monitors)
+        target = backglass_ini(screen, display_name)
+    if target is not None:
+        if old is not None and ini_matches(old, target):
+            return ()
+        content = merge_ini(old, target) if old is not None else target
+    else:
+        if old is None:
+            return ()
+        content = remove_ini_keys(old, BACKGLASS_SECTION, BACKGLASS_KEYS)
+        if content == old:
+            return ()
+        _, _, lines = _decode_ini(content)
+        if not lines or all(not line.strip() for line in lines):
+            content = None
+    return (Change(path, old, content),) if content != old else ()
+
+
+def backglass_plan(table, layout, monitors, display_name=None):
+    """Place the B2S backglass (.res and table .ini override), or take both back."""
+    return (*backglass_res_plan(table, layout, monitors),
+            *backglass_ini_plan(table, layout, monitors, display_name))
 
 
 def apply(changes, *, replace_existing=False):

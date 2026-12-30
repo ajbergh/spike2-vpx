@@ -347,10 +347,10 @@ outlines the result before you save.
 The app writes the layout beside the table. Use **Apply VPMU display to paired
 tables** to review and apply it, or let the app do it when you play.
 
-- `<table>.ini`: only the Stern LCD settings are changed during normal play.
-  Everything else in the file, such as your point of view, is kept, and no
-  backup copy is made. The optional **Auto POV…** action changes the point of
-  view only when you run it (see below).
+- `<table>.ini`: only the Stern LCD and table-local B2S backglass screen
+  settings are changed during normal play. Everything else in the file, such as
+  your point of view, is kept, and no backup copy is made. The optional **Auto
+  POV…** action changes the point of view only when you run it (see below).
 - `<table>.nix`: the LCD layout. A `.nix` the app did not write is replaced only
   after you confirm, and is backed up beside the table with a `.spike2-backup-`
   suffix.
@@ -419,14 +419,17 @@ To show the backglass on a cabinet screen:
 3. In **Cabinet**, choose a screen under **B2S backglass screen** and select
    **Save display layout**.
 
-When you play or apply the layout, the app writes `<table>.res`, which tells B2S
-Server to fill that screen with the backglass. Other values come from the
-`ScreenRes.txt` in the table folder, or else from the one in the B2S Server
-folder. Choose **B2S default** to have the app remove the `.res` it wrote. A
-`.res` you made yourself is never changed.
+When you play or apply the layout, the app writes two table-local files:
+- `<table>.ini` gets a `[Backglass]` override so the B2S/B2S Pro plugin built
+  into VPX shows that table's `.directb2s` on the chosen screen. Your global VPX
+  backglass settings are not changed, so tables outside SPIKE 2 VPX keep the
+  global default.
+- `<table>.res` tells B2S Server to fill the same screen with the backglass.
+  Other values come from the `ScreenRes.txt` in the table folder, or else from
+  the one in the B2S Server folder.
 
-The `.res` file is read by B2S Server only. If you use the B2S plugin built into
-VPX instead, position the backglass in VPX's own settings.
+Choose **B2S default** to have the app remove the backglass overrides it wrote.
+A `.res` you made yourself is never changed.
 
 ## Cabinet light strips through DOF
 

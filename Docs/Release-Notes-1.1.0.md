@@ -86,6 +86,11 @@ VPMU-only, and the bundled catalog remains the offline fallback.
 
 ### Changed
 
+- The **B2S backglass screen** choice now writes a table-local `[Backglass]`
+  override in `<table>.ini` for VPX's built-in B2S/B2S Pro plugin, in addition
+  to the existing `.res` for B2S Server. Each table can therefore use the
+  chosen screen without changing VPX's global backglass defaults for other
+  tables; choosing **B2S default** removes the app-written overrides.
 - VPX settings changed during play, including controller input mappings, are
   merged back into the active launch profile when the game exits instead of
   being discarded with the temporary launch INI.

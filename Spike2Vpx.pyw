@@ -847,8 +847,8 @@ class PlayerWindow:
             else:
                 text = "No spare screen is available. VPX will render the Stern LCD inside the table."
             if "backglass" in roles:
-                text += (f" B2S Server will show each table's .directb2s on "
-                         f"{cabinet.screen_name(roles['backglass'])}.")
+                text += (f" Each table's .directb2s will be shown on "
+                         f"{cabinet.screen_name(roles['backglass'])} by VPX's B2S plugin and B2S Server.")
             self.cabinet_hint.configure(text=text)
 
     def vpmu_playfield_size(self):
