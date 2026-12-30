@@ -79,6 +79,14 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   from the temporary profile (off by default so existing authored rules are
   preserved).
 
+### Startup improvements
+
+- The Cabinet page no longer probes VPX/SDL displays while the window is opening;
+  its preview is built when the tab is opened.
+- Installed ROM discovery skips unrelated ZIPs and caches verified results by
+  folder signature and catalog/library version, avoiding repeated ZIP opens on
+  every startup.
+
 ## Upgrading
 
 Run the 1.1.0 installer over 1.0.1 or an earlier native installation. Your

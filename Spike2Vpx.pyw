@@ -739,7 +739,9 @@ class PlayerWindow:
                    command=self.apply_vpmu_displays).grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.overlays = []
         self.overlay_timer = None
-        self.set_screen_choices(self.player.layout(self.screens))
+        # The Cabinet page is not visible at startup. Its preview launches a VPX/SDL
+        # helper process, so fill the controls now and draw it when the tab opens.
+        self.set_screen_choices(self.player.layout(self.screens), draw=False)
 
     def selected_layout(self):
         layout = {role: self.screen_choices[role][variable.get()]
@@ -759,7 +761,7 @@ class PlayerWindow:
         layout.update(self.reserved_screens)
         return {role: key for role, key in layout.items() if key}
 
-    def set_screen_choices(self, layout):
+    def set_screen_choices(self, layout, *, draw=True):
         self.reserved_screens = {role: layout[role] for role in cabinet.RESERVED if role in layout}
         windowed = layout.get("lcd") == cabinet.WINDOWED_LCD
         rect = layout.get(cabinet.LCD_RECT)
@@ -786,7 +788,8 @@ class PlayerWindow:
             self.screen_choices[role] = choices
             self.screen_boxes[role].configure(values=list(choices))
             variable.set(selected)
-        self.check_layout()
+        if draw:
+            self.check_layout()
 
     def layout_unsaved(self):
         layout, saved = self.selected_layout(), self.player.layout(self.screens)

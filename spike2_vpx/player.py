@@ -394,8 +394,38 @@ class Player:
             archives = sorted(p for p in roms.iterdir() if p.suffix.casefold() == ".zip" and p.is_file())
         except (OSError, ValueError):
             return []
+        signature = []
+        for path in archives:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            signature.append([path.name, info.st_size, info.st_mtime_ns])
+        cache_path = self.setup.data / "installed-roms.json"
+        try:
+            catalog_key = vpmu.cache_builder()
+        except (OSError, ValueError):
+            catalog_key = None
+        cache_key = {
+            "version": 1, "folder": str(roms.resolve()), "files": signature,
+            "app": support.app_version(), "catalog": catalog_key,
+            "library": platforms.library_source(),
+        }
+        try:
+            saved = json.loads(cache_path.read_text(encoding="utf-8"))
+            if saved.get("key") == cache_key:
+                games = [game_from_row(row) for row in saved.get("games", [])]
+                if all(games):
+                    return games
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        # VPX loads a set by its ZIP file name. Skip unrelated archives (cards,
+        # other emulators, old downloads) without opening them.
+        known = {key.casefold() for key in platforms.data()[1].get("sets", {})}
         games = []
         for path in archives:
+            if path.stem.casefold() not in known:
+                continue
             try:
                 # Launch verifies the data. Reading every image here would take minutes.
                 rom = vpmu.inspect_set(path, allow_card=True, check_data=False)
@@ -405,6 +435,12 @@ class Player:
             # VPX loads a set by its file name, so a renamed ZIP is not installed.
             if rom and path.stem.casefold() == rom.name:
                 games.append(Game(rom.title, str(path), imported_set=rom.name, image_version=rom.version))
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            support.atomic_write(cache_path, json.dumps(
+                {"key": cache_key, "games": [asdict(game) for game in games]}, indent=2).encode("utf-8"))
+        except OSError:
+            pass
         return games
 
     def prepare_dof(self, temporary, exe, arguments, rom, archive):
