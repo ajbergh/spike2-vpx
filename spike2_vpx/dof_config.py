@@ -1,5 +1,6 @@
 """Locate DirectOutput cabinet and table configuration files."""
 
+from dataclasses import dataclass
 from glob import glob
 import os
 from pathlib import Path
@@ -9,6 +10,68 @@ from xml.parsers import expat
 
 _INI_NAME_RE = re.compile(r"^(directoutputconfig|ledcontrol)(\d*)\.ini$", re.I)
 _INI_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+_ADDRESSABLE_TOY_KINDS = {"ledstrip", "ws2811strip"}
+_RGB_TOY_KINDS = _ADDRESSABLE_TOY_KINDS | {"rgbatoy", "rgbled"}
+_EXCLUDED_RGB_WORDS = {
+    "button", "buttons", "flipper", "flippers", "sling", "slings", "slingshot",
+    "bumper", "bumpers", "flasher", "flashers", "strobe", "beacon", "shaker",
+    "knocker", "chime", "chimes",
+}
+_SIDE_CUE_WORDS = {"blade", "blades", "strip", "strips", "playfield", "pf", "side",
+                   "sides", "cab", "cabinet", "rail", "rails", "mx"}
+
+
+@dataclass(frozen=True)
+class Toy:
+    name: str
+    kind: str
+    controller: str
+    pixels: int | None
+
+    @property
+    def is_addressable(self):
+        return self.kind.casefold() in _ADDRESSABLE_TOY_KINDS
+
+    @property
+    def is_rgb(self):
+        return self.kind.casefold() in _RGB_TOY_KINDS
+
+    @property
+    def position(self):
+        words = set(re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", self.name).lower()))
+        if words & _EXCLUDED_RGB_WORDS:
+            return ""
+        if words & {"speaker", "speakers", "ring", "rings"}:
+            return "speaker"
+        if "topper" in words:
+            return "topper"
+        if words & {"undercab", "underglow", "underbody"} or (
+                "under" in words and words & {"cab", "cabinet", "strip", "led", "rgb"}):
+            return "undercab"
+        if self.is_rgb:
+            sides = words & {"left", "right"}
+            if len(sides) == 1 and (self.is_addressable or (words & _SIDE_CUE_WORDS)):
+                return next(iter(sides))
+            if self.is_addressable and not (words & {"back", "backboard", "backstrip", "matrix", "rear"}):
+                short = words & {"l", "r"}
+                if len(short) == 1:
+                    return "left" if "l" in short else "right"
+            if (words & {"backboard", "backstrip", "rear"}
+                    or ("back" in words and (self.is_addressable or (words & {"pf", "playfield", "strip", "mx", "matrix"})))
+                    or ("matrix" in words and self.is_addressable)):
+                return "back"
+        elif words & {"blade", "strip", "playfield", "pf"}:
+            sides = words & {"left", "right"}
+            if len(sides) == 1:
+                return next(iter(sides))
+        return ""
+
+
+@dataclass(frozen=True)
+class CabinetInfo:
+    path: Path
+    controllers: set[str]
+    toys: tuple[Toy, ...]
 
 
 def xml_root(path):
@@ -31,6 +94,36 @@ def xml_root(path):
     for node in root.iter():
         node.tag = node.tag.rsplit("}", 1)[-1]
     return root
+
+
+def parse_cabinet_info(root, path):
+    """Read controller names and lighting toys from a parsed Cabinet.xml root."""
+    if root.tag != "Cabinet":
+        raise ValueError("Choose a DOF Cabinet.xml file.")
+    controllers = {(entry.findtext("Name") or "").strip() for entry in root.findall("./OutputControllers/*")}
+    controllers.discard("")
+    toys = []
+    for node in root.findall("./Toys/*"):
+        if node.tag.casefold() == "ledwizequivalent":
+            continue
+        name = (node.findtext("Name") or "").strip()
+        if not name:
+            continue
+        pixels = None
+        if node.tag.casefold() == "ledstrip":
+            try:
+                width, height = int(node.findtext("Width", "1")), int(node.findtext("Height", "1"))
+                if width > 0 and height > 0:
+                    pixels = width * height
+            except ValueError:
+                pass
+        toys.append(Toy(name, node.tag, (node.findtext("OutputControllerName") or "").strip(), pixels))
+    return CabinetInfo(Path(path), controllers, tuple(toys))
+
+
+def read_cabinet_info(path):
+    cabinet_path = Path(path)
+    return parse_cabinet_info(xml_root(cabinet_path), cabinet_path)
 
 
 def _expand_dof_path(raw, folder, variables):

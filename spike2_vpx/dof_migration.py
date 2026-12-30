@@ -100,6 +100,7 @@ class CabinetCompatibility:
     toy_count: int = 0
     warnings: tuple[str, ...] = ()
     parse_error: str = ""
+    cabinet_info: dof_config.CabinetInfo | None = None
 
     @property
     def has_unsupported(self) -> bool:
@@ -393,6 +394,10 @@ def analyze_cabinet_compatibility(cabinet_path: Path | None) -> CabinetCompatibi
         return CabinetCompatibility(cabinet_path=path, parse_error=str(exc))
     if root.tag != "Cabinet":
         return CabinetCompatibility(cabinet_path=path, parse_error="Root XML element is not <Cabinet>.")
+    try:
+        info = dof_config.parse_cabinet_info(root, path)
+    except (OSError, ValueError, ElementTree.ParseError) as exc:
+        return CabinetCompatibility(cabinet_path=path, parse_error=str(exc))
 
     entries: list[ControllerCompatEntry] = []
     warnings: list[str] = []
@@ -435,15 +440,12 @@ def analyze_cabinet_compatibility(cabinet_path: Path | None) -> CabinetCompatibi
             warnings.append(f"{name} ({xml_type}): {note}")
         entries.append(ControllerCompatEntry(name=name, xml_type=xml_type, family=family, status=status, note=note))
 
-    toy_count = sum(
-        1 for node in root.findall("./Toys/*")
-        if node.tag.casefold() != "ledwizequivalent" and (node.findtext("Name") or "").strip()
-    )
     return CabinetCompatibility(
         cabinet_path=path,
         entries=tuple(entries),
-        toy_count=toy_count,
+        toy_count=len(info.toys),
         warnings=tuple(warnings),
+        cabinet_info=info,
     )
 
 

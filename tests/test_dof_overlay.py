@@ -84,7 +84,10 @@ def test_strips_follow_the_blades_else_the_speaker_lights_else_nothing():
     assert lights.source == "expression lighting"
     assert [pixel["R"] for pixel in lights.left] == [300, 303]
     assert [pixel["R"] for pixel in lights.speaker] == [220]
-    assert dof_overlay.lighting(speaker + playfield).source == "speaker lights"
+    assert lights.ambient == lights.left + lights.right
+    speaker_only = dof_overlay.lighting(speaker + playfield)
+    assert speaker_only.source == "speaker lights"
+    assert speaker_only.ambient == speaker_only.speaker
     older = dof_overlay.lighting(blades + speaker, blades_fitted=False)
     assert older.source == "speaker lights"
     # Playfield inserts and general illumination stay lit too long to stand in for expression lighting.
@@ -463,7 +466,10 @@ def test_classic_tables_derive_expression_lighting_from_playfield_lamps():
     assert [pixel["R"] for pixel in lights.left] == [100]
     assert [pixel["R"] for pixel in lights.right] == [200]
     assert [pixel["R"] for pixel in lights.speaker] == [300, 310, 320]
-    assert dof_overlay.lighting(rgb_devices, rom="godzilla_117h", title="Godzilla") == dof_overlay.Lighting("")
+    ambient_only = dof_overlay.lighting(rgb_devices, rom="godzilla_117h", title="Godzilla")
+    assert ambient_only.left == ambient_only.right == ambient_only.speaker == ()
+    assert ambient_only.source == "playfield RGB lights"
+    assert [pixel["R"] for pixel in ambient_only.ambient] == [100, 200, 300, 310, 320]
 
     single = [lamp(10, "Left Ramp Arrow"), lamp(11, "Left Loop Flash"),
               lamp(20, "Right Ramp Arrow"), lamp(21, "Right Loop Flash")]
@@ -488,6 +494,112 @@ def test_fallback_ignores_parenthesized_letters_and_uses_speaker_lamps():
     assert speaker == {30, 31}
     violet = next(pixel for pixel in fallback.left if 42 in pixel.values())
     assert violet["R"] == violet["B"] == 42 and violet["G"] == 0
+
+
+def test_strip_roles_cover_side_specific_and_ambient_addressable_strips():
+    assert dof_overlay.strip_role("Left Side") == "left"
+    assert dof_overlay.strip_role("PF Right") == "right"
+    assert dof_overlay.strip_role("Backboard Left") == "left"
+    assert dof_overlay.strip_role("Undercab Left") == "left"
+    assert dof_overlay.strip_role("Speaker Ring") == "speaker"
+    for name in ("Undercab", "Undercabinet", "Underglow", "Topper", "Backboard", "Rear Strip",
+                 "Apron Strip", "Cabinet LED", "Mystery Addressable Strip"):
+        assert dof_overlay.strip_role(name) == "ambient"
+    for name in ("Matrix", "Flashers", "Beacon", "Backglass", "GI Strip", "Knocker"):
+        assert dof_overlay.strip_role(name) == ""
+
+
+def test_classic_fallback_drives_every_addressable_strip_and_speaker_ring(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    base.mkdir(parents=True)
+    toys = [
+        ("Left Side", "<LedStrip><Name>Left Side</Name><Width>1</Width><Height>48</Height></LedStrip>"),
+        ("Right Side", "<LedStrip><Name>Right Side</Name><Width>1</Width><Height>48</Height></LedStrip>"),
+        ("Speaker Ring", "<LedStrip><Name>Speaker Ring</Name><Width>1</Width><Height>16</Height></LedStrip>"),
+        ("Undercab", "<RGBAToy><Name>Undercab</Name></RGBAToy>"),
+        ("Topper", "<LedStrip><Name>Topper</Name><Width>1</Width><Height>32</Height></LedStrip>"),
+        ("Matrix", "<LedStrip><Name>Matrix</Name><Width>32</Width><Height>8</Height></LedStrip>"),
+        ("Flashers", "<LedStrip><Name>Flashers</Name></LedStrip>"),
+    ]
+    names = [name for name, _ in toys]
+    outputs = "".join(
+        f"<LedWizEquivalentOutput><OutputName>{name}</OutputName>"
+        f"<LedWizEquivalentOutputNumber>{port}</LedWizEquivalentOutputNumber></LedWizEquivalentOutput>"
+        for port, name in enumerate(names, start=1))
+    (base / "Cabinet.xml").write_text(
+        "<Cabinet><Toys>" + "".join(xml for _, xml in toys)
+        + "<LedWizEquivalent><LedWizNumber>30</LedWizNumber><Outputs>" + outputs
+        + "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\nother,E1,E2,E3,E4,E5,E6,E7\n",
+                                                 encoding="utf-8")
+    devices = (rgb(100, "Left Ramp Arrow") + rgb(200, "Right Ramp Arrow")
+               + rgb(300, "Center Orbit") + rgb(310, "Center Ramp") + rgb(320, "Center Loop"))
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "bm66_114h", "Batman 66",
+                                lambda: devices)
+
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("bm66_114h,")).split(",")
+    assert summary == "0 toy and button outputs, 5 light strips from playfield RGB lights"
+    assert len(row[1].split("/")) == 8   # one left zone
+    assert len(row[2].split("/")) == 8   # one right zone
+    assert len(row[3].split("/")) == 24  # three addressable speaker-ring zones, not one flat color
+    assert row[4] and "E" in row[4]      # single RGB undercab toy follows the show
+    assert len(row[5].split("/")) == 40  # five zones across the addressable topper strip
+    assert row[6] == "0" and row[7] == "0"  # matrix and flasher outputs stay untouched
+    lights = (tmp_path / "out/lights.txt").read_text()
+    assert " 25 300,301,302\n" in lights and " 25 310,311,312\n" in lights
+    assert " 25 320,321,322\n" in lights
+
+
+def test_any_spike2_table_drives_undercab_without_touching_side_or_speaker_rules(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    base.mkdir(parents=True)
+    toys = ["Left Side", "Right Side", "Speaker Ring", "Undercab"]
+    toy_xml = "".join(
+        (f"<RGBAToy><Name>{name}</Name></RGBAToy>" if name == "Undercab"
+         else f"<LedStrip><Name>{name}</Name></LedStrip>")
+        for name in toys)
+    (base / "Cabinet.xml").write_text(
+        "<Cabinet><Toys>" + toy_xml
+        + "<LedWizEquivalent><LedWizNumber>30</LedWizNumber><Outputs>"
+        + "".join(
+            f"<LedWizEquivalentOutput><OutputName>{name}</OutputName>"
+            f"<LedWizEquivalentOutputNumber>{port}</LedWizEquivalentOutputNumber>"
+            "</LedWizEquivalentOutput>" for port, name in enumerate(toys, start=1))
+        + "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    (base / "directoutputconfig30.ini").write_text(
+        "[Config DOF]\nother,E1,E2,E3,E4\n", encoding="utf-8")
+    devices = (rgb(100, "Left Ramp Arrow") + rgb(200, "Right Ramp Arrow")
+               + rgb(300, "Center Orbit") + [lamp(400, "Upper GI 1")])
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "godzilla_117h", "Godzilla",
+                                lambda: devices)
+
+    row = next(line for line in (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text().splitlines()
+               if line.startswith("godzilla_117h,")).split(",")
+    assert summary == "0 toy and button outputs, 1 light strips from playfield RGB lights"
+    assert row[1] == "0" and row[2] == "0" and row[3] == "0"
+    assert row[4] and "E" in row[4]
+    assert (tmp_path / "out/lights.txt").is_file()
+
+
+def test_non_classic_spike2_ambient_includes_rgb_groups_and_plain_named_lamps():
+    devices = (rgb(100, "Left Ramp Arrow") + rgb(200, "Right Ramp Arrow")
+               + [lamp(400, "Upper GI 1"), lamp(401, "Left Loop Flash")])
+
+    lights = dof_overlay.lighting(devices, rom="godzilla_117h", title="Godzilla")
+
+    assert lights.source == "playfield RGB lights"
+    assert lights.left == lights.right == lights.speaker == ()
+    assert lights.ambient[:2] == (
+        {"R": 100, "G": 101, "B": 102},
+        {"R": 200, "G": 201, "B": 202},
+    )
+    assert lights.ambient[2] == {"R": 400, "G": 400, "B": 400}
+    assert lights.ambient[3] == {"R": 401, "G": 0, "B": 0}
+    numbers = {number for pixel in lights.ambient for number in pixel.values() if number}
+    assert numbers == {100, 101, 102, 200, 201, 202, 400, 401}
 
 
 def test_ini_header_is_read_despite_comments_and_variable_sections(tmp_path):

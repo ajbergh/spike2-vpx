@@ -47,7 +47,10 @@ saved choice, DirectOutput and B2S registry entries, and common folders such as
 The **Configuration status** panel shows the VPX executable and preferences
 file, whether the DOF plugin and `libdof` are present and enabled, the
 destination folder and its state, the import source and the controllers listed
-in `Cabinet.xml`.
+in `Cabinet.xml`. The **Detected DOF cabinet** panel lists the configured toys
+and draws detected left/right strips, speaker rings, topper, backboard and
+undercab lighting on a simple cabinet diagram; selecting a toy highlights it and
+shows its controller.
 
 ## Status messages
 

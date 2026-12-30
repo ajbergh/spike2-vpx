@@ -54,16 +54,20 @@ def output_role(name):
 
 
 def strip_role(name):
-    """The side of a light strip named *name*: left, right or speaker, else an empty string."""
+    """What a light strip named *name* follows: left, right, speaker, ambient, or empty."""
     words = set(re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", name).lower()))
-    if words & {"flasher", "flashers", "beacon", "beacons", "strobe", "knocker", "button", "gi"}:
+    if words & {"flasher", "flashers", "beacon", "beacons", "strobe", "knocker", "button", "gi",
+                "matrix", "backglass"}:
         return ""
     if words & {"speaker", "speakers", "ring", "rings"}:
         return "speaker"
-    if words & {"topper", "back", "rear", "backboard", "backstrip", "matrix", "undercab", "underglow", "under"}:
-        return ""
     sides = words & {"left", "right"} or {{"l": "left", "r": "right"}[w] for w in words & {"l", "r"}}
-    return next(iter(sides)) if len(sides) == 1 else ""
+    if len(sides) == 1:
+        return next(iter(sides))
+    if words & {"topper", "back", "rear", "backboard", "backpanel", "backstrip", "backbox",
+                "undercab", "undercabinet", "underglow", "under", "apron", "ambient"}:
+        return "ambient"
+    return "ambient" if words else ""
 
 
 def solenoids(devices):
@@ -94,6 +98,7 @@ class Lighting:
     left: tuple = ()  # pixels, bottom first
     right: tuple = ()
     speaker: tuple = ()
+    ambient: tuple = ()  # all other addressable strips
 
 
 def _pixel(red, green, blue):
@@ -198,7 +203,7 @@ def _fallback_lighting(devices, rom, title):
     if not _fallback_enabled(rom, title):
         return Lighting("")
     lamps = [d for d in devices if d.kind == LED and d.number]
-    complete = pixels(lamps)
+    complete = [(name, channels) for name, channels in pixels(lamps) if not _auxiliary_light(name)]
     used = {number for _, channels in complete for number in channels.values()}
     centered, left_rgb, right_rgb = [], [], []
     for name, channels in complete:
@@ -210,36 +215,36 @@ def _fallback_lighting(devices, rom, title):
         else:
             centered.append(channels)
     unused = list({d.number: d for d in reversed(lamps) if d.number not in used}.values())[::-1]
-    speaker_single = [_named_pixel(d, index) for index, d in enumerate(unused) if _is_speaker(d.name)]
-    left_single = [_named_pixel(d, index) for index, d in enumerate(unused) if _lamp_side(d.name) == "left"]
-    right_single = [_named_pixel(d, index) for index, d in enumerate(unused) if _lamp_side(d.name) == "right"]
-    center_single = [_named_pixel(d, index) for index, d in enumerate(unused)
-                     if not _is_speaker(d.name) and not _lamp_side(d.name)
-                     and re.search(r"(?i)\b(?:center|centre|gi|flash|bumper|jackpot|target)\b", d.name)]
-    if left_rgb and right_rgb:
-        left, right = left_rgb, right_rgb
-        source = "playfield RGB lights"
-    elif left_rgb or right_rgb:
-        left = left_rgb or right_rgb
-        right = right_rgb or left_rgb
-        source = "playfield RGB lights"
-    elif left_single and right_single:
-        left, right = left_single, right_single
-        source = "playfield lamps"
-    elif left_single or right_single:
-        left = left_single or right_single
-        right = right_single or left_single
-        source = "playfield lamps"
-    else:
-        split = centered[: max(1, len(centered) // 2)]
-        right = centered[max(1, len(centered) // 2):] or split
-        left = split or right
-        source = "playfield RGB lights"
-    if not (left or right):
-        return Lighting("")
-    playfield_complete = [channels for name, channels in complete if not _auxiliary_light(name)]
-    center_rgb = [channels for name, channels in complete
-                  if not _lamp_side(name) and not _auxiliary_light(name)]
+    singles = [(device, _named_pixel(device, index)) for index, device in enumerate(unused)]
+    speaker_single = [pixel for device, pixel in singles
+                      if _is_speaker(device.name) and not _auxiliary_light(device.name)]
+    left_single = [pixel for device, pixel in singles
+                   if _lamp_side(device.name) == "left" and not _auxiliary_light(device.name)]
+    right_single = [pixel for device, pixel in singles
+                    if _lamp_side(device.name) == "right" and not _auxiliary_light(device.name)]
+    center_single = [pixel for device, pixel in singles
+                     if not _is_speaker(device.name) and not _lamp_side(device.name)
+                     and not _auxiliary_light(device.name)
+                     and re.search(r"(?i)\b(?:center|centre|gi|flash|bumper|jackpot|target)\b", device.name)]
+    left = [*left_rgb, *left_single]
+    right = [*right_rgb, *right_single]
+    if not left and not right:
+        if centered:
+            split = centered[: max(1, len(centered) // 2)]
+            right = centered[max(1, len(centered) // 2):] or split
+            left = split or right
+        else:
+            playfield = [pixel for device, pixel in singles if not _auxiliary_light(device.name)]
+            split = playfield[: max(1, len(playfield) // 2)]
+            right = playfield[max(1, len(playfield) // 2):] or split
+            left = split or right
+    elif not left:
+        left = right
+    elif not right:
+        right = left
+    source = "playfield RGB lights" if (left_rgb or right_rgb or centered) else "playfield lamps"
+    playfield_complete = [channels for _, channels in complete]
+    center_rgb = [channels for name, channels in complete if not _lamp_side(name)]
     if speaker_single:
         speaker = tuple(speaker_single)
     elif len(center_rgb) >= 3:
@@ -252,7 +257,24 @@ def _fallback_lighting(devices, rom, title):
         speaker = tuple(center_single)
     else:
         speaker = tuple(left + right)
-    return Lighting(source, tuple(left), tuple(right), speaker)
+    playfield_singles = [pixel for device, pixel in singles if not _auxiliary_light(device.name)]
+    ambient = tuple(playfield_complete) + tuple(playfield_singles)
+    if not (left or right or speaker or ambient):
+        return Lighting("")
+    return Lighting(source, tuple(left), tuple(right), speaker, ambient)
+
+def _playfield_ambient(devices):
+    """A combined playfield show for undercab/topper/backboard strips on any SPIKE 2 table."""
+    lamps = [d for d in devices if d.kind == LED and d.number]
+    complete = [(name, channels) for name, channels in pixels(lamps) if not _auxiliary_light(name)]
+    used = {number for _, channels in complete for number in channels.values()}
+    unused = list({d.number: d for d in reversed(lamps) if d.number not in used}.values())[::-1]
+    singles = [_named_pixel(device, index) for index, device in enumerate(unused)
+               if not _auxiliary_light(device.name)]
+    ambient = tuple(channels for _, channels in complete) + tuple(singles)
+    if not ambient:
+        return (), ""
+    return ambient, "playfield RGB lights" if complete else "playfield lamps"
 
 
 def lighting(devices, *, blades_fitted=True, rom="", title=""):
@@ -282,12 +304,16 @@ def lighting(devices, *, blades_fitted=True, rom="", title=""):
     if blades_fitted and blades["L"] and blades["R"]:
         left, right = (tuple(channels for _, channels in sorted(blades[side], key=lambda item: item[0]))
                        for side in "LR")
-        return Lighting("expression lighting", left, right, speaker)
+        return Lighting("expression lighting", left, right, speaker, left + right)
     if speaker:
-        return Lighting("speaker lights", speaker, speaker, speaker)
+        return Lighting("speaker lights", speaker, speaker, speaker, speaker)
     fallback = _fallback_lighting(devices, rom, title)
     if fallback.source:
         return fallback
+    if rom:
+        ambient, source = _playfield_ambient(devices)
+        if ambient:
+            return Lighting(source, (), (), (), ambient)
     return Lighting("")
 
 class Zones:
@@ -682,18 +708,6 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                 if value is not None:
                     mechanical += value != "0"
                     cells[column] = value
-            elif rgb and (side := strip_role(name)):
-                strip = getattr(lights, side)
-                if strip and (machine is None or strip_plugin):
-                    area = kind in ("ledstrip", "ws2811strip")
-                    ring = side == "speaker"
-                    if machine is None and not strip_plugin:
-                        cells[column] = LampZones.rules(strip, SIDE_ZONES if area and not ring else 1,
-                                                        area=area, percent=SPEAKER_PERCENT if ring else 100)
-                    else:
-                        cells[column] = zones.rules(strip, SIDE_ZONES if area and not ring else 1, area=area,
-                                                    percent=SPEAKER_PERCENT if ring else 100)
-                    strips += 1
             elif matrix_rules and matrix_panel and name.casefold() == matrix_panel[0].casefold():
                 current = cells[column] or ""
                 existing = [rule for rule in current.split("/") if rule.strip() and rule.strip() != "0"]
@@ -703,6 +717,18 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                 cells[column] = "/".join([*existing, *(f"{rule} L{layer + index}"
                                                          for index, rule in enumerate(matrix_rules))])
                 matrix += 1
+            elif rgb and (side := strip_role(name)):
+                strip = getattr(lights, side)
+                if strip and (machine is None or strip_plugin):
+                    area = kind in ("ledstrip", "ws2811strip")
+                    ring = side == "speaker"
+                    parts = SIDE_ZONES if area else 1
+                    percent = SPEAKER_PERCENT if ring else 100
+                    if machine is None and not strip_plugin:
+                        cells[column] = LampZones.rules(strip, parts, area=area, percent=percent)
+                    else:
+                        cells[column] = zones.rules(strip, parts, area=area, percent=percent)
+                    strips += 1
         row = ",".join([rom, *("0" if cell is None else cell for cell in cells)])
         own = [index for index, name, _ in ini.rows if name.casefold() == rom.casefold()]
         if own:

@@ -548,6 +548,63 @@ def test_hardware_compatibility_classification_and_warning(tmp_path):
     assert any("Room Lights" in warning for warning in assessment.warnings)
 
 
+def test_cabinet_compatibility_exposes_detected_toys_for_preview(tmp_path):
+    legacy_root = tmp_path / "LegacyCabinet"
+    cfg, _ini_dir = _write_legacy_dof(legacy_root)
+
+    compat = dof_migration.analyze_cabinet_compatibility(cfg / "Cabinet.xml")
+
+    assert compat.parse_error == ""
+    assert compat.toy_count == 3
+    assert compat.cabinet_info is not None
+    assert compat.cabinet_info.controllers == {"Main Pinscape", "Teensy"}
+    assert [(toy.name, toy.position) for toy in compat.cabinet_info.toys] == [
+        ("PF Left", "left"),
+        ("PF Right", "right"),
+        ("Undercab", "undercab"),
+    ]
+
+
+class _RecordingCanvas:
+    def __init__(self):
+        self.calls = []
+
+    def delete(self, *args):
+        self.calls.append(("delete", args, {}))
+
+    def create_rectangle(self, *args, **kwargs):
+        self.calls.append(("rectangle", args, kwargs))
+
+    def create_polygon(self, *args, **kwargs):
+        self.calls.append(("polygon", args, kwargs))
+
+    def create_oval(self, *args, **kwargs):
+        self.calls.append(("oval", args, kwargs))
+
+    def create_line(self, *args, **kwargs):
+        self.calls.append(("line", args, kwargs))
+
+
+def test_cabinet_diagram_highlights_detected_and_selected_lighting():
+    from spike2_vpx import dof
+
+    canvas = _RecordingCanvas()
+    dof.draw_cabinet_diagram(canvas, 155, 142, {"left", "speaker", "undercab"}, selected="left")
+
+    assert canvas.calls[0] == ("delete", ("all",), {})
+    ovals = [call for call in canvas.calls if call[0] == "oval"]
+    lines = [call for call in canvas.calls if call[0] == "line"]
+    assert len(ovals) == 20  # 9 pixels per side strip and two speaker rings
+    assert ovals[0][2]["fill"] == "#79ddc5"  # selected left strip
+    assert ovals[9][2]["outline"] == "#6ca6d8"  # detected speaker ring
+    assert ovals[10][2]["fill"] == "#48566a"  # right strip not detected
+    assert [line[2]["fill"] for line in lines] == ["#48566a", "#48566a", "#6ca6d8"]
+
+    tiny = _RecordingCanvas()
+    dof.draw_cabinet_diagram(tiny, 30, 30, {"left"})
+    assert tiny.calls == [("delete", ("all",), {})]
+
+
 # ----------------------------------------- Setup, Diagnostics, and Uninstall
 
 
@@ -796,6 +853,15 @@ def test_dof_page_controls_follow_import_and_rollback_state(tmp_path, monkeypatc
         assert page.runtime_summary.get()
         assert page.diagnostics_button.instate(["!disabled"])
         assert page.open_folder_button.instate(["disabled"])
+        legacy_cab = page.assessment.legacy_sources[0].cabinet_path
+        assert page.cabinet_path.get() == str(legacy_cab)
+        assert [(toy.name, toy.position) for toy in page.toys] == [
+            ("PF Left", "left"),
+            ("PF Right", "right"),
+            ("Undercab", "undercab"),
+        ]
+        assert len(page.inventory.get_children()) == 3
+        assert "2 configured controller(s) · 3 configured toy(s)." in page.cabinet_status.get()
         page.open_folder_button.invoke()
         assert opened_folders == []
         assert page.open_legacy_folder_button.instate(["!disabled"])
@@ -809,6 +875,8 @@ def test_dof_page_controls_follow_import_and_rollback_state(tmp_path, monkeypatc
         assert page.assessment.state == "Ready — native DOF"
         assert page.repair_button.instate(["!disabled"])
         assert page.rollback_button.instate(["!disabled"])
+        assert page.cabinet_path.get() == str(ctx.effective_config_dir / "Cabinet.xml")
+        assert len(page.toys) == 3
         page.open_folder_button.invoke()
         assert opened_folders[-1] == ctx.effective_config_dir
     finally:

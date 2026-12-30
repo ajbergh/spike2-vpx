@@ -13,6 +13,41 @@ OVERWRITE_WARNING = ("WARNING: an updated INI file replaces the whole file in VP
                      "not carried over. A backup is saved under .spike2vpx-dof-backup.")
 
 
+def draw_cabinet_diagram(canvas, width, height, active, selected=""):
+    """Draw the simple cabinet outline with detected lighting positions highlighted."""
+    canvas.delete("all")
+    if min(width, height) < 40:
+        return
+    center, top, bottom = width / 2, 17, height - 12
+    half = min(49, width / 3)
+    back = top + (bottom - top) * 0.27
+    outline = "#677d95"
+    canvas.create_rectangle(center - half, top, center + half, back, outline=outline, width=2)
+    canvas.create_polygon(
+        center - half, back + 6, center + half, back + 6,
+        center + half + 10, bottom, center - half - 10, bottom,
+        fill="", outline=outline, width=2,
+    )
+
+    def color(position):
+        if position == selected:
+            return "#79ddc5"
+        return "#6ca6d8" if position in active else "#48566a"
+
+    for side, position in ((-1, "left"), (1, "right")):
+        for index in range(9):
+            x = center + side * (half - 8 + index)
+            y = back + 13 + index * (bottom - back - 24) / 8
+            canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill=color(position), outline="")
+        x, y = center + side * half * 0.56, (top + back) / 2
+        canvas.create_oval(x - 7, y - 7, x + 7, y + 7, outline=color("speaker"), width=3)
+    canvas.create_line(center - 20, top - 7, center + 20, top - 7, fill=color("topper"), width=4)
+    canvas.create_line(center - half + 12, back + 11, center + half - 12, back + 11,
+                       fill=color("back"), width=3)
+    canvas.create_line(center - half - 4, bottom + 5, center + half + 4, bottom + 5,
+                       fill=color("undercab"), width=4)
+
+
 class DofPage:
     def __init__(self, root, page, *, setup, on_changed=None):
         self.root = root
@@ -74,8 +109,10 @@ class DofPage:
         ttk.Label(status_panel, textvariable=self.runtime_warnings, style="Unsaved.TLabel",
                   wraplength=680, justify="left").grid(row=2, column=0, sticky="w", pady=(4, 0))
 
+        self._build_cabinet_preview(section)
+
         actions = ttk.Frame(section)
-        actions.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        actions.grid(row=4, column=0, sticky="ew", pady=(8, 0))
         self.import_button = ttk.Button(
             actions, text="Import existing configuration…",
             command=lambda: self.open_migration_dialog(mode="import"),
@@ -91,7 +128,7 @@ class DofPage:
         self.repair_button.pack(side="left", padx=(6, 0))
 
         actions_row2 = ttk.Frame(section)
-        actions_row2.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        actions_row2.grid(row=5, column=0, sticky="ew", pady=(6, 0))
         self.rollback_button = ttk.Button(
             actions_row2, text="Roll back migration…", command=self.rollback_migration_action,
         )
@@ -114,7 +151,7 @@ class DofPage:
         self.refresh_status_button.pack(side="left", padx=(6, 0))
 
         launch = ttk.LabelFrame(section, text="SPIKE 2 launch rules", padding=8)
-        launch.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        launch.grid(row=6, column=0, sticky="ew", pady=(10, 0))
         self.rom_only = tk.BooleanVar(value=self.setup.settings.get("dof_rom_only") is True)
         self.rom_only_check = ttk.Checkbutton(
             launch, text="Generate ROM-only DOF rules for SPIKE 2 games",
@@ -128,6 +165,41 @@ class DofPage:
                  "copy; your DirectOutput files are not changed.",
             style="Hint.TLabel", wraplength=680, justify="left",
         ).pack(anchor="w", pady=(4, 0))
+
+    def _build_cabinet_preview(self, parent):
+        panel = ttk.LabelFrame(parent, text="Detected DOF cabinet", padding=8)
+        panel.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        panel.columnconfigure(0, weight=1)
+        self.toys = []
+        self.controllers = set()
+        self.cabinet_path = tk.StringVar(value="No Cabinet.xml detected")
+        self.cabinet_summary = "The detected cabinet lighting and toys will appear here."
+        self.cabinet_status = tk.StringVar(value=self.cabinet_summary)
+        ttk.Label(panel, textvariable=self.cabinet_path, wraplength=680,
+                  style="Hint.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        inventory = ttk.Frame(panel)
+        inventory.grid(row=1, column=0, sticky="nsew", padx=(0, 10))
+        self.inventory = ttk.Treeview(
+            inventory,
+            columns=("kind", "pixels"),
+            show="tree headings",
+            height=5,
+            selectmode="browse",
+        )
+        for column, title, width in (("#0", "Configured toy", 171), ("kind", "Type", 114),
+                                     ("pixels", "Pixels", 50)):
+            self.inventory.heading(column, text=title)
+            self.inventory.column(column, width=width, minwidth=40, stretch=column != "pixels")
+        scroll = ttk.Scrollbar(inventory, orient="vertical", command=self.inventory.yview)
+        self.inventory.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.inventory.pack(side="left", fill="both", expand=True)
+        self.inventory.bind("<<TreeviewSelect>>", self.select_toy)
+        self.diagram = tk.Canvas(panel, width=155, height=142, bg="#1b2330", highlightthickness=0)
+        self.diagram.grid(row=1, column=1, sticky="nsew")
+        self.diagram.bind("<Configure>", self.select_toy)
+        ttk.Label(panel, textvariable=self.cabinet_status, style="Hint.TLabel", wraplength=680,
+                  justify="left").grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
     def toggle_rom_only(self):
         enabled = bool(self.rom_only.get())
@@ -210,7 +282,68 @@ class DofPage:
         self.setup.dof_assessment = assessment
         self.runtime_summary.set(f"{assessment.state} — {assessment.detail}")
         self.runtime_warnings.set("\n".join(assessment.warnings))
+        self._update_cabinet_preview(assessment)
         self._update_buttons()
+
+    @staticmethod
+    def _cabinet_compatibility(assessment):
+        native = assessment.native_compatibility
+        if native is not None and native.cabinet_path is not None:
+            return native
+        for source in assessment.legacy_sources:
+            if source.compatibility.cabinet_path is not None:
+                return source.compatibility
+        return native
+
+    def _update_cabinet_preview(self, assessment):
+        self.inventory.delete(*self.inventory.get_children())
+        self.toys = []
+        self.controllers = set()
+        compat = self._cabinet_compatibility(assessment)
+        if compat is None or compat.cabinet_path is None:
+            self.cabinet_path.set("No Cabinet.xml detected")
+            self.cabinet_summary = "No DOF cabinet configuration detected. Import a legacy config or browse a source folder."
+            self.cabinet_status.set(self.cabinet_summary)
+            self.draw_cabinet()
+            return
+        self.cabinet_path.set(str(compat.cabinet_path))
+        if compat.parse_error:
+            self.cabinet_summary = f"Could not read the DOF cabinet configuration. {compat.parse_error}"
+            self.cabinet_status.set(self.cabinet_summary)
+            self.draw_cabinet()
+            return
+        info = compat.cabinet_info
+        self.toys = list(info.toys) if info is not None else []
+        self.controllers = set(info.controllers) if info is not None else set()
+        for index, toy in enumerate(self.toys):
+            self.inventory.insert("", "end", iid=str(index), text=toy.name,
+                                  values=(toy.kind, toy.pixels or "—"))
+        self.cabinet_summary = (f"{len(self.controllers)} configured controller(s) · "
+                                f"{len(self.toys)} configured toy(s).")
+        self.select_toy()
+
+    def select_toy(self, _event=None):
+        selection = self.inventory.selection()
+        try:
+            toy = self.toys[int(selection[0])] if selection and self.toys else None
+        except (ValueError, IndexError):
+            toy = None
+        text = self.cabinet_summary
+        if toy and toy.controller:
+            controller = toy.controller
+            if controller not in self.controllers:
+                controller += " (absent from Cabinet.xml)"
+            text += f" Controller for {toy.name}: {controller}."
+        self.cabinet_status.set(text)
+        self.draw_cabinet(
+            toy.position if toy and (not toy.controller or toy.controller in self.controllers) else ""
+        )
+
+    def draw_cabinet(self, selected=""):
+        canvas = self.diagram
+        active = {toy.position for toy in self.toys
+                  if toy.position and (not toy.controller or toy.controller in self.controllers)}
+        draw_cabinet_diagram(canvas, canvas.winfo_width(), canvas.winfo_height(), active, selected)
 
     def refresh(self):
         """Assess now, on the calling thread."""

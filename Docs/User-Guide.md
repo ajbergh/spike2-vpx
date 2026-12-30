@@ -447,7 +447,10 @@ For a cabinet with an existing DirectOutput setup:
 
 The import copies your configuration into
 `%APPDATA%\VPinballX\10.9\directoutputconfig\` and leaves the original
-DirectOutput files unchanged. See the
+DirectOutput files unchanged. The **Detected DOF cabinet** panel on the DOF tab
+lists the configured toys and shows the detected left/right strips, speaker
+rings, topper, backboard and undercab lighting on a simple cabinet diagram;
+select a toy to highlight its position and controller. See the
 [DOF setup and migration guide](DOF-Migration-Guide.md) for backups, rollback
 and troubleshooting.
 
@@ -462,7 +465,15 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   parts a side. Continuous numbered blade chains (such as 96 pixels numbered
   1–96) are split into left and right 48-pixel halves. A game without blades
   uses its speaker lights. A game with neither keeps your own strip rules. The
-  speaker ring follows the speaker lights, at 25% intensity.
+  speaker ring follows the speaker lights, at 25% intensity; an addressable ring
+  is split into zones like the side strips.
+- **Other addressable strips** named undercab, topper, backboard, rear, apron
+  or any other strip name follow the same show on every SPIKE 2 table. Left or
+  right names follow that side's lighting; the other strips use the combined
+  playfield show. On tables without Expression Lighting or speaker lights, the
+  side strips keep your rules while undercab/topper/backboard strips still
+  follow the table's playfield RGB lights and named lamps. Matrix and flasher
+  outputs keep their own rules.
 - **Smooth strip brightness and fades** use the **SPIKE 2 VPX cabinet strips**
   plugin, which reads the game's lamp levels and sends brightness-scaled DOF
   events. If the plugin cannot be installed, direct Native DOF rules use VPMU
@@ -475,10 +486,12 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   on the left and right drive the side strips. Named speaker lamps are preferred
   for the speaker ring; otherwise center/playfield RGB lights or center lamps are
   used. If a table has no playfield RGB groups, named left/right lamps are used
-  with their color words (or a rotating palette). Parenthesized letter inserts
-  such as `BEAT(L)EMANIA` are not mistaken for left/right cues. Games with real
-  Expression Lighting or speaker lights use those first; other games keep their
-  own strip rules.
+  with their color words (or a rotating palette). Any leftover playfield RGB
+  groups and named lamps feed the ambient undercab/topper/backboard strips, so
+  all of the table's addressable outputs share the show. Parenthesized letter
+  inserts such as `BEAT(L)EMANIA` are not mistaken for left/right cues. Games
+  with real Expression Lighting or speaker lights use those first; other games
+  keep their own strip rules.
 - **Flippers, slingshots, pop bumpers, shaker, knocker, gear, fan and cabinet
   buttons** follow the game's own coils and button lamps, for outputs named that
   way in your configuration. Power and timing come from your existing rule,

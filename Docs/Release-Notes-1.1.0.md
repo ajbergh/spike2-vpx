@@ -69,7 +69,12 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   Aerosmith, Guardians of the Galaxy, Iron Maiden, The Beatles, The Munsters,
   Black Knight: Sword of Rage, Stranger Things, Teenage Mutant Ninja Turtles,
   Avengers: Infinity Quest and The Mandalorian) generate temporary cabinet and
-  speaker lighting from their playfield RGB lights or named table lamps.
+  speaker lighting from their playfield RGB lights or named table lamps. Left
+  and right strips follow each side, all named lamps feed the combined show,
+  other addressable strips (undercab, topper, backboard) follow it too, and
+  addressable speaker rings are split into multiple zones. Every other SPIKE 2
+  table also drives its addressable undercab/topper/backboard strips from the
+  playfield lights while leaving its authored side and speaker rules alone.
 - SPIKE 2 strips keep the plugin-driven brightness scaling for smooth lamp-level
   fades, including speaker RGB and the 25% speaker ring. A direct Native DOF
   `L`-event condition fallback with a 120 ms fade is used if the strip plugin
@@ -77,6 +82,10 @@ VPMU-only, and the bundled catalog remains the offline fallback.
 - Mechanical and button outputs keep configured power, pulse timing and DOF
   variables; condition polarity is preserved, explicit `0` entries remain
   disabled, and outputs without an authored row are mapped.
+- The DOF tab again shows a **Detected DOF cabinet** panel with the configured
+  toy list and a simple cabinet diagram highlighting detected strips, speaker
+  rings, topper, backboard and undercab lighting. Selecting a toy shows its
+  controller and highlights its position.
 - Matrix words and lamp captions use the ROM's lamp positions/references and
   installed DOF letter shapes; the shapes XML and bitmap are staged for the
   launch. A new **Generate ROM-only DOF rules for SPIKE 2 games** option on the
