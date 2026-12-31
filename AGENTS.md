@@ -9,3 +9,12 @@
 - For installer changes run scripts/build-windows-installer.ps1 (CMake, Visual C++, Inno Setup 6.3+ in the 6.x series). Pull requests run the Windows installer workflow and the Windows tests in .github/workflows/test.yml. Report unavailable tests and skips honestly; never weaken tests just to pass CI.
 - Add regression tests and update affected documentation. Review git status, git diff, git diff --check and staged changes. Include manual test environment and limitations in the PR.
 - Never submit secrets, sensitive logs, proprietary firmware, SD-card images, unlicensed tables/artwork, extracted media, generated installers or local environments. Follow LICENSE and LEGAL.md. Do not send sensitive data to AI services. Use isolated test machines and obtain explicit permission before touching cabinet setup, registry, legacy WSL installations or application state.
+
+## Delegation
+- Decide whether to delegate before you read any code.
+- Broad searches (where something is handled, every caller of a function): launch a `scout`.
+- A change that touches more than three files: launch a `worker` with the goal; don't read those files first.
+- Independent parts: one subagent each, launched in parallel.
+- A quick lookup in one file or a one-line edit: do it yourself.
+- Don't redo a subagent's work to check it; read only the lines its report cites.
+- You keep the decisions and write the final answer.
