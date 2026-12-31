@@ -624,7 +624,8 @@ def test_prepare_dof_passes_the_tables_led_levels(player, tmp_path, monkeypatch)
     base = tmp_path / "dof-base"
     base.mkdir()
     monkeypatch.setattr(dof_migration, "resolve_vpx_10_9_context",
-                        lambda **_: type("Context", (), {"effective_base_dir": base})())
+                        lambda **_: type("Context", (), {"effective_base_dir": base,
+                                                                  "libdof_reads_fallbacks": True})())
     folder = tmp_path / "vpmu"
     folder.mkdir()
     monkeypatch.setattr(standalone, "vpmu_paths", lambda *_: (folder,))
@@ -640,7 +641,7 @@ def test_prepare_dof_passes_the_tables_led_levels(player, tmp_path, monkeypatch)
                        vpmu.RomSet("godz_116", "godzilla_le", "1.16.0", {}),
                        tmp_path / "godz_116.zip", game=game)
     assert calls and calls[0]["rail_percent"] == 55 and calls[0]["speaker_percent"] == 0
-    assert calls[0]["row_rom"] == "godz_116"
+    assert calls[0]["row_rom"] == "godz_116" and calls[0]["fallbacks"] is True
     player.prepare_dof(temporary, tmp_path / "VPinballX_BGFX64.exe", "",
                        vpmu.RomSet("godz_116", "godzilla_le", "1.16.0", {}),
                        tmp_path / "godz_116.zip", game=game, runtime_set="godz_116s")

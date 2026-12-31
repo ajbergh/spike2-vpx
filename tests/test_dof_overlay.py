@@ -115,9 +115,11 @@ def test_strip_parts_get_an_event_per_color_and_share_them():
                             "zone 30016 25 300,301,302 303,304,305\n")
 
 
-def test_spike2_strips_keep_faded_plugin_zones_with_direct_lamp_fallback(tmp_path):
-    base = tmp_path / "base/directoutputconfig"
+@pytest.mark.parametrize("layout", ["directoutputconfig", "Config", ""])
+def test_spike2_strips_keep_faded_plugin_zones_with_direct_lamp_fallback(tmp_path, layout):
+    base = tmp_path / "base" / layout
     base.mkdir(parents=True)
+    (base / "GlobalConfig_B2SServer.xml").write_text("<GlobalConfig />", encoding="utf-8")
     (base / "Cabinet.xml").write_text(
         "<Cabinet><Toys><LedStrip><Name>Speaker Ring</Name></LedStrip><LedWizEquivalent><LedWizNumber>30"
         "</LedWizNumber><Outputs><LedWizEquivalentOutput><OutputName>Speaker Ring</OutputName>"
@@ -128,7 +130,7 @@ def test_spike2_strips_keep_faded_plugin_zones_with_direct_lamp_fallback(tmp_pat
 
     def build(out, **options):
         dof_overlay.build(tmp_path / out, tmp_path / "base", "mtlr_105h", "metallica_spike",
-                          lambda: devices, **options)
+                          lambda: devices, fallbacks=True, **options)
         return tmp_path / out
 
     out = build("with")
@@ -309,7 +311,8 @@ def test_launch_points_only_the_private_profile_at_the_session_copy(tmp_path, mo
     cabinet(base, ["Flipper Left"])
     (base / "directoutputconfig30.ini").write_text("[Config DOF]\nother,E1\n")
     monkeypatch.setattr(dof_migration, "resolve_vpx_10_9_context",
-                        lambda **_: SimpleNamespace(effective_base_dir=tmp_path / "base"))
+                        lambda **_: SimpleNamespace(effective_base_dir=tmp_path / "base",
+                                                    libdof_reads_fallbacks=False))
     archive = tmp_path / "mtlr_105h.zip"
     with ZipFile(archive, "w") as package:
         package.writestr("game", game_program())

@@ -59,8 +59,9 @@ shows its controller.
 | **Ready — native DOF** | The configuration, plugin and `libdof` were found and the plugin is enabled. Hardware is not tested until a table runs. |
 | **Legacy DOF detected** | There is no VPX 10.9 configuration yet, and an existing one can be imported. |
 | **Repair required** | The configuration is incomplete, or VPX's DOF plugin files or dependencies are missing. |
+| **VPX update required** | The configuration is in a folder this VPX build does not read. Update to build 7339 or later. |
 | **DOF plugin disabled** | The configuration is valid but `[Plugin.DOF]` is not enabled. |
-| **Configuration conflict** | Settings in `VPinballX.ini` conflict, such as a `DOFPath` pointing at `directoutputconfig` itself. |
+| **Configuration conflict** | Settings in `VPinballX.ini` conflict, such as both B2S plugins being enabled, or, before VPX build 7339, a `DOFPath` pointing at `directoutputconfig` itself. |
 | **Hardware compatibility warning** | `Cabinet.xml` names a controller `libdof` cannot drive. |
 | **Native configuration missing** / **Native DOF plugin detected** | VPX has the plugin but there is no configuration. |
 | **Not configured** | Nothing to set up yet. |
@@ -93,8 +94,15 @@ DOFPath =
 
 - With `DOFPath` empty, VPX 10.9 uses `%APPDATA%\VPinballX\10.9` as the base and
   `libdof` loads `directoutputconfig\GlobalConfig_B2SServer.xml` under it.
-- A custom `DOFPath` must be the **parent** of `directoutputconfig\`, not the
-  folder itself.
+- From VPX build 7339, `libdof` uses the first of `directoutputconfig\`,
+  `Config\` and `DOFPath` itself that holds `GlobalConfig_B2SServer.xml`, and
+  the app follows the same order. `DOFPath` can therefore point at an existing
+  DirectOutput folder or its `Config` folder.
+- Before build 7339, `libdof` reads only `directoutputconfig\` under
+  `DOFPath`, so a custom `DOFPath` must be its **parent**.
+- Import, repair and refresh write only to `directoutputconfig\`. When VPX reads
+  its configuration from `Config\` or from `DOFPath` itself, the app shows it and
+  does not replace it.
 - The app also reads a portable `VPinballX.ini` beside the player and an
   explicit `-Ini <path>` in **VPX launch arguments**.
 - Migration changes only `[Plugin.DOF]` in the VPX INI.

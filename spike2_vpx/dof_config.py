@@ -128,6 +128,23 @@ def _expand_dof_path(raw, folder, variables):
     return candidate if candidate.is_absolute() else folder / candidate
 
 
+def config_folder(base, *, fallbacks=True):
+    """The folder libdof reads under DOFPath, in libdof's own search order.
+
+    libdof takes the first of these holding GlobalConfig_B2SServer.xml and otherwise
+    defaults to directoutputconfig. Its last resort, relative to VPX's working
+    directory, is not followed here. Without *fallbacks* (an older libdof), only
+    directoutputconfig is read.
+    """
+    base = Path(base)
+    if not fallbacks:
+        return base / "directoutputconfig"
+    for folder in (base / "directoutputconfig", base / "Config", base):
+        if (folder / "GlobalConfig_B2SServer.xml").is_file():
+            return folder
+    return base / "directoutputconfig"
+
+
 def find_cabinet(dof_dirs):
     """Look for DOF's configured cabinet, then for a conventional Cabinet.xml."""
     default_files = []
