@@ -44,6 +44,9 @@ constexpr double ATTACK_SECONDS = 0.030;
 constexpr double RELEASE_SECONDS = 0.250;
 // A long stall (loading, alt-tab) should not jump an envelope straight to its target.
 constexpr double MAX_FRAME_SECONDS = 0.100;
+// A changed hue waits until it holds, then fades the old colour out before the new one attacks.
+constexpr double COLOUR_HOLD_SECONDS = 0.060;
+constexpr double COLOUR_FADE_SECONDS = 0.050;
 
 struct Pixel { uint32_t lamp[3]; };
 struct Zone {
@@ -51,6 +54,9 @@ struct Zone {
    int percent;
    std::vector<Pixel> pixels;
    int colour = -1;
+   int candidateColour = -1;
+   double candidateSeconds = 0.0;
+   int nextColour = -1;
    double brightness = 0.0;
 };
 struct B2SEvent { uint8_t type; int32_t index; int32_t value; };
@@ -123,6 +129,12 @@ static double approachLevel(double current, int target, double seconds)
    if (target < current)
       return std::max<double>(target, current - change / RELEASE_SECONDS);
    return current;
+}
+
+// Fade the old colour out over a short fixed span when the hue changes.
+static double fadeLevel(double current, double seconds)
+{
+   return std::max(0.0, current - 255.0 * std::max(0.0, seconds) / COLOUR_FADE_SECONDS);
 }
 
 // zone <first E number> <brightness percent> <red,green,blue lamp numbers>...
@@ -207,13 +219,55 @@ static void update(bool refresh, double seconds)
       int targetColour, targetValue;
       zoneColour(levels.data(), static_cast<int>(zone.pixels.size()), zone.percent,
          targetColour, targetValue);
-      if (targetColour >= 0)
+      if (zone.nextColour >= 0) {
+         zone.brightness = fadeLevel(zone.brightness, seconds);
+         if (zone.brightness <= 0.0) {
+            zone.brightness = 0.0;
+            zone.colour = zone.nextColour;
+            zone.nextColour = -1;
+         }
+      } else if (targetColour == zone.colour) {
+         zone.candidateColour = -1;
+         zone.candidateSeconds = 0.0;
+         zone.brightness = approachLevel(zone.brightness, targetValue, seconds);
+      } else if (targetColour < 0) {
+         zone.candidateColour = -1;
+         zone.candidateSeconds = 0.0;
+         zone.brightness = approachLevel(zone.brightness, 0, seconds);
+         if (zone.brightness == 0.0)
+            zone.colour = -1;
+      } else if (zone.colour < 0) {
+         zone.candidateColour = -1;
+         zone.candidateSeconds = 0.0;
          zone.colour = targetColour;
-      zone.brightness = approachLevel(zone.brightness, targetValue, seconds);
+         zone.brightness = approachLevel(zone.brightness, targetValue, seconds);
+      } else {
+         // Keep the old hue until the new one holds, then fade it out before switching.
+         if (zone.candidateColour == targetColour)
+            zone.candidateSeconds += seconds;
+         else {
+            zone.candidateColour = targetColour;
+            zone.candidateSeconds = seconds;
+         }
+         if (zone.candidateSeconds >= COLOUR_HOLD_SECONDS) {
+            zone.nextColour = targetColour;
+            zone.candidateColour = -1;
+            zone.candidateSeconds = 0.0;
+            zone.brightness = fadeLevel(zone.brightness, seconds);
+            if (zone.brightness <= 0.0) {
+               zone.brightness = 0.0;
+               zone.colour = zone.nextColour;
+               zone.nextColour = -1;
+            }
+         }
+      }
       int value = std::clamp(static_cast<int>(std::lround(zone.brightness)), 0, 255);
       if (value == 0) {
          zone.brightness = 0.0;
-         if (targetColour < 0)
+         if (zone.nextColour >= 0) {
+            zone.colour = zone.nextColour;
+            zone.nextColour = -1;
+         } else if (targetColour < 0)
             zone.colour = -1;
       }
       for (int i = 0; i < COLOURS; i++) {
@@ -290,6 +344,12 @@ extern "C" __declspec(dllexport) void Spike2LightsZoneColour(const uint8_t* leve
 extern "C" __declspec(dllexport) double Spike2LightsSmooth(double current, int target, double seconds)
 {
    return approachLevel(current, target, seconds);
+}
+
+// For the tests: one short colour-change fade step without a player.
+extern "C" __declspec(dllexport) double Spike2LightsColourFade(double current, double seconds)
+{
+   return fadeLevel(current, seconds);
 }
 
 MSGPI_EXPORT void MSGPIAPI Spike2LightsPluginLoad(const uint32_t sessionId, const MsgPluginAPI* api)

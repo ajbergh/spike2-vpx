@@ -490,8 +490,9 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   outputs keep their own rules.
 - **Smooth strip brightness and fades** use the **SPIKE 2 VPX cabinet strips**
   plugin, which reads the game's lamp levels and sends brightness-scaled DOF
-  events. If the plugin cannot be installed, direct Native DOF rules use VPMU
-  lamp (`L`) conditions as a fallback with a short 120 ms fade.
+  events with a quick attack, a slower fall-off, and a short fade when the
+  selected hue changes. If the plugin cannot be installed, direct Native DOF
+  rules use VPMU lamp (`L`) conditions as a fallback with a short 120 ms fade.
 - **Classic tables without Expression Lighting lamps** derive temporary
   cabinet and speaker lighting from the game's own playfield LED codes. For
   Batman 66, Aerosmith, Guardians of the Galaxy, Iron Maiden, The Beatles, The

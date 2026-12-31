@@ -175,6 +175,54 @@ def test_attack_and_release_envelopes(tmp_path):
     finally:
         dll.Spike2LightsPluginUnload()
 
+@needs_dll
+def test_colour_hysteresis_and_short_fade(tmp_path):
+    dll = c.CDLL(str(DLL))
+    fade = dll.Spike2LightsColourFade
+    fade.restype = c.c_double
+    fade.argtypes = [c.c_double, c.c_double]
+    assert fade(255.0, 0.025) == pytest.approx(127.5)
+    assert fade(255.0, 0.050) == pytest.approx(0.0)
+    assert fade(100.0, 10.0) == pytest.approx(0.0)
+    assert fade(40.0, -1.0) == pytest.approx(40.0)
+
+    zones = tmp_path / "zones.txt"
+    zones.write_text("zone 30000 100 1,2,3\n")
+    host = Host(zones, {1: 0, 2: 0, 3: 0})
+    dll.Spike2LightsPluginLoad(1, c.byref(host.api))
+    try:
+        host.emit("VPX", "OnGameStart:1")
+        assert host.frame() == {}
+        host.levels.update({1: 255})
+        wait_for(host, {30000: 255})  # red
+
+        # A hue that does not hold keeps the old colour and does not flicker.
+        host.levels.update({1: 0, 3: 255})
+        assert host.frame(0.016) == {}
+        host.levels.update({1: 255, 3: 0})
+        assert host.frame(0.016) == {}
+
+        host.levels.update({1: 0, 3: 255})  # blue now persists
+        events = []
+        deadline = time.monotonic() + 1.5
+        seen = {}
+        while time.monotonic() < deadline:
+            frame = host.frame(0.016)
+            seen.update(frame)
+            events.extend(frame.items())
+            if seen.get(30000) == 0 and seen.get(30005) == 255:
+                break
+        else:
+            raise AssertionError(f"colour change did not settle: {seen}")
+
+        assert any(index == 30000 and 0 < value < 255 for index, value in events)
+        last_red = max(position for position, (index, _) in enumerate(events) if index == 30000)
+        first_blue = min(position for position, (index, _) in enumerate(events) if index == 30005)
+        assert last_red < first_blue  # fade the old hue out before lighting the new one
+    finally:
+        dll.Spike2LightsPluginUnload()
+
+
 
 @needs_dll
 def test_solenoid_lights_and_tables_that_only_switch_them(tmp_path):
