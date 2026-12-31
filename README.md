@@ -36,7 +36,8 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   with a saved revert, sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9,
   and plays in [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
 - Drives [cabinet lighting and toys](Docs/User-Guide.md#expression-lighting-and-toys-from-the-game)
-  from SPIKE 2 games through DOF, and light strips from Tales of the Arabian
+  from SPIKE 2 games through DOF, with per-table rail and speaker LED levels,
+  and light strips from Tales of the Arabian
   Nights, Pulp Fiction, Cactus Canyon and
   [Rick and Morty's speakers](Docs/User-Guide.md#strip-lighting-on-other-machines).
 - Helps with a [table made for another version](Docs/User-Guide.md#tables-made-for-another-version)

@@ -39,6 +39,8 @@ class Game:
     imported_set: str = ""
     vpmu_original: str = ""
     source_card: str = ""
+    speaker_led_level: int = dof_overlay.SPEAKER_PERCENT
+    rail_led_level: int = dof_overlay.RAIL_PERCENT
 
     @property
     def name(self):
@@ -78,6 +80,10 @@ def game_from_row(row):
     optional = {k: row[k] for k in ("image_version", "artwork", "last_played", "vpmu_table",
                                     "imported_set", "vpmu_original", "source_card")
                 if isinstance(row.get(k), str)}
+    for key in ("speaker_led_level", "rail_led_level"):
+        value = row.get(key)
+        if type(value) is int and 0 <= value <= 100:
+            optional[key] = value
     return Game(row["title"], row["image"], **optional, favorite=row.get("favorite") is True)
 
 
@@ -443,7 +449,7 @@ class Player:
             pass
         return games
 
-    def prepare_dof(self, temporary, exe, arguments, rom, archive):
+    def prepare_dof(self, temporary, exe, arguments, rom, archive, game=None):
         """Point this launch's private profile at DOF rules for the game's lights and coils.
 
         Lighting is an extra: a problem with it is logged and the game still plays.
@@ -459,12 +465,15 @@ class Player:
             spike2 = dof_overlay.follows(rom.name) is None
             strip_plugin = self.install_lights(
                 standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
-            summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
-                                        lambda: spike2_devices.read(
-                                            archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
-                                        blades_fitted=blades, strip_plugin=strip_plugin,
-                                        rom_only=spike2 and self.setup.settings.get("dof_rom_only") is True,
-                                        log=self.setup.data / "logs" / "DirectOutput.log")
+            summary = dof_overlay.build(
+                temporary / "dof", base, rom.name, rom.title,
+                lambda: spike2_devices.read(
+                    archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
+                blades_fitted=blades, strip_plugin=strip_plugin,
+                rom_only=spike2 and self.setup.settings.get("dof_rom_only") is True,
+                log=self.setup.data / "logs" / "DirectOutput.log",
+                rail_percent=game.rail_led_level if game else dof_overlay.RAIL_PERCENT,
+                speaker_percent=game.speaker_led_level if game else dof_overlay.SPEAKER_PERCENT)
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
                 if (zones := temporary / "dof" / "lights.txt").is_file():
@@ -832,7 +841,8 @@ class Player:
         with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
             if not platforms.external(rom.name) or dof_overlay.follows(rom.name):
-                self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"))
+                self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"),
+                                 game=game)
             staged_ini = Path(temporary) / "VPinballX.ini"
             before_settings = vpx.vpx_ini_values(staged_ini)
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:

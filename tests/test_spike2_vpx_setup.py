@@ -530,6 +530,58 @@ class UnsavedChangesTest(unittest.TestCase):
             self.assertFalse(any(card.winfo_exists() for card in cards))
 
 
+    def test_led_level_dialog_validates_and_saves_per_table(self):
+        from spike2_vpx.player import Game
+
+        root = self.desktop["tk"].Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        with TemporaryDirectory() as folder, patch.object(self.player, "check_again"):
+            table = Path(folder) / "table.vpx"
+            table.touch()
+            game = Game("godzilla_le", str(Path(folder) / "card.raw"), vpmu_table=str(table))
+            window = self.player(root, setup.Setup(folder, log_to_file=False))
+            self.addCleanup(window.preview_executor.shutdown, wait=False)
+            window.player.save(game)
+            window.game = window.player.library()[0]
+            window.show_game(window.game)
+            self.assertIn("Rails 100% · speakers 25%", window.light_levels_hint.cget("text"))
+
+            window.edit_light_levels()
+            dialog = next(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")
+            spinboxes = [w for w in descendants(dialog) if w.winfo_class() == "TSpinbox"]
+            self.assertEqual(len(spinboxes), 2)
+            spinboxes[0].delete(0, "end")
+            spinboxes[0].insert(0, "55")
+            spinboxes[1].delete(0, "end")
+            spinboxes[1].insert(0, "40")
+            next(w for w in descendants(dialog)
+                 if w.winfo_class() == "TButton" and w.cget("text") == "Save").invoke()
+
+            saved = window.player.library()[0]
+            self.assertEqual((saved.rail_led_level, saved.speaker_led_level), (55, 40))
+            self.assertIn("Rails 55% · speakers 40%", window.light_levels_hint.cget("text"))
+
+            window.edit_light_levels()
+            dialog = next(w for w in root.winfo_children() if w.winfo_class() == "Toplevel")
+            spinboxes = [w for w in descendants(dialog) if w.winfo_class() == "TSpinbox"]
+            spinboxes[0].delete(0, "end")
+            spinboxes[0].insert(0, "101")
+            next(w for w in descendants(dialog)
+                 if w.winfo_class() == "TButton" and w.cget("text") == "Save").invoke()
+            self.assertTrue(dialog.winfo_exists())
+            error = next(w for w in descendants(dialog)
+                         if w.winfo_class() == "TLabel" and w.cget("style") == "Unsaved.TLabel")
+            self.assertIn("between 0 and 100", error.cget("text"))
+            dialog.destroy()
+
+
     def test_game_card_status_follows_the_pairing_and_the_player(self):
         from spike2_vpx.player import Game
 

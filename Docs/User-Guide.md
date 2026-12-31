@@ -164,6 +164,19 @@ has its own `pinmame/roms` directory, VPX uses it first, so the app verifies the
 set there or hard-links the imported ZIP into it. A hard link needs both on the
 same drive.
 
+### Per-table LED light levels
+
+For a paired table, **LED light levels…** under **Prepare table** sets the
+brightness of that table's Expression Lighting rail strips and speaker lights
+from 0 to 100%. The defaults are rails 100% and speakers 25%; 0 turns a light
+off. Other addressable strips stay at full brightness. The setting is saved
+with the game in the library, included in library backups, and used by
+exported launch scripts.
+
+The levels scale the light output from
+[Expression lighting and toys from the game](#expression-lighting-and-toys-from-the-game).
+They do not change the game's own lamp values or your DirectOutput files.
+
 ### Tables made for another version
 
 A ROM set name includes its code version, so `godzilla_116` and `godzilla_117`
@@ -465,7 +478,8 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   parts a side. Continuous numbered blade chains (such as 96 pixels numbered
   1–96) are split into left and right 48-pixel halves. A game without blades
   uses its speaker lights. A game with neither keeps your own strip rules. The
-  speaker ring follows the speaker lights, at 25% intensity; an addressable ring
+  speaker ring follows the speaker lights, at 25% intensity by default (see
+  [Per-table LED light levels](#per-table-led-light-levels)); an addressable ring
   is split into zones like the side strips.
 - **Other addressable strips** named undercab, topper, backboard, rear, apron
   or any other strip name follow the same show on every SPIKE 2 table. Left or

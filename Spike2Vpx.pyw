@@ -17,8 +17,8 @@ import webbrowser
 from spike2_vpx.player import STERN_IMAGES, Player, artwork_paths, folder_images, image_version
 from spike2_vpx_setup import REQUIRED_ROWS, ROWS, Setup
 from spike2_vpx import (add_table_ui, advice, auto_pov, backglass, batch_ui, cabinet, collection, community, dof,
-                        platforms, readiness, standalone, standalone_ui, support, versions, vpmu, vpmu_display,
-                        vpmu_library, vpx)
+                        dof_overlay, platforms, readiness, standalone, standalone_ui, support, versions, vpmu,
+                        vpmu_display, vpmu_library, vpx)
 
 
 LAUNCH_STAGES = ("Checking files", "Opening VPX with VPMU")
@@ -41,6 +41,16 @@ def file_exists(path):
 def window_title():
     version = support.app_version()
     return "SPIKE 2 VPX" if version == "Source checkout" else f"SPIKE 2 VPX {version}"
+
+
+def parse_led_level(raw, label):
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Enter whole percentages between 0 and 100 for {label}.") from exc
+    if not 0 <= value <= 100:
+        raise ValueError(f"{label} must be between 0 and 100%.")
+    return value
 
 
 def configure_style(root):
@@ -334,7 +344,12 @@ class PlayerWindow:
         self.revert_pov_button.pack(side="left", padx=(8, 0))
         self.pov_hint = ttk.Label(table, style="Hint.TLabel", wraplength=420, justify="left")
         self.pov_hint.pack(anchor="w", pady=(6, 0))
-
+        lighting = ttk.Frame(table)
+        lighting.pack(fill="x", pady=(8, 0))
+        self.light_levels_button = ttk.Button(lighting, text="LED light levels…", command=self.edit_light_levels)
+        self.light_levels_button.pack(side="left")
+        self.light_levels_hint = ttk.Label(lighting, style="Hint.TLabel")
+        self.light_levels_hint.pack(side="left", padx=(8, 0))
         self.game_actions = actions = ttk.Frame(detail)
         actions.pack(fill="x", pady=(4, 8), before=image)
         self.play_button = ttk.Button(actions, style="Primary.TButton", command=self.next_game_step)
@@ -1272,6 +1287,7 @@ class PlayerWindow:
             (self.apply_vpmu_button, True),
             (self.backglass_button, has_table and not Path(self.game.vpmu_table).with_suffix(".directb2s").is_file()),
             (self.auto_pov_button, has_table and Path(self.game.vpmu_table).suffix.casefold() == ".vpx"),
+            (self.light_levels_button, has_table),
             (self.revert_pov_button, has_table and auto_pov.has_backup(self.setup.data, self.game.vpmu_table)),
             (self.export_button, has_table and self.vpmu_player_ready and Path(self.game.image).is_file()),
             (self.refresh, True),
@@ -1538,6 +1554,11 @@ class PlayerWindow:
             if has_pov else
             "Auto POV is optional and only runs when you click it. Revert POV restores a saved view."
             if game and game.vpmu_table else "Choose a table to use Auto POV."))
+        if game and game.vpmu_table:
+            self.light_levels_hint.configure(
+                text=f"Rails {game.rail_led_level}% · speakers {game.speaker_led_level}%")
+        else:
+            self.light_levels_hint.configure(text="Choose a table to set its LED levels.")
         self.show_preview(game)
         self.update_buttons()
 
@@ -1655,6 +1676,67 @@ class PlayerWindow:
             messagebox.showerror("Revert POV", str(error), parent=self.root)
 
         self.start(work, done, f"Restoring the saved view for {table.name}…", failed=failed)
+
+    def edit_light_levels(self):
+        if self.busy:
+            return
+        if not self.game or not self.game.vpmu_table:
+            messagebox.showerror("LED light levels", "Choose a table first.", parent=self.root)
+            return
+        game = self.game
+        dialog = tk.Toplevel(self.root)
+        dialog.title("LED light levels")
+        dialog.transient(self.root)
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=game.name, style="Section.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            body,
+            text=(f"Brightness for this table's cabinet lighting ({Path(game.vpmu_table).name}). "
+                  "Defaults are rails 100% and speakers 25%. 0 turns a light off."),
+            style="Hint.TLabel", wraplength=380, justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 12))
+        rail = tk.StringVar(value=str(game.rail_led_level))
+        speaker = tk.StringVar(value=str(game.speaker_led_level))
+        ttk.Label(body, text="Rail lights (%)").grid(row=2, column=0, sticky="w", pady=4)
+        rail_spin = ttk.Spinbox(body, from_=0, to=100, increment=5, textvariable=rail, width=6)
+        rail_spin.grid(row=2, column=1, sticky="w", padx=(12, 0), pady=4)
+        ttk.Label(body, text="Speaker lights (%)").grid(row=3, column=0, sticky="w", pady=4)
+        ttk.Spinbox(body, from_=0, to=100, increment=5, textvariable=speaker, width=6).grid(
+            row=3, column=1, sticky="w", padx=(12, 0), pady=4)
+        error = ttk.Label(body, style="Unsaved.TLabel", wraplength=380, justify="left")
+        error.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        actions = ttk.Frame(body)
+        actions.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+
+        def reset():
+            rail.set(str(dof_overlay.RAIL_PERCENT))
+            speaker.set(str(dof_overlay.SPEAKER_PERCENT))
+            error.configure(text="")
+
+        def save(_event=None):
+            try:
+                rail_value = parse_led_level(rail.get(), "Rail lights")
+                speaker_value = parse_led_level(speaker.get(), "Speaker lights")
+                updated = self.player.update_game(game, rail_led_level=rail_value,
+                                                  speaker_led_level=speaker_value)
+            except (OSError, ValueError) as exc:
+                error.configure(text=str(exc))
+                return
+            dialog.destroy()
+            self.reload_library(updated)
+            self.summary.configure(text=f"LED light levels saved for {updated.name}: "
+                                        f"rails {rail_value}%, speakers {speaker_value}%.")
+
+        ttk.Button(actions, text="Reset defaults", command=reset).pack(side="left")
+        ttk.Button(actions, text="Cancel", command=dialog.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(actions, text="Save", command=save).pack(side="right")
+        dialog.bind("<Return>", save)
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        dialog.resizable(False, False)
+        dialog.grab_set()
+        rail_spin.focus_set()
 
     def toggle_details(self):
         self.details_open = not self.details_open

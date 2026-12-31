@@ -595,6 +595,54 @@ def test_game_metadata_and_backup_round_trip_without_machine_settings(player, tm
     assert player.profiles()["Cabinet"] == region
 
 
+def test_per_table_led_levels_round_trip_with_backup(player, tmp_path):
+    game = Game("godzilla_le", str(tmp_path / "card.raw"), vpmu_table=str(tmp_path / "table.vpx"),
+                speaker_led_level=0, rail_led_level=55)
+    player.save(game)
+    assert player.library() == [game]
+    path = tmp_path / "backup.json"
+    support.atomic_write(path, json.dumps(support.backup(player.setup.settings)).encode())
+    data = support.read_backup(path)
+    player.setup.settings["games"] = []
+    player.restore(data)
+    restored, = player.library()
+    assert (restored.speaker_led_level, restored.rail_led_level) == (0, 55)
+
+    bad = support.backup({"games": [{"title": "godzilla_le", "image": str(tmp_path / "card.raw"),
+                                      "rail_led_level": 101}]})
+    path.write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(ValueError, match="LED light level"):
+        support.read_backup(path)
+
+
+def test_prepare_dof_passes_the_tables_led_levels(player, tmp_path, monkeypatch):
+    from spike2_vpx import dof_migration, dof_overlay, standalone
+
+    temporary = tmp_path / "launch"
+    temporary.mkdir()
+    (temporary / "VPinballX.ini").write_text("[Plugin.DOF]\nEnable = 1\n", encoding="utf-8")
+    base = tmp_path / "dof-base"
+    base.mkdir()
+    monkeypatch.setattr(dof_migration, "resolve_vpx_10_9_context",
+                        lambda **_: type("Context", (), {"effective_base_dir": base})())
+    folder = tmp_path / "vpmu"
+    folder.mkdir()
+    monkeypatch.setattr(standalone, "vpmu_paths", lambda *_: (folder,))
+    monkeypatch.setattr(standalone, "read_plugin", lambda _: None)
+    monkeypatch.setattr(standalone, "preferences", lambda *_: tmp_path / "preferences")
+    monkeypatch.setattr(player, "install_lights", lambda *_: False)
+    calls = []
+    monkeypatch.setattr(dof_overlay, "build", lambda *args, **kwargs: calls.append(kwargs) or "")
+    game = Game("godzilla_le", str(tmp_path / "card.raw"), vpmu_table=str(tmp_path / "table.vpx"),
+                speaker_led_level=0, rail_led_level=55)
+
+    player.prepare_dof(temporary, tmp_path / "VPinballX_BGFX64.exe", "",
+                       vpmu.RomSet("godz_116", "godzilla_le", "1.16.0", {}),
+                       tmp_path / "godz_116.zip", game=game)
+
+    assert calls and calls[0]["rail_percent"] == 55 and calls[0]["speaker_percent"] == 0
+
+
 def test_backup_from_an_earlier_release_still_restores(player, tmp_path):
     row = {"title": "godzilla_le", "image": str(tmp_path / "godz_116.zip"), "imported_set": "godz_116",
            "vpmu_table": str(tmp_path / "vpmu.vpx"), "table": str(tmp_path / "pad.vpx"),
@@ -610,6 +658,7 @@ def test_backup_from_an_earlier_release_still_restores(player, tmp_path):
 
     game, = player.library()
     assert (game.imported_set, game.vpmu_table, game.favorite) == ("godz_116", row["vpmu_table"], True)
+    assert (game.speaker_led_level, game.rail_led_level) == (25, 100)
     # The old screens stay recorded so the automatic LCD does not cover them.
     assert player.layout([]) == layout
     assert player.vpx_arguments() == "-c1 x"
