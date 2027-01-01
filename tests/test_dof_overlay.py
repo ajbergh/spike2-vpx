@@ -240,6 +240,21 @@ def test_session_copy_drives_game_coils_and_leaves_the_users_files_alone(tmp_pat
     assert sorted(p.name for p in base.iterdir()) == ["Cabinet.xml", "directoutputconfig30.ini"]
 
 
+def test_same_card_alias_row_uses_runtime_name_and_borrows_parent(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet(base, ["Flipper Left"])
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\nbm66_114h,S3 I48\n")
+    devices = [Device(COIL, 3, "Left Flipper", 9, 1)]
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "bm66_114h", "batman",
+                                lambda: devices, row_rom="bm66_114s")
+
+    staged = (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text()
+    assert summary.startswith("1 toy")
+    assert "bm66_114s,S3 I48" in staged.splitlines()
+    assert "bm66_114h,S3 I48" in staged.splitlines()
+
+
 def test_other_machines_change_only_the_strips_and_borrow_the_originals_row(tmp_path):
     base = tmp_path / "base/directoutputconfig"
     base.mkdir(parents=True)

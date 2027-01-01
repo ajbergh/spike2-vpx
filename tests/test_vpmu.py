@@ -231,6 +231,7 @@ def test_add_table_review_accepts_same_card_alias(player, tmp_path, rom, monkeyp
     monkeypatch.setattr(vpmu, "catalog", lambda: {rom.name: rom, "dpool_116s": rom})
     monkeypatch.setattr(vpmu, "runtime", Mock())
     plan = add_table.review(player, source, table, Mock(), "dpool_116s")
+    assert vpmu.table_requested(table) == "dpool_116s"
     assert plan.rom == rom.name and plan.game.imported_set == rom.name
     assert Path(plan.game.image).is_file()
 

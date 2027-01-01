@@ -225,12 +225,20 @@ def requested_set(script):
     return names[0].lower() if len(names) == 1 else ""
 
 
-def table_set(table, title, imported=""):
+def _active_script(table):
     versions.check_current(table)
     sidecar = table.with_suffix(".vbs")
-    script = (sidecar.read_text(encoding="utf-8-sig", errors="replace") if sidecar.is_file()
-              else vpx.embedded_script(table))
-    return check_script(script, title, imported)
+    return (sidecar.read_text(encoding="utf-8-sig", errors="replace") if sidecar.is_file()
+            else vpx.embedded_script(table))
+
+
+def table_set(table, title, imported=""):
+    return check_script(_active_script(table), title, imported)
+
+
+def table_requested(table):
+    """The set the table's active script names, including a same-card alias."""
+    return requested_set(_active_script(table))
 
 
 def pairing_set(table, title, imported=""):

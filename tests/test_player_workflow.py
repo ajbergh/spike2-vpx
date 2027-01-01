@@ -639,8 +639,12 @@ def test_prepare_dof_passes_the_tables_led_levels(player, tmp_path, monkeypatch)
     player.prepare_dof(temporary, tmp_path / "VPinballX_BGFX64.exe", "",
                        vpmu.RomSet("godz_116", "godzilla_le", "1.16.0", {}),
                        tmp_path / "godz_116.zip", game=game)
-
     assert calls and calls[0]["rail_percent"] == 55 and calls[0]["speaker_percent"] == 0
+    assert calls[0]["row_rom"] == "godz_116"
+    player.prepare_dof(temporary, tmp_path / "VPinballX_BGFX64.exe", "",
+                       vpmu.RomSet("godz_116", "godzilla_le", "1.16.0", {}),
+                       tmp_path / "godz_116.zip", game=game, runtime_set="godz_116s")
+    assert calls[-1]["row_rom"] == "godz_116s"
 
 
 def test_backup_from_an_earlier_release_still_restores(player, tmp_path):

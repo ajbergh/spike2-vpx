@@ -708,7 +708,7 @@ def _shape_names(path):
 
 
 def build(destination, base, rom, title, read_devices, *, blades_fitted=True, strip_plugin=True,
-          rom_only=False, log=None, rail_percent=RAIL_PERCENT, speaker_percent=SPEAKER_PERCENT):
+          rom_only=False, log=None, rail_percent=RAIL_PERCENT, speaker_percent=SPEAKER_PERCENT, row_rom=""):
     """Write *destination*/directoutputconfig for one launch of set *rom*.
 
     *base* is the folder holding the user's directoutputconfig folder. Returns a summary, or an
@@ -718,8 +718,10 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     zones by default (direct VPMU lamp conditions are the fallback when it is unavailable);
     external machines require the strip plugin and write their zones to *destination*/lights.txt.
     *rail_percent* and *speaker_percent* are the per-table LED levels for side strips and speaker
-    rings; other addressable strips stay at full brightness.
+    rings; other addressable strips stay at full brightness. *row_rom* names the row written for a
+    same-card alias while *rom* keeps the parent set for devices and borrowed rules.
     """
+    row_key = row_rom or rom
     rail_percent = _level_percent(rail_percent, RAIL_PERCENT)
     speaker_percent = _level_percent(speaker_percent, SPEAKER_PERCENT)
     source = Path(base) / "directoutputconfig"
@@ -736,7 +738,8 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     lights = machine or lighting(devices, blades_fitted=blades_fitted, rom=rom, title=title)
     # The set's own row, else the user's row for this game, whose other effects are kept.
     prefix = rom.rsplit("_", 1)[0]
-    donors = (rom, title, prefix, *([ORIGINALS[prefix]] if prefix in ORIGINALS else []))
+    donors = tuple(dict.fromkeys(name for name in (
+        row_key, rom, title, prefix, *([ORIGINALS[prefix]] if prefix in ORIGINALS else [])) if name))
 
     target = Path(destination) / "directoutputconfig"
     target.mkdir(parents=True)
@@ -814,8 +817,8 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                     if cells[column] and cells[column].strip() != "0" for extra in extras}
             if drop:
                 cells = [cell for index, cell in enumerate(cells) if index not in drop]
-        row = ",".join([rom, *("0" if cell is None else cell for cell in cells)])
-        own = [index for index, name, _ in ini.rows if name.casefold() == rom.casefold()]
+        row = ",".join([row_key, *("0" if cell is None else cell for cell in cells)])
+        own = [index for index, name, _ in ini.rows if name.casefold() == row_key.casefold()]
         if own:
             ini.lines[own[0]] = row
         else:

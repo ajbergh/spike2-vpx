@@ -443,11 +443,12 @@ class Player:
             pass
         return games
 
-    def prepare_dof(self, temporary, exe, arguments, rom, archive, game=None):
+    def prepare_dof(self, temporary, exe, arguments, rom, archive, game=None, runtime_set=""):
         """Point this launch's private profile at DOF rules for the game's lights and coils.
 
         Lighting is an extra: a problem with it is logged and the game still plays.
         """
+        row = runtime_set or rom.name
         ini = temporary / "VPinballX.ini"
         try:
             if vpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=ini)["Enable"] != "1":
@@ -467,17 +468,18 @@ class Player:
                 rom_only=spike2 and self.setup.settings.get("dof_rom_only") is True,
                 log=self.setup.data / "logs" / "DirectOutput.log",
                 rail_percent=game.rail_led_level if game else dof_overlay.RAIL_PERCENT,
-                speaker_percent=game.speaker_led_level if game else dof_overlay.SPEAKER_PERCENT)
+                speaker_percent=game.speaker_led_level if game else dof_overlay.SPEAKER_PERCENT,
+                row_rom=row)
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
                 if (zones := temporary / "dof" / "lights.txt").is_file():
                     vpx.vpx_ini_set({"Enable": 1, "Zones": str(zones)}, section=lights_plugin.SECTION, path=ini)
-            self.setup.log.info("DOF for %s: %s", rom.name, summary or "no matching cabinet outputs")
+            self.setup.log.info("DOF for %s: %s", row, summary or "no matching cabinet outputs")
             if summary and not blades:
                 self.setup.log.warning("VPMU %s leaves the side lighting boards dark. Install VPMU 1.2.13 "
                                        "or later.", plugin.version)
         except (OSError, ValueError, RuntimeError, ElementTree.ParseError):
-            self.setup.log.warning("Could not prepare DOF lighting for %s", rom.name, exc_info=True)
+            self.setup.log.warning("Could not prepare DOF lighting for %s", row, exc_info=True)
 
     def install_lights(self, preferences):
         """Put the strip plugin in place and remember where, for uninstall. False leaves strips alone."""
@@ -819,6 +821,7 @@ class Player:
         args = vpx.split_vpx_arguments(arguments)
         table = file_of_type(game.vpmu_table, ".vpx")
         rom = vpmu.table_set(table, game.title, game.imported_set)
+        runtime_set = vpmu.table_requested(table)
         ini = vpmu.runtime(exe, args, rom.name, table, data=self.setup.data)
         local = table.parent / "pinmame"
         home = self.rom_home(game)
@@ -836,7 +839,7 @@ class Player:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
             if not platforms.external(rom.name) or dof_overlay.follows(rom.name):
                 self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"),
-                                 game=game)
+                                 game=game, runtime_set=runtime_set)
             staged_ini = Path(temporary) / "VPinballX.ini"
             before_settings = vpx.vpx_ini_values(staged_ini)
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:
