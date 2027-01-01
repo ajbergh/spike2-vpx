@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_public_release_metadata():
     version = (ROOT / "VERSION").read_text(encoding="ascii").strip()
-    assert version == "1.1.0"
+    assert version == "1.2.0"
     assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta([1-9][0-9]*)?)?", version)
     notes = ROOT / "Docs" / f"Release-Notes-{version}.md"
     assert notes.is_file()

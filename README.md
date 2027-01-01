@@ -5,15 +5,17 @@ VPMU ROM set from your own game software, pairs it with a ready-made VPMU
 table and starts both in VPX. The [VPMU](https://github.com/VPMUnleashed/vpmu)
 plugin inside VPX runs the game, its display and its sound.
 
-## SPIKE 2 VPX 1.1.0
+## SPIKE 2 VPX 1.2.0
 
-[Release notes](Docs/Release-Notes-1.1.0.md)
+[Release notes](Docs/Release-Notes-1.2.0.md)
 
-SPIKE 2 VPX 1.1.0 runs games only through VPMU. Read the release notes,
-including the known limitations, before you upgrade.
+SPIKE 2 VPX 1.2.0 adds support for VPMU 1.4.7, including new machines and
+Batman 66 SLE, plus per-table LED light levels and smoother cabinet strip
+lighting. Read the release notes, including the known limitations, before you
+upgrade.
 
-- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe)
-- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe.sha256)
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.2.0/SPIKE2-VPX-Setup-1.2.0-x64.exe)
+- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.2.0/SPIKE2-VPX-Setup-1.2.0-x64.exe.sha256)
 
 The installer is unsigned. Verify its checksum before you run it.
 
