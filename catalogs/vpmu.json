@@ -1,5 +1,5 @@
 {
-  "commit": "667c25b39b197d48b6d7c204a04bf85a6df9487b",
+  "commit": "c668fe0e01a5ded1b4e5fc6c0bed905d8353f700",
   "sets": {
     "gbust_117h": {
       "platform": "spike1",
@@ -3870,6 +3870,11 @@
       "title": "Batman 66 LE 1.14.0",
       "files": {}
     },
+    "bm66_114s": {
+      "platform": "spike2",
+      "title": "Batman 66 SLE 1.14.0",
+      "files": {}
+    },
     "aiq_110h": {
       "platform": "spike2",
       "title": "Avengers: Infinity Quest LE 1.10.0",
@@ -5600,6 +5605,44 @@
         ]
       }
     },
+    "okto_220919": {
+      "platform": "proc",
+      "title": "Oktoberfest (22.09.19)",
+      "files": {
+        "game/oktoberfest/config/oktoberfest.yaml": [
+          47529,
+          1184908790
+        ],
+        "game/oktoberfest/config/version.txt": [
+          9,
+          2650408047
+        ],
+        "game/oktoberfest/config.yaml": [
+          2655,
+          198979720
+        ],
+        "game/oktoberfest/oktoberfest.py": [
+          258,
+          1974616279
+        ],
+        "game/oktoberfest/oktoberfest_main.pyc": [
+          40100,
+          100476543
+        ],
+        "game/oktoberfest/steppers.pyc": [
+          24051,
+          875735532
+        ],
+        "game/ApiLib/apiGame.pyc": [
+          36206,
+          1621553240
+        ],
+        "game/procgame/game/skeletongame.pyc": [
+          60444,
+          2655713908
+        ]
+      }
+    },
     "hotwheels_211024": {
       "platform": "proc",
       "title": "Hot Wheels (21.10.24)",
@@ -5626,6 +5669,40 @@
         ]
       }
     },
+    "lov_250827": {
+      "platform": "proc",
+      "title": "Legends of Valhalla (25.08.27)",
+      "files": {
+        "game/legends/config/machine.yaml": [
+          25652,
+          2949319103
+        ],
+        "game/legends/config/version.txt": [
+          10,
+          386935313
+        ],
+        "game/legends/launcher.py": [
+          397,
+          2294450964
+        ],
+        "game/legends/legend_main.pyc": [
+          40548,
+          107649212
+        ],
+        "game/legends/my_modes/Axe.pyc": [
+          25317,
+          1256893654
+        ],
+        "game/legends/attractLegend.pyc": [
+          4970,
+          1442394818
+        ],
+        "game/legends/procgame/game/skeletongame.pyc": [
+          57231,
+          1954092729
+        ]
+      }
+    },
     "tank_260727b": {
       "platform": "proc",
       "title": "Galactic Tank Force (26.07.27B)",
@@ -5645,6 +5722,32 @@
         "game/launcher.py": [
           363,
           3589180631
+        ],
+        "game/procgame/game/skeletongame.py": [
+          69530,
+          3440496753
+        ]
+      }
+    },
+    "bbq_240704": {
+      "platform": "proc",
+      "title": "Barry O's BBQ Challenge (24.07.04)",
+      "files": {
+        "game/bbq/config/bbq.yaml": [
+          51760,
+          2885995403
+        ],
+        "game/bbq/config/version.txt": [
+          9,
+          1355393011
+        ],
+        "game/bbq/bbq_main.py": [
+          38688,
+          33469946
+        ],
+        "game/launcher.py": [
+          628,
+          1643364382
         ],
         "game/procgame/game/skeletongame.py": [
           69530,
@@ -5770,6 +5873,26 @@
         ]
       }
     },
+    "t3m_1002": {
+      "platform": "mpf",
+      "title": "The 3 Musketeers (1.002)",
+      "files": {
+        "mpf_config.bundle": [
+          7118848,
+          3421478816
+        ]
+      }
+    },
+    "spacehunt_0998": {
+      "platform": "mpf",
+      "title": "Space Hunt (0.998)",
+      "files": {
+        "mpf_config.bundle": [
+          3723176,
+          1646669783
+        ]
+      }
+    },
     "alien_40": {
       "platform": "pb",
       "title": "Alien (4.0)",
@@ -5781,6 +5904,62 @@
         "game/root/game/alien/vidprog": [
           438296,
           711461494
+        ]
+      }
+    },
+    "alien_414": {
+      "platform": "pb",
+      "title": "Alien (4.14)",
+      "files": {
+        "game/root/game/alien/pinprog": [
+          5647152,
+          2774537736
+        ],
+        "game/root/game/alien/vidprog": [
+          8779800,
+          2348678434
+        ]
+      }
+    },
+    "alienh_14": {
+      "platform": "pb",
+      "title": "Alien (Heighway 1.4)",
+      "files": {
+        "game/root/game/alien/pinprog": [
+          1051624,
+          3671014370
+        ],
+        "game/root/game/alien/vidprog": [
+          4412392,
+          3495549949
+        ]
+      }
+    },
+    "alienh_18": {
+      "platform": "pb",
+      "title": "Alien (Heighway 1.8)",
+      "files": {
+        "game/root/game/alien/pinprog": [
+          2102272,
+          308367791
+        ],
+        "game/root/game/alien/vidprog": [
+          5464064,
+          431130985
+        ]
+      }
+    },
+    "predator_102": {
+      "platform": "pb",
+      "title": "Predator (1.0.2)",
+      "files": {
+        "game/root/opt/game/pinprog": [
+          3963688,
+          782198039
+        ],
+        "game/root/opt/game/vidprog": [
+          827784,
+          866630214
         ]
       }
     },

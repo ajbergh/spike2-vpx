@@ -45,7 +45,7 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
 - [Exports launch scripts](Docs/User-Guide.md#export-a-front-end-launch-script)
   for front ends.
 
-[Chicago Gaming, Pedretti Gaming, and Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball](Docs/User-Guide.md#other-machines)
+[Chicago Gaming, Pedretti Gaming, and Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Haggis Pinball, Heighway Pinball and HEXA Pinball](Docs/User-Guide.md#other-machines)
 machines can use VPMU-ready tables too. SPIKE 1 supports ROM building only.
 
 ## Requirements

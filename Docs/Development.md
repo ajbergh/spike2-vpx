@@ -106,7 +106,7 @@ SHA-256 of the installed `vpmu64.dll` and the bundled catalog revision, so uncha
 plugins need no repeated query and a different bundled catalog re-queries the plugin.
 The DLL handle and its DLL-directory registration are closed after each query so
 VPMU can still be updated while the app is open. Unknown external games with a driver
-but no ROM list (new Barrels of Fun, Haggis Pinball or Pinball Brothers sets) are
+but no ROM list (new Barrels of Fun, Haggis Pinball, Heighway Pinball, HEXA Pinball or Pinball Brothers sets) are
 accepted only as `<set>.zip` with the stored, unencrypted layout; VPMU itself checks
 the game files at launch. A zero expected ROM checksum means only the file length is
 checked. Any DLL, API or cache error falls back to the bundled catalog. Cache

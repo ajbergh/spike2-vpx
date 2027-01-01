@@ -21,9 +21,9 @@ REPOS = {"VPX": "vpinball/vpinball", "VPMU": "VPMUnleashed/vpmu"}
 VPX = payloads.Payload("VPX", "VPinballX_BGFX-10.9.0-7267-6a54969e2-windows-standalone-x64-Release.zip",
                        "v10.9.0-7267-6a54969e2", "7f8590454f7a4179ffe8049480bc2c63484021fd1d87a510243471655673830f",
                        122604183, "10.9.0.7267")
-VPMU = payloads.Payload("VPMU", "VPMU-v1.4.5-windows-x64.zip", "v1.4.5",
-                        "6dfe69dd0f8ca2132934d8bb45cfa95e15fa7665f07b70103fa79dc065d246de",
-                        9807690, "1.4.5")
+VPMU = payloads.Payload("VPMU", "VPMU-v1.4.7-windows-x64.zip", "v1.4.7",
+                        "ba5b0df01aee60af85a1ca5602aac58b2f2e267663c13b3b435f335029cf54f7",
+                        10586451, "1.4.7")
 EXE = "VPinballX_BGFX64.exe"
 MARKER = "spike2-standalone.json"
 # Every file the release ZIP puts in plugins/vpmu. Names with a slash are subfolders of it.
@@ -33,7 +33,8 @@ PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "
                 "pinproc.cp314-win_amd64.pyd", "pinproc.cp314-win_amd64.pyd.LICENSE.txt",
                 "proc_host.py", "spooky_host.exe", "vpmu_fast_gd.dll",
                 "mpf/vpmu_fast_link/__init__.py", "mpf/vpmu_fast_link/protocol_vpmu.py",
-                "mpf/vpmu_mpf.py", "mpf/vpmu_mpf_zip.dll", "mpf/vpmu_set_zip.py")
+                "mpf/vpmu_mpf.py", "mpf/vpmu_mpf_bundle.py", "mpf/vpmu_mpf_zip.dll",
+                "mpf/vpmu_set_zip.py")
 # Files every release has. A release from before a newer runtime file leaves that file untouched.
 REQUIRED_PLUGIN_FILES = ("plugin.cfg", "plugin-vpmu64.dll", "vpmu64.dll", "libEGL.dll", "libGLESv2.dll")
 SYSTEM_SCRIPTS = ("spike2.vbs", "cgc.vbs")

@@ -33,6 +33,7 @@ def test_build_catalog_adds_new_spike2_and_external_sets():
         game("newcgc_100", "New CGC (1.00.0)", "cgcpf.c", "Chicago Gaming",
              roms=[{"name": "root/home/pin/pin", "length": 4, "crc": 3}]),
         game("newhaggis_100", "New Haggis (1.00.0)", "fast.c", "Haggis Pinball"),
+        game("newhexa_100", "New HEXA (1.00.0)", "fast.c", "HEXA Pinball"),
         game("newgodot_100", "New Barrels (1.00.0)", "fast.c", "Barrels of Fun"),
         game("newpredator_102", "Predator (1.00.2)", "fast.c", "Pinball Brothers",
              roms=[{"name": "game/root/opt/game/pinprog", "length": 4, "crc": 4}]),
@@ -52,6 +53,8 @@ def test_build_catalog_adds_new_spike2_and_external_sets():
     assert sets["newcgc_100"]["platform"] == "cgc"
     assert sets["newcgc_100"]["files"] == {"root/home/pin/pin": [4, 3]}
     assert sets["newhaggis_100"]["platform"] == "mpf"
+    assert sets["newhexa_100"]["platform"] == "mpf"
+    assert sets["newhexa_100"]["manufacturer"] == "HEXA Pinball"
     assert sets["newgodot_100"]["platform"] == "fast"
     assert sets["newgodot_100"]["manufacturer"] == "Barrels of Fun"
     assert sets["newpredator_102"]["platform"] == "pb"
@@ -315,8 +318,8 @@ def test_runtime_discovered_sets_trust_vpmu_validation(tmp_path, monkeypatch):
         "platforms": {
             "fresh_100": {"platform": "spike2", "title": "Fresh (1.00.0)", "files": {},
                           "version": "1.00.0", "dynamic": True},
-            "predator_102": {"platform": "pb", "title": "Predator (1.0.2)", "files": {},
-                             "version": "1.0.2", "dynamic": True, "manufacturer": "Pinball Brothers"},
+            "newpredator_102": {"platform": "pb", "title": "Predator (1.0.2)", "files": {},
+                                 "version": "1.0.2", "dynamic": True, "manufacturer": "Pinball Brothers"},
         },
         "roms": {
             "fresh_100": {"name": "fresh_100", "title": "Fresh (1.00.0)", "version": "1.00.0",
@@ -331,20 +334,20 @@ def test_runtime_discovered_sets_trust_vpmu_validation(tmp_path, monkeypatch):
     source = tmp_path / "unrelated-download.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("anything.bin", b"not the catalog CRC", compress_type=8)
-    assert vpmu.inspect_set(source, expected="predator_102").name == "predator_102"
+    assert vpmu.inspect_set(source, expected="newpredator_102").name == "newpredator_102"
     assert vpmu.inspect_set(source, expected="fresh_100").title == "Fresh (1.00.0)"
     assert vpmu.inspect_set(source, expected="fresh_100").version == "1.00.0"
 
-    named = tmp_path / "predator_102.zip"
+    named = tmp_path / "newpredator_102.zip"
     with ZipFile(named, "w") as archive:
         archive.writestr("game/root/opt/game/pinprog", b"wrong", compress_type=8)
-    assert vpmu.inspect_set(named).name == "predator_102"
+    assert vpmu.inspect_set(named).name == "newpredator_102"
 
     setup = Setup(tmp_path / "data", log_to_file=False)
     player = Player(setup)
     home = tmp_path / "pinmame"
     home.mkdir()
     monkeypatch.setattr(player, "import_home", lambda: home)
-    game, _ = player.prepare_image(source, progress=None, expected_set="predator_102")
-    assert (game.imported_set, game.title) == ("predator_102", "predator_102")
+    game, _ = player.prepare_image(source, progress=None, expected_set="newpredator_102")
+    assert (game.imported_set, game.title) == ("newpredator_102", "newpredator_102")
     assert Path(game.image).is_file()

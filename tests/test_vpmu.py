@@ -223,6 +223,18 @@ def test_add_table_review_checks_set_and_defers_save(player, tmp_path, rom, monk
     assert player.library() == [saved]
 
 
+def test_add_table_review_accepts_same_card_alias(player, tmp_path, rom, monkeypatch):
+    source = write_set(tmp_path / "renamed.zip")
+    table = tmp_path / "sle.vpx"
+    table.touch()
+    table.with_suffix(".vbs").write_text('Const cGameName="dpool_116s"\nLoadVPMALT "", "spike2.vbs", 3.61')
+    monkeypatch.setattr(vpmu, "catalog", lambda: {rom.name: rom, "dpool_116s": rom})
+    monkeypatch.setattr(vpmu, "runtime", Mock())
+    plan = add_table.review(player, source, table, Mock(), "dpool_116s")
+    assert plan.rom == rom.name and plan.game.imported_set == rom.name
+    assert Path(plan.game.image).is_file()
+
+
 def test_add_table_replacement_keeps_favorite(player, tmp_path, rom, monkeypatch):
     source = write_set(tmp_path / "source.zip")
     old = Game(rom.title, str(source), imported_set=rom.name, vpmu_table="prior.vpx", favorite=True)
@@ -609,7 +621,9 @@ def test_vpmu_display_failed_write_restores_replaced_files(tmp_path, monkeypatch
 
 @pytest.mark.skipif(not vpmu.BUILDER.exists(), reason="Build the native VPMU helper first")
 def test_upstream_catalog_and_bad_card(tmp_path):
-    assert vpmu.catalog()["dpool_116h"].title == "deadpool_le"
+    catalog = vpmu.catalog()
+    assert catalog["dpool_116h"].title == "deadpool_le"
+    assert catalog["bm66_114s"] is catalog["bm66_114h"]
     path = tmp_path / "renamed.raw"
     path.write_bytes(bytes(512))
     with pytest.raises(ValueError, match="could not build"):
@@ -624,6 +638,30 @@ def test_catalog_rejects_empty_set_title(monkeypatch):
     try:
         with pytest.raises(ValueError, match="Unexpected VPMU catalog format"):
             vpmu._catalog("builder", 0)
+    finally:
+        vpmu._catalog.cache_clear()
+
+
+def test_same_card_alias_uses_parent_roms_and_matches_once(monkeypatch, tmp_path):
+    result = Mock(returncode=0, stdout=(
+        f"set\tsame_100\tfolder\tSame 1.0.0\nrom\tgame\t4\t{zlib.crc32(b'data')}\n"
+        "alias\tsame_100s\tsame_100\tSame SLE 1.0.0\n"), stderr="")
+    monkeypatch.setattr(vpmu.subprocess, "run", Mock(return_value=result))
+    vpmu._catalog.cache_clear()
+    try:
+        catalog = vpmu._catalog("builder", 0)
+        alias = catalog["same_100s"]
+        assert alias is catalog["same_100"] and alias.name == "same_100"
+        monkeypatch.setattr(vpmu, "catalog", lambda: catalog)
+        monkeypatch.setattr(vpmu, "BUILDER", tmp_path / "builder")
+        source = tmp_path / "card.zip"
+        with ZipFile(source, "w") as archive:
+            archive.writestr("game", b"data")
+            archive.writestr("image.bin", b"img")
+            archive.writestr("boot/zImage", b"kernel")
+        assert vpmu.inspect_set(source) == catalog["same_100"]
+        assert vpmu.check_script('Const cGameName = "same_100s"\nLoadVPMALT "", "spike2.vbs", 3.61',
+                                 alias.title, alias.name) == alias
     finally:
         vpmu._catalog.cache_clear()
 
