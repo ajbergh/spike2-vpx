@@ -20,7 +20,20 @@ from spike2_vpx.spike2_devices import COIL, LED
 COLORS = ("#FF0000", "#FF8000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FFFFFF")
 FIRST_EVENT = 30000  # above the E numbers of backglasses, PuP packs and DOF files
 SIDE_ZONES = 24  # parts of a side strip: the blades' 48 pixels in pairs
+RAIL_PERCENT = 100  # side/rail strips at the plugin's full brightness
 SPEAKER_PERCENT = 25  # the speaker ring at full level is far brighter than the strips
+
+
+def _level_percent(value, default):
+    """Clamp a per-table LED level to 0..100, or use *default* when it is unusable."""
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return min(100, max(0, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
 # A button lamp below this is dark: VPMU gives each lamp a level from 0 to 255.
 DARK = 48
 _CHANNEL = re.compile(r"^(.*?)(?:\s*[-_]\s*|\s+)(R|G|B|RED|GRN|GREEN|BLU|BLUE)$", re.I)
@@ -695,7 +708,7 @@ def _shape_names(path):
 
 
 def build(destination, base, rom, title, read_devices, *, blades_fitted=True, strip_plugin=True,
-          rom_only=False, log=None):
+          rom_only=False, log=None, rail_percent=RAIL_PERCENT, speaker_percent=SPEAKER_PERCENT, row_rom=""):
     """Write *destination*/directoutputconfig for one launch of set *rom*.
 
     *base* is the folder holding the user's directoutputconfig folder. Returns a summary, or an
@@ -704,7 +717,13 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     which should outlive the launch. SPIKE 2 strips use the strip plugin's brightness-scaled
     zones by default (direct VPMU lamp conditions are the fallback when it is unavailable);
     external machines require the strip plugin and write their zones to *destination*/lights.txt.
+    *rail_percent* and *speaker_percent* are the per-table LED levels for side strips and speaker
+    rings; other addressable strips stay at full brightness. *row_rom* names the row written for a
+    same-card alias while *rom* keeps the parent set for devices and borrowed rules.
     """
+    row_key = row_rom or rom
+    rail_percent = _level_percent(rail_percent, RAIL_PERCENT)
+    speaker_percent = _level_percent(speaker_percent, SPEAKER_PERCENT)
     source = Path(base) / "directoutputconfig"
     files = dof_config.find_ini_files([source])
     cabinet_path = dof_config.find_cabinet([Path(base)])
@@ -719,7 +738,8 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     lights = machine or lighting(devices, blades_fitted=blades_fitted, rom=rom, title=title)
     # The set's own row, else the user's row for this game, whose other effects are kept.
     prefix = rom.rsplit("_", 1)[0]
-    donors = (rom, title, prefix, *([ORIGINALS[prefix]] if prefix in ORIGINALS else []))
+    donors = tuple(dict.fromkeys(name for name in (
+        row_key, rom, title, prefix, *([ORIGINALS[prefix]] if prefix in ORIGINALS else [])) if name))
 
     target = Path(destination) / "directoutputconfig"
     target.mkdir(parents=True)
@@ -782,9 +802,9 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                 strip = getattr(lights, side)
                 if strip and (machine is None or strip_plugin):
                     area = kind in ("ledstrip", "ws2811strip")
-                    ring = side == "speaker"
                     parts = SIDE_ZONES if area else 1
-                    percent = SPEAKER_PERCENT if ring else 100
+                    percent = {"speaker": speaker_percent, "left": rail_percent,
+                               "right": rail_percent}.get(side, 100)
                     if machine is None and not strip_plugin:
                         cells[column] = LampZones.rules(strip, parts, area=area, percent=percent)
                     else:
@@ -797,8 +817,8 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
                     if cells[column] and cells[column].strip() != "0" for extra in extras}
             if drop:
                 cells = [cell for index, cell in enumerate(cells) if index not in drop]
-        row = ",".join([rom, *("0" if cell is None else cell for cell in cells)])
-        own = [index for index, name, _ in ini.rows if name.casefold() == rom.casefold()]
+        row = ",".join([row_key, *("0" if cell is None else cell for cell in cells)])
+        own = [index for index, name, _ in ini.rows if name.casefold() == row_key.casefold()]
         if own:
             ini.lines[own[0]] = row
         else:

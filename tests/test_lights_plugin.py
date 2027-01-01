@@ -100,11 +100,21 @@ class Host:
         message = self.ids[namespace, name]
         self.subscribers[message](message, None, None)
 
-    def frame(self):
-        time.sleep(0.02)
+    def frame(self, delay=0.02):
+        time.sleep(delay)
         self.events.clear()
         self.emit("VPX", "OnPrepareFrame:1")
         return {index: value for _, index, value in self.events}
+
+
+def wait_for(host, expected, timeout=1.0):
+    seen = {}
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        seen.update(host.frame())
+        if all(seen.get(index) == value for index, value in expected.items()):
+            return seen
+    raise AssertionError(f"expected {expected}, last {seen}")
 
 
 @needs_dll
@@ -119,20 +129,99 @@ def test_the_plugin_sends_dof_events_for_lamp_changes(tmp_path):
         assert host.frame() == {}  # dark, as DOF starts
 
         host.levels.update({1: 255, 2: 100})
-        assert host.frame() == {30001: 255, 30009: 64}  # orange, the speaker zone at a quarter
+        wait_for(host, {30001: 255, 30009: 64})  # orange, the speaker zone at a quarter
         assert {kind for kind, _, _ in host.events} == {"E"}
         assert host.frame() == {}
 
         host.levels.update({1: 100, 2: 0})
-        assert host.frame() == {30000: 102, 30001: 0, 30008: 26, 30009: 0}  # a fade shows dimmer
+        wait_for(host, {30000: 100, 30001: 0, 30008: 25, 30009: 0})  # fine brightness, speaker at 25%
 
         time.sleep(1.1)
-        assert host.frame() == {30000: 102, 30008: 26}  # repeated for a DOF that started late
+        assert host.frame() == {30000: 100, 30008: 25}  # repeated for a DOF that started late
 
         host.levels.update({1: 0})
-        assert host.frame() == {30000: 0, 30008: 0}
+        wait_for(host, {30000: 0, 30008: 0})
     finally:
         dll.Spike2LightsPluginUnload()
+
+
+@needs_dll
+def test_attack_and_release_envelopes(tmp_path):
+    dll = c.CDLL(str(DLL))
+    smooth = dll.Spike2LightsSmooth
+    smooth.restype = c.c_double
+    smooth.argtypes = [c.c_double, c.c_int, c.c_double]
+    assert smooth(0.0, 255, 0.015) == pytest.approx(127.5)
+    assert smooth(0.0, 255, 0.030) == pytest.approx(255.0)
+    assert smooth(255.0, 0, 0.125) == pytest.approx(127.5)
+    assert smooth(255.0, 0, 0.250) == pytest.approx(0.0)
+    assert smooth(255.0, 100, 10.0) == pytest.approx(100.0)
+    assert smooth(0.0, 10, 10.0) == pytest.approx(10.0)
+    assert smooth(40.0, 0, -1.0) == pytest.approx(40.0)
+
+    zones = tmp_path / "zones.txt"
+    zones.write_text("zone 30000 100 1,2,3\n")
+    host = Host(zones, {1: 0, 2: 0, 3: 0})
+    dll.Spike2LightsPluginLoad(1, c.byref(host.api))
+    try:
+        host.emit("VPX", "OnGameStart:1")
+        assert host.frame() == {}
+        host.levels.update({1: 255})
+        wait_for(host, {30000: 255})
+        host.levels.update({1: 0})
+        first = host.frame(0.016)
+        assert 0 < first.get(30000, 0) < 255  # the old colour fades out instead of snapping dark
+        wait_for(host, {30000: 0})
+    finally:
+        dll.Spike2LightsPluginUnload()
+
+@needs_dll
+def test_colour_hysteresis_and_short_fade(tmp_path):
+    dll = c.CDLL(str(DLL))
+    fade = dll.Spike2LightsColourFade
+    fade.restype = c.c_double
+    fade.argtypes = [c.c_double, c.c_double]
+    assert fade(255.0, 0.025) == pytest.approx(127.5)
+    assert fade(255.0, 0.050) == pytest.approx(0.0)
+    assert fade(100.0, 10.0) == pytest.approx(0.0)
+    assert fade(40.0, -1.0) == pytest.approx(40.0)
+
+    zones = tmp_path / "zones.txt"
+    zones.write_text("zone 30000 100 1,2,3\n")
+    host = Host(zones, {1: 0, 2: 0, 3: 0})
+    dll.Spike2LightsPluginLoad(1, c.byref(host.api))
+    try:
+        host.emit("VPX", "OnGameStart:1")
+        assert host.frame() == {}
+        host.levels.update({1: 255})
+        wait_for(host, {30000: 255})  # red
+
+        # A hue that does not hold keeps the old colour and does not flicker.
+        host.levels.update({1: 0, 3: 255})
+        assert host.frame(0.016) == {}
+        host.levels.update({1: 255, 3: 0})
+        assert host.frame(0.016) == {}
+
+        host.levels.update({1: 0, 3: 255})  # blue now persists
+        events = []
+        deadline = time.monotonic() + 1.5
+        seen = {}
+        while time.monotonic() < deadline:
+            frame = host.frame(0.016)
+            seen.update(frame)
+            events.extend(frame.items())
+            if seen.get(30000) == 0 and seen.get(30005) == 255:
+                break
+        else:
+            raise AssertionError(f"colour change did not settle: {seen}")
+
+        assert any(index == 30000 and 0 < value < 255 for index, value in events)
+        last_red = max(position for position, (index, _) in enumerate(events) if index == 30000)
+        first_blue = min(position for position, (index, _) in enumerate(events) if index == 30005)
+        assert last_red < first_blue  # fade the old hue out before lighting the new one
+    finally:
+        dll.Spike2LightsPluginUnload()
+
 
 
 @needs_dll
@@ -145,12 +234,12 @@ def test_solenoid_lights_and_tables_that_only_switch_them(tmp_path):
     try:
         host.emit("VPX", "OnGameStart:1")
         host.solenoids.update({32: 1})  # on or off only: on is full brightness
-        assert host.frame() == {30000: 255}  # red, and the lamps of the same numbers stay apart
+        wait_for(host, {30000: 255})  # red, and the lamps of the same numbers stay apart
 
         host.solenoids.update({32: 0, 30: 128})  # a level: from now on 1 is nearly dark
-        assert host.frame() == {30000: 0, 30005: 136}
+        wait_for(host, {30000: 0, 30005: 128})
         host.solenoids.update({30: 0, 31: 1})
-        assert host.frame() == {30005: 0, 30003: 17}
+        wait_for(host, {30005: 0, 30003: 1})
     finally:
         dll.Spike2LightsPluginUnload()
 
@@ -163,11 +252,11 @@ def test_solenoid_lights_and_tables_that_only_switch_them(tmp_path):
     ([(255, 128, 0)], (1, 255)),
     ([(255, 230, 0)], (2, 255)),
     ([(0, 255, 0)], (3, 255)),
-    ([(0, 200, 190)], (4, 204)),
-    ([(0, 0, 40)], (5, 34)),
+    ([(0, 200, 190)], (4, 200)),
+    ([(0, 0, 40)], (5, 40)),
     ([(200, 0, 255)], (6, 255)),
-    ([(90, 80, 70)], (7, 85)),
-    ([(3, 0, 0)], (0, 17)),
+    ([(90, 80, 70)], (7, 90)),
+    ([(3, 0, 0)], (0, 3)),
     ([(255, 0, 0), (0, 0, 255)], (6, 255)),
 ])
 def test_colors_and_brightness(pixels, expected):

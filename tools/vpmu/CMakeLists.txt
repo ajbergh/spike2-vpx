@@ -3,7 +3,7 @@ project(spike2_vpmu LANGUAGES C CXX)
 include(FetchContent)
 FetchContent_Declare(vpmu
   GIT_REPOSITORY https://github.com/VPMUnleashed/vpmu.git
-  GIT_TAG 667c25b39b197d48b6d7c204a04bf85a6df9487b
+  GIT_TAG c668fe0e01a5ded1b4e5fc6c0bed905d8353f700
   SOURCE_SUBDIR no-subproject)
 FetchContent_MakeAvailable(vpmu)
 set(app "${vpmu_SOURCE_DIR}/src/vpmu-app")
@@ -27,7 +27,8 @@ add_library(rombuild STATIC ${sources} "${ext}/infback9/infback9.c" "${ext}/infb
 target_include_directories(rombuild PUBLIC "${app}" PRIVATE "${ext}/zlib" "${ext}/infback9" "${ext}/lzma" "${ext}/zstd")
 target_compile_definitions(rombuild PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0)
 target_compile_features(rombuild PUBLIC cxx_std_20)
-target_compile_definitions(rombuild PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+# VPMU 1.4.7 gates Predator and its FAST/MPF helpers behind VPMU_FAST; the released plugin ships them.
+target_compile_definitions(rombuild PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS VPMU_FAST=1)
 if(MSVC)
   target_compile_options(rombuild PUBLIC /utf-8)
   target_compile_definitions(rombuild PUBLIC UNICODE _UNICODE)

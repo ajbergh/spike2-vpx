@@ -13,6 +13,17 @@ bool http_fetch(const std::string&, const std::string&, const std::string&,
 }
 }
 
+// Upstream's `also` field reads "set (title)": the same card plays that set too.
+static std::pair<std::string, std::string> also_set(const rombuild::Spike2Set& set)
+{
+    const std::string text = set.also ? set.also : "";
+    const auto open = text.find(" (");
+    const auto close = text.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close <= open + 2)
+        throw std::runtime_error("Unexpected VPMU set alias: " + text);
+    return { text.substr(0, open), text.substr(open + 2, close - open - 2) };
+}
+
 // Inventory metadata is separate from the SPIKE 2 playback contract.
 static void platforms()
 {
@@ -31,6 +42,10 @@ static void platforms()
     for (size_t i = 0; i < spike2_set_count; ++i) {
         const auto& s = spike2_sets[i];
         emit("spike2", s.set, s.title, {});
+        if (s.also) {
+            const auto [alias, title] = also_set(s);
+            emit("spike2", alias.c_str(), title.c_str(), {});
+        }
     }
     auto cgc = [&](const CgcGame& game) { emit("cgc", game.set, game.title, game.roms); };
     cgc(pulp_fiction);
@@ -88,6 +103,10 @@ int wmain(int argc, wchar_t** argv)
                 std::cout << "set\t" << set.set << '\t' << set.folder << '\t' << set.title << '\n';
                 for (auto file : rombuild::spike2_roms(set))
                     std::cout << "rom\t" << file.name << '\t' << file.size << '\t' << file.crc << '\n';
+                if (set.also) {
+                    const auto [alias, title] = also_set(set);
+                    std::cout << "alias\t" << alias << '\t' << set.set << '\t' << title << '\n';
+                }
             }
             return 0;
         }

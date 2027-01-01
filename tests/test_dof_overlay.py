@@ -145,6 +145,42 @@ def test_spike2_strips_keep_faded_plugin_zones_with_direct_lamp_fallback(tmp_pat
     assert not (out / "lights.txt").exists()
 
 
+def test_per_table_led_levels_scale_rails_and_speakers_only(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    base.mkdir(parents=True)
+    toys = ["Left Side", "Right Side", "Speaker Ring", "Undercab"]
+    toy_xml = "".join(
+        (f"<RGBAToy><Name>{name}</Name></RGBAToy>" if name == "Undercab"
+         else f"<LedStrip><Name>{name}</Name></LedStrip>")
+        for name in toys)
+    (base / "Cabinet.xml").write_text(
+        "<Cabinet><Toys>" + toy_xml
+        + "<LedWizEquivalent><LedWizNumber>30</LedWizNumber><Outputs>"
+        + "".join(
+            f"<LedWizEquivalentOutput><OutputName>{name}</OutputName>"
+            f"<LedWizEquivalentOutputNumber>{port}</LedWizEquivalentOutputNumber>"
+            "</LedWizEquivalentOutput>" for port, name in enumerate(toys, start=1))
+        + "</Outputs></LedWizEquivalent></Toys></Cabinet>", encoding="utf-8")
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\nother,E1,E2,E3,E4\n", encoding="utf-8")
+    devices = (rgb(300, "Expression Lighting L 1") + rgb(400, "Expression Lighting R 1")
+               + rgb(220, "Speaker 1"))
+
+    dof_overlay.build(tmp_path / "out", tmp_path / "base", "mtlr_105h", "Metallica",
+                      lambda: devices, rail_percent=70, speaker_percent=40)
+
+    assert (tmp_path / "out/lights.txt").read_text() == (
+        "zone 30000 70 300,301,302\nzone 30008 70 400,401,402\n"
+        "zone 30016 40 220,221,222\nzone 30024 100 300,301,302 400,401,402\n")
+
+    dof_overlay.build(tmp_path / "fallback", tmp_path / "base", "mtlr_105h", "Metallica",
+                      lambda: devices, rail_percent=50, speaker_percent=40, strip_plugin=False)
+    row = next(line for line in (tmp_path / "fallback/directoutputconfig/directoutputconfig30.ini")
+               .read_text().splitlines() if line.startswith("mtlr_105h,")).split(",")
+    assert "#FF000080" in row[1] and "#FF000080" in row[2]
+    assert "#FF000066" in row[3]
+    assert "#FF0000 " in row[4] and "#FF000080" not in row[4]
+
+
 def test_external_machine_strips_still_need_their_plugin(tmp_path):
     base = tmp_path / "base/directoutputconfig"
     base.mkdir(parents=True)
@@ -202,6 +238,21 @@ def test_session_copy_drives_game_coils_and_leaves_the_users_files_alone(tmp_pat
     assert "mtlr_105h,S3 I48,0,E20 Red" in staged.splitlines()
     assert ini.read_bytes() == original
     assert sorted(p.name for p in base.iterdir()) == ["Cabinet.xml", "directoutputconfig30.ini"]
+
+
+def test_same_card_alias_row_uses_runtime_name_and_borrows_parent(tmp_path):
+    base = tmp_path / "base/directoutputconfig"
+    cabinet(base, ["Flipper Left"])
+    (base / "directoutputconfig30.ini").write_text("[Config DOF]\nbm66_114h,S3 I48\n")
+    devices = [Device(COIL, 3, "Left Flipper", 9, 1)]
+
+    summary = dof_overlay.build(tmp_path / "out", tmp_path / "base", "bm66_114h", "batman",
+                                lambda: devices, row_rom="bm66_114s")
+
+    staged = (tmp_path / "out/directoutputconfig/directoutputconfig30.ini").read_text()
+    assert summary.startswith("1 toy")
+    assert "bm66_114s,S3 I48" in staged.splitlines()
+    assert "bm66_114h,S3 I48" in staged.splitlines()
 
 
 def test_other_machines_change_only_the_strips_and_borrow_the_originals_row(tmp_path):

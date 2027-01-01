@@ -3,8 +3,9 @@
 Use this guide to install SPIKE 2 VPX, prepare your first game, and configure
 desktop, cabinet or VR play.
 
-This guide describes **SPIKE 2 VPX 1.1.0**, which is VPMU-only. See the
-[1.1.0 release notes](Release-Notes-1.1.0.md) and, for earlier releases, the
+This guide describes **SPIKE 2 VPX 1.2.0**, which is VPMU-only. See the
+[1.2.0 release notes](Release-Notes-1.2.0.md) and, for earlier releases, the
+[1.1.0 release notes](Release-Notes-1.1.0.md) and
 [1.0.1 release notes](Release-Notes-1.0.1.md). For the earlier beta, see the
 [1.0.0-beta2 release notes](Release-Notes-1.0.0-beta2.md); for the earlier
 dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
@@ -33,7 +34,7 @@ dual-engine release, see the [0.9.2 release notes](Release-Notes-0.9.2.md).
   are needed.
 - **Visual Pinball X 10.9 BGFX x64, build 7092 or later** in the 10.9 family
   (`VPinballX_BGFX64.exe`). VPX 10.8 is not supported.
-- **The VPMU plugin** in that player, 1.4.5 or later recommended. VPMU runs
+- **The VPMU plugin** in that player, 1.4.7 or later recommended. VPMU runs
   the game, its display, sound and saves.
 - **Your own game software**: a Stern SD-card image (`.raw`, or a ZIP holding
   one card) or a prepared VPMU ROM ZIP.
@@ -115,7 +116,7 @@ the old uninstaller when it detects one.
    VPMU table. The app checks the table's script and pairs it. It does not
    modify or copy the table. See [Add a game](#add-a-game).
 3. To start from the game software alone, select **Import game software
-   only…**, then **Choose table…**. **Get image from Stern** opens Stern's
+   only…**, then **Choose table…**. **Get from Stern** opens Stern's
    download page. **Choose folder…** lists the `.raw` images in a folder.
 4. Select the game in **Game library** and click **Play**. Closing VPX returns
    you to the library. The app window hides while you play.
@@ -164,6 +165,19 @@ has its own `pinmame/roms` directory, VPX uses it first, so the app verifies the
 set there or hard-links the imported ZIP into it. A hard link needs both on the
 same drive.
 
+### Per-table LED light levels
+
+For a paired table, **LED light levels…** under **Prepare table** sets the
+brightness of that table's Expression Lighting rail strips and speaker lights
+from 0 to 100%. The defaults are rails 100% and speakers 25%; 0 turns a light
+off. Other addressable strips stay at full brightness. The setting is saved
+with the game in the library, included in library backups, and used by
+exported launch scripts.
+
+The levels scale the light output from
+[Expression lighting and toys from the game](#expression-lighting-and-toys-from-the-game).
+They do not change the game's own lamp values or your DirectOutput files.
+
 ### Tables made for another version
 
 A ROM set name includes its code version, so `godzilla_116` and `godzilla_117`
@@ -185,7 +199,7 @@ there is kept as `<table>.vbs.before-version-change`. To undo, delete the new
 the table's game name may follow the new name.
 
 The `.vbs` file holds a copy of the script. If you update the table, the app
-stops and asks you to use **Choose table...** again. The app also sets an
+stops and asks you to use **Choose table…** again. The app also sets an
 override aside when you pair or play the table with a set that the table itself
 asks for. A file set aside is renamed to `.vbs.old`, then `.vbs.old2` and so on.
 Choosing a table that does not pass, or cancelling, changes nothing. Starting
@@ -306,21 +320,21 @@ rechecking the older bundled file inventory; VPMU validates the set when the
 game starts.
 
 Besides SPIKE 2, VPMU runs Chicago Gaming, Pedretti Gaming, Spooky Pinball,
-American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers and Haggis
-Pinball machines. See [Supported tables](Supported-Tables.md).
+American Pinball, Dutch Pinball, Barrels of Fun, Pinball Brothers, Haggis Pinball,
+Heighway Pinball and HEXA Pinball machines. See [Supported tables](Supported-Tables.md).
 
-1. Install VPMU as described above. Use VPMU 1.4.5 or later.
+1. Install VPMU as described above. Use VPMU 1.4.7 or later.
 2. Get the ROM set:
    - **Chicago Gaming and Pedretti Gaming:** import an existing VPMU ZIP in
      **Games**, or select the set in **Supported Tables** and click
      **Build ROM set...**. Select the original software, or a Pedretti kit's
      card, game package and updates together, and choose a new ZIP filename.
-   - **Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis
-     Pinball:** make the set with **Add a game** in VPMU, which handles their
-     players, Python, updates and passwords. Some games ask to download a part
-     VPMU does not ship, such as Godot or Python packages; 1.4.5 makes Barrels
-     of Fun, Pinball Brothers and Haggis Pinball sets on Windows only. Then
-     import the ZIP in **Games**.
+   - **Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Haggis Pinball,
+     Heighway Pinball and HEXA Pinball:** make the set with **Add a game** in VPMU,
+     which handles their players, Python, updates and passwords. Some games ask to
+     download a part VPMU does not ship, such as Godot, Python, MPF or Debian
+     packages; VPMU 1.4.7 makes Fathom Revisited, The 3 Musketeers and Space Hunt
+     sets on Windows only. Then import the ZIP in **Games**.
 3. Use **Choose table…** with a ready-made table for that set. Its script must
    create `VPMU.Controller` and name the set, or load the machine's system
    script with a matching `cGameName`.
@@ -465,7 +479,8 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   parts a side. Continuous numbered blade chains (such as 96 pixels numbered
   1–96) are split into left and right 48-pixel halves. A game without blades
   uses its speaker lights. A game with neither keeps your own strip rules. The
-  speaker ring follows the speaker lights, at 25% intensity; an addressable ring
+  speaker ring follows the speaker lights, at 25% intensity by default (see
+  [Per-table LED light levels](#per-table-led-light-levels)); an addressable ring
   is split into zones like the side strips.
 - **Other addressable strips** named undercab, topper, backboard, rear, apron
   or any other strip name follow the same show on every SPIKE 2 table. Left or
@@ -476,8 +491,9 @@ tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
   outputs keep their own rules.
 - **Smooth strip brightness and fades** use the **SPIKE 2 VPX cabinet strips**
   plugin, which reads the game's lamp levels and sends brightness-scaled DOF
-  events. If the plugin cannot be installed, direct Native DOF rules use VPMU
-  lamp (`L`) conditions as a fallback with a short 120 ms fade.
+  events with a quick attack, a slower fall-off, and a short fade when the
+  selected hue changes. If the plugin cannot be installed, direct Native DOF
+  rules use VPMU lamp (`L`) conditions as a fallback with a short 120 ms fade.
 - **Classic tables without Expression Lighting lamps** derive temporary
   cabinet and speaker lighting from the game's own playfield LED codes. For
   Batman 66, Aerosmith, Guardians of the Galaxy, Iron Maiden, The Beatles, The
@@ -541,7 +557,8 @@ dark.
 Other games keep your own strip rules. VPMU reports no RGB lights for the
 Medieval Madness, Attack From Mars and Monster Bash remakes, FunHouse 2.0 or
 Whirlwind, and does not say where the lights of the other Spooky, American,
-Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball games are.
+Dutch, Barrels of Fun, Pinball Brothers, Haggis Pinball, Heighway Pinball and HEXA
+Pinball games are.
 
 ## Play in VR
 

@@ -30,7 +30,7 @@ def _catalog(builder, modified):
                             creationflags=HIDDEN, timeout=30)
     if result.returncode:
         raise ValueError(f"Cannot read the VPMU catalog. {result.stderr}")
-    sets = {}
+    sets, aliases = {}, []
     for line in result.stdout.splitlines():
         kind, name, first, second = line.split("\t")
         if kind == "set" and re.fullmatch(r"[a-z0-9_]+", name):
@@ -40,8 +40,14 @@ def _catalog(builder, modified):
             current = sets[name] = RomSet(name, first, version[-1], {})
         elif kind == "rom" and sets:
             current.files[name] = (int(first), int(second))
+        elif kind == "alias" and re.fullmatch(r"[a-z0-9_]+", name) and re.fullmatch(r"[a-z0-9_]+", first):
+            aliases.append((name, first))
         else:
             raise ValueError("Unexpected VPMU catalog format.")
+    for alias, target in aliases:
+        if alias in sets or target not in sets:
+            raise ValueError("Unexpected VPMU catalog format.")
+        sets[alias] = sets[target]
     if not sets or any("game" not in s.files for s in sets.values()):
         raise ValueError("Incomplete VPMU catalog.")
     return sets
@@ -64,6 +70,17 @@ def catalog():
                              str(row.get("version", "")),
                              {name: tuple(spec) for name, spec in (row.get("files") or {}).items()})
     return merged
+
+
+def canonical_set(name):
+    """Resolve a same-card alias to the set that owns its ROMs."""
+    if not name:
+        return ""
+    try:
+        rom = catalog().get(str(name).casefold())
+    except (OSError, ValueError):
+        return name
+    return rom.name if rom else name
 
 
 def machine_rom(key):
@@ -156,10 +173,11 @@ def inspect_set(path, expected=None, *, allow_card=False, builder_only=False, ch
             else:
                 if not files["image.bin"][0] or not files.get("boot/zImage", (0,))[0]:
                     raise ValueError("Incomplete VPMU set. Rebuild it from the original card.")
-                matches = [s for s in catalog().values() if platforms.zip_matches(files, s.files)]
+                matches = list({s.name: s for s in catalog().values()
+                                if platforms.zip_matches(files, s.files)}.values())
             if len(matches) != 1:
                 raise ValueError("Unknown or incomplete SPIKE 2 ROM set. Check the VPMU version and CRCs.")
-            if expected and matches[0].name != expected:
+            if expected and matches[0].name != canonical_set(expected):
                 raise ValueError(f"This table requires {expected}, but the image contains {matches[0].name}.")
             if check_data and (bad := archive.testzip()):
                 raise ValueError(f"VPMU CRC check failed for {bad}.")
@@ -207,12 +225,20 @@ def requested_set(script):
     return names[0].lower() if len(names) == 1 else ""
 
 
-def table_set(table, title, imported=""):
+def _active_script(table):
     versions.check_current(table)
     sidecar = table.with_suffix(".vbs")
-    script = (sidecar.read_text(encoding="utf-8-sig", errors="replace") if sidecar.is_file()
-              else vpx.embedded_script(table))
-    return check_script(script, title, imported)
+    return (sidecar.read_text(encoding="utf-8-sig", errors="replace") if sidecar.is_file()
+            else vpx.embedded_script(table))
+
+
+def table_set(table, title, imported=""):
+    return check_script(_active_script(table), title, imported)
+
+
+def table_requested(table):
+    """The set the table's active script names, including a same-card alias."""
+    return requested_set(_active_script(table))
 
 
 def pairing_set(table, title, imported=""):

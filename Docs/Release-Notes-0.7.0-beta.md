@@ -12,7 +12,7 @@ output recovery, and updates the Deadpool and Foo Fighters Pro table maps.
 - VPX 10.9 BGFX can receive Native Stern LCD frames over loopback TCP.
   The renderer uses asynchronous GPU readback when available, and shared
   files still carry frames when TCP is unavailable.
-  [Native Stern LCD setup](User-Guide.md#native-stern-lcd-output-for-vpx-109) ·
+  Native Stern LCD setup ·
   [WSL and LCD changes](https://github.com/ajbergh/spike2-vpx/pull/27)
 
 ## Cabinet outputs and table fixes
@@ -36,7 +36,7 @@ output recovery, and updates the Deadpool and Foo Fighters Pro table maps.
 - **Coilspy** monitors observed switch and coil activity from WSL. It can
   filter events by coil or save them to CSV. Events observed in the same poll
   have unknown order.
-  [Coilspy usage](Development.md#monitor-coil-and-switch-activity) ·
+  Coilspy usage ·
   [Coilspy PR](https://github.com/ajbergh/spike2-vpx/pull/30)
 
 ## Install or upgrade
@@ -47,7 +47,7 @@ output recovery, and updates the Deadpool and Foo Fighters Pro table maps.
   VPX 10.8 or later, and your own SPIKE 2 SD-card image and compatible VPX table.
 - Close the app and VPX before running the beta installer over `0.6.1`.
   Setup keeps the registered WSL runtime in place.
-  [Upgrade guide](User-Guide.md#upgrade-an-existing-installation)
+  [Upgrade guide](User-Guide.md#upgrade-from-an-earlier-release)
 - To pick up the new Deadpool or Foo Fighters Pro map, select the original
   `.vpx` with **Choose table…**. Re-export front-end scripts that still point
   to the previous prepared table.

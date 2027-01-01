@@ -1,11 +1,8 @@
-"""Inventory and pairing checks with synthetic assets."""
+"""Backup, cache and platform checks with synthetic assets."""
 
-from dataclasses import asdict, replace
+from dataclasses import asdict
 import json
 from pathlib import Path
-from unittest.mock import Mock
-from zipfile import ZipFile
-import zlib
 
 import pytest
 
@@ -17,60 +14,6 @@ from spike2_vpx_setup import Setup
 @pytest.fixture
 def player(tmp_path):
     return Player(Setup(tmp_path, log_to_file=False))
-
-
-def test_discovery_separates_script_zip_and_name(tmp_path, monkeypatch):
-    table = tmp_path / "unrelated.vpx"
-    table.touch()
-    table.with_suffix(".vbs").write_text(
-        '\' PAD.Controller\nConst cGameName = "godzilla_116"\nLoadVPMALT "", "spike2.vbs", 3.61')
-    rom = vpmu.RomSet("godzilla_116", "godzilla_pro", "1.16.0", {"game": (4, zlib.crc32(b"test"))})
-    monkeypatch.setattr(vpmu, "BUILDER", table)
-    monkeypatch.setattr(vpmu, "catalog", lambda: {rom.name: rom})
-    with ZipFile(tmp_path / "renamed.zip", "w") as file:
-        file.writestr("game", b"test")
-        file.writestr("image.bin", b"assets")
-    patch = tmp_path / "Godzilla limited edition.dif"
-    patch.touch()
-    with ZipFile(tmp_path / "godzilla_le-1_16_0.zip", "w") as file:
-        file.writestr("godzilla_le-1_16_0.raw", b"test")
-    (tmp_path / "damaged.zip").touch()
-    before = sorted(tmp_path.iterdir())
-    result = lib.scan([tmp_path, tmp_path], ["Godzilla LE"], Mock())
-    assert before == sorted(tmp_path.iterdir())
-    assert len(result["errors"]) == 1
-    rows = {entry["kind"]: entry for entry in result["files"]}
-    assert len(result["files"]) == 3
-    assert rows["VPMU"]["rom"] == rows["ROM"]["rom"] == "godzilla_116"
-    assert rows["ROM"]["evidence"] == "ZIP metadata"
-    assert "DIF" not in rows
-    assert rows["Card ZIP"]["title"] == "godzilla_le"
-    lib.save_scan(tmp_path, result)
-    assert lib.load_scan(tmp_path) == result
-    old = {"kind": "DIF", "path": str(patch), "title": "godzilla_le"}
-    lib.save_scan(tmp_path, {**result, "files": [*result["files"], old]})
-    assert lib.load_scan(tmp_path) == result
-
-
-def test_restore_preserves_other_preferences_and_checks_script(player, tmp_path, monkeypatch):
-    game = Game("godzilla_pro", str(tmp_path / "game.raw"),
-                vpmu_table=str(tmp_path / "first.vpx"), vpmu_original=str(tmp_path / "base.vpx"))
-    Path(game.vpmu_table).touch()
-    player.save(game)
-    current = replace(game, vpmu_table=str(tmp_path / "second.vpx"), favorite=True)
-    player.save(current)
-    previous, = lib.history(current, player.setup.settings)
-    assert previous == game
-    check = Mock(side_effect=ValueError("Wrong ROM"))
-    monkeypatch.setattr(vpmu, "table_set", check)
-    with pytest.raises(ValueError, match="Wrong ROM"):
-        lib.restore(player, current, previous)
-    assert player.library() == [current]
-    check.side_effect = None
-    restored = lib.restore(player, current, previous)
-    assert restored.favorite and restored.vpmu_table == game.vpmu_table
-    assert restored.vpmu_original == game.vpmu_original
-    assert next(lib.history(game, player.setup.settings)) == current
 
 
 def test_originals_and_vpmu_set_survive_backup(tmp_path):
@@ -112,27 +55,31 @@ def test_the_machine_list_covers_the_catalog_and_names_each_maker():
     assert {row.rom for row in rows} == set(platforms.data()[1]["sets"])
     assert {platforms.manufacturer(row.rom) for row in rows} == {
         "Stern", "Chicago Gaming", "Pedretti Gaming", "Spooky Pinball", "American Pinball", "Dutch Pinball",
-        "Barrels of Fun", "Haggis Pinball", "Pinball Brothers"}
+        "Barrels of Fun", "Haggis Pinball", "Heighway Pinball", "HEXA Pinball", "Pinball Brothers"}
+    for key in ("tank_260727b", "okto_220919", "lov_250827", "bbq_240704"):
+        assert platforms.manufacturer(key) == "American Pinball"
+    for key in ("t3m_1002", "spacehunt_0998"):
+        assert (platforms.machine(key)["platform"], platforms.manufacturer(key)) == ("mpf", "HEXA Pinball")
+    for key in ("alienh_14", "alienh_18"):
+        assert (platforms.machine(key)["platform"], platforms.manufacturer(key)) == ("pb", "Heighway Pinball")
     assert {row.rom for row in rows if row.platform == "Chicago Gaming"} == {
         "pulpf_102", "pulpf_104", "ccr_115", "ccr_117", "mmr_300", "afmr_100", "mbr_103"}
     assert all("builder only" in row.detail for row in rows if row.platform == "Stern SPIKE 1")
+    assert platforms.machine("bm66_114s") == {"platform": "spike2", "title": "Batman 66 SLE 1.14.0", "files": {}}
 
 
 @pytest.mark.parametrize("key,loader", [("afmr_100", "WPC"), ("fh2_11", "wpc"), ("pulpf_102", "cgc"),
                                         ("gbust_117h", "spike1")])
-def test_other_platform_discovery_is_distinct_from_playback(key, loader, tmp_path):
+def test_other_platform_discovery_is_distinct_from_playback(key, loader):
     from spike2_vpx import platforms
 
-    names, data = platforms.data()
+    _names, data = platforms.data()
     row = data["sets"][key]
     members = {k: tuple(v) for k, v in row["files"].items()}
     assert platforms.identify_zip(members) == key
     members.pop(next(iter(members)))
     assert platforms.identify_zip(members) != key
-    table = tmp_path / "example.vpx"
     script = f'Const cGameName = "{key}"\nLoadVPMALT "", "{loader}.vbs", 3.61'
-    table.with_suffix(".vbs").write_text(script)
-    item = lib.identify(table, {}, [])
-    assert item.rom == key and item.platform == names[row["platform"]]
     assert not vpmu.script_set(script)
+    assert platforms.identify_script(script) == key
     assert not platforms.identify_script(script.replace(key, "unknown"))

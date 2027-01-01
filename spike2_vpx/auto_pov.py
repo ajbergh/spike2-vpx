@@ -7,13 +7,12 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from spike2_vpx import standalone, support, vpx
+from spike2_vpx import standalone, support
 
 VPXTOOL_SETTING = "auto_pov_vpxtool"
 COMMON_VPXTOOL = Path(r"C:\vPinball\vpxtool\vpxtool.exe")

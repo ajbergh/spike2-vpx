@@ -82,6 +82,10 @@ def read_backup(path):
             if not isinstance(path, str) or (path and (not Path(path).is_absolute()
                     or Path(path).suffix.casefold() not in suffixes or any(c in path for c in "\x00\r\n"))):
                 raise ValueError(f"The backup contains an invalid {key} path.")
+        for key in ("speaker_led_level", "rail_led_level"):
+            value = row.get(key)
+            if value is not None and (type(value) is not int or not 0 <= value <= 100):
+                raise ValueError("The backup contains an invalid LED light level.")
     profiles = preferences.get("display_profiles", {})
     if not isinstance(profiles, dict) or set(profiles) - set(PROFILES):
         raise ValueError("The backup contains an invalid display profile.")
@@ -183,7 +187,8 @@ def settings_lines(setup):
         game = game_from_row(row)
         if game:
             lines.append(f"{game.title}: code version {game.image_version or 'unknown'}, "
-                         f"table {Path(game.vpmu_table).name or 'none'}")
+                         f"table {Path(game.vpmu_table).name or 'none'}, "
+                         f"LED rails {game.rail_led_level}%, speakers {game.speaker_led_level}%")
     if exe:
         lines.extend(("", *vpx_display_lines(exe)))
     return lines

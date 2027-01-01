@@ -7,7 +7,7 @@
 usage: python fit.py "<table folder or .vpx or name>" [--write] [--json out.json]
 Per-table corrections live in corrections.json (see the doc).
 """
-import argparse, json, math, re, subprocess, sys
+import argparse, json, math, re, subprocess
 from pathlib import Path
 
 import numpy as np

@@ -65,7 +65,7 @@ def test_reads_cabinet_toys_images_and_lighting_positions(tmp_path):
       </Toys>
     </Cabinet>""", encoding="utf-8")
 
-    info = dof_config.read_cabinet_info(cabinet)
+    info = dof_config.parse_cabinet_info(dof_config.xml_root(cabinet), cabinet)
 
     assert info.path == cabinet
     assert info.controllers == {"Strip driver", "Main Pinscape"}

@@ -10,7 +10,7 @@ ALL_MAKERS = "All manufacturers"
 SPIKE2 = "Stern SPIKE 2"
 
 
-SPOOKY = "Spooky, American, Dutch, Barrels of Fun, Pinball Brothers & Haggis Pinball"
+SPOOKY = "Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Haggis Pinball, Heighway Pinball & HEXA Pinball"
 NAMES = {"spike1": "Stern SPIKE 1", "spike2": SPIKE2, "cgc": "Chicago Gaming", "pedretti": "Pedretti Gaming",
          "totan": "Pedretti Gaming", "spooky": SPOOKY, "proc": SPOOKY, "fast": SPOOKY, "mpf": SPOOKY,
          "pb": SPOOKY}
@@ -70,13 +70,18 @@ def manufacturer(key):
     if isinstance(row.get("manufacturer"), str) and row["manufacturer"]:
         return row["manufacturer"]
     platform = row.get("platform", "")
+    prefix = key.split("_")[0]
     if platform in ("spooky", "proc"):
-        prefix = key.split("_")[0]
-        return {"houdini": "American Pinball", "hotwheels": "American Pinball",
-                "tbl": "Dutch Pinball", "bop2": "Dutch Pinball"}.get(prefix, "Spooky Pinball")
+        if prefix in ("houdini", "hotwheels", "tank", "okto", "lov", "bbq"):
+            return "American Pinball"
+        if prefix in ("tbl", "bop2"):
+            return "Dutch Pinball"
+        return "Spooky Pinball"
     if platform == "pb" and key.startswith("alienh_"):
         return "Heighway Pinball"
-    return {"fast": "Barrels of Fun", "mpf": "Haggis Pinball", "pb": "Pinball Brothers",
+    if platform == "mpf":
+        return "HEXA Pinball" if prefix in ("t3m", "spacehunt") else "Haggis Pinball"
+    return {"fast": "Barrels of Fun", "pb": "Pinball Brothers",
             "spike1": "Stern", "spike2": "Stern", "cgc": "Chicago Gaming",
             "pedretti": "Pedretti Gaming", "totan": "Pedretti Gaming"}.get(platform, "Other")
 

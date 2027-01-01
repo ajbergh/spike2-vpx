@@ -5,15 +5,17 @@ VPMU ROM set from your own game software, pairs it with a ready-made VPMU
 table and starts both in VPX. The [VPMU](https://github.com/VPMUnleashed/vpmu)
 plugin inside VPX runs the game, its display and its sound.
 
-## SPIKE 2 VPX 1.1.0
+## SPIKE 2 VPX 1.2.0
 
-[Release notes](Docs/Release-Notes-1.1.0.md)
+[Release notes](Docs/Release-Notes-1.2.0.md)
 
-SPIKE 2 VPX 1.1.0 runs games only through VPMU. Read the release notes,
-including the known limitations, before you upgrade.
+SPIKE 2 VPX 1.2.0 adds support for VPMU 1.4.7, including new machines and
+Batman 66 SLE, plus per-table LED light levels and smoother cabinet strip
+lighting. Read the release notes, including the known limitations, before you
+upgrade.
 
-- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe)
-- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.1.0/SPIKE2-VPX-Setup-1.1.0-x64.exe.sha256)
+- [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.2.0/SPIKE2-VPX-Setup-1.2.0-x64.exe)
+- [Windows x64 installer SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.2.0/SPIKE2-VPX-Setup-1.2.0-x64.exe.sha256)
 
 The installer is unsigned. Verify its checksum before you run it.
 
@@ -36,7 +38,8 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
   with a saved revert, sets up [DOF](Docs/DOF-Migration-Guide.md) for VPX 10.9,
   and plays in [VR](Docs/User-Guide.md#play-in-vr) through OpenXR.
 - Drives [cabinet lighting and toys](Docs/User-Guide.md#expression-lighting-and-toys-from-the-game)
-  from SPIKE 2 games through DOF, and light strips from Tales of the Arabian
+  from SPIKE 2 games through DOF, with per-table rail and speaker LED levels,
+  and light strips from Tales of the Arabian
   Nights, Pulp Fiction, Cactus Canyon and
   [Rick and Morty's speakers](Docs/User-Guide.md#strip-lighting-on-other-machines).
 - Helps with a [table made for another version](Docs/User-Guide.md#tables-made-for-another-version)
@@ -44,7 +47,7 @@ packages. See its [release notes](Docs/Release-Notes-0.9.2.md) and
 - [Exports launch scripts](Docs/User-Guide.md#export-a-front-end-launch-script)
   for front ends.
 
-[Chicago Gaming, Pedretti Gaming, and Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball](Docs/User-Guide.md#other-machines)
+[Chicago Gaming, Pedretti Gaming, and Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Haggis Pinball, Heighway Pinball and HEXA Pinball](Docs/User-Guide.md#other-machines)
 machines can use VPMU-ready tables too. SPIKE 1 supports ROM building only.
 
 ## Requirements

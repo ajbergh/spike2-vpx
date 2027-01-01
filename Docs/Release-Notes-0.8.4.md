@@ -5,7 +5,7 @@
 - **Windows x64 installer:** [Download SPIKE2-VPX-Setup-0.8.4-x64.exe](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.4/SPIKE2-VPX-Setup-0.8.4-x64.exe) · [SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.4/SPIKE2-VPX-Setup-0.8.4-x64.exe.sha256)
 - **Linux x64 release archive (VPX 10.9):** [Download SPIKE2-VPX-0.8.4-Linux-x64.tar.gz](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.4/SPIKE2-VPX-0.8.4-Linux-x64.tar.gz) · [SHA-256 checksum](https://github.com/ajbergh/spike2-vpx/releases/download/v0.8.4/SPIKE2-VPX-0.8.4-Linux-x64.tar.gz.sha256)
 
-Verify the checksum after downloading. See the [Windows-native setup and upgrade guide](User-Guide.md#windows-native-development-preview) or [Linux setup guide](Linux.md) for installation instructions.
+Verify the checksum after downloading. See the [setup instructions](User-Guide.md#set-up) or the Linux setup guide (`Linux.md`) for installation instructions.
 
 ## Native video, performance logging, and runtime fixes
 
@@ -78,7 +78,7 @@ Verify the checksum after downloading. See the [Windows-native setup and upgrade
 - **Windows x64:** Run `SPIKE2-VPX-Setup-0.8.4-x64.exe` after verifying its
   `.sha256` checksum. Requires Windows 10 build 19044 or later (x64) and
   VPX 10.8 x64 or VPX 10.9 BGFX x64 (build 7092 or later). Follow the
-  [Windows-native setup and upgrade](User-Guide.md#windows-native-development-preview)
+  [Upgrade from an earlier release](User-Guide.md#upgrade-from-an-earlier-release)
   instructions if upgrading from an older WSL release.
 - **Linux x64 (VPX 10.9):** Download `SPIKE2-VPX-0.8.4-Linux-x64.tar.gz`,
-  verify its `.sha256` checksum, and follow [Linux.md](Linux.md).
+  verify its `.sha256` checksum.

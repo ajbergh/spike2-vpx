@@ -61,7 +61,8 @@ def review(player, image, table, progress, expected="", expected_game=""):
         game = replace(old, image_version=game.image_version or old.image_version,
                        source_card=old.source_card or game.source_card)
     signatures = inputs(game, table)
-    if expected and game.imported_set and expected != game.imported_set:
+    selected = vpmu.canonical_set(expected)
+    if selected and game.imported_set and selected != game.imported_set:
         raise ValueError(f"Selected set {expected} does not match {game.imported_set}.")
     exe = check_player(player, table, game.imported_set)
 
@@ -73,7 +74,7 @@ def review(player, image, table, progress, expected="", expected_game=""):
     except versions.VersionMismatch as mismatch:
         mismatch.game = game  # The wizard offers the version choices for it.
         raise
-    if expected and expected != rom.name:
+    if selected and selected != rom.name:
         raise ValueError(f"Selected set {expected} does not match the table's {rom.name}.")
     home = player.rom_home(game)
     local = table.parent / "pinmame/roms"
@@ -90,7 +91,7 @@ def review(player, image, table, progress, expected="", expected_game=""):
     elif local.is_dir():
         action = "link the verified ROM" if game.imported_set else "prepare a copy"
         details += f"\nPlay will {action} in {local}."
-    if expected and key != expected:
+    if selected and key != selected:
         raise ValueError(f"Selected set {expected} does not match the prepared set {key}.")
     if signatures != inputs(game, table):
         raise ValueError("A source file changed during review. Check the files again.")

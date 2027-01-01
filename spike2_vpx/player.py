@@ -39,6 +39,8 @@ class Game:
     imported_set: str = ""
     vpmu_original: str = ""
     source_card: str = ""
+    speaker_led_level: int = dof_overlay.SPEAKER_PERCENT
+    rail_led_level: int = dof_overlay.RAIL_PERCENT
 
     @property
     def name(self):
@@ -78,6 +80,10 @@ def game_from_row(row):
     optional = {k: row[k] for k in ("image_version", "artwork", "last_played", "vpmu_table",
                                     "imported_set", "vpmu_original", "source_card")
                 if isinstance(row.get(k), str)}
+    for key in ("speaker_led_level", "rail_led_level"):
+        value = row.get(key)
+        if type(value) is int and 0 <= value <= 100:
+            optional[key] = value
     return Game(row["title"], row["image"], **optional, favorite=row.get("favorite") is True)
 
 
@@ -123,14 +129,8 @@ class Player:
         return [{**extra.get((game.title, game.image), {}), **asdict(game)} for game in games]
 
     def save(self, game):
-        games = []
-        for row in self.library():
-            if (row.title, Path(row.image)) != (game.title, Path(game.image)):
-                games.append(row)
-            elif row.vpmu_table != game.vpmu_table:
-                history = self.setup.settings.setdefault("pairing_history", [])
-                history.insert(0, asdict(row))
-                del history[100:]
+        games = [row for row in self.library()
+                 if (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = self._rows([game, *games])
         self.setup.save()
 
@@ -443,11 +443,12 @@ class Player:
             pass
         return games
 
-    def prepare_dof(self, temporary, exe, arguments, rom, archive):
+    def prepare_dof(self, temporary, exe, arguments, rom, archive, game=None, runtime_set=""):
         """Point this launch's private profile at DOF rules for the game's lights and coils.
 
         Lighting is an extra: a problem with it is logged and the game still plays.
         """
+        row = runtime_set or rom.name
         ini = temporary / "VPinballX.ini"
         try:
             if vpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=ini)["Enable"] != "1":
@@ -459,22 +460,26 @@ class Player:
             spike2 = dof_overlay.follows(rom.name) is None
             strip_plugin = self.install_lights(
                 standalone.preferences(exe, vpx.split_vpx_arguments(arguments)))
-            summary = dof_overlay.build(temporary / "dof", base, rom.name, rom.title,
-                                        lambda: spike2_devices.read(
-                                            archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
-                                        blades_fitted=blades, strip_plugin=strip_plugin,
-                                        rom_only=spike2 and self.setup.settings.get("dof_rom_only") is True,
-                                        log=self.setup.data / "logs" / "DirectOutput.log")
+            summary = dof_overlay.build(
+                temporary / "dof", base, rom.name, rom.title,
+                lambda: spike2_devices.read(
+                    archive, self.setup.data / "dof-devices" / (rom.name + ".json")),
+                blades_fitted=blades, strip_plugin=strip_plugin,
+                rom_only=spike2 and self.setup.settings.get("dof_rom_only") is True,
+                log=self.setup.data / "logs" / "DirectOutput.log",
+                rail_percent=game.rail_led_level if game else dof_overlay.RAIL_PERCENT,
+                speaker_percent=game.speaker_led_level if game else dof_overlay.SPEAKER_PERCENT,
+                row_rom=row)
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
                 if (zones := temporary / "dof" / "lights.txt").is_file():
                     vpx.vpx_ini_set({"Enable": 1, "Zones": str(zones)}, section=lights_plugin.SECTION, path=ini)
-            self.setup.log.info("DOF for %s: %s", rom.name, summary or "no matching cabinet outputs")
+            self.setup.log.info("DOF for %s: %s", row, summary or "no matching cabinet outputs")
             if summary and not blades:
                 self.setup.log.warning("VPMU %s leaves the side lighting boards dark. Install VPMU 1.2.13 "
                                        "or later.", plugin.version)
         except (OSError, ValueError, RuntimeError, ElementTree.ParseError):
-            self.setup.log.warning("Could not prepare DOF lighting for %s", rom.name, exc_info=True)
+            self.setup.log.warning("Could not prepare DOF lighting for %s", row, exc_info=True)
 
     def install_lights(self, preferences):
         """Put the strip plugin in place and remember where, for uninstall. False leaves strips alone."""
@@ -816,6 +821,7 @@ class Player:
         args = vpx.split_vpx_arguments(arguments)
         table = file_of_type(game.vpmu_table, ".vpx")
         rom = vpmu.table_set(table, game.title, game.imported_set)
+        runtime_set = vpmu.table_requested(table)
         ini = vpmu.runtime(exe, args, rom.name, table, data=self.setup.data)
         local = table.parent / "pinmame"
         home = self.rom_home(game)
@@ -832,7 +838,8 @@ class Player:
         with TemporaryDirectory(prefix="spike2-vpmu-") as temporary:
             command = vpmu.launch_args(exe, args, ini, Path(temporary), home, vr)
             if not platforms.external(rom.name) or dof_overlay.follows(rom.name):
-                self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"))
+                self.prepare_dof(Path(temporary), exe, arguments, rom, home / "roms" / (rom.name + ".zip"),
+                                 game=game, runtime_set=runtime_set)
             staged_ini = Path(temporary) / "VPinballX.ini"
             before_settings = vpx.vpx_ini_values(staged_ini)
             with subprocess.Popen([*command, "-play", str(table)], cwd=exe.parent) as process:

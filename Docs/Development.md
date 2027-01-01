@@ -106,7 +106,7 @@ SHA-256 of the installed `vpmu64.dll` and the bundled catalog revision, so uncha
 plugins need no repeated query and a different bundled catalog re-queries the plugin.
 The DLL handle and its DLL-directory registration are closed after each query so
 VPMU can still be updated while the app is open. Unknown external games with a driver
-but no ROM list (new Barrels of Fun, Haggis Pinball or Pinball Brothers sets) are
+but no ROM list (new Barrels of Fun, Haggis Pinball, Heighway Pinball, HEXA Pinball or Pinball Brothers sets) are
 accepted only as `<set>.zip` with the stored, unencrypted layout; VPMU itself checks
 the game files at launch. A zero expected ROM checksum means only the file length is
 checked. Any DLL, API or cache error falls back to the bundled catalog. Cache
@@ -193,7 +193,7 @@ separately before release.
 
 Use **Actions → Windows installer → Run workflow** to build an installer. Leave
 the version field blank to build the version in the repository's `VERSION`
-file, currently `1.1.0`, or enter another version. The workflow runs the tests,
+file, currently `1.2.0`, or enter another version. The workflow runs the tests,
 builds the installer and smoke-tests the per-user install. Download the x64
 installer and SHA-256 file from the run's **Artifacts** section. To include an
 in-place upgrade, enter an earlier native release tag in

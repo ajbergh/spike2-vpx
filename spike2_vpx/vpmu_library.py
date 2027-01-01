@@ -66,7 +66,7 @@ def _source_platform(source, manufacturer):
         return "cgc"
     if source == "fast.c":
         maker = (manufacturer or "").casefold()
-        if "haggis" in maker:
+        if "haggis" in maker or "hexa" in maker:
             return "mpf"
         if "pinball brothers" in maker:
             return "pb"

@@ -55,7 +55,7 @@ companion and updating its pairing. **Share ROMs** retains eligible managed
 RAW copies until you choose **Clean up**. Back up an original card before
 conversion if you may need to restore it later. Standalone VPMU ROM ZIPs
 without a companion remain VPMU-only. See the
-[shared ROM guide](User-Guide.md#share-a-rom-between-vpx-108-and-109).
+shared ROM guide.
 
 ## Known limitations
 

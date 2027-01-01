@@ -34,7 +34,7 @@ pinned VPMU ROM builder.
 | --- | --- |
 | Aerosmith | Pro `aero_115`, `aero_116`; LE `aero_115h`, `aero_116h` |
 | Avengers: Infinity Quest | Pro `aiq_112`; LE `aiq_110h`, `aiq_112h` |
-| Batman 66 | LE `bm66_113h`, `bm66_114h` |
+| Batman 66 | LE `bm66_113h`, `bm66_114h`; SLE `bm66_114s` |
 | The Beatles | `beatles_128h`, `beatles_129h` |
 | Black Knight: Sword of Rage | Pro `bksor_119`; LE `bksor_119h` |
 | Deadpool | Pro `dpool_116`; LE `dpool_116h` |
@@ -76,17 +76,20 @@ pinned VPMU ROM builder.
 
 See [Other machines](User-Guide.md#other-machines).
 
-## Spooky, American, Dutch, Barrels of Fun, Pinball Brothers and Haggis Pinball
+## Spooky, American, Dutch, Barrels of Fun, Pinball Brothers, Haggis Pinball, Heighway Pinball and HEXA Pinball
 
 These need VPMU 1.3.0 or later. Halloween, Ultraman, The Big Lebowski and Bride
 of Pinbot 2.0 need 1.4.1; Jurassic Park 1.15.0 MOD, the Uncanny X-Men set name,
 Beetlejuice, Texas Chainsaw Massacre, Galactic Tank Force and Looney Tunes need
 1.4.2 to 1.4.3; Labyrinth, Dune, Winchester Mystery House, Alien and Fathom
-Revisited need 1.4.5. Make their ROM sets with **Add a game** in VPMU, then
-import the ZIP. Their tables load no system script. The Big Lebowski's set is
-about 7 GB, so importing it takes a while. In VPMU 1.4.5, Barrels of Fun,
-Pinball Brothers and Haggis Pinball sets are made on Windows only, and Godot
-games and Fathom Revisited ask to download parts VPMU does not ship.
+Revisited need 1.4.5; Predator 1.0.2, Alien 4.14, Heighway Pinball's Alien and
+Batman 66 SLE need 1.4.6 or later; Oktoberfest, Legends of Valhalla, Barry O's
+BBQ Challenge, The 3 Musketeers and Space Hunt need 1.4.7. Make their ROM sets
+with **Add a game** in VPMU, then import the ZIP. Their tables load no system
+script. The Big Lebowski's set is about 7 GB, so importing it takes a while. In
+VPMU 1.4.7, Fathom Revisited, The 3 Musketeers and Space Hunt sets are made on
+Windows only, and some games ask to download parts VPMU does not ship, such as
+Godot, Python, MPF or Debian packages.
 
 | Game | Maker | ROM set |
 | --- | --- | --- |
@@ -107,8 +110,15 @@ games and Fathom Revisited ask to download parts VPMU does not ship.
 | Labyrinth | Barrels of Fun | `labyrinth_260130` |
 | Dune | Barrels of Fun | `dune_261117` |
 | Winchester Mystery House | Barrels of Fun | `winchester_261112` |
-| Alien | Pinball Brothers | `alien_40` |
+| Alien | Pinball Brothers | `alien_40`, `alien_414` |
+| Alien (Heighway Pinball) | Heighway Pinball | `alienh_14`, `alienh_18` |
+| Barry O's BBQ Challenge | American Pinball | `bbq_240704` |
 | Fathom Revisited | Haggis Pinball | `fathomr_240529` |
+| Legends of Valhalla | American Pinball | `lov_250827` |
+| Oktoberfest | American Pinball | `okto_220919` |
+| Predator | Pinball Brothers | `predator_102` |
+| Space Hunt | HEXA Pinball | `spacehunt_0998` |
+| The 3 Musketeers | HEXA Pinball | `t3m_1002` |
 
 ## SPIKE 1
 

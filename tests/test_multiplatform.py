@@ -9,7 +9,7 @@ import zlib
 import pytest
 
 from spike2_vpx import platforms, vpmu
-from spike2_vpx.player import Game, Player
+from spike2_vpx.player import Player
 from spike2_vpx_setup import Setup
 
 
