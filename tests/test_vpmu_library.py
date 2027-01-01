@@ -108,7 +108,6 @@ def test_runtime_overlay_is_merged_bundled_sets_win_and_inspection_works(tmp_pat
         archive.writestr("anything.txt", b"data")
     assert vpmu.inspect_set(fast).name == "newgodot_100"
     assert vpmu.machine_rom("newgodot_100").files == {}
-    assert collection.identify(fast, vpmu.catalog(), []).rom == "newgodot_100"
 
 
 def test_refresh_queries_once_caches_and_falls_back_on_failure(tmp_path, monkeypatch):
@@ -259,7 +258,6 @@ def test_zero_expected_crc_matches_by_length_only(tmp_path):
     with ZipFile(external, "w") as archive:
         archive.writestr("anything.bin", b"data")
     assert platforms.identify_zip({"anything.bin": (4, zlib.crc32(b"data"))}) == "newext_100"
-    assert collection.identify(external, vpmu.catalog(), []).rom == "newext_100"
 
 
 def installed_vpmu_dll():
@@ -341,7 +339,6 @@ def test_runtime_discovered_sets_trust_vpmu_validation(tmp_path, monkeypatch):
     with ZipFile(named, "w") as archive:
         archive.writestr("game/root/opt/game/pinprog", b"wrong", compress_type=8)
     assert vpmu.inspect_set(named).name == "predator_102"
-    assert collection.identify(named, vpmu.catalog(), []).rom == "predator_102"
 
     setup = Setup(tmp_path / "data", log_to_file=False)
     player = Player(setup)

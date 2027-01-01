@@ -3,7 +3,7 @@
 Returns per-part point clouds in VPX table coordinates: x (right), y (down the table, towards
 the player), z (up from the playfield). The glTF export is Y-up: gltf (x, y, z) = vpx (x, z, y).
 """
-import json, re, struct
+import json, re
 from pathlib import Path
 
 import numpy as np

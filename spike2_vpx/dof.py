@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from spike2_vpx import dof_migration, vpx
+from spike2_vpx import dof_migration
 
 OVERWRITE_WARNING = ("WARNING: an updated INI file replaces the whole file in VPX 10.9. Rows that exist only "
                      "there, including SPIKE 2 side-strip rows an earlier release kept and your own edits, are "

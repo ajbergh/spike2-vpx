@@ -5,7 +5,7 @@ Matrices follow VPX: row vectors, v' = v * M, and A*B applies A first.
 project() returns screen pixels in the *portrait* cabinet frame: u = 0..short (left->right),
 v = 0..long (top->bottom), as a player standing at the cabinet sees it.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import math
 import numpy as np
 

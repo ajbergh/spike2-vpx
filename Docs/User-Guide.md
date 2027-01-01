@@ -115,7 +115,7 @@ the old uninstaller when it detects one.
    VPMU table. The app checks the table's script and pairs it. It does not
    modify or copy the table. See [Add a game](#add-a-game).
 3. To start from the game software alone, select **Import game software
-   only…**, then **Choose table…**. **Get image from Stern** opens Stern's
+   only…**, then **Choose table…**. **Get from Stern** opens Stern's
    download page. **Choose folder…** lists the `.raw` images in a folder.
 4. Select the game in **Game library** and click **Play**. Closing VPX returns
    you to the library. The app window hides while you play.
@@ -198,7 +198,7 @@ there is kept as `<table>.vbs.before-version-change`. To undo, delete the new
 the table's game name may follow the new name.
 
 The `.vbs` file holds a copy of the script. If you update the table, the app
-stops and asks you to use **Choose table...** again. The app also sets an
+stops and asks you to use **Choose table…** again. The app also sets an
 override aside when you pair or play the table with a set that the table itself
 asks for. A file set aside is renamed to `.vbs.old`, then `.vbs.old2` and so on.
 Choosing a table that does not pass, or cancelling, changes nothing. Starting

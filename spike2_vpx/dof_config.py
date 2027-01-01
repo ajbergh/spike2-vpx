@@ -121,11 +121,6 @@ def parse_cabinet_info(root, path):
     return CabinetInfo(Path(path), controllers, tuple(toys))
 
 
-def read_cabinet_info(path):
-    cabinet_path = Path(path)
-    return parse_cabinet_info(xml_root(cabinet_path), cabinet_path)
-
-
 def _expand_dof_path(raw, folder, variables):
     expanded = re.sub(r"\{([^{}]+)\}", lambda m: variables.get(m[1].casefold(), m[0]), raw.strip())
     expanded = os.path.expandvars(expanded.replace("\\", os.sep))

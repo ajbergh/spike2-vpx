@@ -44,8 +44,8 @@ VPMU-only, and the bundled catalog remains the offline fallback.
   plugin changes, and for exported front-end launches, the app queries the
   selected player's `vpmu64.dll` for its supported games and ROM metadata.
   - Sets a newer VPMU supports are added to **Supported Tables**, ROM
-    inspection and pairing, collection scanning, and import cache validation
-    without waiting for a new SPIKE 2 VPX build.
+    inspection and pairing, and import cache validation without waiting for a
+    new SPIKE 2 VPX build.
   - Bundled catalog entries always take precedence. If the DLL does not expose
     the API, the query fails or the cache is invalid, the app falls back to the
     bundled offline catalog.

@@ -129,14 +129,8 @@ class Player:
         return [{**extra.get((game.title, game.image), {}), **asdict(game)} for game in games]
 
     def save(self, game):
-        games = []
-        for row in self.library():
-            if (row.title, Path(row.image)) != (game.title, Path(game.image)):
-                games.append(row)
-            elif row.vpmu_table != game.vpmu_table:
-                history = self.setup.settings.setdefault("pairing_history", [])
-                history.insert(0, asdict(row))
-                del history[100:]
+        games = [row for row in self.library()
+                 if (row.title, Path(row.image)) != (game.title, Path(game.image))]
         self.setup.settings["games"] = self._rows([game, *games])
         self.setup.save()
 

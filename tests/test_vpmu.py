@@ -77,8 +77,6 @@ def test_import_reads_selected_109_profile_and_rechecks_destination(tmp_path, mo
 
 
 def test_ready_pad_vpmu_table_uses_controller_set(player, tmp_path, monkeypatch):
-    from spike2_vpx import collection
-
     known = vpmu.RomSet("iron_118h", "iron_maiden_le", "1.18.0", {})
     monkeypatch.setattr(vpmu, "catalog", lambda: {known.name: known})
 
@@ -96,7 +94,6 @@ End With
     monkeypatch.setattr("spike2_vpx.vpx.embedded_script", lambda _: script)
     game = Game("iron_maiden_le", "iron_118h.zip", imported_set="iron_118h")
     assert player.prepare_table(game, table).vpmu_table == str(table)
-    assert collection.identify(table, vpmu.catalog(), []).rom == "iron_118h"
     with pytest.raises(ValueError, match="requests iron_118h"):
         vpmu.table_set(table, game.title, "iron_117h")
     with pytest.raises(ValueError, match="requests iron_118h"):
@@ -133,8 +130,6 @@ End Sub
 
 
 def test_direct_vpmu_controller_uses_same_line_constant(player, tmp_path, monkeypatch):
-    from spike2_vpx import collection
-
     known = vpmu.RomSet("test_123h", "test_game", "1.23.0", {})
     monkeypatch.setattr(vpmu, "catalog", lambda: {known.name: known})
     table = tmp_path / "table.vpx"
@@ -147,7 +142,6 @@ Set Controller = CreateObject("VPMU.Controller") : Controller.GameName = cGameNa
     game = Game(known.title, "card.raw", imported_set=known.name)
     assert vpmu.script_set(script) == known.name
     assert player.prepare_table(game, table).vpmu_table == str(table)
-    assert collection.identify(table, vpmu.catalog(), []).rom == known.name
     with pytest.raises(ValueError, match="requests test_123h"):
         vpmu.table_set(table, known.title, "test_124h")
 
@@ -229,7 +223,7 @@ def test_add_table_review_checks_set_and_defers_save(player, tmp_path, rom, monk
     assert player.library() == [saved]
 
 
-def test_add_table_replacement_keeps_favorite_and_history(player, tmp_path, rom, monkeypatch):
+def test_add_table_replacement_keeps_favorite(player, tmp_path, rom, monkeypatch):
     source = write_set(tmp_path / "source.zip")
     old = Game(rom.title, str(source), imported_set=rom.name, vpmu_table="prior.vpx", favorite=True)
     player.save(old)
@@ -243,7 +237,6 @@ def test_add_table_replacement_keeps_favorite_and_history(player, tmp_path, rom,
     assert plan.existing == old and player.library() == [old]
     saved = add_table.finish(player, plan)
     assert saved.favorite and saved.vpmu_table == str(table) and player.library() == [saved]
-    assert player.setup.settings["pairing_history"][0]["vpmu_table"] == "prior.vpx"
 
 
 def test_table_local_rom_uses_same_storage(tmp_path, rom, monkeypatch):
