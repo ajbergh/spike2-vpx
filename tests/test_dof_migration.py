@@ -24,6 +24,11 @@ def _no_real_dof_probes(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
 
 
+def _use_build(monkeypatch, build):
+    version = None if build is None else (10, 9, 0, build)
+    monkeypatch.setattr(dof_migration.vpx, "vpx_file_version", lambda _: version)
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -218,6 +223,89 @@ def test_discovery_portable_ini_cli_override_dofpath_and_conflicts(tmp_path):
     assert ctx_cli.ini_source == "cli_override"
     assert ctx_cli.ini_path == override_ini
     assert ctx_cli.effective_base_dir == custom_base
+
+
+@pytest.mark.parametrize("dof_path, config_subdir", [
+    ("DirectOutput/Config", "Config"),            # DOFPath is the config folder itself
+    ("DirectOutput", "Config"),                   # DOFPath is the DirectOutput folder
+    ("DirectOutput/directoutputconfig", "directoutputconfig"),
+])
+def test_dofpath_layouts_libdof_accepts_are_the_active_config(tmp_path, monkeypatch, dof_path, config_subdir):
+    _use_build(monkeypatch, 7339)
+    exe = _write_fake_vpx_10_9(tmp_path / "vpx")
+    root = tmp_path / "DirectOutput"
+    cfg, _ = _write_legacy_dof(root, config_subdir=config_subdir)
+    ini = tmp_path / "vpx" / "VPinballX.ini"
+    ini.write_text(f"[Plugin.DOF]\nEnable = 1\nDOFPath = {tmp_path / dof_path}\n", encoding="utf-8")
+
+    assessment = dof_migration.assess_dof_setup(
+        {"dof_legacy_source": str(cfg)}, vpx_exe=exe, include_system_probes=False,
+    )
+
+    assert assessment.vpx_context.effective_config_dir == cfg
+    assert assessment.state.startswith("Ready"), assessment.detail
+    assert assessment.native_compatibility.cabinet_path == cfg / "Cabinet.xml"
+    assert assessment.legacy_sources == ()  # already in use, so not offered for import
+
+
+def test_config_folder_follows_libdof_search_order(tmp_path):
+    assert dof_config.config_folder(tmp_path) == tmp_path / "directoutputconfig"
+    for folder in (tmp_path, tmp_path / "Config", tmp_path / "directoutputconfig"):
+        folder.mkdir(exist_ok=True)
+        (folder / "GlobalConfig_B2SServer.xml").write_text("<GlobalConfig />", encoding="utf-8")
+        assert dof_config.config_folder(tmp_path) == folder
+
+
+def test_selected_parent_of_native_config_folder_is_still_a_source(tmp_path):
+    exe = _write_fake_vpx_10_9(tmp_path / "vpx")
+    cfg, _ = _write_legacy_dof(tmp_path / "DirectOutput")
+    (cfg / "GlobalConfig_B2SServer.xml").unlink()  # libdof would not pick this folder up
+    ini = tmp_path / "vpx" / "VPinballX.ini"
+    ini.write_text(f"[Plugin.DOF]\nEnable = 1\nDOFPath = {cfg}\n", encoding="utf-8")
+
+    assessment = dof_migration.assess_dof_setup(
+        {"dof_legacy_source": str(cfg)}, vpx_exe=exe, include_system_probes=False,
+    )
+
+    assert [source.config_dir for source in assessment.legacy_sources] == [cfg]
+
+
+@pytest.mark.parametrize("build", [7338, None])
+def test_older_vpx_is_told_to_update_for_a_config_it_cannot_read(tmp_path, monkeypatch, build):
+    _use_build(monkeypatch, build)
+    exe = _write_fake_vpx_10_9(tmp_path / "vpx")
+    cfg, _ = _write_legacy_dof(tmp_path / "DirectOutput")
+    ini = tmp_path / "vpx" / "VPinballX.ini"
+    ini.write_text(f"[Plugin.DOF]\nEnable = 1\nDOFPath = {cfg}\n", encoding="utf-8")
+
+    assessment = dof_migration.assess_dof_setup(
+        {"dof_legacy_source": str(cfg)}, vpx_exe=exe, include_system_probes=False,
+    )
+
+    assert assessment.state == "VPX update required"
+    assert "7339 or later" in assessment.detail and str(cfg) in assessment.detail
+    assert assessment.vpx_context.effective_config_dir == cfg / "directoutputconfig"
+    assert [source.config_dir for source in assessment.legacy_sources] == [cfg]
+
+
+def test_import_never_shadows_the_config_vpx_already_reads(tmp_path, monkeypatch):
+    _use_build(monkeypatch, 7339)
+    exe = _write_fake_vpx_10_9(tmp_path / "vpx")
+    active, _ = _write_legacy_dof(tmp_path / "DirectOutput")
+    other = tmp_path / "Other"
+    _write_legacy_dof(other)
+    ini = tmp_path / "vpx" / "VPinballX.ini"
+    ini.write_text(f"[Plugin.DOF]\nEnable = 1\nDOFPath = {active}\n", encoding="utf-8")
+    ctx = dof_migration.resolve_vpx_10_9_context(exe)
+    source = dof_migration.inspect_legacy_source(other, "Selected folder")
+
+    plan = dof_migration.build_migration_plan(source, ctx)
+
+    assert not plan.can_apply
+    assert any("already reads" in error for error in plan.blocking_errors)
+    with pytest.raises(ValueError):
+        dof_migration.execute_migration(plan)
+    assert not (active / "directoutputconfig").exists()
 
 
 def test_selected_vpx_exe_takes_precedence_over_other_installs(tmp_path):

@@ -24,6 +24,9 @@ UPSTREAM_VPX_BUILD = "10.9.0.7092"
 UPSTREAM_VPX_COMMIT = "0001745d2f3338b8fd14be5b464b79e17d4edbce"
 UPSTREAM_LIBDOF_COMMIT = "f2a80bf4570ee4476eab36dff46607d92c1c1aa9"
 
+# The first VPX build whose libdof (c4db107) also reads DOFPath\Config and DOFPath itself.
+LIBDOF_FALLBACK_BUILD = (10, 9, 0, 7339)
+
 NATIVE_PLUGIN_DLL = "plugin-dof64.dll"
 LIBDOF_DLL = "dof64.dll"
 LIBDOF_DEPENDENCY_DLLS = (
@@ -135,6 +138,7 @@ class Vpx109Context:
     previously_migrated: bool
     manifest_path: Path | None
     warnings: tuple[str, ...] = ()
+    libdof_reads_fallbacks: bool = False
 
     @property
     def native_plugin_available(self) -> bool:
@@ -288,6 +292,11 @@ def _paths_overlap(first: Path, second: Path) -> bool:
     except ValueError:
         return False
     return common == a or common == b
+
+
+def _is_within(path: Path, folder: Path) -> bool:
+    """Whether *path* is *folder* or lies inside it."""
+    return _paths_overlap(path, folder) and len(_norm_key(path)) >= len(_norm_key(folder))
 
 
 def _is_reserved_name(name: str) -> bool:
@@ -645,17 +654,18 @@ def resolve_vpx_10_9_context(
                 f"VPX 10.9 libdof is missing dependency DLL(s) in {libdof_dll.parent}: "
                 + ", ".join(missing_deps)
             )
-    # Resolve effective base directory for libdof (parent of directoutputconfig\).
+    # Resolve effective base directory for libdof (DOFPath, else the preference folder).
     conflict_issues: list[str] = []
+    fallbacks = version is not None and version >= LIBDOF_FALLBACK_BUILD
     if dof_path_raw:
         raw_path = Path(os.path.expandvars(dof_path_raw.replace("\\", os.sep)))
         if not raw_path.is_absolute() and vpx_dir is not None:
             raw_path = vpx_dir / raw_path
-        if raw_path.name.casefold() == "directoutputconfig":
+        if not fallbacks and raw_path.name.casefold() == "directoutputconfig":
             effective_base_dir = raw_path.parent
             conflict_issues.append(
                 f"[Plugin.DOF] DOFPath points directly to '{raw_path.name}' ({dof_path_raw}). "
-                f"VPX 10.9 expects the parent folder ({effective_base_dir}) so libdof does not look for "
+                f"This VPX build expects the parent folder ({effective_base_dir}) so libdof does not look for "
                 "directoutputconfig\\directoutputconfig."
             )
         else:
@@ -669,7 +679,7 @@ def resolve_vpx_10_9_context(
                     "but [Plugin.DOF] DOFPath is empty; VPX 10.9 defaults to %APPDATA%\\VPinballX\\10.9 unless DOFPath is set."
                 )
 
-    effective_config_dir = effective_base_dir / "directoutputconfig"
+    effective_config_dir = dof_config.config_folder(effective_base_dir, fallbacks=fallbacks)
 
     if b2s_enable == "1" and b2s_legacy_enable == "1":
         conflict_issues.append(
@@ -708,6 +718,7 @@ def resolve_vpx_10_9_context(
         previously_migrated=previously_migrated,
         manifest_path=manifest_path,
         warnings=tuple(warnings),
+        libdof_reads_fallbacks=fallbacks,
     )
 
 
@@ -1119,12 +1130,12 @@ def discover_legacy_dof(
     seen_configs: set[str] = set()
 
     for path, origin in raw_candidates:
-        if any(_paths_overlap(path, ex) for ex in exclude_paths):
-            continue
         source = inspect_legacy_source(path, origin, com_registered=com_registered)
         if source is None:
             continue
-        if any(_paths_overlap(source.config_dir, ex) for ex in exclude_paths):
+        # A parent of an excluded folder is still a source: DOFPath can point at the
+        # DirectOutput folder the user selects.
+        if any(_is_within(source.config_dir, ex) for ex in exclude_paths):
             continue
         key = _norm_key(source.config_dir)
         if key in seen_configs:
@@ -1380,6 +1391,13 @@ def build_migration_plan(
         blocking.append(
             f"Source ({source.config_dir}) and destination ({dest_config}) overlap. "
             "Choose an isolated destination outside your legacy DirectOutput installation."
+        )
+    active = vpx_context.effective_config_dir
+    if (not custom_dest_base and _norm_key(active) != _norm_key(dest_config)
+            and _case_insensitive_file(active, "GlobalConfig_B2SServer.xml") is not None):
+        blocking.append(
+            f"VPX already reads its DOF configuration from {active}. Writing {dest_config} would "
+            "take its place, so edit that configuration directly, or change [Plugin.DOF] DOFPath first."
         )
     if _has_unsafe_reparse_ancestor(dest_config, stop_at=dest_base.parent):
         blocking.append(f"Destination path contains a symlink or junction: {dest_config}")
@@ -1862,7 +1880,7 @@ def assess_dof_setup(
     )
     legacy_sources = discover_legacy_dof(
         extra_dirs=extra_legacy_dirs,
-        exclude_dirs=(ctx.effective_config_dir,),
+        exclude_dirs=(ctx.effective_config_dir, ctx.effective_base_dir / "directoutputconfig"),
         setup_settings=settings,
         include_system_probes=include_system_probes,
     )
@@ -1896,6 +1914,16 @@ def assess_dof_setup(
         return result(
             "Configuration conflict",
             " ".join(ctx.native_config_issues) or "Conflicting VPX 10.9 DOF configuration detected.",
+        )
+
+    unread = dof_config.config_folder(ctx.effective_base_dir)
+    if (ctx.native_config_state == "missing" and not ctx.libdof_reads_fallbacks
+            and unread != ctx.effective_config_dir):
+        build = ctx.vpx_version[-1] if ctx.vpx_version else "unknown"
+        return result(
+            "VPX update required",
+            f"Your DOF configuration is in {unread}, which VPX build {build} is not known to read. "
+            f"Update VPX to build {LIBDOF_FALLBACK_BUILD[-1]} or later.",
         )
 
     if ctx.native_config_state == "incomplete":

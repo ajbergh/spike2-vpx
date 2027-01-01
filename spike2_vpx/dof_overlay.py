@@ -708,10 +708,11 @@ def _shape_names(path):
 
 
 def build(destination, base, rom, title, read_devices, *, blades_fitted=True, strip_plugin=True,
-          rom_only=False, log=None, rail_percent=RAIL_PERCENT, speaker_percent=SPEAKER_PERCENT, row_rom=""):
+          rom_only=False, log=None, rail_percent=RAIL_PERCENT, speaker_percent=SPEAKER_PERCENT,
+          row_rom="", fallbacks=False):
     """Write *destination*/directoutputconfig for one launch of set *rom*.
 
-    *base* is the folder holding the user's directoutputconfig folder. Returns a summary, or an
+    *base* is VPX's DOF folder; *fallbacks* says the player's libdof also reads Config and *base*. Returns a summary, or an
     empty string when there is nothing to drive. *read_devices* returns the game's lights and
     coils, and is only called when there is a cabinet to drive. DirectOutput writes its own log to *log*,
     which should outlive the launch. SPIKE 2 strips use the strip plugin's brightness-scaled
@@ -724,7 +725,7 @@ def build(destination, base, rom, title, read_devices, *, blades_fitted=True, st
     row_key = row_rom or rom
     rail_percent = _level_percent(rail_percent, RAIL_PERCENT)
     speaker_percent = _level_percent(speaker_percent, SPEAKER_PERCENT)
-    source = Path(base) / "directoutputconfig"
+    source = dof_config.config_folder(base, fallbacks=fallbacks)
     files = dof_config.find_ini_files([source])
     cabinet_path = dof_config.find_cabinet([Path(base)])
     if not files or cabinet_path is None:

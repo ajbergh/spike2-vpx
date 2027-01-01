@@ -453,7 +453,8 @@ class Player:
         try:
             if vpx.vpx_ini_get(("Enable",), section="Plugin.DOF", path=ini)["Enable"] != "1":
                 return
-            base = dof_migration.resolve_vpx_10_9_context(vpx_exe=exe, vpx_arguments=arguments).effective_base_dir
+            context = dof_migration.resolve_vpx_10_9_context(vpx_exe=exe, vpx_arguments=arguments)
+            base = context.effective_base_dir
             folder = standalone.vpmu_paths(exe, vpx.split_vpx_arguments(arguments))[0]
             plugin = standalone.read_plugin(folder / "plugin.cfg")
             blades = not plugin or standalone.version_number(plugin.version) >= (1, 2, 13)
@@ -469,7 +470,7 @@ class Player:
                 log=self.setup.data / "logs" / "DirectOutput.log",
                 rail_percent=game.rail_led_level if game else dof_overlay.RAIL_PERCENT,
                 speaker_percent=game.speaker_led_level if game else dof_overlay.SPEAKER_PERCENT,
-                row_rom=row)
+                row_rom=row, fallbacks=context.libdof_reads_fallbacks)
             if summary:
                 vpx.vpx_ini_set({"DOFPath": str(temporary / "dof")}, section="Plugin.DOF", path=ini)
                 if (zones := temporary / "dof" / "lights.txt").is_file():
