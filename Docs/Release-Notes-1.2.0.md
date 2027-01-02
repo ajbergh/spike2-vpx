@@ -100,6 +100,10 @@ first.
   toys and the cabinet strip plugin still need qualification on real cabinet
   hardware.
 
+## Thanks
+
+Thanks to Fulg for the DOF configuration folder lookup fix.
+
 ## Downloads
 
 - [Windows x64 installer](https://github.com/ajbergh/spike2-vpx/releases/download/v1.2.0/SPIKE2-VPX-Setup-1.2.0-x64.exe) ([SHA-256](https://github.com/ajbergh/spike2-vpx/releases/download/v1.2.0/SPIKE2-VPX-Setup-1.2.0-x64.exe.sha256))

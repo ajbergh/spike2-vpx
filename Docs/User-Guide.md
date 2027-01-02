@@ -468,12 +468,32 @@ select a toy to highlight its position and controller. See the
 [DOF setup and migration guide](DOF-Migration-Guide.md) for backups, rollback
 and troubleshooting.
 
+### Where VPX looks for DOF configuration
+
+With VPX 10.9 build 7339 or later, `DOFPath` can point at an existing
+DirectOutput folder, its `Config` folder, or a folder that holds
+`GlobalConfig_B2SServer.xml` itself. Under that base folder, VPX reads the first
+of `directoutputconfig\`, `Config\` and the base folder that contains
+`GlobalConfig_B2SServer.xml`, and SPIKE 2 VPX follows the same order for setup
+checks and launch-time lighting.
+
+Before VPX build 7339, VPX reads only `directoutputconfig\` under `DOFPath`, so
+a custom `DOFPath` must be its parent. If your configuration is in `Config\`
+or in the `DOFPath` folder itself on an older or unidentified VPX build, the
+DOF row reports **VPX update required**; update VPX instead of importing a
+duplicate.
+
+Import, repair and refresh write only to `directoutputconfig\`. When VPX
+already reads its configuration from `Config\` or from the `DOFPath` folder
+itself, the app shows that configuration but does not replace it with an import
+or repair; edit that configuration in place or change `DOFPath` first.
+
 ### Expression lighting and toys from the game
 
 For SPIKE 2 games, when the VPX DOF plugin is enabled, each launch builds a
 temporary copy of your DirectOutput configuration with a row for the game. Your
 tables, VPX settings and DOF files are not changed. It needs a `Cabinet.xml` and
-`directoutputconfig*.ini` files in the DOF folder.
+`directoutputconfig*.ini` files in the DOF configuration folder VPX reads.
 
 - **Side strips** follow the game's Expression Lighting blades, in up to 24
   parts a side. Continuous numbered blade chains (such as 96 pixels numbered
